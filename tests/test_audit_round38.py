@@ -565,6 +565,9 @@ def test_ignored_thumbnail_sources_count_as_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "USE_MATRIX_MODE", False)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    # A stub JXL has no codestream header and no jxlinfo answer: the R1
+    # "cannot tell what it holds" gate (A-009) is not what this test pins.
+    monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
     monkeypatch.setattr(dec, "convert_multipage_jxl_group",
                         lambda m, e, w, f, *a: (str(m), "ok", str(f)))
 
@@ -588,6 +591,7 @@ def test_repair_survives_a_raising_file(tmp_path, monkeypatch, capsys):
     src = tmp_path / "a.jxl"
     _jxl_stub(src)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_jxl_reconstruct_ok", lambda p: False)
 
     def boom(p, dry):

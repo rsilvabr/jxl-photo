@@ -119,7 +119,10 @@ def _reset_run_state(monkeypatch):
     # an edited decode never certifies a deletion) would read them, fail and
     # — failing closed — keep every source. Its own real-codec tests live in
     # test_audit_261008_leftovers.py; these pin the marker gate alone.
-    monkeypatch.setattr(dec, "_decoded_tiff_edited", lambda p: None)
+    monkeypatch.setattr(dec, "_decoded_tiff_edited", lambda p, for_delete=False: None)
+    # A stub JXL has no codestream header and no jxlinfo answer: the R1
+    # "cannot tell what it holds" gate (A-009) is not what this test pins.
+    monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
 
 
 def _main_tool_mocks(monkeypatch, fake_logger, tmp_path, captured):

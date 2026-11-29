@@ -68,6 +68,7 @@ def test_encode_transcode_skips_markers_on_jbrd_jxl(tmp_path, monkeypatch):
     monkeypatch.setattr(tr, "subprocess",
                         type("S", (), {"run": staticmethod(_fake_run)}))
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)   # the lossless case
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_run_exiftool_argfile",
                         lambda lines, **kw: writes.append(lines))
     monkeypatch.setattr(tr, "reorder_jxl_boxes", lambda p: None)
@@ -94,6 +95,7 @@ def test_encode_to_jxl_still_marks_jxl_without_jbrd(tmp_path, monkeypatch):
     monkeypatch.setattr(tr, "subprocess",
                         type("S", (), {"run": staticmethod(_fake_run)}))
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: False)  # lossy: no jbrd
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: False)
     # rc 0: the marker write is checked since #571.
     monkeypatch.setattr(tr, "_run_exiftool_argfile",
                         lambda lines, **kw: writes.append(lines)
@@ -123,6 +125,7 @@ def test_delete_gate_keeps_source_when_reconstruction_fails(tmp_path, monkeypatc
     monkeypatch.setattr(tr, "STORE_MD5", False)
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: True)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_tool_at_least", lambda exe, a, b: True)
     # THE point of the gate: reconstruction does NOT reproduce the source.
     monkeypatch.setattr(tr, "_jxl_reconstructs_to", lambda j, s: False)
@@ -146,6 +149,7 @@ def test_delete_gate_deletes_when_reconstruction_proves(tmp_path, monkeypatch):
     monkeypatch.setattr(tr, "STORE_MD5", False)
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: True)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_tool_at_least", lambda exe, a, b: True)
     monkeypatch.setattr(tr, "_jxl_reconstructs_to", lambda j, s: True)
     monkeypatch.setattr(tr, "encode_one_transcode",

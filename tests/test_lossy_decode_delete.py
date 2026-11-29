@@ -58,7 +58,9 @@ def test_keep_reason_per_output(tmp_path):
     d = tmp_path / HOSTILE
     d.mkdir()
     src = d / "DSC_0001 (2).jxl"
-    src.write_bytes(b"x")
+    # An ordinary 8-bit codestream header (8x8, all defaults): since R1 a JXL
+    # whose header cannot be read (and no jxlinfo answer) is kept (A-008).
+    src.write_bytes(b"\xff\x0a\x41\x02")
     jpg = d / "DSC_0001 (2).jpg"
     jpg.write_bytes(b"\xff\xd8\xff\xd9")
     assert tra._lossy_decode_keep_reason(src, jpg)

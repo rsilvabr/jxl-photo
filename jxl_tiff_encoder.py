@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev3"
+TOOLKIT_VERSION = "2.31.1-dev4"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -4086,6 +4086,9 @@ _origin_for_output = _common._origin_for_output
 has_jbrd_box = _common.has_jbrd_box
 
 
+_jbrd_box_state = _common._jbrd_box_state
+
+
 def _foreign_overwrite_reason(info: dict, src_paths, out_path) -> Optional[str]:
     """Why an EXISTING output this run is about to OVERWRITE must be refused,
     or None when the overwrite may go ahead.
@@ -4126,9 +4129,15 @@ def _foreign_overwrite_reason(info: dict, src_paths, out_path) -> Optional[str]:
             return ("its provenance markers could not be read (the exiftool batch "
                     "failed or stalled), so nothing proves it is not another photo's "
                     "archive — re-run once exiftool reads the folder again")
-    if has_jbrd_box(out_path):
+    _jb = _jbrd_box_state(out_path)
+    if _jb:
         return ("it is a lossless JPEG archive (jbrd) written by the JPEG "
                 "transcoder — the only copy of that JPEG")
+    if _jb is None:
+        # A-022: "could not open" is not "not a jbrd" — refused like the jbrd
+        # case, whatever OVERWRITE_GUARD says.
+        return ("cannot tell whether it is a lossless JPEG archive (the file could "
+                "not be read)")
     return None
 
 

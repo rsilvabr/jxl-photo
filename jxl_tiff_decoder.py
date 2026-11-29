@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev3"
+TOOLKIT_VERSION = "2.31.1-dev4"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1305,6 +1305,12 @@ def _orientation_reset_args(*a, **k): return _common._orientation_reset_args(_G,
 
 
 _reduced_by_integer_decode = _common._reduced_by_integer_decode
+
+
+def _integer_decode_keep_reason(*a, **k): return _common._integer_decode_keep_reason(_G, *a, **k)
+
+
+_INTEGER_DECODE_UNKNOWN = _common._INTEGER_DECODE_UNKNOWN
 
 
 _jbrd_box_state = _common._jbrd_box_state
@@ -2822,22 +2828,28 @@ def _read_pixsum_marker(tiff_path: Path):
     return None
 
 
-def _decoded_tiff_edited(tiff_path: Path):
+def _decoded_tiff_edited(tiff_path: Path, for_delete: bool = False):
     """Why an existing TIFF of OURS (its jxlphoto-src marker names these JXLs)
     must not be treated as this decoder's untouched output — or None.
 
     The marker survives an edit (Photoshop keeps the XMP), so it cannot tell
     "the decode we wrote" from "the decode, retouched since": the pixel sum
     can (D5 of the 2026-10-08 audit). A TIFF decoded before the sum existed
-    carries none and is judged as before. Fails closed: a sum that cannot be
-    read or compared counts as an edit. Reads the whole TIFF, so it runs
-    only where a TIFF is about to be overwritten or is about to vouch for a
-    deletion."""
+    carries none: the sync judges it as before, but with `for_delete` (the
+    --delete-skipped gate and its dry-run preview) nothing proves it was not
+    edited, so it cannot vouch for a deletion (A-004, the owner's decision
+    #7). Fails closed: a sum that cannot be read or compared counts as an
+    edit. Reads the whole TIFF, so it runs only where a TIFF is about to be
+    overwritten or is about to vouch for a deletion."""
     try:
         recorded = _read_pixsum_marker(tiff_path)
     except Exception as e:
         return f"has a pixel record that could not be read ({e})"
     if recorded is None:
+        if for_delete:
+            return ("carries no pixel record (decoded before v2.8.1): nothing proves "
+                    "it was not edited — decode it again with --overwrite to delete "
+                    "the JXL")
         return None
     try:
         pages = int(recorded.split(":", 1)[0])
@@ -3690,8 +3702,9 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                        "--provenance content"))
                 continue
             # The marker survives a retouch: a TIFF edited since the
-            # decode is no longer a copy of these JXLs (D5).
-            _edited = _decoded_tiff_edited(final_tiff)
+            # decode is no longer a copy of these JXLs (D5); one without a
+            # pixel record cannot prove it was not edited (A-004).
+            _edited = _decoded_tiff_edited(final_tiff, for_delete=True)
             if _edited:
                 _delete_stats["kept"] += (len(task["entries"])
                                           + len(task.get("ignored_thumbs", [])))
@@ -3764,12 +3777,12 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                 f"dropped; use roundtrip/basic mode to delete them")
             continue
         # #622: a float, deeper-than-16-bit or animated JXL is not fully in
-        # the TIFF (16-bit integers, first frame). Positive evidence only:
-        # no jxlinfo answer leaves the gate as it was.
+        # the TIFF (16-bit integers, first frame). jxlinfo and the header
+        # read in Python; neither answering is "cannot tell" = keep (A-009,
+        # the owner's decision #4).
         _red = None
         for _e in task["entries"]:
-            _why_red = _reduced_by_integer_decode(_jxlinfo_text(_e[0]),
-                                                  frames_kept=False)
+            _why_red = _integer_decode_keep_reason(_e[0], frames_kept=False)
             if _why_red:
                 _red = (_e[0], _why_red)
                 break
@@ -3778,8 +3791,10 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
-                f"{_red[0].name} holds {_red[1]}: the TIFF is not a full copy of "
-                f"it, so the JXL stays the archive")
+                + (f"{_red[0].name}: {_red[1]}, so the JXL stays the archive"
+                   if _red[1] == _INTEGER_DECODE_UNKNOWN else
+                   f"{_red[0].name} holds {_red[1]}: the TIFF is not a full copy of "
+                   f"it, so the JXL stays the archive"))
             continue
         # #745 (rc7, the review's M1): a lossless JPEG archive (a jbrd box)
         # holds the original JPEG's bytes — and whatever follows its image
@@ -4823,9 +4838,11 @@ Examples:
                              "ALREADY EXISTS (reported as SKIP), so a decode interrupted "
                              "between the write and the unlink can be finished without "
                              "re-decoding everything. Never acts on the timestamp alone: "
-                             "the output must exist, pass the integrity check, and carry "
-                             "a provenance marker naming these sources — a mismatch or "
-                             "an unreadable marker keeps them.")
+                             "the output must exist, pass the integrity check, carry "
+                             "a provenance marker naming these sources and a pixel "
+                             "record its pixels still match — a mismatch, an unreadable "
+                             "marker or no pixel record (a TIFF decoded before v2.8.1) "
+                             "keeps them.")
     parser.add_argument("--allow-incomplete-groups", action="store_true",
                         help="[with --delete-source] Delete the JXLs of a multi-page "
                              "split even when pages of it are MISSING. By default those "
@@ -5088,8 +5105,10 @@ def _configure_run(parser, args, _pre_run_globals):
         # requires the TIFF's provenance marker to name THESE JXLs.)
         logger.warning(
             "--delete-skipped: sources whose TIFF already exists will be deleted once "
-            "that TIFF carries the provenance marker of THESE JXLs and passes the "
-            "structural check. Nothing compares the pixels.")
+            "that TIFF carries the provenance marker of THESE JXLs, its pixels still "
+            "match the pixel record this decoder wrote, and it passes the structural "
+            "check. A TIFF without a pixel record (decoded before v2.8.1) keeps its "
+            "JXLs: decode it again with --overwrite.")
 
     _check_external_tools(dry_run=args.dry_run)
     _warn_if_libjxl_too_old("djxl")
@@ -5636,7 +5655,7 @@ def main():
                                             "earlier version of this source",
                                             len(t["entries"])))
                     elif _provenance_ok(_info, _srcs, PROVENANCE_CHECK):
-                        _edited = _decoded_tiff_edited(t["final_tiff"])
+                        _edited = _decoded_tiff_edited(t["final_tiff"], for_delete=True)
                         if _edited:
                             # The gate's D5 check, previewed.
                             _would_keep.append((t["main_jxl"],

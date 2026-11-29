@@ -190,7 +190,13 @@ def test_delete_gate_still_deletes_a_proven_skip(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SKIPPED", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    # A stub JXL has no codestream header and no jxlinfo answer: the R1
+    # "cannot tell what it holds" gate (A-009) is not what this test pins.
+    monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
     monkeypatch.setattr(dec, "_decode_output_is_ours", lambda p, *_a, **_k: True)
+    # The stub TIFF has no pixel record, which since R1 (A-004) keeps the JXL
+    # in a --delete-skipped run: this stands for a record that still matches.
+    monkeypatch.setattr(dec, "_decoded_tiff_edited", lambda p, for_delete=False: None)
     # Round 43 (D-2): the delete gate now proves the skip by a marker MATCH
     # (`_read_source_markers_batch` + `_provenance_ok`), not by the presence
     # check `_decode_output_is_ours` above (which only drives the skip itself).
@@ -345,6 +351,9 @@ def test_marker_failure_is_not_inherited_by_the_next_task(tmp_path, monkeypatch)
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    # A stub JXL has no codestream header and no jxlinfo answer: the R1
+    # "cannot tell what it holds" gate (A-009) is not what this test pins.
+    monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
     monkeypatch.setattr(dec, "convert_multipage_jxl_group",
                         lambda m, e, w, f, *a: (str(m), "ok", str(f)))
     dec._mpg_marker_failures.add(os.path.normcase(str(tmp_path / "other.jxl")))

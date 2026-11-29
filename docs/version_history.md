@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev4](#v2311-dev4) | 2026-11-30 | Development version, not published (tag only). A file that could not be read is no longer taken for one without a record: a JPEG archive held by another program for an instant, a float JXL without jxlinfo, a decoded TIFF without a pixel record, a PNG export retouched in ImageMagick are kept or refused (#770–#779). |
 | [v2.31.1-dev3](#v2311-dev3) | 2026-11-28 | Development version, not published (tag only). `--delete-source` keeps a TIFF encoded above distance 0.1 (`MASTER_MAX_DISTANCE`): its JXL is written, but it is not an archive of the TIFF. |
 | [v2.31.1-dev2](#v2311-dev2) | 2026-11-27 | Development version, not published (tag only). A Ctrl+C lets the files in progress finish (the tools no longer receive it); the transcoder's JPEG/PNG exports record their image data and an edited one is not written over; `setup` says what Windows really starts. |
 | [v2.31.1-dev1](#v2311-dev1) | 2026-11-27 | Development version, not published (tag only). The manifest table's OK and ovw counted like the other scripts; `jxl_photo.py setup`; on Python 3.13+ a codec's input written without a thread (#765, #766) |
@@ -123,6 +124,46 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev4
+
+**Not published: a development version** (2026-11-30), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev4` in
+its `xmpMM:History`. Since v2.31.1-dev3 — the first round of fixes of the
+2026-11-30 audit; rare cases, each needs an unusual moment or setup:
+
+- A lossless JPEG archive (jbrd) whose box could not be read for an instant
+  (another program holding the file) is no longer taken for an ordinary JXL:
+  the recompressor leaves it as it is and counts an error (it was
+  re-encoded lossy in place), the encoder's overwrite guard refuses to write
+  over it, the transcoder's convert path at distance 0 makes it an error of
+  the file (it wrote metadata inside the archive), and auto mode no longer
+  decodes it by its pixels into the recovery's folder.
+- Without a jxlinfo answer (not installed, or failing), the delete gates of
+  the decoder and of the transcoder's 16-bit PNG read the JXL's header in
+  Python: a float JXL, one with extra channels or an animation is kept;
+  when neither can tell, the JXL is kept. An ordinary 16-bit master is
+  still deleted. A failing jxlinfo is said once per run.
+- The decoder's `--delete-skipped` keeps the JXLs of a TIFF that carries no
+  pixel record (decoded before v2.8.1): nothing proves it was not edited.
+  Decode it again with `--overwrite` to delete them.
+- A PNG export retouched and saved by ImageMagick (its XMP moved to a
+  zTXt chunk) is recognised as edited and no longer written over by
+  `--sync`.
+- The recompressor's keep-smaller copy that fails half-way (a full disk) is
+  an error of the file, not a truncated output counted as done.
+- Two readers of the codestream boxes answer "cannot tell" for a file cut
+  right after a jxlp box (a hardening; no file was affected).
+
+For upgrading.md at the release:
+
+- The decoder's `--delete-skipped` keeps the JXLs whose existing TIFF has no
+  pixel record (decoded before v2.8.1); decode those again with
+  `--overwrite` to let a later run delete the JXLs.
+- Without jxlinfo, a delete gate that cannot read a JXL's header keeps the
+  JXL (before: deleted).
+- A recompressor run counts a JXL whose jbrd box could not be read as an
+  error (exit 1) instead of planning it.
 
 ## v2.31.1-dev3
 

@@ -440,6 +440,9 @@ def test_258_complete_group_still_deletes(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    # A stub JXL has no codestream header and no jxlinfo answer: the R1
+    # "cannot tell what it holds" gate (A-009) is not what this test pins.
+    monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
     monkeypatch.setattr(dec, "_read_multipage_markers_batch",
                         lambda jxls: {str(p0): _marked(0), str(p2): _marked(2)})
     dec.collect_multipage_groups([p0, p2])

@@ -638,8 +638,10 @@ archive's `checksums.md5` line in that run (since v2.31.0-rc7; an archive
 without its line, or a run with `--no-verify`, is kept, because djxl 0.11 and
 0.12 rebuild another JPEG, with exit 0, from some archives cjxl 0.13 writes:
 see the note on libjxl 0.13 below) — and a 16-bit PNG, except for a JXL with
-floating-point or deeper-than-16-bit samples (`jxlinfo` says so), which no
-16-bit PNG copies, and a master that carries TIFF tags (`jxlphoto-tifftag`:
+floating-point or deeper-than-16-bit samples or extra channels, which no
+16-bit PNG copies (`jxlinfo` says so, and the JXL's header is read in Python
+too; when neither can tell — no `jxlinfo` and a header that cannot be read —
+the JXL is kept, since v2.31.1-dev4), and a master that carries TIFF tags (`jxlphoto-tifftag`:
 an IPTC block, Photoshop resources, a scanner's private tags), which a PNG
 cannot hold (since v2.31.0-rc7): those JXLs are kept.
 

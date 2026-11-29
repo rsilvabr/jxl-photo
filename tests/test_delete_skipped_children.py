@@ -101,6 +101,14 @@ def _dec_run(tmp_path, monkeypatch, *, delete_skipped, integrity=True,
     monkeypatch.setattr(dec, "OVERWRITE", "smart")
     monkeypatch.setattr(dec, "TEMP2_DIR", staging)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: integrity)
+    # A stub JXL has no codestream header and no jxlinfo answer: the R1
+    # "cannot tell what it holds" gate (A-009) is not what this test pins.
+    monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
+    # The stub TIFF carries no pixel record, which since R1 (A-004, the
+    # owner's decision #7) keeps the JXL in a --delete-skipped run: this
+    # stands for a TIFF whose pixel record still matches (its own real-codec
+    # tests: test_audit_261008_leftovers.py, test_auditfix_r1_*).
+    monkeypatch.setattr(dec, "_decoded_tiff_edited", lambda p, for_delete=False: None)
     monkeypatch.setattr(dec, "_decode_output_is_ours", lambda p, *_a, **_k: ours)
     # Round 43 (D-2): the skipped path's delete gate certifies the existing TIFF
     # by its provenance marker MATCHING these sources, not by mere marker
@@ -206,6 +214,7 @@ def _tr_run(tmp_path, monkeypatch, *, delete_skipped, stored="match",
     monkeypatch.setattr(tr, "TEMP2_DIR", None)
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: integrity)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     # The delete gate now proves bit-exact recovery with a REAL
     # djxl --reconstruct_jpeg before unlinking a JPEG source; these stubs
     # cannot reconstruct, so stand in for a working reconstruction.

@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #770.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #780.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-99 — a file that could not be read was taken for one without a record](#round-99--a-file-that-could-not-be-read-was-taken-for-one-without-a-record-2026-11-30) | 2026-11-30 | v2.31.1-dev4 (not published) | #770–#779 (10) |
 | [Round-98 — a Ctrl+C reached the tools; an edited export was written over](#round-98--a-ctrlc-reached-the-tools-an-edited-export-was-written-over-2026-11-27) | 2026-11-27 | v2.31.1-dev2 (not published) | #767–#769 (3) |
 | [Round-97 — Python 3.13's thread for a child's input](#round-97--python-313s-thread-for-a-childs-input-2026-11-27) | 2026-11-27 | v2.31.1-dev1 (not published) | #766 (1) |
 | [Round-96 — the recompressor's counts in the manifest table](#round-96--the-recompressors-counts-in-the-manifest-table-2026-11-26) | 2026-11-26 | v2.31.1-dev1 (not published) | #765 (1) |
@@ -116,6 +117,35 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-99 — a file that could not be read was taken for one without a record (2026-11-30)
+
+Round R1 of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-004 … A-149, the owner's
+decisions #4 and #7). The rule of the round: a read that failed answers
+"cannot tell", and at a gate "cannot tell" is keep / refuse / the file's
+error — never "not a JPEG archive", "no record" or "OK". Rare cases all: a
+file held by another program for an instant, a missing or failing jxlinfo, a
+TIFF decoded before v2.8.1, an export retouched in an editor that moves the
+XMP, a disk full during a copy. Fixed with `tests/test_auditfix_r1_cannot_tell_files_a.py`
+and `_b.py` (real codecs, hostile folders), which fail on v2.31.1-dev3; the
+same files pin two guards no test had (the audit's A-158, the decoder's
+unreadable jbrd box, mutation D08; A-143, the recompressor's verbatim-copy
+check, mutation R15), and a static test refuses a new `has_jbrd_box` call in
+a decision.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 770 | A-013: the recompressor's planning read the jbrd box with `has_jbrd_box`, which answers False for a file it cannot open. A lossless JPEG archive held by another program for an instant was classified "not jbrd" and, with `--on-unknown convert`, re-encoded lossy and replaced in place (with `--delete-source` elsewhere, deleted after "verification"). The planning now reads `_jbrd_box_state`: None is `skip_unread` ("the jbrd box could not be read"), an error, the file left as it is. Same rule in `_jbrd_overwrite_refusal` (an unreadable existing output or source is refused), `_foreign_overwrite_refusals`, `_refresh_one_thumbnail` (error, never edited) and `_origin_marker_lines` (the file's error: no mark is written into what may be a jbrd container). | jxl_recompressor.py | Fixed |
+| 771 | A-022: the encoder's overwrite guard read "could not open" as "not a jbrd archive" and let a run write over a lossless JPEG archive at a TIFF's output name. `_foreign_overwrite_reason` now refuses an unreadable box ("cannot tell whether it is a lossless JPEG archive"), whatever `OVERWRITE_GUARD` says, like the jbrd refusal itself. | jxl_tiff_encoder.py | Fixed |
+| 772 | A-041: the transcoder's convert path at distance 0 on a JPEG (a jbrd archive) asked `has_jbrd_box` of its own fresh output before the metadata copy: unreadable for an instant, the XMP was rewritten INSIDE the jbrd container (djxl no longer rebuilt the JPEG), the run said OK and filed the checksum line. Now an unreadable box is the file's error, the output removed, no line. Every other decision of the transcoder reads `_jbrd_box_state` too, with None as that point's "cannot prove": the lossless transcode's check of its output and the jbrd recovery's input (error), the single-file route (error), the delete gates and keep reasons (keep), the overwrite filters (refused), the adoption of a lineless archive and `_archive_of` (not proven). Only the plan of where an auto run writes (`_auto_jxl_output`) keeps `has_jbrd_box`. | jxl_jpeg_transcoder.py | Fixed |
+| 773 | A-042: auto mode split the JXLs with `has_jbrd_box`: a JPEG archive whose box could not be read went to the lossy group, and its pixel-decoded JPEG took the bit-exact recovery's place in `recovered_jpeg` (the next `--sync` kept it). Such a file is now an error of the run and joins no group (it still counts as an input for the collision check). | jxl_jpeg_transcoder.py | Fixed |
+| 774 | A-008: without a jxlinfo answer (not installed, or installed and failing), the transcoder's gate took a float JXL (or one with extra channels) for a full copy of its 16-bit PNG and deleted it. The gates now also read the codestream header in Python (`_header_image_info`, common: bit depth, float, extra channels, animation, preview — checked against libjxl 0.13.0's reader and against jxlinfo on 576 files and on 4 360 bit-flipped headers it could compare); either reader saying "reduced" keeps the JXL, neither answering keeps it (`_integer_decode_keep_reason`, the owner's decision #4). A jxlinfo that is installed but fails is said once per run. | common, jxl_jpeg_transcoder.py | Fixed |
+| 775 | A-009: the same in the decoder's delete gate: a float JXL was deleted behind a TIFF of 16-bit integers when jxlinfo was missing or failing (the failing case without a word). Same helper, same rule. | jxl_tiff_decoder.py | Fixed |
+| 776 | A-004: the decoder's `--delete-skipped` read a decoded TIFF without a `jxlphoto-pixsum` record (decoded before v2.8.1) as "not edited": a retouched one deleted its JXL, the only copy of the untouched image. With `for_delete` (the gate and its dry-run preview) such a TIFF now keeps its JXLs ("decode it again with --overwrite"); the sync judges it as before (the owner's decision #7). | jxl_tiff_decoder.py | Fixed |
+| 777 | A-007: the transcoder read a PNG export's pixel record only in an iTXt "XML:com.adobe.xmp" before the IDAT. A retouch saved by ImageMagick keeps the XMP in a zTXt "Raw profile type xmp": "no record", and a `--sync` with a newer master wrote over the retouch. The walk now goes to the IEND; any tEXt/zTXt/iTXt with "xmp" in its keyword that it does not read (or the standard one after the IDAT) is "cannot tell" and asked of ExifTool — REFUSED … EDITED. `_image_xmp_mentions` (the derivative check) reads the same way. | jxl_jpeg_transcoder.py | Fixed |
+| 778 | A-043: the recompressor's keep-smaller swallowed an `OSError` around its verbatim copy (`except OSError: pass`): a copy that failed half-way (a full disk, Python 3.9–3.11) stayed at the output name, counted OK and "up to date" on every later run. Only the size comparison may fail quietly now; a failed copy is the file's error and nothing reaches the final name. | jxl_recompressor.py | Fixed |
+| 779 | A-149: `_codestream_digest` and `_codestream_fingerprint` answered for a file cut right after a jxlp box (every later step refused it, through the integrity check). Both now answer None unless the jxlp indexes run 0, 1, 2, … with the "last" bit on the last one only (`_jxlp_sequence_complete`); an intact file's fingerprint — jxl-thumb's — is the same byte for byte (checked on every JXL of the test fixtures). A hardening: no file was harmed. | common | Fixed |
 
 ## Round-98 — a Ctrl+C reached the tools; an edited export was written over (2026-11-27)
 

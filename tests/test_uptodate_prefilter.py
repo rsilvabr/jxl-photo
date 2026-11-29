@@ -76,7 +76,8 @@ def _spy(monkeypatch):
     summary the run emits."""
     seen = {"records": [], "jbrd": [], "summary": {}}
     real_records = rec._read_encode_params_batch
-    real_jbrd = rec.has_jbrd_box
+    # The planning reads the box through _jbrd_box_state since A-013 (R1).
+    real_jbrd = rec._jbrd_box_state
 
     def records(paths):
         seen["records"].extend(Path(p).name for p in paths)
@@ -87,7 +88,7 @@ def _spy(monkeypatch):
         return real_jbrd(path)
 
     monkeypatch.setattr(rec, "_read_encode_params_batch", records)
-    monkeypatch.setattr(rec, "has_jbrd_box", jbrd)
+    monkeypatch.setattr(rec, "_jbrd_box_state", jbrd)
     monkeypatch.setattr(rec, "emit_summary_json",
                         lambda *a, **k: seen["summary"].update(k))
     return seen

@@ -170,6 +170,7 @@ def _run_decode(monkeypatch, tmp_path, version, name="a"):
 
     monkeypatch.setattr(tr.subprocess, "run", fake_run)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_tool_version", lambda exe: version)
     res = tr.decode_one_transcode(jxl, write, final, verify=False,
                                   reconvert_val=True, smart=False)

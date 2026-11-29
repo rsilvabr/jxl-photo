@@ -197,6 +197,7 @@ def test_auto_bitdepth16_without_format_switches_to_png(monkeypatch, tmp_path):
     (tmp_path / "a.jxl").write_bytes(b"\x00" * 32)
     tr.setup_logger()
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: False)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: False)
     seen = {}
 
     def fake_group(files, args, **kw):

@@ -552,6 +552,7 @@ def test_beside_final_temps_end_in_tmp(monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "_run_exiftool_argfile", lambda *a, **k: _FakeRun())
     monkeypatch.setattr(tr, "reorder_jxl_boxes", lambda p: None)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: True)
     tr.setup_logger()
 
@@ -642,6 +643,7 @@ def test_repair_dry_run_does_not_write_beside_the_source(monkeypatch, tmp_path):
     tdir = tmp_path / "mytemp"
     monkeypatch.setattr(tr, "TEMP_DIR", str(tdir))
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_jxl_reconstruct_ok", lambda p: False)
     monkeypatch.setattr(tr, "_read_source_markers_batch",
                         lambda paths: {str(tmp_path / "a.jxl"):
@@ -672,6 +674,7 @@ def test_repair_real_run_still_writes_beside_the_source(monkeypatch, tmp_path):
     the same volume) - only the dry run moved to TEMP_DIR."""
     monkeypatch.setattr(tr, "TEMP_DIR", None)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_jxl_reconstruct_ok", lambda p: False)
     monkeypatch.setattr(tr, "_read_source_markers_batch",
                         lambda paths: {str(tmp_path / "a.jxl"):

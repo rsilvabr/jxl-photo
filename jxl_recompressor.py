@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev3"
+TOOLKIT_VERSION = "2.31.1-dev4"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1435,6 +1435,9 @@ def confirm_deletion_jxl(is_lossy: bool) -> bool:
 # ---------------------------------------------------------------------------
 
 has_jbrd_box = _common.has_jbrd_box
+
+
+_jbrd_box_state = _common._jbrd_box_state
 
 
 md5_of_file = _common.md5_of_file
@@ -3646,8 +3649,15 @@ def _origin_marker_lines(jxl_path: Path, has_record: bool) -> list:
     toolkit script wrote (as jxlinfo reads its header; 'jxl' when it cannot
     tell). An inherited origin is already carried by the XMP block copy
     (and kept by _derivative_metadata_args), so nothing is added then."""
+    # A box that cannot be read: never write a mark into what may be a jbrd
+    # container — an error for the file (A-013's family).
+    _jb = _jbrd_box_state(jxl_path)
+    if _jb is None:
+        raise RuntimeError("the source could not be read to tell whether it is a "
+                           "lossless JPEG archive (jbrd) — locked by another program, "
+                           "or gone? Run again")
     try:
-        if has_jbrd_box(jxl_path):
+        if _jb:
             fresh = "jpeg"
         else:
             # jxlinfo reads the header: XYB means lossy for certain; no XYB
@@ -3869,28 +3879,37 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
 
         status = "ok"
         if KEEP_SMALLER:
+            # Only the size comparison may fail quietly (the re-encode then
+            # stays, verified above). The copy and its check are the file's
+            # error like any other step (A-043): a copy that failed half-way
+            # used to be swallowed here, and the truncated file was counted
+            # OK — then "up to date" on every later run.
             try:
-                if write_path.stat().st_size >= jxl_path.stat().st_size:
-                    # The re-encode LOST to the existing compression: keep the
-                    # source bytes instead (zero generation loss, smaller file).
-                    if in_place:
-                        # Nothing to replace: the original is already the best
-                        # file. Drop the re-encode and report a skip.
-                        try:
-                            write_path.unlink()
-                        except OSError:
-                            pass
-                        logger.info(f"[{n}/{total}] SKIP (not smaller, original kept) | {jxl_path.name}")
-                        return (str(jxl_path), "skipped", str(final_path))
-                    shutil.copy2(str(jxl_path), str(write_path))
-                    if not _verbatim_copy_verified(jxl_path, write_path):
-                        raise RuntimeError("the kept-smaller copy is not the source byte "
-                                           "for byte (size/MD5), or failed the JXL "
-                                           "integrity check")
-                    status = "copied"
-                    logger.info(f"[{n}/{total}] COPY (not smaller) | {jxl_path.name}")
+                _not_smaller = write_path.stat().st_size >= jxl_path.stat().st_size
             except OSError:
-                pass
+                _not_smaller = False
+            if _not_smaller:
+                # The re-encode LOST to the existing compression: keep the
+                # source bytes instead (zero generation loss, smaller file).
+                if in_place:
+                    # Nothing to replace: the original is already the best
+                    # file. Drop the re-encode and report a skip.
+                    try:
+                        write_path.unlink()
+                    except OSError:
+                        pass
+                    logger.info(f"[{n}/{total}] SKIP (not smaller, original kept) | {jxl_path.name}")
+                    return (str(jxl_path), "skipped", str(final_path))
+                shutil.copy2(str(jxl_path), str(write_path))
+                # Size + MD5 against the source, and the integrity walk for a
+                # container (#755: a bare codestream copied as it is has no
+                # boxes to walk).
+                if not _verbatim_copy_verified(jxl_path, write_path):
+                    raise RuntimeError("the kept-smaller copy is not the source byte "
+                                       "for byte (size/MD5), or failed the JXL "
+                                       "integrity check")
+                status = "copied"
+                logger.info(f"[{n}/{total}] COPY (not smaller) | {jxl_path.name}")
 
         # Explorer thumbnail (EXPLORER_THUMBNAIL), made from this output —
         # only after the keep-smaller decision, so its ~90 KB never decides
@@ -4576,7 +4595,13 @@ def _jbrd_overwrite_refusal(it) -> Optional[str]:
     before. Like every jbrd refusal, not relaxed by --no-overwrite-guard.
     """
     src, final = it["src"], it["final"]
-    if not has_jbrd_box(final):
+    _out_jb = _jbrd_box_state(final)
+    if _out_jb is None:
+        # A-013's family: "cannot tell" is a refusal, never "not jbrd".
+        return ("the existing output could not be read to tell whether it is a "
+                "lossless JPEG archive (jbrd) — locked by another program, or gone? "
+                "Run again")
+    if not _out_jb:
         return None
     try:
         if md5_of_file(src) == md5_of_file(final):
@@ -4586,7 +4611,10 @@ def _jbrd_overwrite_refusal(it) -> Optional[str]:
                 f"not be compared with this source ({e})")
     src_jbrd = it.get("jbrd")
     if src_jbrd is None:
-        src_jbrd = has_jbrd_box(src)
+        src_jbrd = _jbrd_box_state(src)
+    if src_jbrd is None:
+        return ("the existing output is a lossless JPEG archive (jbrd) and this source "
+                "could not be read to tell whether it is that archive — run again")
     if not src_jbrd:
         return ("the existing output is a lossless JPEG archive (jbrd) and this source "
                 "is not that archive — overwriting it would destroy the only bit-exact "
@@ -4640,7 +4668,9 @@ def _foreign_overwrite_refusals(items):
             if why:
                 refused.append((it, why))
                 continue
-            if out_info.get("unread") and not has_jbrd_box(it["final"]):
+            # (_jbrd_overwrite_refusal above refused a box that cannot be
+            # read; a jbrd one it let through is judged by its bytes.)
+            if out_info.get("unread") and _jbrd_box_state(it["final"]) is not True:
                 # X-A: unreadable is "cannot tell", not "markerless".
                 if not OVERWRITE_GUARD:
                     logger.warning(f"  OVERWRITE (overwrite guard off) | "
@@ -5145,7 +5175,11 @@ def _refresh_one_thumbnail(jxl_path: Path, dry_run: bool):
     goes back on and it replaces the file with an atomic same-folder
     os.replace. Keeping the date matters: the encoder's sync compares it with
     the TIFF's, and a TIFF re-exported since must still read as newer."""
-    if has_jbrd_box(jxl_path):
+    _jb = _jbrd_box_state(jxl_path)
+    if _jb is None:
+        # A-013: "cannot tell" is never "not a jbrd container" — not edited.
+        return "error", "the file could not be read"
+    if _jb:
         return "skipped", "JPEG recovery (jbrd) container: never edited"
     fp = _codestream_fingerprint(jxl_path)
     current = _thumbnail_box_fingerprint(jxl_path)
@@ -6122,7 +6156,9 @@ def main():
                                                  CJXL_DISTANCE, CJXL_EFFORT,
                                                  gen=it["gen"], floor=_floor)
         _t0 = time.monotonic()
-        it["jbrd"] = has_jbrd_box(it["src"])
+        # None: the box could not be read (A-013) — "cannot tell", set
+        # aside as skip_unread below, never classified as "not jbrd".
+        it["jbrd"] = _jbrd_box_state(it["src"])
         _t_jbrd += time.monotonic() - _t0
         if it["jbrd"] and JBRD_POLICY != "convert":
             it["reason"] = ("jbrd box present: the original JPEG is bit-exact "
@@ -6188,6 +6224,14 @@ def main():
             it["reason"] = ("its encode record could not be read (exiftool failed or "
                             "stalled on it): left as it is — run again when the disk "
                             "is less busy")
+        # Its jbrd box could not be read (A-013): every policy above read it
+        # as "not a JPEG archive", and an archive was re-encoded lossy in
+        # place. Same answer as the record's: left as it is, an error.
+        if it["jbrd"] is None:
+            it["action"] = "skip_unread"
+            it["reason"] = ("the jbrd box could not be read (locked by another program, "
+                            "or gone?): whether it is a lossless JPEG archive cannot be "
+                            "told — left as it is; run again")
 
     asks = [it for it in items if it["action"] == "ask"]
     if args.dry_run:

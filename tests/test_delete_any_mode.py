@@ -111,6 +111,9 @@ def test_decoder_deletes_source(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    # A stub JXL has no codestream header and no jxlinfo answer: the R1
+    # "cannot tell what it holds" gate (A-009) is not what this test pins.
+    monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
     monkeypatch.setattr(dec, "convert_multipage_jxl_group",
                         lambda *a, **k: (str(src), "ok", str(final)))
 
@@ -135,6 +138,7 @@ def test_transcoder_deletes_in_every_mode(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(tr, "STORE_MD5", False)
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: True)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     # The delete gate proves bit-exact recovery with a REAL
     # djxl --reconstruct_jpeg before unlinking the JPEG; these stubs cannot
     # reconstruct, so stand in for a working one.

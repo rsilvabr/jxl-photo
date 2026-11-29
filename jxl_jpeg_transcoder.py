@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev3"
+TOOLKIT_VERSION = "2.31.1-dev4"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2108,8 +2108,15 @@ def determine_command(input_path: Path, force_transcode: bool = False,
             return ("transcode", False, "JPEG detected: lossless encode to JXL")
 
         elif ext == '.jxl':
-            # JXL -> check for jbrd box
-            if has_jbrd_box(input_path):
+            # JXL -> check for jbrd box. A box that cannot be read is
+            # "cannot tell" (A-013's family): an error for the file, never
+            # the lossy decode of what may be a JPEG archive.
+            _jb = _jbrd_box_state(input_path)
+            if _jb is None:
+                return ("error", False, f"Cannot tell whether {input_path.name} is a "
+                        f"lossless JPEG archive: the file could not be read (locked by "
+                        f"another program, or gone?) — run again")
+            if _jb:
                 return ("transcode", True, "JXL with jbrd detected: lossless decode to JPEG")
             else:
                 return ("convert", False, "JXL without jbrd: convert (lossy decode)")
@@ -2308,7 +2315,13 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
         # any: appended XMP breaks djxl --reconstruct_jpeg when the JPEG had
         # XMP (the v2.0.0+ data-loss bug) — its provenance is checksums.md5
         # (see _provenance_filter and the delete gate's reconstruction test).
-        if not has_jbrd_box(write_path):
+        _jb = _jbrd_box_state(write_path)
+        if _jb is None:
+            raise RuntimeError(
+                "the JXL just written could not be read back to check its jbrd box "
+                "(locked by another program, or gone?) — cannot tell whether it is a "
+                "lossless archive")
+        if not _jb:
             raise RuntimeError(
                 "cjxl did not transcode it losslessly: the JXL has no jbrd box, so "
                 "the file could not be rebuilt from it (not a JPEG cjxl can "
@@ -2420,7 +2433,12 @@ def decode_one_transcode(jxl_path: Path, write_path: Path, final_path: Path,
     _pre_identity = _capture_output_identity(write_path, final_path)
 
     try:
-        if is_jxl_decode and not has_jbrd_box(jxl_path):
+        _jb = _jbrd_box_state(jxl_path) if is_jxl_decode else True
+        if _jb is None:
+            raise RuntimeError(
+                f"{jxl_path.name}: the file could not be read (locked by another "
+                f"program, or gone?) — cannot tell whether it has a jbrd box; run again")
+        if not _jb:
             _log_rejected_file(str(jxl_path), "force-transcode decode requires jbrd box")
             raise RuntimeError(
                 f"{jxl_path.name}: force-transcode decode requires jbrd box. "
@@ -2647,7 +2665,8 @@ def _adopt_reconstructed_archive(src_path: Path, jxl_path: Path,
     run, which runs no subprocess), STORE_MD5 is off, or the line could not be
     recorded (the db lock): the caller then fails closed as before.
     """
-    if dry_run or not STORE_MD5 or not has_jbrd_box(jxl_path):
+    # A box that cannot be read (None) proves nothing either: not adopted.
+    if dry_run or not STORE_MD5 or _jbrd_box_state(jxl_path) is not True:
         return False
     # Hashed before AND after the reconstruction: a file rewritten while it
     # was being checked must not get a line for bytes nobody compared.
@@ -3141,8 +3160,9 @@ def cmd_repair_jbrd(args) -> int:
 
     def work(f):
         lines = []          # (level, text), logged together under the lock
-        if not has_jbrd_box(f):
-            if _jbrd_box_state(f) is None:
+        _jb = _jbrd_box_state(f)
+        if not _jb:
+            if _jb is None:
                 # T1b (rc7): a file that cannot be read is "cannot tell" —
                 # never "without jbrd (not applicable)" (#563's rule).
                 lines.append((logger.error, "COULD NOT BE READ (locked by another "
@@ -3633,7 +3653,14 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
             # check is INDEPENDENT of MD5 storage (--no-md5 must not
             # weaken it).
             if final_file.suffix.lower() == '.jxl':
-                if not has_jbrd_box(final_file):
+                _jb = _jbrd_box_state(final_file)
+                if _jb is None:
+                    _delete_stats["kept"] += 1
+                    logger.warning(f" KEEP (the output could not be read to check its "
+                                   f"jbrd box: cannot tell whether the JPEG is "
+                                   f"recoverable) | {src_path.name}")
+                    continue
+                if not _jb:
                     _delete_stats["kept"] += 1
                     logger.warning(f" KEEP (output has no jbrd box; JPEG not recoverable) | {src_path.name}")
                     continue
@@ -3823,6 +3850,8 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
     for src, out in targets:
         why = None
         info = marks.get(str(out)) or {"src": None, "srcsum": None}
+        # The jbrd box of an existing .jxl: None = it could not be read.
+        _out_jb = _jbrd_box_state(out) if out.suffix.lower() == ".jxl" else False
         if info.get("src") or info.get("srcsum"):
             if not _provenance_ok(info, src, PROVENANCE_CHECK):
                 if OVERWRITE_GUARD:
@@ -3844,7 +3873,12 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
                     why = f"could not hash the existing output ({e})"
             else:
                 lineless.append((src, out, src, out, True))
-        elif out.suffix.lower() == ".jxl" and has_jbrd_box(out):
+        elif _out_jb is None:
+            # A-013's family: a box that could not be read is "cannot tell"
+            # — it may be a lossless JPEG archive, never "not one".
+            why = ("it could not be read to tell whether it is a lossless JPEG "
+                   "archive (jbrd) — locked by another program, or gone? Run again")
+        elif _out_jb:
             stored = read_md5_db(out)
             if stored is not None:
                 try:
@@ -3987,7 +4021,11 @@ def _provenance_filter(pairs, mode, decode_lossless=False,
             # the SOURCE JPEG's hash under the JXL's name. The content-binding
             # check additionally proves the JXL on disk is the file that
             # archived this source, not a swapped same-named replacement.
-            if out.suffix.lower() == ".jxl" and has_jbrd_box(out):
+            _out_jb = _jbrd_box_state(out) if out.suffix.lower() == ".jxl" else False
+            if _out_jb is None:
+                why = ("it could not be read to tell whether it is a lossless JPEG "
+                       "archive (jbrd) — locked by another program, or gone? Run again")
+            elif _out_jb:
                 stored = read_md5_db(out)
                 if stored is None and _adopt_reconstructed_archive(src, out, dry_run):
                     kept.append((src, out))       # #556: proven by reconstruction
@@ -4075,9 +4113,12 @@ def _lossy_skip_unproven(src_path, final_file, marks) -> bool:
     anywhere (the camera's own, next to the archived master) deleted the
     master JXL — reproduced in the 2026-10-08 audit."""
     if (final_file.suffix.lower() == '.jxl'
-            and src_path.suffix.lower() in JPEG_EXTS
-            and has_jbrd_box(final_file)):
-        return False
+            and src_path.suffix.lower() in JPEG_EXTS):
+        _jb = _jbrd_box_state(final_file)
+        if _jb is None:
+            return True             # cannot tell what it is: never a proof
+        if _jb:
+            return False
     info = marks.get(str(final_file)) or {"src": None, "srcsum": None}
     # The path alone is the overwrite guard's question; deleting the source
     # also needs its CURRENT bytes to match the recorded srcsum — a source
@@ -4842,7 +4883,15 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         # DEBUG, and --delete-source then deleted a source whose output had
         # lost its IPTC or its provenance markers.
         _pixel_reencode = False
-        if not has_jbrd_box(write_path):
+        # A-041: a box that could not be read is "cannot tell" — never
+        # "no jbrd", or the metadata copy below rewrites the XMP INSIDE a
+        # jbrd container. The except below removes the output.
+        _jb_written = _jbrd_box_state(write_path)
+        if _jb_written is None:
+            raise RuntimeError("the JXL just written could not be read back to check "
+                               "its jbrd box (locked by another program, or gone?) — "
+                               "cannot tell whether it is a lossless archive")
+        if not _jb_written:
             try:
                 _write_converted_metadata(src_path, write_path)
             except RuntimeError as _e_meta:
@@ -4900,7 +4949,12 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         # run in a collapsing mode with --delete-source fails closed with the
         # misleading "no checksum to prove it (was it written with --no-md5?)".
         jxl_md5 = None
-        jbrd_lines = bool(STORE_MD5 and src_md5 and has_jbrd_box(write_path))
+        _jb_final = _jbrd_box_state(write_path)
+        if _jb_final is None:
+            raise RuntimeError("the JXL could not be read back to check its jbrd box "
+                               "(locked by another program, or gone?) — cannot tell "
+                               "whether it is a lossless archive")
+        jbrd_lines = bool(STORE_MD5 and src_md5 and _jb_final)
         if jbrd_lines:
             # Hashed AFTER reorder_jxl_boxes + the integrity check, so it is
             # the exact bytes that reach the destination.
@@ -5046,6 +5100,12 @@ def _stored_orientation(jxl_path):
 
 
 _reduced_by_integer_decode = _common._reduced_by_integer_decode
+
+
+def _integer_decode_keep_reason(*a, **k): return _common._integer_decode_keep_reason(_G, *a, **k)
+
+
+_INTEGER_DECODE_UNKNOWN = _common._INTEGER_DECODE_UNKNOWN
 
 
 _djxl_icc_args = _common._djxl_icc_args
@@ -5774,9 +5834,13 @@ def _gain_map_keep_reason(src_path: Path, final_file: Path):
     if (src_path.suffix.lower() not in JPEG_EXTS or final_file is None
             or final_file.suffix.lower() != ".jxl"):
         return None
+    _jb = _jbrd_box_state(final_file)
+    if _jb is None:
+        return ("KEEP (the JXL could not be read to tell whether it is a lossless "
+                "archive of the whole JPEG)")
+    if _jb:
+        return None
     try:
-        if has_jbrd_box(final_file):
-            return None
         kind = _jpeg_gain_map(src_path)
     except OSError:
         return "KEEP (could not check the JPEG for an HDR gain map)"
@@ -5853,9 +5917,13 @@ def _jpeg_trailer_keep_reason(src_path: Path, final_file: Path):
     if (src_path.suffix.lower() not in JPEG_EXTS or final_file is None
             or final_file.suffix.lower() != ".jxl"):
         return None
+    _jb = _jbrd_box_state(final_file)
+    if _jb is None:
+        return ("KEEP (the JXL could not be read to tell whether it is a lossless "
+                "archive of the whole JPEG)")
+    if _jb:
+        return None
     try:
-        if has_jbrd_box(final_file):
-            return None
         what = _jpeg_trailer_reason(src_path)
     except OSError:
         return "KEEP (could not check what the JPEG holds after its picture)"
@@ -5888,8 +5956,9 @@ def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
     (jbrd) goes through the transcode path and is not judged here."""
     if src_path.suffix.lower() not in JXL_EXTS:
         return None
-    # has_jbrd_box answers False for a file it cannot read: a JXL this gate
-    # cannot open is not judged "no archive" (review N4) — it is kept.
+    # A JXL this gate cannot open is not judged "no archive" (review N4) —
+    # it is kept. The box read itself answers None for that too (A-041: a
+    # file held between the two opens).
     try:
         with open(src_path, "rb") as _f:
             _f.read(12)
@@ -5898,7 +5967,11 @@ def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
     # #692: a JPEG archive (jbrd) decoded by its PIXELS is not the archive:
     # the JPEG's own bytes — and an HDR gain map after it — live only in the
     # JXL. Only the bit-exact recovery (--force-transcode) may replace it.
-    if has_jbrd_box(src_path):
+    _jb = _jbrd_box_state(src_path)
+    if _jb is None:
+        return ("KEEP (the JXL could not be read to tell whether it is a JPEG "
+                "archive — locked by another program, or gone?)")
+    if _jb:
         return ("KEEP (a JPEG archive: a decode of its pixels leaves out the original "
                 "JPEG's bytes — only the bit-exact recovery, --force-transcode, deletes it)")
     ext = final_file.suffix.lower()
@@ -5911,8 +5984,12 @@ def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
             return (f"KEEP (a {depth if depth else '?'}-bit PNG may be a degraded copy "
                     f"of the JXL — only a 16-bit PNG replaces it)")
         # #622: a 16-bit PNG still is not a copy of a float or deeper JXL
-        # (an animated one is: the PNG keeps the frames).
-        _red = _reduced_by_integer_decode(_jxlinfo_text(src_path), frames_kept=True)
+        # (an animated one is: the PNG keeps the frames). jxlinfo and the
+        # header read in Python; neither answering = keep (A-008, the
+        # owner's decision #4).
+        _red = _integer_decode_keep_reason(src_path, frames_kept=True)
+        if _red == _INTEGER_DECODE_UNKNOWN:
+            return f"KEEP ({_red})"
         if _red:
             return (f"KEEP (the JXL holds {_red}: a 16-bit PNG is not a full copy "
                     f"of it)")
@@ -6009,13 +6086,21 @@ _DERIVED_INPUT_LABELS: dict = {}
 _XMP_APP1_HEADS = (b"http://ns.adobe.com/xap/1.0/\x00", b"http://ns.adobe.com/xmp/extension/\x00")
 
 
-def _image_xmp_find(path: Path, fn):
+def _image_xmp_find(path: Path, fn, notes=None):
     """The walk of _image_xmp_mentions with a callback: `fn` gets each XMP
     payload (a JPEG's APP1 that starts with one of _XMP_APP1_HEADS, a PNG's
     XMP text) and returns None to go on or a value to stop with. Returns
-    (True, value) when `fn` stopped it, (False, None) when the image data
-    came first, (None, None) when the file cannot be read or is not what its
-    name says — "cannot tell". Read in Python, the headers only."""
+    (True, value) when `fn` stopped it, (False, None) when there is no XMP
+    left to read — a JPEG's image data came first, a PNG was walked to its
+    IEND —, (None, None) when the file cannot be read or is not what its
+    name says — "cannot tell". Read in Python, the headers only.
+
+    A PNG is walked to its IEND (A-007): an editor can write its XMP after
+    the IDAT, or as a zTXt/tEXt "Raw profile type xmp" (ImageMagick). Any
+    tEXt/zTXt/iTXt whose keyword holds "xmp" that this walk does not read —
+    every one but an iTXt "XML:com.adobe.xmp" before the IDAT — makes the
+    answer "cannot tell" (None) unless `fn` stopped first, and is noted in
+    `notes` (a list, "png-xmp-unread") so a caller can ask ExifTool."""
     import zlib
     try:
         with open(path, "rb") as f:
@@ -6047,18 +6132,30 @@ def _image_xmp_find(path: Path, fn):
                     else:
                         f.seek(size - 2, 1)
             if head == b"\x89PNG\r\n\x1a\n":
+                seen_idat = unread = False
                 while True:
                     ch = f.read(8)
                     if len(ch) < 8:
                         return (None, None)
                     n = struct.unpack(">I", ch[:4])[0]
                     kind = ch[4:8]
-                    if kind == b"IDAT" or kind == b"IEND":
-                        return (False, None)
-                    if kind == b"iTXt":
+                    if kind == b"IEND":
+                        return (None, None) if unread else (False, None)
+                    if kind == b"IDAT":
+                        seen_idat = True
+                        f.seek(n + 4, 1)
+                        continue
+                    if kind in (b"iTXt", b"tEXt", b"zTXt"):
                         data = f.read(n)
+                        if len(data) != n:
+                            return (None, None)
                         f.seek(4, 1)
-                        if data.startswith(b"XML:com.adobe.xmp\x00") and len(data) > 19:
+                        keyword = data.split(b"\x00", 1)[0]
+                        if b"xmp" not in keyword.lower():
+                            continue
+                        if (kind == b"iTXt" and not seen_idat
+                                and data.startswith(b"XML:com.adobe.xmp\x00")
+                                and len(data) > 19):
                             compressed = data[18] == 1
                             rest = data[20:]
                             for _ in range(2):          # language tag, translated keyword
@@ -6067,8 +6164,13 @@ def _image_xmp_find(path: Path, fn):
                             got = fn(text)
                             if got is not None:
                                 return (True, got)
-                    else:
-                        f.seek(n + 4, 1)
+                            continue
+                        # XMP this walk does not read (A-007): cannot tell.
+                        unread = True
+                        if notes is not None:
+                            notes.append("png-xmp-unread")
+                        continue
+                    f.seek(n + 4, 1)
             return (None, None)
     except (OSError, ValueError, zlib.error, struct.error):
         return (None, None)
@@ -6078,7 +6180,8 @@ def _image_xmp_mentions(path: Path, needle: bytes):
     """True when a JPEG's XMP segments (APP1, standard and extended, before
     the image data) or a PNG's XMP chunk (iTXt "XML:com.adobe.xmp", before
     IDAT) hold `needle`; False when they do not; None when the file cannot be
-    read or is not what its name says — "cannot tell". Read in Python, the
+    read, is not what its name says, or is a PNG with XMP this walk does not
+    read (_image_xmp_find, A-007) — "cannot tell". Read in Python, the
     headers only: an ExifTool pass reads every JPEG to its end."""
     return _image_xmp_find(path, lambda d: True if needle in d else None)[0]
 
@@ -6178,8 +6281,9 @@ def _export_recorded_sum(path: Path, ask_exiftool: bool = True):
     """The jxlphoto-pixsum value a JPEG/PNG carries: the string, None when it
     has none, False when that cannot be told. Read in Python (the XMP before
     the image data); a file with extended XMP (the value could sit across two
-    segments) or one the walk cannot read is asked of ExifTool — never in a
-    dry run (ask_exiftool=False: then "cannot tell" stays False)."""
+    segments), a PNG with XMP the walk does not read (zTXt/tEXt, or after the
+    IDAT: A-007) or a file the walk cannot read is asked of ExifTool — never
+    in a dry run (ask_exiftool=False: then "cannot tell" stays False)."""
     found, extended = [], []
 
     def cb(d):
@@ -6188,7 +6292,7 @@ def _export_recorded_sum(path: Path, ask_exiftool: bool = True):
             extended.append(1)
         return None                     # walk to the end
 
-    state = _image_xmp_find(path, cb)[0]
+    state = _image_xmp_find(path, cb, notes=extended)[0]
     # A JPEG whose walk ends early (cut before its first scan) answers "cannot
     # tell" although the record was already read: use it, so a dry run says
     # what the real run will (e2e S1, 261127).
@@ -7634,9 +7738,17 @@ def _delete_converted_sources(results, pairs, moved_finals):
         # be deleted when the reconstruction ACTUALLY reproduces its
         # bytes. With djxl < 0.12 the test cannot run, and an unverifiable
         # output must block deletion (fail closed).
-        if (final_file.suffix.lower() == '.jxl'
-                and src_path.suffix.lower() in JPEG_EXTS
-                and has_jbrd_box(final_file)):
+        _jb_out = (_jbrd_box_state(final_file)
+                   if (final_file is not None and final_file.suffix.lower() == '.jxl'
+                       and src_path.suffix.lower() in JPEG_EXTS) else False)
+        if _jb_out is None:
+            # A-041: cannot tell whether it is a jbrd archive, so neither
+            # gate below can be chosen — keep.
+            _delete_stats["kept"] += 1
+            logger.warning(f" KEEP (the output could not be read to tell whether it is "
+                           f"a lossless JPEG archive) | {src_path.name}")
+            continue
+        if _jb_out:
             if _tool_at_least("djxl", 0, 12):
                 if not _jxl_reconstructs_to(final_file, src_path):
                     _delete_stats["kept"] += 1
@@ -7832,12 +7944,26 @@ def cmd_auto(args):
     # Separate JXL files by jbrd presence
     jxl_transcode_files = []  # Have jbrd - can decode losslessly to JPEG
     jxl_convert_files = []    # No jbrd - must do lossy convert
+    # A-042: a box that could not be read is "cannot tell": the file is an
+    # error of this run and joins no group (as the lossy group, its JPEG
+    # archive was decoded by its pixels into the recovery's place).
+    jxl_unread_files = []
 
     for f in jxl_files:
-        if has_jbrd_box(f):
+        _jb = _jbrd_box_state(f)
+        if _jb is None:
+            jxl_unread_files.append(f)
+        elif _jb:
             jxl_transcode_files.append(f)
         else:
             jxl_convert_files.append(f)
+    _unread_failures = []
+    for f in jxl_unread_files:
+        _why = ("the file could not be read to tell whether it is a lossless JPEG "
+                "archive (locked by another program, or gone?): left as it is — run "
+                "again")
+        logger.error(f"ERROR | {f.name} | {_why}")
+        _unread_failures.append((str(f), _why))
 
     if (_is_derivative() or _COLOUR_DERIVATIVE) and jxl_transcode_files:
         # Resize/sharpening needs PIXELS: the bit-exact reconstruction cannot
@@ -7969,7 +8095,9 @@ def cmd_auto(args):
     # collision at all: log and continue, keeping auto mode idempotent.
     import os as _os
     inputs_norm = set()
-    for f in jpeg_files + png_files + jxl_transcode_files + jxl_convert_files:
+    # The unread JXLs too: another source's output must never land on one.
+    for f in (jpeg_files + png_files + jxl_transcode_files + jxl_convert_files
+              + jxl_unread_files):
         inputs_norm.add(_os.path.normcase(str(f)))
     collisions = []
     for src, out in all_pairs:
@@ -8020,14 +8148,15 @@ def cmd_auto(args):
     # Decode groups run BEFORE encode groups, so a same-stem pair can never
     # have its JXL source overwritten before decoding (extra belt on top of
     # the collision guard above).
-    totals = {"ok": 0, "err": 0, "skipped": _n_done, "aborted": 0, "overwritten": 0}
+    totals = {"ok": 0, "err": len(_unread_failures), "skipped": _n_done, "aborted": 0,
+              "overwritten": 0}
     _source_identity.clear()
     _reset_abort()  # once per RUN, not per group: the four _process_file_group
                     # calls below must share one latch, so an abort in the first
                     # stops the rest instead of being forgotten between them.
     # Failure paths ride alongside the counts (kept out of `totals` so the
     # numeric merge below stays a plain sum).
-    all_failures = []
+    all_failures = list(_unread_failures)
 
     def _merge(tally):
         for k in totals:
@@ -8110,7 +8239,7 @@ def _archive_of(jxl: Path, jpeg: Path) -> bool:
     (its self-hash line, else a reconstruction: _jxl_binds_to_archived_jpeg —
     a JXL replaced under the same name keeps the old line; the second review
     of rc7). Anything that cannot be read: False."""
-    if not has_jbrd_box(jxl):
+    if _jbrd_box_state(jxl) is not True:      # None (cannot read): not proven
         return False
     stored = read_md5_db(jxl)
     if not stored:

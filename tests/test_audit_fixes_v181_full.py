@@ -125,6 +125,7 @@ def test_transcoder_md5_fail_deletes_output(monkeypatch, tmp_path):
     final = tmp_path / "photo.jpg"
 
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "read_md5_db", lambda p: "stored-md5")
     monkeypatch.setattr(tr, "md5_of_file", lambda p: "different-md5")
     monkeypatch.setattr(tr, "_tool_at_least", lambda *a: False)
@@ -147,6 +148,7 @@ def test_transcoder_partial_deleted_on_djxl_failure(monkeypatch, tmp_path):
     final = tmp_path / "photo.jpg"
 
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_tool_at_least", lambda *a: False)
 
     def fake_djxl(cmd, **kw):
@@ -197,6 +199,7 @@ def test_auto_from_jxl_ignores_jpegs_and_pngs(monkeypatch, tmp_path):
     (tmp_path / "photo.jxl").write_bytes(b"\x00" * 32)
 
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     tr.setup_logger()
     processed = []
 
@@ -587,6 +590,7 @@ def test_auto_decode_runs_before_encode(monkeypatch, tmp_path):
     (tmp_path / "photo.jpg").write_bytes(b"\xff\xd8fake")
     (tmp_path / "photo.jxl").write_bytes(b"\x00" * 32)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     tr.setup_logger()
     order = []
 
@@ -1299,6 +1303,7 @@ def test_auto_rerun_is_idempotent(monkeypatch, tmp_path):
     (tmp_path / "photo.jpg").write_bytes(b"\xff\xd8")
     (tmp_path / "photo.jxl").write_bytes(b"\x00" * 32)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     tr.setup_logger()
     seen = []
 
@@ -1558,6 +1563,9 @@ def test_thumbnail_ignore_sources_kept_in_mode8(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    # A stub JXL has no codestream header and no jxlinfo answer: the R1
+    # "cannot tell what it holds" gate (A-009) is not what this test pins.
+    monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
 
     task = {
         "type": "multi",
@@ -1713,6 +1721,7 @@ def test_failing_reconvert_keeps_preexisting_output_transcoder(monkeypatch, tmp_
     final.write_bytes(good)
 
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
+    monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_tool_at_least", lambda *a: False)
     monkeypatch.setattr(tr.subprocess, "run",
                         lambda *a, **k: _FakeRun(stderr=b"boom", returncode=1))

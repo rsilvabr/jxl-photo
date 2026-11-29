@@ -81,7 +81,11 @@
   admits the source to `--delete-skipped`. An existing TIFF is judged when
   its group's decode starts; the fresh decode replaces it (locally or out of
   staging) only if it is still the file judged (`_output_changed_since_judged`,
-  #560 — an edit saved meanwhile), else `"refused"`. A TIFF with fewer full
+  #560 — an edit saved meanwhile), else `"refused"`. A TIFF vouches for a
+  `--delete-skipped` deletion only while its pixel record (`jxlphoto-pixsum`)
+  still matches: one WITHOUT a record (decoded before v2.8.1) keeps its JXLs
+  (`_decoded_tiff_edited(for_delete=True)`, the gate and its dry-run preview;
+  #776, the owner's decision #7) — the sync judges it as before. A TIFF with fewer full
   pages than its group's JXLs is decoded again, not "up to date"
   (`_fewer_pages_than_group`, #703; thumbnail entries are not counted).
   `extract_icc_from_xmp` raises on a failed read (#746): "cannot tell" is
@@ -115,8 +119,15 @@
   v2.0.0–v2.0.3 versions — its "OK" for an archive with a `checksums.md5`
   line means the rebuilt JPEG IS the line's (`REBUILDS ANOTHER JPEG`
   otherwise), and a file it cannot read is `COULD NOT BE READ`
-  (`_jbrd_box_state`, common: None = cannot tell; `has_jbrd_box` stays
-  True/False), both errors (#738). **The decode direction deletes an archive
+  (`_jbrd_box_state`, common: None = cannot tell), both errors (#738).
+  **Every decision about a jbrd box reads `_jbrd_box_state` and handles None**
+  as that point's "cannot prove" — the file's error, a refusal or keep, never
+  "not a JPEG archive" (#770–#773: the recompressor's planning re-encoded an
+  archive held open for an instant; the encoder's guard, the transcoder's
+  convert path and auto mode, the same way). `has_jbrd_box` (True/False, a
+  read failure = False) stays only for the plan of where an auto run writes
+  (`_auto_jxl_output`); `tests/test_auditfix_r1_cannot_tell_files_a.py`
+  refuses a new call in a decision. **The decode direction deletes an archive
   only when its recovered JPEG matched the `checksums.md5` line THIS run**
   (`result[3]`, #733; a skipped JPEG without a line is kept too):
   `djxl --reconstruct_jpeg`'s exit 0 is no proof — djxl 0.12/0.11 rebuild
@@ -250,7 +261,9 @@
   and names any other one. A verbatim copy (policy, lossy
   ICC blob, keep-smaller) is proven by size + MD5 against its source
   (`_verbatim_copy_verified`, #755): the container walk refuses another
-  program's bare codestream, and the gate takes the MD5 for such a copy.
+  program's bare codestream, and the gate takes the MD5 for such a copy. A
+  copy that fails (an OSError half-way) is the file's error like any other
+  step — keep-smaller's `except OSError` covers only its two `stat()`s (#778).
   `_merge_lineage_blocks` (parity-pinned with the encoder) never dedupes
   inside one field — a repeated `cjxl d= e=` entry is a real generation.
   A DERIVATIVE is `--output-icc` (16-bit colour conversion), `--resize-*` or
@@ -1188,10 +1201,16 @@ changes first.
   decoder's marker read, `_drop_derivative_inputs`,
   `_drop_derivative_pairs`); an unreadable marker keeps the file. The
   wrapper's `_without_derivative_collisions` re-checks colliding files.
-- **A pixel decode is a full copy only when `_reduced_by_integer_decode`
-  (common) says so:** no float, no more than 16 bits, the frames kept, and
+- **A pixel decode is a full copy only when `_integer_decode_keep_reason`
+  (common) proves it:** no float, no more than 16 bits, the frames kept, and
   (#750) at most one extra channel, Alpha — jxlinfo's `RGB+Alpha+Depth` is
-  not one (the toolkit's RGB + IR masters read `RGB+Alpha`).
+  not one (the toolkit's RGB + IR masters read `RGB+Alpha`). Two readers:
+  jxlinfo when it answers (`_reduced_by_integer_decode`) and the codestream
+  header read in Python (`_header_image_info`, checked field by field against
+  libjxl 0.13.0 and against jxlinfo); either saying "reduced" keeps the JXL,
+  neither answering keeps it (`_INTEGER_DECODE_UNKNOWN`; #774/#775, the
+  owner's decision #4). Never widen what the header reader accepts without
+  the same comparison.
 - **A JXL → JPEG or 8-bit PNG never deletes its source (#600, owner's
   decision T-B).** The transcoder refuses `--force-convert --decode` to
   JPEG/8-bit PNG with `--delete-source` (exit 2) and both lossy gates keep

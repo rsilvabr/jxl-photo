@@ -127,7 +127,7 @@ The JXL format has a place for a gain map (the `jhgm` box), but `cjxl` and `djxl
 
 ## A float, deeper-than-16-bit or animated JXL is not deleted by a decode
 
-A decode to TIFF (16-bit integers, first frame) or to a 16-bit PNG is not a full copy of a JXL that holds floating-point or deeper-than-16-bit samples, and the TIFF decode is not one of an animation either (the PNG keeps the frames). `--delete-source` keeps such a JXL (`KEPT`). The toolkit's own masters are never any of these; this concerns JXLs from other programs. It relies on `jxlinfo`.
+A decode to TIFF (16-bit integers, first frame) or to a 16-bit PNG is not a full copy of a JXL that holds floating-point or deeper-than-16-bit samples, and the TIFF decode is not one of an animation either (the PNG keeps the frames). `--delete-source` keeps such a JXL (`KEPT`). The toolkit's own masters are never any of these; this concerns JXLs from other programs. It asks `jxlinfo` and also reads the JXL's header in Python (since v2.31.1-dev4): without `jxlinfo` the header decides, and when neither can tell, the JXL is kept.
 
 ## A move out of staging that fails is an error
 

@@ -45,7 +45,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev3"
+TOOLKIT_VERSION = "2.31.1-dev4"
 
 
 class Script:
@@ -615,17 +615,169 @@ def _header_orientation(jxl_path):
         return None
 
 
+# jxlinfo's names of the extra channel types (tools/jxlinfo.cc, libjxl
+# 0.13.0), by the type's number in the codestream (JxlExtraChannelType).
+# 7-15 (Reserved0-7, Unknown) are refused by libjxl's own reader.
+_HEADER_EXTRA_NAMES = {0: "Alpha", 1: "Depth", 2: "Spotcolor", 3: "Selection",
+                       4: "Black", 5: "CFA", 6: "Thermal", 16: "Optional"}
+
+
+def _header_image_info(jxl_path):
+    """What a JXL codestream says it holds, read in Python from its first
+    1024 bytes (ISO/IEC 18181-1 ImageMetadata, checked field by field
+    against libjxl 0.13.0's lib/jxl/image_metadata.cc, headers.cc and
+    frame_header.h): {"bits": int, "float": bool, "extra": [jxlinfo's type
+    names], "animation": bool, "preview": bool}, or None when any field
+    could not be read — a header cut short, a value libjxl itself would
+    refuse, not a JPEG XL. Never a guess: the delete gates read None as
+    "cannot tell" (#4 of the owner's audit decisions, A-008/A-009)."""
+    data = _codestream_head(jxl_path, 1024)
+    if not data or data[:2] != b"\xff\x0a":
+        return None
+    bits, total, pos = int.from_bytes(data, "little"), len(data) * 8, 16
+
+    def take(k):
+        nonlocal pos
+        if pos + k > total:
+            raise ValueError("JXL header cut short")
+        v = (bits >> pos) & ((1 << k) - 1)
+        pos += k
+        return v
+
+    def u32(*dist):
+        # Each entry: ("val", v) / ("bits", n, offset).
+        d = dist[take(2)]
+        return d[1] if d[0] == "val" else take(d[1]) + d[2]
+
+    def size_header():
+        small = take(1)
+        if small:
+            take(5)
+        else:
+            u32(("bits", 9, 1), ("bits", 13, 1), ("bits", 18, 1), ("bits", 30, 1))
+        if take(3) == 0:
+            if small:
+                take(5)
+            else:
+                u32(("bits", 9, 1), ("bits", 13, 1), ("bits", 18, 1), ("bits", 30, 1))
+
+    def bit_depth():
+        if take(1):                                  # floating_point_sample
+            b = u32(("val", 32), ("val", 16), ("val", 24), ("bits", 6, 1))
+            exp = take(4) + 1
+            if exp < 2 or exp > 8 or not (2 <= b - exp - 1 <= 23):
+                raise ValueError("invalid float bit depth")
+            return b, True
+        b = u32(("val", 8), ("val", 10), ("val", 12), ("bits", 6, 1))
+        if b > 31:
+            raise ValueError("invalid bit depth")
+        return b, False
+
+    try:
+        size_header()
+        info = {"bits": 8, "float": False, "extra": [], "animation": False,
+                "preview": False}
+        if take(1):                                  # all_default
+            return info
+        if take(1):                                  # extra_fields
+            take(3)                                  # orientation - 1
+            if take(1):                              # have_intrinsic_size
+                size_header()
+            if take(1):                              # have_preview
+                info["preview"] = True
+                div8 = take(1)
+                pv = ((("val", 16), ("val", 32), ("bits", 5, 1), ("bits", 9, 33))
+                      if div8 else
+                      (("bits", 6, 1), ("bits", 8, 65), ("bits", 10, 321),
+                       ("bits", 12, 1345)))
+                u32(*pv)
+                if take(3) == 0:
+                    u32(*pv)
+            if take(1):                              # have_animation
+                info["animation"] = True
+                u32(("val", 100), ("val", 1000), ("bits", 10, 1), ("bits", 30, 1))
+                u32(("val", 1), ("val", 1001), ("bits", 8, 1), ("bits", 10, 1))
+                u32(("val", 0), ("bits", 3, 0), ("bits", 16, 0), ("bits", 32, 0))
+                take(1)                              # have_timecodes
+        info["bits"], info["float"] = bit_depth()
+        take(1)                                      # modular_16_bit_buffer_sufficient
+        n_extra = u32(("val", 0), ("val", 1), ("bits", 4, 2), ("bits", 12, 1))
+        for _ in range(n_extra):
+            if take(1):                              # all_default: an 8-bit alpha
+                info["extra"].append(_HEADER_EXTRA_NAMES[0])
+                continue
+            kind = u32(("val", 0), ("val", 1), ("bits", 4, 2), ("bits", 6, 18))
+            if kind not in _HEADER_EXTRA_NAMES:
+                raise ValueError("extra channel type libjxl refuses")
+            bit_depth()
+            if (1 << u32(("val", 0), ("val", 3), ("val", 4), ("bits", 3, 1))) > 8:
+                raise ValueError("dim_shift too large")
+            for _c in range(u32(("val", 0), ("bits", 4, 0), ("bits", 5, 16),
+                                ("bits", 10, 48))):
+                take(8)                              # the name, byte by byte
+            if kind == 0:
+                take(1)                              # alpha_associated
+            elif kind == 2:
+                take(64)                             # spot colour: 4 x F16
+            elif kind == 5:
+                u32(("val", 1), ("bits", 2, 0), ("bits", 4, 3), ("bits", 8, 19))
+            info["extra"].append(_HEADER_EXTRA_NAMES[kind])
+        return info
+    except ValueError:
+        return None
+
+
+def _reduced_by_header(info, frames_kept: bool):
+    """_reduced_by_integer_decode's answer from _header_image_info's dict
+    (same reasons, same words), or None for a full copy. `info` must not be
+    None: "cannot tell" is the caller's to decide."""
+    if info["animation"] and not frames_kept:
+        return "an animation (only its first frame is decoded)"
+    if info["float"]:
+        return "floating-point samples (16-bit integers clip and round them)"
+    if info["bits"] > 16:
+        return f"{info['bits']}-bit samples"
+    extras = info["extra"]
+    if len(extras) > 1 or (extras and extras[0] != "Alpha"):
+        return f"extra channels ({'+'.join(extras)}) that a decode cannot keep whole"
+    return None
+
+
 def _codestream_orientation(info_text):
     """The orientation (1-8) the JXL codestream carries, or None."""
     m = re.search(r"^Orientation:\s*([1-8])\b", info_text or "", re.M)
     return int(m.group(1)) if m else None
 
 
+def _jxlp_sequence_complete(f, boxes):
+    """True when the jxlp boxes among `boxes` (_jxl_boxes' answer, `f` the
+    open file) are a whole codestream: their 4-byte indexes run 0, 1, 2, ...
+    and only the LAST one carries the 0x80000000 "last part" bit — the rule
+    of _verify_jxl_integrity. No jxlp box at all: True (a jxlc, or nothing).
+    A file cut right after a jxlp box (a process killed between two box
+    writes) answers False (A-149, F2-5-02)."""
+    parts = [(pos, hdr, size) for typ, pos, hdr, size in boxes if typ == b"jxlp"]
+    for i, (pos, hdr, size) in enumerate(parts):
+        if size - hdr < 4:
+            return False
+        f.seek(pos + hdr)
+        raw = f.read(4)
+        if len(raw) < 4:
+            return False
+        idx = struct.unpack(">I", raw)[0]
+        last = bool(idx & 0x80000000)
+        if (idx & 0x7FFFFFFF) != i or last != (i == len(parts) - 1):
+            return False
+    return True
+
+
 def _codestream_fingerprint(jxl_path):
     """'<codestream bytes>:<FNV-1a 64 of its first 64 KiB, 16 hex digits>', or
     None when the file is not a JPEG XL. The codestream is the whole file for
     a bare one, else the jxlc box or the jxlp boxes joined without their
-    4-byte index — never the metadata boxes around it."""
+    4-byte index — never the metadata boxes around it. None too for jxlp
+    boxes that are not a whole codestream (_jxlp_sequence_complete: a
+    thumbnail must never name a cut one)."""
     try:
         with open(jxl_path, "rb") as f:
             end = f.seek(0, 2)
@@ -635,7 +787,10 @@ def _codestream_fingerprint(jxl_path):
                 length, head = end, f.read(_THUMB_HEAD)
             else:
                 length, head, found = 0, b"", False
-                for typ, pos, hdr, size in _jxl_boxes(f, end):
+                boxes = _jxl_boxes(f, end)
+                if not _jxlp_sequence_complete(f, boxes):
+                    return None
+                for typ, pos, hdr, size in boxes:
                     skip = {b"jxlc": 0, b"jxlp": 4}.get(typ)
                     if skip is None or size - hdr < skip:
                         continue
@@ -660,7 +815,9 @@ def _codestream_digest(jxl_path):
     _codestream_fingerprint names: a bare file, or the jxlc box / the jxlp
     boxes without their 4-byte index), or None when the file is not a JPEG XL
     or cannot be read. The pixels and the profiles djxl gives come from the
-    codestream only: two files with the same digest decode the same."""
+    codestream only: two files with the same digest decode the same. None
+    too for jxlp boxes that are not a whole codestream
+    (_jxlp_sequence_complete)."""
     h = hashlib.sha256()
     try:
         with open(jxl_path, "rb") as f:
@@ -670,7 +827,10 @@ def _codestream_digest(jxl_path):
                 spans = [(0, end)]
             else:
                 spans = []
-                for typ, pos, hdr, size in _jxl_boxes(f, end):
+                boxes = _jxl_boxes(f, end)
+                if not _jxlp_sequence_complete(f, boxes):
+                    return None
+                for typ, pos, hdr, size in boxes:
                     skip = {b"jxlc": 0, b"jxlp": 4}.get(typ)
                     if skip is None or size - hdr < skip:
                         continue
@@ -2020,6 +2180,43 @@ def _reduced_by_integer_decode(info_text, frames_kept: bool):
     if len(extras) > 1 or (extras and extras[0].lower() != "alpha"):
         return f"extra channels ({'+'.join(extras)}) that a decode cannot keep whole"
     return None
+
+
+def _integer_decode_keep_reason(g, jxl_path, frames_kept: bool):
+    """Why a 16-bit integer decode of this JXL must not replace it (the
+    delete gates' reason to KEEP), or None when it is PROVEN a full copy
+    (A-008/A-009, the owner's decision #4). Two readers: jxlinfo when it
+    answers (_reduced_by_integer_decode) and the codestream header read in
+    Python (_header_image_info); either one saying "reduced" keeps the JXL.
+    Without a jxlinfo answer the header decides; with neither, "cannot
+    tell" = keep. A jxlinfo that is installed but fails is said once per
+    run (the missing one is said by _jxlinfo_text)."""
+    text = g._jxlinfo_text(jxl_path)
+    answered = bool(text and re.search(r"^JPEG XL (image|animation),", text, re.M))
+    if answered:
+        why = _reduced_by_integer_decode(text, frames_kept)
+        if why:
+            return why
+    elif shutil.which("jxlinfo") and "failed" not in g._JXLINFO_NOTES:
+        g._JXLINFO_NOTES.add("failed")
+        g.logger.warning(f"jxlinfo is installed but gave no answer for "
+                         f"{Path(jxl_path).name}: what a JXL holds is read from its "
+                         f"header in Python instead; when that cannot be read either, "
+                         f"the JXL is kept")
+    info = _header_image_info(jxl_path)
+    if info is not None:
+        why = _reduced_by_header(info, frames_kept)
+        if why:
+            return why
+    elif not answered:
+        return _INTEGER_DECODE_UNKNOWN
+    return None
+
+
+# _integer_decode_keep_reason's "cannot tell" (neither reader answered): a
+# reason of its own, not "the JXL holds ...".
+_INTEGER_DECODE_UNKNOWN = ("could not tell what the JXL holds (jxlinfo missing or "
+                           "failed, header not readable)")
 
 
 def _capture_output_identity(write_path: Path, final_path: Path):
@@ -6070,8 +6267,9 @@ def _jxlinfo_text(g, jxl_path):
         if "missing" not in g._JXLINFO_NOTES:
             g._JXLINFO_NOTES.add("missing")
             g.logger.warning("jxlinfo not found (it ships with libjxl, next to djxl): "
-                           "float or animated JXLs are not recognised before a "
-                           "delete")
+                           "before a delete, what a JXL holds (float, animated, "
+                           "extra channels) is read from its header in Python; "
+                           "when that cannot be read, the JXL is kept")
         return None
     try:
         _st = os.stat(jxl_path)

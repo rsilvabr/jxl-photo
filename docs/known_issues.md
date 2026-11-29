@@ -38,6 +38,50 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A JPEG archive taken for an ordinary JXL for an instant; a truncated copy counted done — before v2.31.1-dev4 (#770, #772, #773, #778)
+
+**What:** a lossless JPEG archive (jbrd) whose box could not be read at the
+moment it was checked — another program (an antivirus, a sync client)
+holding the file for an instant — was taken for an ordinary JXL:
+- the recompressor re-encoded it lossy (with `--on-unknown convert`), in
+  place or into its output folder: the JPEG can no longer be rebuilt from
+  that file (#770);
+- the transcoder's `--force-convert` at distance 0 on a JPEG wrote its
+  metadata INSIDE the fresh archive and said OK: djxl no longer rebuilds the
+  JPEG byte for byte from it (#772; the JPEG itself was kept, the delete gate
+  rebuilds before it deletes);
+- auto mode decoded the archive by its pixels into `recovered_jpeg`: that
+  JPEG is not the original (#773; the archive was kept).
+Separately, a recompressor keep-smaller copy that failed half-way (a full
+disk, Python 3.9–3.11) stayed as a truncated output, counted as done (#778).
+All need a precise unlucky moment.
+**Which files:** files written that way by any version before v2.31.1-dev4.
+**How to tell** (in `cmd`):
+- re-encoded archives — a JXL whose first master was a JPEG and that the
+  recompressor wrote; the list also holds the archives you converted on
+  purpose (`--jbrd-policy convert`) and recompressed copies of the
+  transcoder's lossy JXLs:
+
+  ```
+  exiftool -r -ext jxl -if "$XMP-dc:Relation =~ /jxlphoto-origin:jpeg/ and $HistoryParameters =~ /jxl_recompressor:/" -p "$Directory/$FileName" "D:\Photos"
+  ```
+- archives with metadata written inside — the transcoder's audit names them
+  `STILL BROKEN` (nothing is written with `--dry-run`):
+  `python jxl_jpeg_transcoder.py "D:\Photos" --repair-jbrd --dry-run`
+- a pixel decode in the recovery's place — a bit-exact recovery carries no
+  marks, a pixel decode does:
+
+  ```
+  exiftool -r -ext jpg -if "$XMP-dc:Relation =~ /jxlphoto-src/ and $Directory =~ /recovered_jpeg/" -p "$Directory/$FileName" "D:\Photos"
+  ```
+- truncated copies: `exiftool -r -ext jxl -validate -if "$Validate ne 'OK'" -p "$Directory/$FileName" "D:\Photos"`
+
+**What to do:** if the original JPEG still exists, transcode it again
+(`--force-transcode`, with `--overwrite` over the damaged archive); a
+re-encoded JXL still holds the picture, only not the JPEG's bytes. Delete a
+pixel-decoded JPEG in `recovered_jpeg` and run the recovery again: its
+archive is intact. Delete a truncated copy and run the recompressor again.
+
 ### A Motion Photo's video deleted with its JPEG — before v2.31.0-rc8 (#748)
 
 **What:** a lossy JPEG → JXL (`--force-convert`, the wizard's "Re-encode
