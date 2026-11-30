@@ -88,7 +88,11 @@ def _run(script, *args):
 def _rgb_tiff(path: Path, dtype):
     import tifffile
     top = 255 if dtype == np.uint8 else 65535
-    data = (np.random.default_rng(4).random((40, 60, 3)) * top).astype(dtype)
+    # Photo-like (a gradient plus grain), not pure noise: since 2.31.1-dev6 a
+    # deleting or in-place recompression decodes and compares (VERIFY_ROUNDTRIP,
+    # the owner's decision #1), and noise re-encoded lossy is below the 20 dB floor.
+    grad = np.linspace(0.1, 0.9, 60)[None, :, None] * np.ones((40, 60, 3))
+    data = ((grad + np.random.default_rng(4).random((40, 60, 3)) * 0.1) * top).astype(dtype)
     tifffile.imwrite(str(path), data, photometric="rgb")
 
 

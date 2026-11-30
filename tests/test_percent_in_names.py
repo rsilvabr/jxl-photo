@@ -58,8 +58,12 @@ def _tags(path):
 
 
 def _camera_tiff(path):
+    # Photo-like (a gradient plus grain), not pure noise: since 2.31.1-dev6 a
+    # deleting or in-place recompression decodes and compares (VERIFY_ROUNDTRIP,
+    # the owner's decision #1), and noise re-encoded lossy is below the 20 dB floor.
     rng = np.random.default_rng(1)
-    a = (rng.integers(0, 60000, (120, 160, 3))).astype(np.uint16)
+    grad = np.linspace(0.1, 0.9, 160)[None, :, None] * np.ones((120, 160, 3))
+    a = ((grad + rng.random((120, 160, 3)) * 0.05) * 60000).astype(np.uint16)
     tifffile.imwrite(path, a, photometric="rgb", software="Capture One 23 Windows",
                      metadata=None)
     _exif("-overwrite_original", "-ExposureTime=1/125", "-FNumber=8",

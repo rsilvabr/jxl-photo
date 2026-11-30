@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev5"
+TOOLKIT_VERSION = "2.31.1-dev6"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -422,6 +422,74 @@ def _record_planned_outputs(*a, **k): return _common._record_planned_outputs(_G,
 def _output_changed_since_planned(*a, **k): return _common._output_changed_since_planned(_G, *a, **k)
 
 
+# (size, mtime_ns) of each JPEG/PNG SOURCE whose output already existed when
+# this run planned it, keyed by the source's normcased absolute path; False =
+# it could not be read then. The overwrite guards judge the pair at planning
+# (the archive's checksum line against the source), and the worker came
+# hours later: a JPEG edited in between was archived over the archive of its
+# previous version — which the guard would have refused (A-017). Checked
+# right before an existing output is replaced. Cleared per run.
+_planned_source_ids = {}
+
+
+def _record_source_ids_at_planning(pairs) -> None:
+    """Remember the state of every JPEG/PNG source of `pairs` whose output
+    exists now (A-017). Called with _record_planned_outputs, before the
+    guards judge the pairs."""
+    for src, out in pairs:
+        if Path(src).suffix.lower() in JXL_EXTS:
+            continue
+        try:
+            if not os.path.lexists(out):
+                continue
+        except OSError:
+            continue
+        key = os.path.normcase(os.path.abspath(str(src)))
+        if key in _planned_source_ids:
+            continue
+        try:
+            st = os.stat(src)
+        except OSError:
+            _planned_source_ids[key] = False
+        else:
+            _planned_source_ids[key] = (st.st_size, st.st_mtime_ns)
+
+
+_SOURCE_CHANGED_SINCE_PLANNED = ("the source changed after this run planned it (edited or "
+                                 "re-exported during the run?) — the existing output was "
+                                 "judged against its previous version and is left as it "
+                                 "is; run again")
+
+
+def _source_changed_since_planned(src):
+    """Why an existing output must not be replaced from `src` now, or None
+    (A-017). A source this run never recorded (its output did not exist at
+    planning, a direct caller, a test) is not checked."""
+    rec = _planned_source_ids.get(os.path.normcase(os.path.abspath(str(src))))
+    if rec is None:
+        return None
+    if rec is False:
+        return "the source could not be read when this run planned it"
+    try:
+        st = os.stat(src)
+    except OSError as e:
+        return f"the source could not be checked ({e})"
+    if (st.st_size, st.st_mtime_ns) != rec:
+        return _SOURCE_CHANGED_SINCE_PLANNED
+    return None
+
+
+def _refuse_if_source_changed(src, final_path) -> None:
+    """Raise (the worker's handler removes the temp and reports the file as an
+    error) when an EXISTING output would be replaced from a source that changed
+    after this run planned it (A-017)."""
+    if not os.path.lexists(final_path):
+        return
+    why = _source_changed_since_planned(src)
+    if why:
+        raise RuntimeError(f"REFUSING to replace {Path(final_path).name}: {why}")
+
+
 def _swap_into_place(*a, **k): return _common._swap_into_place(_G, *a, **k)
 
 
@@ -730,6 +798,13 @@ TEMP2_DIR = None
 # Staging directory for output files during conversion
 # Example: r"E:\staging_jxl"
 
+VERIFY_STAGING_COPY = True
+# A move out of staging to ANOTHER drive is a copy. True -> the copy is read
+# back and compared with the staged file (size + MD5) before it takes the final
+# name, in every run. False -> only in a run that deletes its sources (there
+# the comparison always runs, whatever this says). One drive: a rename, never
+# compared (nothing to compare).
+
 # ImageMagick detection (auto, do not modify)
 MAGICK_AVAILABLE = shutil.which("magick") is not None
 
@@ -851,7 +926,8 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
                       "_planned_outputs", "_JXLINFO_NOTES",     # notes once per JOB (#711)
-                      "_ORIGIN_UNREAD", "_EDITED_REPLACED")
+                      "_ORIGIN_UNREAD", "_EDITED_REPLACED",
+                      "_planned_source_ids")                    # A-017: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ("repair_jbrd",)
 
@@ -1305,6 +1381,7 @@ _OVERLAY_SETTINGS = {
     "EXIFTOOL_BATCH_TIMEOUT": ("int", 1, None),
     "TEMP_DIR": ("path?",),
     "TEMP2_DIR": ("path?",),
+    "VERIFY_STAGING_COPY": ("bool",),
     "CONVERTED_JXL_FOLDER": ("name",),
     "RECOVERED_JPEG_FOLDER": ("name",),
     "JXL_SIBLING_FOLDER": ("name",),
@@ -2355,6 +2432,7 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
             # Atomic same-folder swap: the final name only ever names a
             # verified, complete file. A failure raises into the except
             # handler, which deletes the temp.
+            _refuse_if_source_changed(src_path, final_path)     # A-017
             _swap_into_place(write_path, final_path)
             # The lines only AFTER the swap (#556). Filed first, they named a
             # file the swap had not replaced yet: a run stopped in between
@@ -2909,16 +2987,30 @@ def _repair_one_jbrd(jxl_path: Path, dry_run: bool):
         # stamped the copy with "now", and a sync run compares this mtime
         # with its source's.
         os.utime(str(tmp), ns=(st.st_atime_ns, st.st_mtime_ns))
+        # A-086: the lines go in BEFORE the swap. Filed after it, a db held by
+        # another program left the repaired file under the OLD JPEG's line:
+        # every later audit said REBUILDS ANOTHER JPEG and no run could fix
+        # it. A line that cannot be written now leaves the file as it was —
+        # still broken, and repaired by the next run. (Lines filed for a swap
+        # that then fails name bytes that never arrived: the next repair
+        # files them again, the newest line wins.)
+        has_lines = (read_md5_db(jxl_path) is not None
+                     or read_jxl_self_hash_db(jxl_path) is not None)
+        if has_lines:
+            try:
+                _filed = (store_md5_db(jxl_path, rec_md5) is not False
+                          and store_jxl_self_hash_db(jxl_path, md5_of_file(tmp)) is not False)
+            except OSError:
+                _filed = False
+            if not _filed:
+                return "broken", ("its checksums.md5 lines could NOT be updated (held by "
+                                  "another program?) — the file was left as it was; run "
+                                  "--repair-jbrd again")
+            if _changed_since(jxl_path, st):
+                return "broken", ("the file changed while it was being repaired (another "
+                                  "run?) — left untouched; run --repair-jbrd again")
         os.replace(str(tmp), str(jxl_path))
-        if (read_md5_db(jxl_path) is not None
-                or read_jxl_self_hash_db(jxl_path) is not None):
-            # Said as it went (rc7): a db held by another program times out
-            # (False), and every gate then reads the file as unproven.
-            if (store_md5_db(jxl_path, rec_md5) is False
-                    or store_jxl_self_hash_db(jxl_path, md5_of_file(jxl_path)) is False):
-                return "repaired", ("checksums.md5 could NOT be updated (held by another "
-                                    "program?): run --repair-jbrd again, or later "
-                                    "deletes keep this file's source")
+        if has_lines:
             return "repaired", "checksums.md5 updated for the repaired file"
         return "repaired", "no checksums.md5 entry to update"
     finally:
@@ -3089,13 +3181,25 @@ def _relayout_one_jbrd(jxl_path: Path, dry_run: bool, problem: str):
         if _changed_since(jxl_path, st):
             return "failed", (f"{problem}: the file changed meanwhile (another run?) "
                               "— left untouched")
+        # The self-hash line BEFORE the swap (A-086's rule, as the repair):
+        # one that cannot be written leaves the file as it was.
+        has_lines = (read_md5_db(jxl_path) is not None
+                     or read_jxl_self_hash_db(jxl_path) is not None)
+        if has_lines:
+            try:
+                _filed = store_jxl_self_hash_db(jxl_path, md5_of_file(tmp)) is not False
+            except OSError:
+                _filed = False
+            if not _filed:
+                return "failed", (f"{problem}: its self-hash line in checksums.md5 could "
+                                  f"NOT be updated (held by another program?) — left "
+                                  f"untouched")
+            if _changed_since(jxl_path, st):
+                return "failed", (f"{problem}: the file changed meanwhile (another run?) "
+                                  "— left untouched")
         os.replace(str(tmp), str(jxl_path))
-        if (read_md5_db(jxl_path) is not None
-                or read_jxl_self_hash_db(jxl_path) is not None):
-            if store_jxl_self_hash_db(jxl_path, md5_of_file(jxl_path)) is False:
-                return "relaid", (f"{problem}; checksums.md5 could NOT be updated (held "
-                                  f"by another program?)")
-            return "relaid", f"{problem}; checksums.md5 updated"
+        if has_lines:
+            return "relaid", f"{problem}; its self-hash line in checksums.md5 updated"
         return "relaid", problem
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -3385,13 +3489,15 @@ def process_group_transcode(group_pairs: list, workers: int, decode: bool,
                 continue
             # A locked/readonly destination must not abort the whole batch:
             # the file stays in staging and is logged for manual recovery.
-            _why = _output_changed_since_planned(final_out)
+            _why = (_output_changed_since_planned(final_out)
+                    or (os.path.lexists(final_out)
+                        and _source_changed_since_planned(src)))       # A-017
             if _why:
                 refused_moves[str(src)] = _why
                 logger.error(f"  REFUSED, kept in staging | {write_out.name} -> "
                              f"{final_out} | {_why}")
                 continue
-            if _promote_from_staging(write_out, final_out):
+            if _promote_from_staging(write_out, final_out, _output_changed_since_planned):
                 moved += 1
                 moved_finals.add(os.path.normcase(str(final_out)))
                 if not decode:
@@ -3723,7 +3829,7 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
             continue
         if _source_changed_since_read(src_path):
             _delete_stats["kept"] += 1
-            logger.warning(f" KEEP (source changed since this run read it (re-exported or rewritten during the run?) — its current version was never archived) | {src_path.name}")
+            logger.warning(f" KEEP (source changed since this run read it (edited or re-exported during the run?) — the version on disk now may not be the one archived; the next run judges it) | {src_path.name}")
             continue
         if _interrupted():
             # Read again right before the delete (#702, review N1).
@@ -4453,6 +4559,7 @@ def cmd_transcode(args, auto_decode: bool = False):
     global _counter, STORE_MD5, DELETE_SOURCE
     _counter = {"done": 0, "total": 0}
     _planned_outputs.clear()        # run-scoped (#615)
+    _planned_source_ids.clear()     # run-scoped (A-017)
 
     # Extract reconvert settings
     smart_mode = args.sync
@@ -4541,6 +4648,7 @@ def cmd_transcode(args, auto_decode: bool = False):
     if not args.dry_run:
         _sweep_orphan_temps(dst for _, dst in pairs)
         _record_planned_outputs(pairs)
+        _record_source_ids_at_planning(pairs)
     pairs, _refused = _provenance_filter(
         pairs, args.mode, decode_lossless=decode,
         output_arg=args.output, source_root=_prov_src_root(args),
@@ -4965,6 +5073,7 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
                 store_jxl_self_hash_db(checksum_path, jxl_md5)
 
         if _promote_local:
+            _refuse_if_source_changed(src_path, final_path)     # A-017
             _swap_into_place(write_path, final_path)
             if jbrd_lines:
                 # After the swap, never before it (#556; see encode_one_transcode).
@@ -7184,13 +7293,15 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
                     continue
                 # A locked/readonly destination must not abort the whole batch:
                 # the file stays in staging and is logged for manual recovery.
-                _why = _output_changed_since_planned(final_out)
+                _why = (_output_changed_since_planned(final_out)
+                        or (os.path.lexists(final_out)
+                            and _source_changed_since_planned(src)))       # A-017
                 if _why:
                     refused_moves[str(src)] = _why
                     logger.error(f"  REFUSED, kept in staging | {write_out.name} -> "
                                  f"{final_out} | {_why}")
                     continue
-                if _promote_from_staging(write_out, final_out):
+                if _promote_from_staging(write_out, final_out, _output_changed_since_planned):
                     moved += 1
                     moved_finals.add(os.path.normcase(str(final_out)))
                     if direction == "to_jxl":
@@ -7366,6 +7477,7 @@ def cmd_convert(args, from_jxl: bool = True):
     global _counter, DELETE_SOURCE
     _counter = {"done": 0, "total": 0}
     _planned_outputs.clear()        # run-scoped (#615)
+    _planned_source_ids.clear()     # run-scoped (A-017)
     _FORCE_REDERIVE.clear()
 
     # NOTE: the --icc-profile guards live AFTER direction auto-detection
@@ -7502,6 +7614,7 @@ def cmd_convert(args, from_jxl: bool = True):
     if not args.dry_run:
         _sweep_orphan_temps(dst for _, dst in pairs)
         _record_planned_outputs(pairs)
+        _record_source_ids_at_planning(pairs)
     pairs, _refused = _provenance_filter(
         pairs, args.mode,
         output_arg=args.output, source_root=_prov_src_root(args),
@@ -7787,7 +7900,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
             continue
         if _source_changed_since_read(src_path):
             _delete_stats["kept"] += 1
-            logger.warning(f" KEEP (source changed since this run read it (re-exported or rewritten during the run?) — its current version was never archived) | {src_path.name}")
+            logger.warning(f" KEEP (source changed since this run read it (edited or re-exported during the run?) — the version on disk now may not be the one archived; the next run judges it) | {src_path.name}")
             continue
         if _interrupted():
             # Read again right before the delete (#702, review N1).
@@ -7882,6 +7995,7 @@ def cmd_auto(args):
     global _counter, DELETE_SOURCE, STORE_MD5
     _counter = {"done": 0, "total": 0}
     _planned_outputs.clear()        # run-scoped (#615)
+    _planned_source_ids.clear()     # run-scoped (A-017)
     _FORCE_REDERIVE.clear()
 
     if args.icc_profile and not MAGICK_AVAILABLE:
@@ -8350,6 +8464,7 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
     if not args.dry_run:
         _sweep_orphan_temps(dst for _, dst in pairs)
         _record_planned_outputs(pairs)
+        _record_source_ids_at_planning(pairs)
     pairs, _refused = _provenance_filter(
         pairs, args.mode,
         decode_lossless=(use_transcode and all(
@@ -9216,6 +9331,7 @@ def main():
             sys.exit(1)
 
     _planned_outputs.clear()        # run-scoped (#615)
+    _planned_source_ids.clear()     # run-scoped (A-017)
 
     # Emitted BEFORE the exits below: a run with failures is exactly the run the
     # wrapper most needs the summary from. A cancelled run recorded nothing, so

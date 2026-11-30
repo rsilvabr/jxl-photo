@@ -77,8 +77,12 @@ def _jxl(path: Path, seed: int, distance="1"):
     from PIL import Image
     path.parent.mkdir(parents=True, exist_ok=True)
     png = path.parent / f"_{uuid.uuid4().hex}.png"
-    Image.fromarray((np.random.default_rng(seed).random((48, 64, 3)) * 255)
-                    .astype("uint8")).save(png)
+    # Photo-like (a gradient plus grain), not pure noise: since 2.31.1-dev6 a
+    # deleting or in-place recompression decodes and compares (VERIFY_ROUNDTRIP,
+    # the owner's decision #1), and noise re-encoded lossy is below the 20 dB floor.
+    grad = np.linspace(0.1, 0.9, 64)[None, :, None] * np.ones((48, 64, 3))
+    grain = np.random.default_rng(seed).random((48, 64, 3)) * 0.1
+    Image.fromarray(((grad + grain) * 255).astype("uint8")).save(png)
     try:
         subprocess.run(["cjxl", str(png), str(path), "-d", distance, "-e", "3",
                         "--container=1"], check=True, capture_output=True)

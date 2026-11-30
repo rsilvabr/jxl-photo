@@ -12,6 +12,7 @@ per remaining file instead of latching the disk-full abort the scripts already
 have for exactly this.
 """
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -44,6 +45,23 @@ def _staged(tmp_path, name="out.bin", size=4096):
     return src
 
 
+def _other_volume(monkeypatch, mod, staged, fake_copy):
+    """The staging folder on another drive (R3, A-019): os.rename of the staged
+    file fails as across drives, and the copy that follows is `fake_copy` —
+    the step each test below breaks. Since 2.31.1-dev6 a move out of staging
+    is os.rename, then copy2 when the rename fails (shutil.move is not used
+    any more)."""
+    real_rename = os.rename
+
+    def rename(a, b, *args, **kw):
+        if os.path.normcase(str(a)) == os.path.normcase(str(staged)):
+            raise OSError(18, "Invalid cross-device link (simulated)", str(a))
+        return real_rename(a, b, *args, **kw)
+
+    monkeypatch.setattr(mod.os, "rename", rename)
+    monkeypatch.setattr(mod.shutil, "copy2", lambda a, b, *x, **k: fake_copy(a, b))
+
+
 @pytest.mark.parametrize("mod", MODULES, ids=IDS)
 def test_a_successful_move_still_reports_true(mod, tmp_path):
     src = _staged(tmp_path)
@@ -64,7 +82,7 @@ def test_a_partial_destination_is_removed(mod, tmp_path, monkeypatch):
         Path(b).write_bytes(b"x" * 100)          # truncated copy
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(mod.shutil, "move", _fake_move)
+    _other_volume(monkeypatch, mod, src, _fake_move)
     assert mod._promote_from_staging(src, dst) is False
     assert not dst.exists(), "the truncated file was left at the destination"
     assert src.exists(), "the complete copy must stay in staging"
@@ -87,7 +105,7 @@ def test_an_existing_output_is_never_touched_by_a_failed_move(mod, tmp_path, mon
         Path(b).write_bytes(b"xx")
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(mod.shutil, "move", _fake_move)
+    _other_volume(monkeypatch, mod, src, _fake_move)
     assert mod._promote_from_staging(src, dst) is False
     assert dst.read_bytes() == b"older complete output"
     assert src.exists(), "the complete copy must stay in staging"
@@ -107,7 +125,7 @@ def test_nothing_is_removed_when_the_staging_copy_is_gone(mod, tmp_path, monkeyp
         Path(a).unlink()
         raise OSError("something after the move")
 
-    monkeypatch.setattr(mod.shutil, "move", _fake_move)
+    _other_volume(monkeypatch, mod, src, _fake_move)
     assert mod._promote_from_staging(src, dst) is False
     assert dst.exists(), "the only remaining copy was deleted"
 
@@ -122,7 +140,7 @@ def test_a_full_destination_latches_the_abort(mod, tmp_path, monkeypatch):
     def _fake_move(a, b):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(mod.shutil, "move", _fake_move)
+    _other_volume(monkeypatch, mod, src, _fake_move)
     monkeypatch.setattr(mod.shutil, "disk_usage",
                         lambda p: shutil._ntuple_diskusage(100, 100, 0))
     assert mod._promote_from_staging(src, dst) is False
@@ -139,7 +157,7 @@ def test_a_locked_file_on_a_healthy_volume_does_not_abort(mod, tmp_path, monkeyp
     def _fake_move(a, b):
         raise OSError(13, "Permission denied")
 
-    monkeypatch.setattr(mod.shutil, "move", _fake_move)
+    _other_volume(monkeypatch, mod, src, _fake_move)
     assert mod._promote_from_staging(src, dst) is False
     assert not mod._aborted(), "one locked file stopped the whole run"
 
@@ -162,7 +180,7 @@ def test_an_untouched_preexisting_output_survives_a_failed_move(mod, tmp_path, m
     def _fake_move(a, b):
         raise PermissionError(13, "Permission denied", b)
 
-    monkeypatch.setattr(mod.shutil, "move", _fake_move)
+    _other_volume(monkeypatch, mod, src, _fake_move)
     assert mod._promote_from_staging(src, dst) is False
     assert dst.read_bytes() == b"original archive, still valid", \
         "a destination the move never touched was deleted"
@@ -170,22 +188,26 @@ def test_an_untouched_preexisting_output_survives_a_failed_move(mod, tmp_path, m
 
 
 @pytest.mark.parametrize("mod", MODULES, ids=IDS)
-def test_a_complete_copy_with_failed_unlink_survives(mod, tmp_path, monkeypatch):
-    """copy2 succeeded and only the staging unlink failed: the destination
-    holds the COMPLETE new output. The old cleanup deleted it and logged it
-    as 'the partial file'."""
+def test_a_complete_copy_that_raised_keeps_the_staged_file(mod, tmp_path, monkeypatch):
+    """The copy finished and then raised (copystat refused, say). Until
+    2.31.1-dev5 a complete temp was put in place (M4: after shutil.move's
+    unlink it could be the only copy). Since R3 the staged file is removed
+    only after the final name holds the output, so it is still there: the
+    temp is removed, the final name is untouched and the output stays in
+    staging (MOVE FAILED)."""
     src = _staged(tmp_path)
     dst = tmp_path / "final" / "out.bin"
     dst.parent.mkdir(parents=True)
 
     def _fake_move(a, b):
         shutil.copyfile(a, b)
-        raise PermissionError(13, "Permission denied", a)  # unlink(src) failed
+        raise PermissionError(13, "Permission denied", b)  # copystat failed
 
-    monkeypatch.setattr(mod.shutil, "move", _fake_move)
+    _other_volume(monkeypatch, mod, src, _fake_move)
     assert mod._promote_from_staging(src, dst) is False
-    assert dst.read_bytes() == b"x" * 4096, "a COMPLETE destination was deleted"
-    assert src.exists()
+    assert not dst.exists()
+    assert src.read_bytes() == b"x" * 4096, "the staged output must stay"
+    assert list(dst.parent.iterdir()) == [], "a temp was left"
 
 
 @pytest.mark.parametrize("mod", MODULES, ids=IDS)
@@ -204,7 +226,7 @@ def test_a_partial_copy_never_reaches_the_final_name(mod, tmp_path, monkeypatch)
         Path(b).write_bytes(b"PAR")  # truncated mid-copy
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(mod.shutil, "move", _fake_move)
+    _other_volume(monkeypatch, mod, src, _fake_move)
     assert mod._promote_from_staging(src, dst) is False
     assert seen and seen[0] != dst and seen[0].parent == dst.parent, \
         "the copy must go to a temp in the destination folder, not onto the output"

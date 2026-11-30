@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #788.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #799.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-101 — the file a gate judged, checked again before it acts](#round-101--the-file-a-gate-judged-checked-again-before-it-acts-2026-11-30) | 2026-11-30 | v2.31.1-dev6 (not published) | #788–#798 (11) |
 | [Round-100 — an XMP ExifTool could not parse read as "no tag"](#round-100--an-xmp-exiftool-could-not-parse-read-as-no-tag-2026-11-30) | 2026-11-30 | v2.31.1-dev5 (not published) | #780–#787 (8) |
 | [Round-99 — a file that could not be read was taken for one without a record](#round-99--a-file-that-could-not-be-read-was-taken-for-one-without-a-record-2026-11-30) | 2026-11-30 | v2.31.1-dev4 (not published) | #770–#779 (10) |
 | [Round-98 — a Ctrl+C reached the tools; an edited export was written over](#round-98--a-ctrlc-reached-the-tools-an-edited-export-was-written-over-2026-11-27) | 2026-11-27 | v2.31.1-dev2 (not published) | #767–#769 (3) |
@@ -118,6 +119,42 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-101 — the file a gate judged, checked again before it acts (2026-11-30)
+
+Round R3 of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-014 … A-019, A-085, A-086, the
+owner's decisions #1, #2, #3, #12 — with its complement of 30/11, the
+`VERIFY_STAGING_COPY` setting — and #16). The rule of the round: the
+identity of the file a gate judged is kept from the judgement and checked
+again right before the unlink or the swap. Rare cases all: a file saved over
+or re-exported during a run, two runs on one output, a copy to another drive
+that damages bytes without an error, an ExifTool failure, a `checksums.md5`
+held by another program. Fixed with
+`tests/test_auditfix_r3_recheck_before_acting.py` (real codecs and ExifTool,
+hostile folders), which fails on v2.31.1-dev5; the same file pins three
+guards no test had (the audit's A-159/D12, the decoder's "never left
+staging", at the gate itself; A-160/T08, the transcoder's "source changed
+since read"; A-161/R01, the recompressor's unread group markers) — the three
+mutations of F5-5 die against it. Older tests whose fixtures were pure noise
+(below the 20 dB floor once a deleting or in-place recompression checks its
+pixels) got photo-like fixtures, and the tests that broke the move out of
+staging through `shutil.move` break its new steps (`os.rename`, then
+`shutil.copy2`).
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 788 | A-014: the recompressor's delete gate asked "did the source change?" in its first pass and deleted in its third without asking again — after every other file's checks (a round-trip decode each with `--delete-skipped`): a source rewritten in between was deleted, its new version never read. Pass 3 now asks again right before each unlink, the source as this run read it and the output as this run wrote it (`_changed_now`: `_source_changed_since_read`, `_changed_since_promoted`); a multi-page document's pages are all asked before its first unlink, and one that changed keeps the group. | jxl_recompressor.py | Fixed |
+| 789 | A-015: the decoder's gate checked that the final TIFF exists, is whole and is on the disk, never that it is still the TIFF this run wrote: one saved over between the move and the gate (a crop, another run's output) certified the deletion of the JXL. The (size, mtime_ns) of each TIFF is kept right after the local swap or the move out of staging (`_note_written`, `_written_outputs`, cleared per run and in `_SERVE_FILE_CACHES`) and checked right before the delete (`_changed_since_written`): a TIFF that changed keeps its group. | jxl_tiff_decoder.py | Fixed |
+| 790 | A-016: `--provenance adopt` compared the TIFF with its unmarked archive at planning, then stamped the `srcsum` of the TIFF as it was AFTER the confirmation: a TIFF changed meanwhile (its date kept) was stamped as archived, never compared, and deleted. The adopt check keeps the TIFF's stat and content id BEFORE it judges the pair; the stamp writes that id (`_provenance_marker_args(srcsum=)`, a new last parameter) and is skipped, with a WARNING, when the TIFF changed since (`_changed_since`) — the gate then keeps the TIFF. Both routes (with the scan and `--no-adopt-scan`). | jxl_tiff_encoder.py, jxl_photo_common.py | Fixed |
+| 791 | A-017: the transcoder judged an existing archive against its JPEG at planning only (the checksum line), and the worker decided by date: a JPEG edited during the run, before its turn, was archived over the archive of its previous version. The state of every JPEG/PNG source whose output exists is kept at planning (`_record_source_ids_at_planning`, `_planned_source_ids`, cleared per run and in `_SERVE_FILE_CACHES`) and checked right before an existing output is replaced (`_refuse_if_source_changed` in `encode_one_transcode` and `encode_to_jxl`; the staging movers): such a file is refused, an error of the run, the archive untouched; the next run judges the new version. The gate's line for a source changed since it was read no longer says "its current version was never archived". | jxl_jpeg_transcoder.py | Fixed |
+| 792 | A-018: the move out of staging checked the final name before the copy (#615) and ended with `os.replace`: a file another run wrote there during a copy to another drive was replaced. `_promote_from_staging` takes the caller's checker (`changed=`, a new last parameter: the encoder, the transcoder and the recompressor pass `_output_changed_since_planned`, the decoder `_judged_change_reason`) and asks it again after the copy; the final step is `_rename_into_place` (the rule of `_swap_into_place`, now one copy for both): an output that was not there when the move began is renamed in without replacing. Any refusal undoes the move (the temp renamed back into staging, or the copy removed) — MOVE FAILED, kept in staging — and the staged file is removed only once the final name holds the output. | jxl_photo_common.py, the four backends | Fixed |
+| 793 | A-019 and the owner's decision #12: whether a move out of staging is a copy was decided by the volumes' serial numbers (`_same_volume`), which say "one volume" for a share of the same disk (`\\localhost\C$`) where a rename fails — the copy went uncompared even in a run that deletes (#749 reopened). The rename now decides: `os.rename` first, and when it fails, `shutil.copy2` compared with the staged file (size + MD5) — in a run that deletes always, in any other run unless the new setting `VERIFY_STAGING_COPY` (True, at the top of the four backends, in the overlay — not a safety setting: the owner can turn it off from menu 9) is off. `_same_volume` is gone. | jxl_photo_common.py, the four backends | Fixed |
+| 794 | A-085 and the owner's decision #2: in place, group markers that could not be read were read as "no group" (a fail open written in the docstring): a page that failed left its siblings replaced, one document in two generations. `_hold_incomplete_in_place_groups` now makes every runnable in-place item `skip_unread` (an error of the file, not replaced) when the read is incomplete, and `process_group` holds every in-place item when its own read fails. | jxl_recompressor.py | Fixed |
+| 795 | A-086: `--repair-jbrd` replaced the file first and wrote its `checksums.md5` lines after: with the db held by another program, the repaired file kept the OLD JPEG's line, every later audit said `REBUILDS ANOTHER JPEG` and no run could fix it. The lines (the rebuilt JPEG's MD5, the copy's self-hash) are written before the swap; a line that cannot be written leaves the file as it was (`STILL BROKEN`, repaired by the next run). The EXIF-layout fix writes its self-hash line before its swap too, and says it is only the self-hash. | jxl_jpeg_transcoder.py | Fixed |
+| 796 | The owner's decision #1: the recompressor's `VERIFY_ROUNDTRIP` (False) checked only with `--verify-roundtrip`, so an in-place recompression or a deleting one replaced or deleted a source on structural checks alone. It is now True and means what the encoder's does — the gate's switch (`_verify_wanted`): a run that deletes its sources and every file replaced in place decode the re-encode and compare it with the source first; a plain copy to another folder is not checked, a derivative never; `--verify-roundtrip` (`_VERIFY_TYPED`) checks every re-encode. The memory budget reads the effective rule (`_VERIFY_IN_RUN`), and a run that checks without djxl, numpy or imagecodecs exits 2 before any file. Still a safety setting (not in the overlay). | jxl_recompressor.py | Fixed |
+| 797 | The owner's decision #3: the recompressor's gate refusal of a whole run ("Group markers could not be read … NOTHING will be deleted") was an ERROR line in a run that ended with 0 and 0 errors. `_delete_gate` returns its failures; the run counts them (exit 1, the JSON summary's `errors`). A per-file KEEP is not an error. The other three backends have no gate that gives up a whole run. | jxl_recompressor.py | Fixed |
+| 798 | The owner's decision #16: the Ctrl+C line said "no source is deleted" while an in-place replacement in progress completes its swap (by design: a file half swapped is worse). The line (and the recompressor's page, `AGENTS.md`) now say that no new file starts and nothing is deleted from then on, and that the files in progress finish, an in-place swap included. No change in behaviour. | jxl_photo_common.py | Fixed |
 
 ## Round-100 — an XMP ExifTool could not parse read as "no tag" (2026-11-30)
 

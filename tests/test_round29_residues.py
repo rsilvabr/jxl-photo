@@ -163,6 +163,33 @@ def test_the_decoder_none_warning_uses_the_predicate_too(tmp_path):
 
 # ── #293: a stranded output keeps its checksum somewhere ────────────────────
 
+def _fail_moves_out_of(monkeypatch, staging):
+    """Every move out of `staging` fails (a locked destination). Since
+    2.31.1-dev6 a move out of staging is os.rename, then shutil.copy2 when the
+    rename fails — shutil.move is not used any more: both are made to fail
+    for a source in staging, and only for one."""
+    import os as _os
+    import shutil as _shutil
+    real_rename, real_copy2 = _os.rename, _shutil.copy2
+    root = _os.path.normcase(str(staging))
+
+    def _in(p):
+        return _os.path.normcase(str(p)).startswith(root)
+
+    def rename(a, b, *x, **k):
+        if _in(a):
+            raise OSError("destination locked")
+        return real_rename(a, b, *x, **k)
+
+    def copy2(a, b, *x, **k):
+        if _in(a):
+            raise OSError("destination locked")
+        return real_copy2(a, b, *x, **k)
+
+    monkeypatch.setattr(_os, "rename", rename)
+    monkeypatch.setattr(_shutil, "copy2", copy2)
+
+
 def test_the_staging_db_survives_a_failed_move(tmp_path, monkeypatch):
     """The hash of a file still in staging lived only in the staging db, and
     the db was deleted anyway."""
@@ -170,20 +197,15 @@ def test_the_staging_db_survives_a_failed_move(tmp_path, monkeypatch):
     staging.mkdir()
     _jpeg(tmp_path / "root" / "a.jpg")
 
-    real_move = tr.shutil.move
-
-    def _fail_move(a, b):
-        raise OSError(13, "Permission denied")
-
     monkeypatch.setattr(tr, "TEMP2_DIR", str(staging))
-    monkeypatch.setattr(tr.shutil, "move", _fail_move)
+    _fail_moves_out_of(monkeypatch, staging)
     monkeypatch.setattr(tr, "DELETE_SOURCE", False)
     tr._reset_abort()
     src = tmp_path / "root" / "a.jpg"
     out = tmp_path / "root" / "out" / "a.jxl"
     tr.process_group_transcode([(src, out)], 1, decode=False, verify=False, mode=3,
                                reconvert_val=True, smart=False, effort=1)
-    monkeypatch.setattr(tr.shutil, "move", real_move)
+    monkeypatch.undo()
 
     assert (staging / tr.CHECKSUMS_FILENAME).exists(), (
         "the only copy of the stranded file's checksum was deleted")

@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev5"
+TOOLKIT_VERSION = "2.31.1-dev6"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -532,6 +532,13 @@ TEMP2_DIR = None
 # destination when each folder group finishes. Separates read I/O (HDD with TIFFs)
 # from write I/O (SSD for new JXLs), reducing seek contention on HDDs.
 # Example: r"E:\\staging_jxl"
+
+VERIFY_STAGING_COPY = True
+# A move out of staging to ANOTHER drive is a copy. True -> the copy is read
+# back and compared with the staged file (size + MD5) before it takes the final
+# name, in every run. False -> only in a run that deletes its sources (there
+# the comparison always runs, whatever this says). One drive: a rename, never
+# compared (nothing to compare).
 
 OVERWRITE = "smart"
 # False   -> skip JXLs that already exist at the final destination. Safe for resuming.
@@ -1269,6 +1276,7 @@ _OVERLAY_SETTINGS = {
     "EXIFTOOL_BATCH_TIMEOUT": ("int", 1, None),
     "TEMP_DIR": ("path?",),
     "TEMP2_DIR": ("path?",),
+    "VERIFY_STAGING_COPY": ("bool",),
     "WORKER_MEMORY_FRACTION": ("float", 0.0, 2.0),   # 0 = no cap; above 1 trusts the estimate
     "WORKER_MEMORY_LIMIT": ("choice", "both", "commit", "physical"),
     "USE_RAM_FOR_PNG": ("bool",),
@@ -5900,7 +5908,7 @@ def process_group(group_items: list, workers: int, mode: int = 0):
                 logger.error(f"  REFUSED, kept in staging | {write_jxl.name} -> "
                              f"{final_jxl} | {_why}")
                 continue
-            if _promote_from_staging(write_jxl, final_jxl):
+            if _promote_from_staging(write_jxl, final_jxl, _output_changed_since_planned):
                 moved += 1
                 moved_finals.add(os.path.normcase(str(final_jxl)))
             else:
@@ -7654,6 +7662,17 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                 if args.dry_run:
                     _would_adopt.append((t, j))
                     continue
+                # A-016: the TIFF as it is BEFORE it is judged — the stamp
+                # writes THIS content id, and is skipped when the TIFF has
+                # changed by then (the confirmation can take minutes): the
+                # version compared here is the only one ever proven.
+                try:
+                    _t_id = (os.stat(t), _file_content_id(t))
+                except OSError as e:
+                    _bad_sources.setdefault(
+                        str(t), (j, f"the TIFF could not be read for the adopt check "
+                                    f"({e}) — not stamped"))
+                    continue
                 # Another photo of the same name — a burst frame, a tripod
                 # sequence — can be closer in pixels than any floor; its
                 # capture time is not the same (rc7, F1). Checked with
@@ -7666,7 +7685,7 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                                     f"its {_other} — not stamped"))
                     continue
                 if not ADOPT_SCAN:
-                    _adopted_blind.append((t, j))
+                    _adopted_blind.append((t, j, _t_id))
                     continue
                 # The ARCHIVE's own kind decides the comparison: a lossless one
                 # must decode pixel-identical, a lossy one reach ADOPT_MIN_PSNR
@@ -7682,7 +7701,7 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                 _ok_v, _detail = _verify_roundtrip_page(t, page_idx, j, _d_adopt,
                                                         min_psnr=ADOPT_MIN_PSNR)
                 if _ok_v:
-                    _adopted.append((t, j))
+                    _adopted.append((t, j, _t_id))
                     continue
                 # A lossy archive below ADOPT_MIN_PSNR can still be this photo's,
                 # written at a high distance: name that cause and its remedy —
@@ -7699,7 +7718,7 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                     "--provenance adopt to verify and stamp it"
                     if _unmarked else "it was made from a different source")
             _bad_sources.setdefault(str(t), (j, _why))
-        for _t, _j in _adopted_blind:
+        for _t, _j, _id in _adopted_blind:
             logger.warning(f"  ADOPTED without proof (--no-adopt-scan) | {_j.name}")
         if _would_adopt:
             logger.info(
@@ -8184,9 +8203,18 @@ def main():
         # exited 3 having already modified the archive.
         if provenance_to_stamp:
             _stamped = 0
-            for _t, _j in provenance_to_stamp:
+            for _t, _j, (_t_st, _t_sum) in provenance_to_stamp:
+                if _changed_since(_t, _t_st):
+                    # A-016: the TIFF changed after the adopt check (during the
+                    # confirmation, say): the version on disk was never
+                    # compared with this output. No stamp — the gate then
+                    # keeps the TIFF (no provenance for its skipped output).
+                    logger.warning(f"  NOT stamped | {_j.name}: {_t.name} changed after the "
+                                   f"adopt check — this run keeps it; run again to check "
+                                   f"its new version")
+                    continue
                 _why = _rewrite_master_relation(
-                    _j, _provenance_marker_args(_t), _source_path_id(_t))
+                    _j, _provenance_marker_args(_t, srcsum=_t_sum), _source_path_id(_t))
                 if _why is None:
                     _stamped += 1
                 else:

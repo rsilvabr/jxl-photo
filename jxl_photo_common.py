@@ -44,7 +44,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev5"
+TOOLKIT_VERSION = "2.31.1-dev6"
 
 
 class Script:
@@ -2445,55 +2445,104 @@ def _same_file_bytes(a, b) -> bool:
         return False
 
 
-def _same_volume(a, b) -> bool:
-    """Do these two paths live on one volume — a move between them a rename,
-    whose bytes cannot change (rc8, L4)? Unknown (a stat that fails, a volume
-    with no serial number: st_dev 0) is False: the copy is then compared."""
-    try:
-        da, db = os.stat(a).st_dev, os.stat(b).st_dev
-    except OSError:
-        return False
-    return da == db and da != 0
+def _rename_into_place(tmp_path, final_path, may_replace) -> None:
+    """The last step of every swap: os.replace when the final name may be
+    replaced, else os.rename, which on Windows refuses an existing target
+    (FileExistsError) — a file that appears at the final name in between is
+    never replaced (#615; _swap_into_place and _promote_from_staging, A-018)."""
+    if os.name == "nt" and not may_replace:
+        os.rename(str(tmp_path), str(final_path))
+        return
+    os.replace(str(tmp_path), str(final_path))
 
 
-def _promote_from_staging(g, write_path, final_path) -> bool:
+def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
     """Move one finished output out of staging. True when it landed.
 
     The move goes to a temp file IN THE DESTINATION FOLDER first and only then
-    over the final name with an atomic os.replace (E6/X3 of the 2026-10-08
-    audit). A plain shutil.move onto an existing output is copy2 + unlink on
-    Windows — even on one volume, since os.rename refuses an existing target —
-    and copy2 TRUNCATES the destination first: a kill or power cut mid-copy
-    left the old archive destroyed and a partial file with a fresh mtime that
-    smart sync then treats as up to date forever. Now the final name holds
-    either the old file or the complete new one, never a mix.
+    to the final name (E6/X3 of the 2026-10-08 audit): a copy straight onto an
+    existing output truncates it first, and a kill or power cut mid-copy left
+    the old archive destroyed and a partial file with a fresh mtime that smart
+    sync then treats as up to date forever. The final name holds either the
+    old file or the complete new one, never a mix. The steps (R3: A-018, A-019,
+    the owner's decision #12):
 
-    When the move raises, what reached the temp decides: a COMPLETE copy (the
-    copy finished, only the staging unlink or the final rename failed) is put
-    in place — after a successful copy+unlink it may be the only copy left —
-    and a partial one is removed (the good copy is still in staging; the
-    destination was never touched). A destination volume that is simply FULL
-    also has to stop the run rather than produce one MOVE FAILED line per
-    remaining file, which is what the disk-full abort exists for.
+    1. os.rename into the temp. It works = one volume: the bytes cannot
+       change, nothing to compare. It fails = another volume (or a path a
+       rename does not cross; the volume's serial number is NOT asked: a
+       share of the same disk, \\\\localhost\\C$, has the same one and a
+       rename still fails — A-019): shutil.copy2, then the copy is compared
+       with the staged file (size + MD5) — in a run that deletes always
+       (#749: the gates proved the STAGED file), in any other run unless the
+       script's VERIFY_STAGING_COPY is off. A copy that differs is a MOVE
+       FAILED, the staged file kept.
+    2. The final name is checked again with the caller's checker `changed`
+       (final_path -> the reason it must not be written now, or None): the
+       caller checked BEFORE the move, and a copy to another volume takes
+       long enough for another run to write that name (A-018). A reason =
+       the move is undone (the temp renamed back into staging, or the copy
+       removed) and MOVE FAILED, kept in staging.
+    3. _rename_into_place: an output that was not there when the move began
+       is renamed in without replacing (a file that appears meanwhile is not
+       replaced: the same undo); one that was there (and that the checker
+       accepted) is replaced.
+    4. Only then, on the copy route, is the staged file removed: the only
+       complete copy is never gone before the final name holds it.
+
+    When a step raises, the staged file is still there (the rename route: the
+    temp is renamed back): the temp, complete or partial, is removed and the
+    destination was never touched. Only when the staged file is gone too is a
+    complete temp put in place (it is the only copy left). A destination
+    volume that is simply FULL also has to stop the run rather than produce
+    one MOVE FAILED line per remaining file, which is what the disk-full
+    abort exists for.
     """
     try:
         size = write_path.stat().st_size
     except OSError:
         size = 0
     tmp = final_path.parent / f"{uuid.uuid4().hex}_{final_path.name}.tmp"
+    # Step 3's rule: an output that was not there when the move began is never
+    # replaced, whatever appears there meanwhile (_swap_into_place's rule for
+    # an output planned as absent; it holds without a checker too).
+    try:
+        existed = os.path.lexists(final_path)
+    except OSError:
+        existed = False
+    renamed = False          # the temp IS the staged file (one volume)
     compare = False
+
+    def _undo(why):
+        g.logger.error(f"  MOVE FAILED, kept in staging | {write_path.name} -> "
+                       f"{final_path} | {why} — the output name changed while the file "
+                       f"was moved; nothing was overwritten")
+        if renamed:
+            try:
+                os.rename(str(tmp), str(write_path))
+            except OSError as e2:
+                g.logger.error(f"    The output is at {tmp} ({e2}): move it back into "
+                               f"staging or out of that folder before the next run.")
+        else:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        return False
+
     try:
         final_path.parent.mkdir(parents=True, exist_ok=True)
-        # rc8 (Fable's L4): a move to another volume is a copy. In a run that
-        # deletes, the copy is compared with the staged file BEFORE the staged
-        # file goes and before the copy replaces anything — #572's check lived
-        # in the recompressor's in-place swap only, and after a copy that
-        # damaged bytes without an error three gates deleted their source on a
-        # proof made on the staged file. One volume: a rename, nothing to compare.
-        compare = bool(g.DELETE_SOURCE) and not _same_volume(write_path, final_path.parent)
-        if compare:
+        try:
+            os.rename(str(write_path), str(tmp))
+            renamed = True
+        except OSError:
+            if not write_path.exists():
+                raise
+            # rc8 (Fable's L4) and R3 (#12): a move to another volume is a
+            # copy; the copy is compared with the staged file BEFORE the
+            # staged file goes and before the copy replaces anything.
+            compare = bool(g.DELETE_SOURCE) or bool(g.VERIFY_STAGING_COPY)
             shutil.copy2(str(write_path), str(tmp))
-            if not _same_file_bytes(write_path, tmp):
+            if compare and not _same_file_bytes(write_path, tmp):
                 g.logger.error(f"  MOVE FAILED, kept in staging | {write_path.name} -> "
                                f"{final_path} | the copy in the destination folder is not "
                                f"the staged file byte for byte (a damaged copy)")
@@ -2502,39 +2551,64 @@ def _promote_from_staging(g, write_path, final_path) -> bool:
                 except OSError:
                     pass
                 return False
-            write_path.unlink()
-        else:
-            shutil.move(str(write_path), str(tmp))
-        os.replace(str(tmp), str(final_path))
+        why = changed(final_path) if changed is not None else None
+        if why:
+            return _undo(why)
+        try:
+            _rename_into_place(tmp, final_path, existed)
+        except FileExistsError:
+            return _undo("a file appeared at the output path while the file was moved "
+                         "(another run writing the same folder?)")
+        if not renamed:
+            try:
+                write_path.unlink()
+            except OSError as e2:
+                g.logger.warning(f"  The staged copy {write_path.name} could not be removed "
+                                 f"({e2}); the output is in place at {final_path}")
         return True
     except OSError as e:
         g.logger.error(f"  MOVE FAILED, kept in staging | {write_path.name} -> "
-                     f"{final_path} | {e}")
+                       f"{final_path} | {e}")
+        if renamed:
+            try:
+                os.rename(str(tmp), str(write_path))
+            except OSError as e2:
+                g.logger.error(f"    The COMPLETE output is at {tmp} ({e2}): move it back "
+                               f"into staging or rename it to {final_path.name} before "
+                               f"the next run.")
+            g._abort_if_disk_full(final_path.parent, size)
+            return False
         try:
             landed = tmp.stat().st_size if tmp.exists() else None
         except OSError:
             landed = None
         if landed is not None:
-            complete = size > 0 and landed == size
-            if complete and compare and write_path.exists():
-                complete = _same_file_bytes(write_path, tmp)
-            if complete:
-                try:
-                    os.replace(str(tmp), str(final_path))
-                    g.logger.error("    The copy itself finished — the destination now "
-                                 "holds the COMPLETE output.")
-                except OSError as e2:
-                    g.logger.error(f"    The COMPLETE output is at {tmp}: rename it to "
-                                 f"{final_path.name} once the problem is fixed ({e2}).")
-            else:
+            if write_path.exists():
                 try:
                     tmp.unlink()
-                    g.logger.error("    Removed the partial copy; the destination was "
-                                 "never touched and the complete copy is still in "
-                                 "staging.")
+                    g.logger.error("    Removed the copy in the destination folder; the "
+                                   "destination was never touched and the complete "
+                                   "output is still in staging.")
                 except OSError as e2:
-                    g.logger.error(f"    Could NOT remove the partial copy {tmp} ({e2}); "
-                                 f"the destination itself was never touched.")
+                    g.logger.error(f"    Could NOT remove the copy {tmp} ({e2}); the "
+                                   f"destination itself was never touched.")
+            elif size > 0 and landed == size:
+                # The staged file is gone: this temp is the only copy left.
+                why = changed(final_path) if changed is not None else None
+                if why:
+                    g.logger.error(f"    The COMPLETE output is at {tmp}: the output name "
+                                   f"changed meanwhile ({why}) — move it where it belongs.")
+                else:
+                    try:
+                        _rename_into_place(tmp, final_path, existed)
+                        g.logger.error("    The copy itself finished — the destination "
+                                       "now holds the COMPLETE output.")
+                    except OSError as e2:
+                        g.logger.error(f"    The COMPLETE output is at {tmp}: rename it to "
+                                       f"{final_path.name} once the problem is fixed ({e2}).")
+            else:
+                g.logger.error(f"    The staged file is gone and the copy at {tmp} is "
+                               f"incomplete ({landed} of {size} bytes).")
         g._abort_if_disk_full(final_path.parent, size)
         return False
 
@@ -4628,10 +4702,16 @@ def _provenance_proves_archive(g, info: dict, src_paths, mode_check: str) -> boo
         return False
 
 
-def _provenance_marker_args(g, src_paths):
-    """exiftool argfile lines recording WHICH source made an output."""
+def _provenance_marker_args(g, src_paths, srcsum=None):
+    """exiftool argfile lines recording WHICH source made an output.
+    `srcsum`: the content id the caller computed BEFORE it judged the pair
+    (the adopt stamp, A-016) — written as it is instead of hashing the
+    source again now."""
     first = src_paths[0] if isinstance(src_paths, (list, tuple)) else src_paths
     lines = ["-XMP-dc:Relation+=" + g.SRC_PREFIX + g._source_path_id(first)]
+    if srcsum is not None:
+        lines.append("-XMP-dc:Relation+=" + g.SRCSUM_PREFIX + srcsum)
+        return lines
     try:
         lines.append("-XMP-dc:Relation+=" + g.SRCSUM_PREFIX + g._file_content_id(src_paths))
     except OSError:
@@ -6041,9 +6121,10 @@ def _ctrl_c_finishes_the_run(g, armed=True):
         g._ctrl_c_seen = True
         if g._abort_reason is None:
             g._abort_reason = _CTRL_C_REASON
-        g.logger.error("Interrupted (Ctrl+C): no other file starts and no source is deleted; "
-                       "the files in progress finish, then the summary. Ctrl+C again stops "
-                       "at once.")
+        g.logger.error("Interrupted (Ctrl+C): no new file starts and no source is deleted "
+                       "from now on; the files in progress finish — an in-place "
+                       "replacement in progress completes its swap — then the summary. "
+                       "Ctrl+C again stops at once.")
     on_ctrl_c._jxlphoto_script = g._g     # _ctrl_c_handler_active
 
     # A run starts with no press: a flag left by an earlier run in the same
@@ -6358,17 +6439,15 @@ def _swap_into_place(g, tmp_path, final_path) -> None:
         raise RuntimeError(f"REFUSED to write {Path(final_path).name}: {why} — "
                            f"nothing was overwritten and the source is kept")
     key = os.path.normcase(os.path.abspath(str(final_path)))
-    if os.name == "nt" and key in g._planned_outputs and g._planned_outputs[key] is None:
-        try:
-            os.rename(str(tmp_path), str(final_path))
-        except FileExistsError:
-            raise RuntimeError(
-                f"REFUSED to write {Path(final_path).name}: a file appeared at the "
-                f"output path after this run planned it (another run writing the "
-                f"same folder?) — nothing was overwritten and the source is kept"
-            ) from None
-        return
-    os.replace(str(tmp_path), str(final_path))
+    planned_absent = key in g._planned_outputs and g._planned_outputs[key] is None
+    try:
+        _rename_into_place(tmp_path, final_path, may_replace=not planned_absent)
+    except FileExistsError:
+        raise RuntimeError(
+            f"REFUSED to write {Path(final_path).name}: a file appeared at the "
+            f"output path after this run planned it (another run writing the "
+            f"same folder?) — nothing was overwritten and the source is kept"
+        ) from None
 
 
 def _file_digest_cached(g, path) -> bytes:

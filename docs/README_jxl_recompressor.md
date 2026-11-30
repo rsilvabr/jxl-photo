@@ -14,7 +14,9 @@ ICC copy (`jxlphoto-iccprofile`), EXIF/XMP/IPTC metadata, provenance markers
 
 - **cjxl / djxl** — [libjxl releases](https://github.com/libjxl/libjxl/releases), on PATH
 - **exiftool** — [exiftool.org](https://exiftool.org), on PATH (metadata never round-trips through cjxl; it is copied with exiftool)
-- **numpy + imagecodecs** — only needed for `--verify-roundtrip`
+- **numpy + imagecodecs** — needed for `--verify-roundtrip` and, since
+  2.31.1-dev6, for every run that deletes its sources or replaces them in
+  place (`VERIFY_ROUNDTRIP`)
 - **ImageMagick + Pillow** — only needed for derivatives (`--output-icc`, `--resize-long/-short/-percent`, `--sharpen`)
 
 ## Quick start
@@ -412,8 +414,10 @@ archive, or a file that is no JPEG archive at all — with
 ## Deleting the originals
 
 `--delete-source` removes each source JXL — unless the JXL changed on disk
-since this run read it (it is then KEPT: its current version was never
-recompressed) — after its output is:
+since this run read it, or its output changed since this run wrote it (it is
+then KEPT; both are asked again right before the delete, and for a
+multi-page document for every page before the first is deleted) — after its
+output is:
 
 1. written and verified at its **final** path (container box-chain walk), and
 2. for verbatim copies, **MD5-matched** against the source, and
@@ -421,10 +425,21 @@ recompressed) — after its output is:
    (`--provenance path|content` via the `jxlphoto-src:`/`jxlphoto-srcsum:`
    markers).
 
-`--verify-roundtrip` additionally decodes both sides and compares pixels
-before deleting — pixel-exact for lossless→lossless, brightness/PSNR sanity
-floors when a lossy step is involved (`VERIFY_LOSSY_MIN_MEAN_RATIO`,
-`VERIFY_LOSSY_MIN_PSNR`). `--delete-skipped` widens the deletion to sources
+4. decoded and compared with its source, pixel by pixel — pixel-exact for
+   lossless→lossless, brightness/PSNR sanity floors when a lossy step is
+   involved (`VERIFY_LOSSY_MIN_MEAN_RATIO`, `VERIFY_LOSSY_MIN_PSNR`).
+
+That last check is `VERIFY_ROUNDTRIP` (on since 2.31.1-dev6, as in the
+encoder): it runs in every run that deletes its sources and for every file
+replaced in place (mode 8, mode 0 without an output folder) — a re-encode
+that does not compare is an error, and its source stays. A plain copy to
+another folder without a delete is not checked; `--verify-roundtrip` checks
+every re-encode of the run. A derivative is never checked (it is not a
+copy). It needs djxl, numpy and imagecodecs: a run that checks exits 2 before
+any file without them.
+
+If the group markers of the run cannot be read (an ExifTool failure),
+NOTHING is deleted and the run ends with exit 1. `--delete-skipped` widens the deletion to sources
 whose output already existed (finishing an interrupted archive). The existing
 output must pass every gate — and for a skipped **re-encode** that includes the
 provenance proof, in **every** mode: its `jxlphoto-src`/`jxlphoto-srcsum`
@@ -453,7 +468,7 @@ not in the run at all: each page records how many the split produced
 single file given as input, a sibling left out — is kept whole.
 
 In-place runs (mode 0/8, and staging promotions) replace the source only
-after the re-encode passed every gate, via a temp file in the destination
+after the re-encode passed every gate (its pixel check included, see above), via a temp file in the destination
 folder and a same-volume atomic `os.replace` — a cross-volume move failure
 can no longer leave the original destroyed with the only good copy stranded
 in staging under a UUID name. The source must also still be the file the run
@@ -467,7 +482,10 @@ run vetoes the replacement of
 the whole group (`GROUP HELD IN PLACE`, the re-encodes discarded). The
 all-or-nothing rule the delete gate applies to deletion therefore extends
 to the replacement itself, and no document is ever left spread across two
-generations. A page whose re-encode is no smaller than the original
+generations. When the group markers cannot be read at all (an ExifTool
+failure), no file of the run is replaced in place: each is an error, left
+as it is, and the next run tries again — a page replaced alone could split
+a document. A page whose re-encode is no smaller than the original
 (keep-smaller) holds its group the same way, and the line says so: such a
 group is re-encoded, and held, on every run — `--no-keep-smaller` replaces
 it whole.
@@ -903,7 +921,8 @@ input / output        Input JXL file or folder / optional output (modes 0 and 2;
 --encode-tag MODE     history/comment/title/xmp/software/off — a visible copy of the new d=/e= (always in xmpMM:History; default: history)
 --delete-source       Delete each source JXL after its output is verified
 --delete-skipped      Also delete sources whose output already existed
---verify-roundtrip    Decode and compare pixels before deleting
+--verify-roundtrip    Decode and compare pixels of every re-encode (without it,
+                      VERIFY_ROUNDTRIP checks those that delete or replace in place)
 --delete-confirm-off  Skip the interactive delete confirmation (wrapper passes this)
 --provenance MODE     path/content — how an existing output is matched to its source
 --no-overwrite-guard  Overwrite an existing output whose markers name a DIFFERENT
@@ -912,7 +931,9 @@ input / output        Input JXL file or folder / optional output (modes 0 and 2;
                       Still refused: the derivative own-output check. Same as
                       OVERWRITE_GUARD = False. See "Renamed folders and the
                       overwrite guard" in behavior_and_limitations.md
---staging DIR         Staging directory on a fast SSD (overrides TEMP2_DIR)
+--staging DIR         Staging directory on a fast SSD (overrides TEMP2_DIR). A move
+                      out of it to another drive is read back and compared
+                      (VERIFY_STAGING_COPY; always in a run that deletes)
 --clean-staging       Sweep staging leftovers older than 1h before the run
                       (nothing while another run uses the same staging folder)
 --no-preflight        Skip the advisory free-space check (it counts only the
@@ -1033,7 +1054,8 @@ EXIFTOOL_BATCH_STALL = 180   # Planning-time batch reads (up to 400 files per
                              # from exiftool (a hang) …
 EXIFTOOL_BATCH_TIMEOUT = 1800  # … or after this long in all; a slow disk that
                              # keeps printing is left to finish (#537)
-VERIFY_ROUNDTRIP = False     # Pixel comparison before any delete
+VERIFY_ROUNDTRIP = True      # Pixel comparison before a delete or an in-place replace
+VERIFY_STAGING_COPY = True   # Read a copy out of staging to another drive back (always when deleting)
 DELETE_SOURCE = False        # Delete sources after verification
 DELETE_SKIPPED = False       # Also delete already-archived sources
 PROVENANCE_CHECK = "path"    # path | content
@@ -1064,10 +1086,10 @@ EXPORT_JXL_SUBFOLDER = ""                   # mode 7
 | Code | Meaning |
 |---|---|
 | 0 | Done, no errors (skips are not errors) |
-| 1 | One or more files failed / pre-flight refused the run |
-| 2 | Usage error (argparse) or the run aborted early (disk full) |
+| 1 | One or more files failed / pre-flight refused the run / the delete gate refused the whole run (group markers unread: nothing deleted) |
+| 2 | Usage error (argparse), the run aborted early (disk full), or a run that checks its pixels (`VERIFY_ROUNDTRIP`) without djxl/numpy/imagecodecs |
 | 3 | Aborted by the user at the delete confirmation |
-| 130 | Interrupted with Ctrl+C: no file started after it, the files in progress finished, the summary printed (a second Ctrl+C stops at once). Since 2.31.1-dev2 the codecs do not receive the Ctrl+C: the files in progress really finish. Ctrl+Break, or closing the window, still stops everything at once. |
+| 130 | Interrupted with Ctrl+C: no new file started after it and nothing was deleted, the files in progress finished — an in-place replacement in progress completed its swap —, the summary printed (a second Ctrl+C stops at once). Since 2.31.1-dev2 the codecs do not receive the Ctrl+C: the files in progress really finish. Ctrl+Break, or closing the window, still stops everything at once. |
 
 A run that had errors names the failed files once more at its end
 (`Errors (N):`, WARNING lines, the first ten), for whoever reads only the last

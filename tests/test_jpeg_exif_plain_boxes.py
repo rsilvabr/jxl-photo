@@ -169,7 +169,8 @@ def test_repair_jbrd_makes_an_old_archive_readable_and_proves_it(tmp_path):
     assert not list(jxl.parent.glob("*.tmp"))
 
     log = _run(tmp_path, jxl.parent, "--repair-jbrd")
-    assert "EXIF MADE READABLE (compressed EXIF/XMP; checksums.md5 updated)" in log, log[-3000:]
+    assert ("EXIF MADE READABLE (compressed EXIF/XMP; its self-hash line in "
+            "checksums.md5 updated)") in log, log[-3000:]
     assert _irfanview_ok(jxl), [(t, i) for t, i, _ in _boxes(jxl)]
     assert _image_and_jbrd(jxl) == (image, jbrd), "codestream and jbrd keep their bytes"
     assert tra._jxl_reconstruct_md5(jxl) == original

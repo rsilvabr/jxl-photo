@@ -238,6 +238,33 @@ def _raise_locked(*a, **k):
     raise OSError("destination locked")
 
 
+def _fail_moves_out_of(monkeypatch, staging):
+    """Every move out of `staging` fails (a locked destination). Since
+    2.31.1-dev6 a move out of staging is os.rename, then shutil.copy2 when the
+    rename fails — shutil.move is not used any more: both are made to fail
+    for a source in staging, and only for one."""
+    import os as _os
+    import shutil as _shutil
+    real_rename, real_copy2 = _os.rename, _shutil.copy2
+    root = _os.path.normcase(str(staging))
+
+    def _in(p):
+        return _os.path.normcase(str(p)).startswith(root)
+
+    def rename(a, b, *x, **k):
+        if _in(a):
+            raise OSError("destination locked")
+        return real_rename(a, b, *x, **k)
+
+    def copy2(a, b, *x, **k):
+        if _in(a):
+            raise OSError("destination locked")
+        return real_copy2(a, b, *x, **k)
+
+    monkeypatch.setattr(_os, "rename", rename)
+    monkeypatch.setattr(_shutil, "copy2", copy2)
+
+
 def test_decoder_mode8_failed_staging_move_keeps_source(tmp_path, monkeypatch):
     """The stale pre-existing TIFF passes exists()+integrity, but the fresh
     output never left staging — the JXL source must be KEPT."""
@@ -251,7 +278,7 @@ def test_decoder_mode8_failed_staging_move_keeps_source(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", str(staging))
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
-    monkeypatch.setattr(dec.shutil, "move", _raise_locked)
+    _fail_moves_out_of(monkeypatch, staging)
 
     def fake_convert(main_jxl, entries, write_path, final_tiff, target_icc):
         write_path.parent.mkdir(parents=True, exist_ok=True)
@@ -281,7 +308,7 @@ def test_encoder_mode8_failed_staging_move_keeps_source(tmp_path, monkeypatch):
     monkeypatch.setattr(enc, "DELETE_SOURCE", True)
     monkeypatch.setattr(enc, "TEMP2_DIR", str(staging))
     monkeypatch.setattr(enc, "_verify_jxl_integrity", lambda p: True)
-    monkeypatch.setattr(enc.shutil, "move", _raise_locked)
+    _fail_moves_out_of(monkeypatch, staging)
 
     def fake_convert_one(t, w, f, p, th, sft, spl, g):
         w.parent.mkdir(parents=True, exist_ok=True)
@@ -306,7 +333,7 @@ def test_transcoder_mode8_failed_staging_move_keeps_source(tmp_path, monkeypatch
     monkeypatch.setattr(tr, "DELETE_SOURCE", True)
     monkeypatch.setattr(tr, "TEMP2_DIR", str(staging))
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: True)
-    monkeypatch.setattr(tr.shutil, "move", _raise_locked)
+    _fail_moves_out_of(monkeypatch, staging)
 
     def fake_decode(s, w, f, verify, reconvert_val, smart):
         w.parent.mkdir(parents=True, exist_ok=True)
@@ -371,7 +398,7 @@ def test_process_group_convert_reports_moved_finals(tmp_path, monkeypatch):
     src2 = tmp_path / "b.jxl"
     src2.write_bytes(b"\x00" * 32)
     final2 = tmp_path / "b.png"
-    monkeypatch.setattr(tr.shutil, "move", _raise_locked)
+    _fail_moves_out_of(monkeypatch, staging)
     _, moved2 = tr.process_group_convert(
         [(src2, final2)], 1, direction="from_jxl", quality=95, distance=1.0,
         fmt="png", bit_depth=16, output_icc=None, use_ram=False, effort=7,

@@ -38,6 +38,41 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A JPEG archive repaired by `--repair-jbrd` but left with its old checksum line — before v2.31.1-dev6 (#795)
+
+**What:** `--repair-jbrd` (archives of v2.0.0–v2.0.3) replaced the file
+first and wrote its `checksums.md5` lines after. When `checksums.md5` was
+held by another program at that moment, the repaired file stayed under the
+line of the ORIGINAL JPEG: every later audit says `REBUILDS ANOTHER JPEG`,
+the lossless recovery says `MD5 FAIL (output deleted)`, and no run fixed it.
+The repair itself had said "checksums.md5 could NOT be updated". The archive
+is fine: it rebuilds a JPEG with the same image data (its metadata bytes
+differ, as after any such repair).
+**Which files:** lossless JPEG archives repaired that way by any version
+before v2.31.1-dev6; rare — it took the database locked during the repair.
+**How to tell:** a JPEG archive carries no history (see above), so the
+ExifTool command cannot find it. The audit does (it changes nothing):
+
+```
+py jxl_jpeg_transcoder.py "D:\Photos" --repair-jbrd --dry-run
+```
+
+and lists such a file as `REBUILDS ANOTHER JPEG`. (With djxl 0.11 or 0.12 an
+archive cjxl 0.13 made gives the same line — the entry "JPEG archives
+rebuilt only by djxl 0.13" below; check with djxl 0.13 first.)
+**What to do:** if you still have the original JPEG, keep it and archive it
+again. If not, and the file was one `--repair-jbrd` repaired, give the
+database the JPEG it rebuilds (in `cmd`):
+
+```
+djxl --reconstruct_jpeg "D:\Photos\DSC_0001.jxl" "%TEMP%\rebuilt.jpg"
+certutil -hashfile "%TEMP%\rebuilt.jpg" MD5
+```
+
+then add a line `<that MD5>  DSC_0001.jxl` (two spaces) at the end of the
+folder's `checksums.md5` in Notepad, and delete `rebuilt.jpg`. The audit
+then says OK (tested on a real archive).
+
 ### A master without the TIFF's XMP when its packet was damaged — before v2.31.1-dev5 (#782, #784)
 
 **What:** a TIFF whose XMP packet ExifTool cannot parse (cut short by a

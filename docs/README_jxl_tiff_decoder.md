@@ -244,6 +244,13 @@ TEMP2_DIR = None
 # Example: r"E:\staging"
 # Files are moved to their final destination after each folder group completes.
 
+VERIFY_STAGING_COPY = True
+# A move out of staging to ANOTHER drive is a copy: True (default) -> the copy
+# is read back and compared with the staged file (size + MD5) before it takes
+# the final name, in every run. False -> only in a run that deletes its
+# sources (there it always runs). One drive: a rename, nothing to compare.
+# In the overlay (menu 9 -> the scripts' settings). Since 2.31.1-dev6.
+
 OVERWRITE = "smart"
 # False   → skip if TIFF already exists (safe for resuming)
 # True    → always overwrite
@@ -754,7 +761,11 @@ python jxl_tiff_decoder.py --serve --mode 0 --workers 1 --depth-policy preserve_
 ## Performance
 
 With `TEMP2_DIR` set to a separate SSD, TIFFs are written to fast storage during conversion
-and moved in bulk at the end — eliminates random write contention on HDD collections.
+and moved in bulk at the end — eliminates random write contention on HDD collections. A move to another drive is a copy, read back and
+compared with the staged file before it takes its name (`VERIFY_STAGING_COPY`;
+turn it off to skip that read in runs that do not delete — a run that
+deletes always compares). A file that appears at the output name during the
+move is never replaced.
 
 Decoding is typically faster than encoding, as djxl is highly optimized.
 

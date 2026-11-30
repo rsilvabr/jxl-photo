@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev5"
+TOOLKIT_VERSION = "2.31.1-dev6"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -171,6 +171,49 @@ def _output_changed_since_judged(final_path) -> bool:
 _CHANGED_WHILE_DECODING = ("the existing TIFF changed while it was being decoded over "
                            "(an edit saved meanwhile?) — it was left as it is and the "
                            "fresh decode discarded; the source is kept")
+
+
+def _judged_change_reason(final_path):
+    """_output_changed_since_judged as the checker _promote_from_staging takes
+    (A-018): the reason, or None."""
+    return _CHANGED_WHILE_DECODING if _output_changed_since_judged(final_path) else None
+
+
+# (size, mtime_ns) of each TIFF right after THIS run put it at its final name
+# (the local os.replace or the move out of staging), keyed by normcased final
+# path; False = it could not be read then. The delete gate runs after the WHOLE
+# pool: a TIFF saved over in between (a crop, another run's output) certified
+# the deletion of the JXLs it is not a copy of (A-015). Cleared per run.
+_written_outputs = {}
+
+
+def _note_written(final_path) -> None:
+    key = os.path.normcase(str(final_path))
+    try:
+        st = os.stat(final_path)
+    except OSError:
+        _written_outputs[key] = False
+    else:
+        _written_outputs[key] = (st.st_size, st.st_mtime_ns)
+
+
+def _changed_since_written(final_path):
+    """Why the TIFF at `final_path` is no longer the one this run wrote, or
+    None. A path this run never recorded (a direct caller, a test) is not
+    checked."""
+    rec = _written_outputs.get(os.path.normcase(str(final_path)))
+    if rec is None:
+        return None
+    if rec is False:
+        return "the TIFF could not be read right after this run wrote it"
+    try:
+        st = os.stat(final_path)
+    except OSError as e:
+        return f"the TIFF could not be checked ({e})"
+    if (st.st_size, st.st_mtime_ns) != rec:
+        return ("the TIFF changed after this run wrote it (saved over, or another "
+                "run replaced it?)")
+    return None
 
 
 def _flush_to_disk(*a, **k): return _common._flush_to_disk(_G, *a, **k)
@@ -331,7 +374,8 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # options a serve process refuses (none beyond the common ones).
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
-                      "_JXLINFO_NOTES")     # its notes once per JOB, as a call (#711)
+                      "_JXLINFO_NOTES",     # its notes once per JOB, as a call (#711)
+                      "_written_outputs")   # A-015: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ()
 
@@ -704,6 +748,13 @@ TEMP2_DIR = None
 # None → disabled: TIFFs written directly to final destination
 # Example: r"E:\\staging_tiff"
 
+VERIFY_STAGING_COPY = True
+# A move out of staging to ANOTHER drive is a copy. True -> the copy is read
+# back and compared with the staged file (size + MD5) before it takes the final
+# name, in every run. False -> only in a run that deletes its sources (there
+# the comparison always runs, whatever this says). One drive: a rename, never
+# compared (nothing to compare).
+
 OVERWRITE = "smart"
 # False → skip existing TIFFs (safe for resuming)
 # True → always overwrite
@@ -935,6 +986,7 @@ _OVERLAY_SETTINGS = {
     "EXIFTOOL_BATCH_TIMEOUT": ("int", 1, None),
     "TEMP_DIR": ("path?",),
     "TEMP2_DIR": ("path?",),
+    "VERIFY_STAGING_COPY": ("bool",),
     "CLEANUP_XMP_ICC_MARKER": ("bool",),
     "CONVERTED_TIFF_FOLDER": ("name",),
     "TIFF_FOLDER_NAME": ("name",),
@@ -3372,6 +3424,7 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 # into the error handler, which deletes the temp. Only a
                 # verified output whose metadata crossed whole reaches this.
                 os.replace(str(write_path), str(final_path))
+                _note_written(final_path)
 
             n, total = next_count()
             status = "overwrite" if overwritten else "ok"
@@ -3444,6 +3497,7 @@ def process_group(group_tasks, workers, target_icc=None):
     if use_staging:
         staging_dir.mkdir(parents=True, exist_ok=True)
     _judged_outputs.clear()
+    _written_outputs.clear()
 
     tasks = []
     for task in group_tasks:
@@ -3499,9 +3553,11 @@ def process_group(group_tasks, workers, target_icc=None):
                 continue
             # A locked/readonly destination must not abort the whole batch:
             # the file stays in staging and is logged for manual recovery.
-            if _promote_from_staging(write_path, final_tiff):
+            # The final name is judged again after the copy (A-018).
+            if _promote_from_staging(write_path, final_tiff, _judged_change_reason):
                 moved += 1
                 moved_finals.add(os.path.normcase(str(final_tiff)))
+                _note_written(final_tiff)
             else:
                 failed_moves.add(str(main_jxl))
         if moved:
@@ -3572,6 +3628,8 @@ def process_group(group_tasks, workers, target_icc=None):
     # is what stops two sources from being spent on one output.
     if DELETE_SOURCE:
         _delete_decoded_sources(results, tasks, moved_finals, use_staging)
+    # Only the gate above reads it (A-015): a serve job leaves nothing behind.
+    _written_outputs.clear()
 
     return results
 
@@ -3865,6 +3923,16 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 f"{', '.join(p.name for p in _changed)}: source changed since this run read it (re-exported or rewritten during the run?) — its current version was never archived")
+            continue
+        # A-015: the TIFF this run wrote must still be that file, right
+        # before the delete (a crop saved over it, another run's output).
+        _tiff_changed = None if was_skipped else _changed_since_written(final_tiff)
+        if _tiff_changed:
+            _delete_stats["kept"] += (len(task["entries"])
+                                      + len(task.get("ignored_thumbs", [])))
+            logger.warning(f" KEPT {len(task['entries'])} source(s) | "
+                           f"{task['main_jxl'].name} | {_tiff_changed}, so it cannot "
+                           f"prove the sources are archived")
             continue
         _tag = " (already archived)" if was_skipped else ""
         if _interrupted():

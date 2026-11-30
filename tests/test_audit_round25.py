@@ -342,15 +342,17 @@ def test_256_staging_still_flushes_per_destination_folder(tmp_path, monkeypatch)
         write.write_bytes(b"\x00" * 16)
         return (str(src), "ok", str(final), None)
 
-    real_move = tr.shutil.move
+    # The move out of staging (since 2.31.1-dev6 a rename, or a copy when the
+    # rename fails — no shutil.move any more): spied at its one entry point.
+    real_promote = tr._promote_from_staging
 
-    def spy_move(a, b):
+    def spy_promote(a, b, *x, **k):
         moved_at.append(Path(b).parent.name)
-        return real_move(a, b)
+        return real_promote(a, b, *x, **k)
 
     monkeypatch.setattr(tr, "TEMP2_DIR", str(staging))
     monkeypatch.setattr(tr, "encode_one_transcode", fake_encode)
-    monkeypatch.setattr(tr.shutil, "move", spy_move)
+    monkeypatch.setattr(tr, "_promote_from_staging", spy_promote)
     tr.setup_logger()
     tr.process_group_transcode(pairs, 3, decode=False, verify=False, mode=0,
                                reconvert_val=False, smart=False)

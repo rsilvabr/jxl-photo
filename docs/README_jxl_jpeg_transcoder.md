@@ -168,6 +168,13 @@ TEMP2_DIR = None
 # Staging directory for output files during conversion.
 # Example: r"E:\staging_jxl"
 # None → write directly to final destination.
+
+VERIFY_STAGING_COPY = True
+# A move out of staging to ANOTHER drive is a copy: True (default) -> the copy
+# is read back and compared with the staged file (size + MD5) before it takes
+# the final name, in every run. False -> only in a run that deletes its
+# sources (there it always runs). One drive: a rename, nothing to compare.
+# In the overlay (menu 9 -> the scripts' settings). Since 2.31.1-dev6.
 # Useful to separate read I/O (HDD with source) from write I/O.
 
 # ── Behavior ─────────────────────────────────────────────────────
@@ -808,7 +815,14 @@ py jxl_jpeg_transcoder.py "F:\Photos\2024" --repair-jbrd
   identical — so its MD5 is not the original JPEG's.
 - `checksums.md5` is refreshed for every repaired file that had an entry:
   the reconstructed JPEG's MD5 and the JXL's new self-hash are appended, so
-  later lossless decodes verify against what the file really rebuilds.
+  later lossless decodes verify against what the file really rebuilds. The
+  lines are written BEFORE the file is replaced (since 2.31.1-dev6): when
+  `checksums.md5` cannot be written (held by another program), the file is
+  left as it was and reported `STILL BROKEN` — the next run repairs it. (Up
+  to v2.31.1-dev5 the file was replaced first, and a line that could not be
+  written left it `REBUILDS ANOTHER JPEG` for good: see
+  [known issues](known_issues.md).) The EXIF-layout fix appends only the
+  JXL's new self-hash, before its swap too.
   Consequence: if you still have the ORIGINAL JPEG, its MD5 no longer
   matches the database, and an encode-direction `--delete-source` keeps it
   (correctly — it is not bit-exact recoverable).
@@ -1229,7 +1243,7 @@ py jxl_jpeg_transcoder.py "F:\Masters\JXL" --force-convert --to-srgb --quality 9
 | Setting | Recommendation |
 | --- | --- |
 | Workers | Match CPU thread count (tested up to 32 on a Ryzen 9 5950X) |
-| Staging | Set `TEMP2_DIR` to SSD when source is on HDD — avoids I/O contention |
+| Staging | Set `TEMP2_DIR` to SSD when source is on HDD — avoids I/O contention; a move to another drive is read back (`VERIFY_STAGING_COPY`, always when deleting) |
 | RAM mode | Nothing to set. Colour-converted and resized copies decode in memory where they can (since v2.30.2), otherwise through a temporary PNG; a plain decode has djxl write the file itself ([how](performance_details.md#decodes-that-stay-in-memory)). `--ram`/`--no-ram` are accepted and have no effect |
 | Effort | Keep at 7 for JPEG transcoding; higher efforts yield marginal gains |
 

@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev5"
+TOOLKIT_VERSION = "2.31.1-dev6"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -190,6 +190,9 @@ _CHANGED_IN_PLACE = ("the source changed while it was being re-encoded (another 
 _ORIGIN_UNREAD_IN_PLACE = ("its marks could not be read: the re-encode carries no "
                            "jxlphoto-origin, which only this file can give it — "
                            "kept as it is (run again once ExifTool reads it)")
+_MPG_UNREAD_IN_PLACE = ("group markers could not be read: not replaced (a page of a "
+                        "multi-page document must not be replaced without its "
+                        "siblings; run again once ExifTool reads them)")
 
 
 def _discard_in_place_temp(it) -> None:
@@ -227,6 +230,25 @@ def _swap_into_place(*a, **k): return _common._swap_into_place(_G, *a, **k)
 
 
 def _flush_to_disk(*a, **k): return _common._flush_to_disk(_G, *a, **k)
+
+
+# --verify-roundtrip was typed for this run (set by _configure_run each run).
+# The setting VERIFY_ROUNDTRIP alone checks only what deletes or replaces
+# (_verify_wanted, the owner's decision #1).
+_VERIFY_TYPED = False
+# Whether ANY file of this run is checked (main(), after planning), for the
+# memory budget; None = not decided by a run (a direct caller): the setting.
+_VERIFY_IN_RUN = None
+
+
+def _verify_wanted(in_place=False) -> bool:
+    """Is the re-encode of a source decoded and compared with it before it
+    replaces or deletes that source? --verify-roundtrip: every re-encode;
+    VERIFY_ROUNDTRIP (the gate's switch): only in a run that deletes, or for a
+    file replaced in place. Never for a derivative (not a copy)."""
+    if DERIVATIVE:
+        return False
+    return bool(_VERIFY_TYPED or (VERIFY_ROUNDTRIP and (DELETE_SOURCE or in_place)))
 
 
 # The (size, mtime_ns) of each output right after THIS run put it at its final
@@ -499,6 +521,14 @@ TEMP2_DIR = None
 # Staging dir (fast SSD): outputs are written there and moved to the final
 # destination per file. None = write directly at the destination.
 
+VERIFY_STAGING_COPY = True
+# A move out of staging to ANOTHER drive is a copy. True -> the copy is read
+# back and compared with the staged file (size + MD5) before it takes the final
+# name, in every run. False -> only in a run that deletes its sources (there
+# the comparison always runs, whatever this says). One drive: a rename, never
+# compared (nothing to compare). An in-place replacement out of staging is
+# always compared (#572).
+
 OVERWRITE = "smart"
 # False      -> skip files whose output already exists
 # "smart"    -> recompress only when the source JXL is newer than the output
@@ -675,10 +705,16 @@ ENCODE_TAG_MODE = "history"
 # A source written before v2.24.0 keeps its chain in dc:Description or
 # Software: it is read there, and the output gets it in the History.
 
-VERIFY_ROUNDTRIP = False
-# Decode both the source JXL and the output and compare pixels before any
-# delete/replace. Lossless->lossless requires pixel-identical decodes; anything
-# involving a lossy step uses brightness + PSNR sanity floors below.
+VERIFY_ROUNDTRIP = True
+# The delete gate's switch, as in jxl_tiff_encoder.py (2.31.1-dev6, the owner's
+# decision #1): True -> a run that DELETES its sources (--delete-source) or
+# REPLACES them in place (mode 8, mode 0 without an output folder) decodes the
+# source JXL and the output and compares the pixels before the delete/replace.
+# A copy to another folder without a delete is not checked (as before), a
+# derivative never (it is not a copy). --verify-roundtrip checks every
+# re-encode of the run, whatever this says. Lossless->lossless requires
+# pixel-identical decodes; anything involving a lossy step uses brightness +
+# PSNR sanity floors below. Needs djxl, numpy and imagecodecs.
 VERIFY_LOSSY_MIN_MEAN_RATIO = 0.7
 VERIFY_LOSSY_MIN_PSNR = 20.0
 
@@ -801,6 +837,7 @@ _OVERLAY_SETTINGS = {
     "EXIFTOOL_BATCH_TIMEOUT": ("int", 1, None),
     "TEMP_DIR": ("path?",),
     "TEMP2_DIR": ("path?",),
+    "VERIFY_STAGING_COPY": ("bool",),
     "WORKER_MEMORY_FRACTION": ("float", 0.0, 2.0),   # 0 = no cap; above 1 trusts the estimate
     "WORKER_MEMORY_LIMIT": ("choice", "both", "commit", "physical"),
     "ON_DOWNGRADE": ("choice", "ask", "copy", "skip", "convert"),
@@ -1199,7 +1236,8 @@ def _memory_capped_pipeline(requested, max_pixels, distance, effort,
     total = avail * WORKER_MEMORY_FRACTION
     slots = max(1, int(total // max(per_cjxl, per_side)))
     extra = 0
-    if per_cjxl > per_side and not VERIFY_ROUNDTRIP:
+    _verifying = VERIFY_ROUNDTRIP if _VERIFY_IN_RUN is None else _VERIFY_IN_RUN
+    if per_cjxl > per_side and not _verifying:
         # --verify-roundtrip decodes both images inside Python (not measured):
         # no extra workers then, exactly the pre-pipeline cap.
         extra = max(0, min(slots, int((total - slots * per_cjxl) // per_side)))
@@ -3928,7 +3966,7 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
                     raise RuntimeError("output failed the JXL integrity check after "
                                        "the Explorer thumbnail was added")
 
-        if status == "ok" and VERIFY_ROUNDTRIP:
+        if status == "ok" and _verify_wanted(in_place):
             ok, detail = _verify_roundtrip_jxl(jxl_path, write_path,
                                                src_distance, CJXL_DISTANCE)
             if not ok:
@@ -3996,6 +4034,22 @@ def process_group(items, workers: int):
     _group_members = {}     # (folder, mpg id) -> [items]
     if len(_in_place_items) >= 2:
         _mpg_of, _complete = _read_mpg_markers([it["src"] for it in _in_place_items])
+        if not _complete:
+            # A-085: read once more here and failed — nothing tells which
+            # in-place page belongs with which: none of them is converted
+            # (main's _hold_incomplete_in_place_groups does the same when
+            # its own read fails).
+            logger.error("Group markers could not be read: the in-place files of this "
+                         "run were NOT replaced (fail closed) — fix the exiftool failure "
+                         "and run again")
+            _held_ids = {id(it) for it in _in_place_items}
+            for it in _in_place_items:
+                results[str(it["src"])] = ("error", str(it["final"]))
+                _error_details[str(it["src"])] = _MPG_UNREAD_IN_PLACE
+                logger.error(f" ERROR | {it['src'].name} | {_MPG_UNREAD_IN_PLACE}")
+            items = [it for it in items if id(it) not in _held_ids]
+            _in_place_items = []
+            _mpg_of = {}
         for it in _in_place_items:
             g = _mpg_of.get(str(it["src"]))
             if g:
@@ -4453,7 +4507,8 @@ def process_group(items, workers: int):
                         logger.error(f"  REFUSED, kept in staging | {it['write'].name} -> "
                                      f"{final_path} | {_why}")
                         continue
-                    moved = _promote_from_staging(it["write"], final_path)
+                    moved = _promote_from_staging(it["write"], final_path,
+                                                  _output_changed_since_planned)
                     if not moved:
                         results[src_str] = ("error", final_str)
                         continue
@@ -4741,14 +4796,26 @@ def _hold_incomplete_in_place_groups(items):
     the same rule to in-place replacement. Every runnable in-place page of an
     incomplete group is demoted to skip (nothing is replaced).
 
-    Markers unreadable -> no group is known and nothing is vetoed (fail OPEN):
-    unlike a deletion, a replacement is individually verified, so the worst
-    case is a mixed group, never data loss.
+    Markers unreadable -> fail CLOSED (A-085, the owner's decision #2): no
+    page can be tied to its group, so a page swapped alone could leave one
+    document in two generations; every runnable in-place item becomes
+    "skip_unread" (an error of the file: not replaced, the next run tries
+    again) — the delete gate's rule for the same failure.
     """
     in_place = [it for it in items if it["in_place"]]
     if len(in_place) < 2:
         return
     mpg_of, _complete = _read_mpg_markers([it["src"] for it in in_place])
+    if not _complete:
+        for it in in_place:
+            if not _action_runs(it["action"]):
+                continue
+            it["action"] = "skip_unread"
+            it["reason"] = _MPG_UNREAD_IN_PLACE
+        logger.error("Group markers could not be read: the in-place files of this run "
+                     "were NOT replaced (fail closed) — fix the exiftool failure and "
+                     "run again")
+        return
     groups = {}
     for it in in_place:
         g = mpg_of.get(str(it["src"]))
@@ -4785,13 +4852,18 @@ def _delete_gate(items, results, promoted):
     is deleted. Deleting page 0 while a failed page survived would spread one
     document across two folders and leave the remaining page pointing at a
     master that no longer exists.
+
+    Returns the gate's own failures, [(what, why)]: a refusal of the WHOLE
+    run (the group markers could not be read) is an error of the run — exit
+    1, in the JSON summary (the owner's decision #3). A per-file KEEP is not.
     """
+    gate_errors = []
     if not DELETE_SOURCE:
         # --delete-skipped only WIDENS what --delete-source covers: without
         # it the pair is inert (main() forces DELETE_SKIPPED off and warns;
         # this belt-and-braces keeps the gate itself from ever deleting on
         # the widened flag alone).
-        return
+        return gate_errors
 
     deletables = [it for it in items if not it["in_place"]]
     mpg_of, mpg_complete = _read_mpg_markers([it["src"] for it in deletables])
@@ -4804,7 +4876,9 @@ def _delete_gate(items, results, promoted):
         logger.error("Group markers could not be read for the whole run — "
                      "NOTHING will be deleted (fail closed). Fix the exiftool "
                      "failure and re-run; the outputs are already written.")
-        return
+        gate_errors.append(("(delete gate)", "group markers could not be read for the "
+                            "whole run — nothing was deleted"))
+        return gate_errors
 
     # Cross-run provenance for the --delete-skipped path: a SKIPPED source is
     # deleted on the strength of a PRE-EXISTING output this run never wrote.
@@ -4922,7 +4996,7 @@ def _delete_gate(items, results, promoted):
                 ok, reason = False, ("existing output was made from an EARLIER "
                                      "version of this master (its jxlphoto-srcsum "
                                      "differs) — re-run with --overwrite")
-            elif VERIFY_ROUNDTRIP:
+            elif _verify_wanted():
                 _rt_ok, detail = _verify_roundtrip_jxl(src, final_path, it["src_d"],
                                                        CJXL_DISTANCE)
                 if not _rt_ok:
@@ -4979,6 +5053,24 @@ def _delete_gate(items, results, promoted):
     group_of = {str(m[0]["src"]): _g for _g, members in by_group.items()
                 if len(members) > 1 for m in members}
 
+    def _changed_now(it, final_path):
+        """A-014: pass 1 judged the source and its output, pass 3 deletes —
+        after every other file's checks (a round-trip decode each, with
+        --delete-skipped). Asked again right before the unlink: the source
+        still the file this run read, the output still the one it wrote."""
+        src_str = str(it["src"])
+        if _source_changed_since_read(it["src"]):
+            return ("source changed since this run read it (re-exported or "
+                    "rewritten during the run?) — its current version was never "
+                    "archived")
+        if src_str in promoted:
+            return _changed_since_promoted(src_str, final_path)
+        return None
+
+    # Pages of a group whose identity check fails right before the deletes:
+    # src str -> reason; their siblings are kept with them (all or nothing).
+    recheck = {}
+
     def _apply(it, status, final_path, ok, reason, settled):
         if not settled:
             return
@@ -4986,6 +5078,12 @@ def _delete_gate(items, results, promoted):
             # #702 (review S2): no source is deleted after a Ctrl+C (the
             # recompressor used to run its gate after one, as in rc4).
             ok, reason = False, "interrupted with Ctrl+C"
+        if ok and str(it["src"]) in recheck:
+            ok, reason = False, recheck[str(it["src"])]
+        elif ok and str(it["src"]) not in group_of:
+            _why_now = _changed_now(it, final_path)
+            if _why_now:
+                ok, reason = False, _why_now
         if ok and str(it["src"]) in _short_reason:
             _k, _n = _short_reason[str(it["src"])]
             ok, reason = False, (
@@ -5025,10 +5123,24 @@ def _delete_gate(items, results, promoted):
             continue
         _members = [x for x in decisions if group_of.get(str(x[0]["src"])) == _grp]
         done.update(str(x[0]["src"]) for x in _members)
+        # A-014: EVERY page is checked again before the group's first unlink.
+        _failed_now = {}
+        for x in _members:
+            if x[5] and x[3]:
+                _w = _changed_now(x[0], x[2])
+                if _w:
+                    _failed_now[str(x[0]["src"])] = _w
+        if _failed_now:
+            for x in _members:
+                _s2 = str(x[0]["src"])
+                recheck[_s2] = _failed_now.get(_s2, (
+                    "a sibling page of the same multi-page document changed since this "
+                    "run read it — the group is kept together"))
         _run_with_ctrl_c_held(
             lambda _m=_members: [_apply(*x) for x in _m],
             on_deferred=lambda: logger.warning(
                 "  Ctrl+C waited until this group's deletes were done"))
+    return gate_errors
 
 def _preflight_space(items):
     """Advisory free-space check: the destination volume should hold the worst
@@ -5514,7 +5626,7 @@ def _configure_run(parser, args):
     global KEEP_SMALLER, ON_DOWNGRADE, ON_REGENERATION, ON_SCAN, ON_UNKNOWN, OUTPUT_ICC
     global OVERWRITE, OVERWRITE_GUARD, PROVENANCE_CHECK, REDERIVE_ON_ENCODE_CHANGE
     global REDERIVE_ON_LOWER_EFFORT, RESIZE_MODE, RESIZE_VALUE, SCAN_SCOPE, SHARPEN
-    global SHARPEN_GAIN, SHARPEN_SIGMA, SHARPEN_THRESHOLD, TEMP2_DIR, VERIFY_ROUNDTRIP
+    global SHARPEN_GAIN, SHARPEN_SIGMA, SHARPEN_THRESHOLD, TEMP2_DIR, _VERIFY_TYPED
     global _DERIVED_LABEL, _OUTPUT_ICC_BYTES, _OUTPUT_ICC_LABEL, _OUTPUT_ICC_PATH
     global _SRGB_ICC_PATH
     if args.input is None:
@@ -5611,8 +5723,9 @@ def _configure_run(parser, args):
         sys.exit(2)
     if args.delete_confirm_off:
         DELETE_CONFIRM = False
-    if args.verify_roundtrip:
-        VERIFY_ROUNDTRIP = True
+    # --verify-roundtrip checks every re-encode of the run; the setting
+    # VERIFY_ROUNDTRIP alone only what deletes or replaces (_verify_wanted).
+    _VERIFY_TYPED = bool(args.verify_roundtrip)
     if args.delete_skipped:
         DELETE_SKIPPED = True
     if DELETE_SKIPPED and not DELETE_SOURCE:
@@ -5688,7 +5801,7 @@ def _configure_run(parser, args):
     if DERIVATIVE and DELETE_SOURCE:
         parser.error(f"{_der_what} writes a derivative, it never replaces or deletes "
                      f"the source: drop --delete-source")
-    if DERIVATIVE and VERIFY_ROUNDTRIP:
+    if DERIVATIVE and _VERIFY_TYPED:
         parser.error("--verify-roundtrip compares pixels with the source and cannot "
                      "apply to a derivative")
     if DERIVATIVE and args.mode == 8:
@@ -5763,7 +5876,7 @@ def _configure_run(parser, args):
         if _get_cjxl_cmd() is None:
             logger.error("cjxl not found on PATH — see README")
             sys.exit(1)
-        if VERIFY_ROUNDTRIP:
+        if _VERIFY_TYPED:
             if shutil.which("djxl") is None:
                 logger.error("--verify-roundtrip needs djxl on PATH")
                 sys.exit(1)
@@ -5928,8 +6041,9 @@ def main():
     global _FORCE_REDERIVE, _COLOUR_ROUTES, _COLOUR_TRANSFORMS
     global RESIZE_MODE, RESIZE_VALUE, ALLOW_UPSCALE
     global SHARPEN, SHARPEN_SIGMA, SHARPEN_GAIN, SHARPEN_THRESHOLD
-    global DERIVATIVE, _DERIVED_LABEL
+    global DERIVATIVE, _DERIVED_LABEL, _VERIFY_IN_RUN
     _gen_divergence_logged = False
+    _VERIFY_IN_RUN = None           # decided after the planning (decision #1)
     _error_details = {}
     _OUTPUT_ICC_LABEL = None
     _OUTPUT_ICC_BYTES = None
@@ -6611,7 +6725,30 @@ def main():
     # or the last file shows [38/212] on a 40-file run.
     _counter["total"] = len(work_items)
 
+    # The owner's decision #1: VERIFY_ROUNDTRIP checks what deletes or replaces
+    # in place — the tools it needs are asked here, before the first file, for
+    # a run that checks without --verify-roundtrip (that flag's own check ran
+    # with the others in _configure_run).
+    _verify_run = any(it["action"] == "convert" and _verify_wanted(it["in_place"])
+                      for it in work_items)
+    if _verify_run and not _VERIFY_TYPED:
+        _need = []
+        if shutil.which("djxl") is None:
+            _need.append("djxl on PATH")
+        try:
+            import numpy  # noqa: F401
+            import imagecodecs  # noqa: F401
+        except ImportError as e:
+            _need.append(f"numpy and imagecodecs ({e})")
+        if _need:
+            logger.error(f"--verify-roundtrip needs {' and '.join(_need)}: this run "
+                         f"deletes or replaces its sources in place, and VERIFY_ROUNDTRIP "
+                         f"(on) decodes and compares each re-encode before that — "
+                         f"nothing was converted")
+            sys.exit(2)
+
     results, promoted = {}, set()
+    gate_errors = []
     interrupted = False
     # #702: the first Ctrl+C stops the queue (no file starts after it) and lets
     # the files in progress finish; a second one raises. The delete gate runs
@@ -6626,10 +6763,14 @@ def main():
                     _slots = None
                     _to_encode = [it for it in work_items if it["action"] == "convert"]
                     if _to_encode:
-                        workers, _slots = _memory_capped_pipeline(
-                            args.workers, max(it.get("pixels", 0) for it in _to_encode),
-                            CJXL_DISTANCE, CJXL_EFFORT, CJXL_BUFFERING,
-                            cjxl_pixels=_largest_encode_pixels(_to_encode))
+                        _VERIFY_IN_RUN = _verify_run      # the effective rule (#1)
+                        try:
+                            workers, _slots = _memory_capped_pipeline(
+                                args.workers, max(it.get("pixels", 0) for it in _to_encode),
+                                CJXL_DISTANCE, CJXL_EFFORT, CJXL_BUFFERING,
+                                cjxl_pixels=_largest_encode_pixels(_to_encode))
+                        finally:
+                            _VERIFY_IN_RUN = None
                     # The semaphore only matters when some workers must wait for a slot.
                     _set_cjxl_slots(_slots if _slots is not None and _slots < workers
                                     else None)
@@ -6647,7 +6788,7 @@ def main():
 
             # EVERY planned item, not just the ones that ran: policy-skipped and
             # refused pages must still veto the deletion of their multi-page siblings.
-            _delete_gate(items + provenance_refused, results, promoted)
+            gate_errors = _delete_gate(items + provenance_refused, results, promoted) or []
     except KeyboardInterrupt:
         interrupted = True
         logger.error("Interrupted (Ctrl+C) in the delete gate — no group was left half "
@@ -6663,6 +6804,8 @@ def main():
     # run gave up early (disk full, interrupt). They are reported separately
     # and only real failures count towards the exit code.
     n_aborted = counts["aborted"]
+    # The delete gate's refusal of the whole run is an error (decision #3).
+    failures.extend(gate_errors)
     errors = counts["error"] + len(failures)
     for src_str, (s, _f) in results.items():
         if s in ("error", "aborted"):

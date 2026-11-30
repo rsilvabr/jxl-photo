@@ -192,20 +192,25 @@ def test_l3_a_motion_photo_is_kept_by_a_lossy_conversion(tmp_path):
 
 # --- L4: a copy out of staging was never compared with the staged file ---------------
 
-def _staging_g(delete):
+def _staging_g(delete, verify=True):
     import logging
     import types
-    return types.SimpleNamespace(DELETE_SOURCE=delete, logger=logging.getLogger("t_l4"),
+    return types.SimpleNamespace(DELETE_SOURCE=delete, VERIFY_STAGING_COPY=verify,
+                                 logger=logging.getLogger("t_l4"),
                                  _abort_if_disk_full=lambda *a, **k: None)
 
 
-@pytest.mark.parametrize("delete", [True, False], ids=["deleting run", "no delete"])
+@pytest.mark.parametrize("delete,verify", [(True, False), (False, True), (False, False)],
+                         ids=["deleting run", "no delete, compared",
+                              "no delete, VERIFY_STAGING_COPY off"])
 def test_l4_a_damaged_copy_out_of_staging_is_refused_in_a_deleting_run(tmp_path, monkeypatch,
-                                                                       delete):
+                                                                       delete, verify):
     """A move to another drive is copy + unlink. After a copy that damaged one
     byte without an error, the final name held a damaged file and the delete
     gates judged the staged one (Fable's L4). In a run that deletes, the copy
-    is compared with the staged file first; without a delete, as before."""
+    is compared with the staged file first; since 2.31.1-dev6 (the owner's
+    decision #12) in every run unless VERIFY_STAGING_COPY is off — never off
+    for a run that deletes."""
     staged = tmp_path / "staging" / "x (1).jpg"
     staged.parent.mkdir()
     payload = bytes(range(256)) * 64
@@ -219,19 +224,22 @@ def test_l4_a_damaged_copy_out_of_staging_is_refused_in_a_deleting_run(tmp_path,
         Path(dst).write_bytes(bytes(data))
         return dst
 
-    def damaging_move(src, dst, *a, **k):          # what a move across drives is
-        damaging_copy(src, dst)
-        Path(src).unlink()
-        return dst
     # The staging folder on another drive than the output (tmp_path is one
-    # volume). Python 3.12 copies with CopyFile2 on Windows (copyfile is not
-    # called), so the damage goes in at copy2 — and at move, rc7's route.
-    monkeypatch.setattr(common, "_same_volume", lambda a, b: False, raising=False)
+    # volume): the rename fails as across drives (R3: the rename decides,
+    # not the volume's serial number). Python 3.12 copies with CopyFile2 on
+    # Windows (copyfile is not called), so the damage goes in at copy2.
+    real_rename = os.rename
+
+    def cross_drive_rename(a, b, *x, **k):
+        if os.path.normcase(str(a)) == os.path.normcase(str(staged)):
+            raise OSError(18, "Invalid cross-device link (simulated)", str(a))
+        return real_rename(a, b, *x, **k)
+
+    monkeypatch.setattr(os, "rename", cross_drive_rename)
     monkeypatch.setattr(shutil, "copy2", damaging_copy)
-    monkeypatch.setattr(shutil, "move", damaging_move)
-    landed = common._promote_from_staging(_staging_g(delete), staged, final)
+    landed = common._promote_from_staging(_staging_g(delete, verify), staged, final)
     leftovers = [p.name for p in final.parent.iterdir() if p.name.endswith(".tmp")]
-    if delete:
+    if delete or verify:
         assert landed is False and not final.exists() and staged.exists(), (landed, leftovers)
         assert leftovers == []
     else:
@@ -278,9 +286,15 @@ def _three_page_masters(root: Path) -> Path:
     src = root / "TIFF"
     src.mkdir(parents=True)
     rng = np.random.default_rng(4)
+    # Smooth pages with a little grain, not pure noise: since 2.31.1-dev6 a
+    # deleting or in-place recompression decodes and compares (the owner's
+    # decision #1), and noise re-encoded at d=2 is below the 20 dB floor.
+    yy, xx = np.mgrid[0:180, 0:240]
     with tifffile.TiffWriter(str(src / "scan [3p] (1).tif")) as w:
-        for _ in range(3):
-            w.write(rng.integers(0, 65535, (180, 240, 3), dtype=np.uint16), photometric="rgb")
+        for k in range(3):
+            base = np.stack([xx * 250 + k * 1500, yy * 300, (xx + yy) * 120], axis=-1)
+            page = (base + rng.integers(0, 512, base.shape)).clip(0, 65535)
+            w.write(page.astype(np.uint16), photometric="rgb")
     masters = root / "JXL"
     r = _script("jxl_tiff_encoder.py", src, masters, "--mode", "0", "--distance", "0",
                 "--effort", "1", "--workers", "1")

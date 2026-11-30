@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev6](#v2311-dev6) | 2026-11-30 | Development version, not published (tag only). Every delete and every swap asks again, right before it acts, whether the file it judged is still that file; a copy out of staging to another drive is read back in every run (`VERIFY_STAGING_COPY`); a deleting or in-place recompression checks its pixels (#788–#798). |
 | [v2.31.1-dev5](#v2311-dev5) | 2026-11-30 | Development version, not published (tag only). A file whose XMP ExifTool cannot parse is "cannot tell" for every reader: never written over, never deleted on its word; a failed ICC test or version probe is no longer remembered (#780–#787). |
 | [v2.31.1-dev4](#v2311-dev4) | 2026-11-30 | Development version, not published (tag only). A file that could not be read is no longer taken for one without a record: a JPEG archive held by another program for an instant, a float JXL without jxlinfo, a decoded TIFF without a pixel record, a PNG export retouched in ImageMagick are kept or refused (#770–#779). |
 | [v2.31.1-dev3](#v2311-dev3) | 2026-11-28 | Development version, not published (tag only). `--delete-source` keeps a TIFF encoded above distance 0.1 (`MASTER_MAX_DISTANCE`): its JXL is written, but it is not an archive of the TIFF. |
@@ -125,6 +126,56 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev6
+
+**Not published: a development version** (2026-11-30), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev6` in
+its `xmpMM:History`. Since v2.31.1-dev5 — the third round of fixes of the
+2026-11-30 audit; rare cases, each needs a file changed by someone else
+during a run, or a failing disk:
+
+- Every delete asks again, right before it acts, whether the file it judged
+  is still that file: the recompressor checks the source and its output
+  again before each delete (a multi-page document's pages all before the
+  first), the decoder checks that the TIFF it wrote is still that TIFF, and
+  the encoder's `--provenance adopt` stamps the TIFF as it was when it was
+  compared — a TIFF changed during the confirmation is kept, its master
+  left without a stamp.
+- The transcoder no longer archives a JPEG edited during the run over the
+  archive of its previous version: that file is refused and the run ends
+  with an error; the next run judges the new version.
+- A move out of staging tries a rename first; when the rename fails (another
+  drive, or a share of the same disk) the copy is compared with the staged
+  file in every run — set `VERIFY_STAGING_COPY = False` to skip that in runs
+  that do not delete; a run that deletes always compares. A file that
+  appears at the output name during the copy is never replaced.
+- The recompressor's `VERIFY_ROUNDTRIP` is on and works as the encoder's: a
+  run that deletes its sources or replaces them in place decodes each
+  re-encode and compares it with its source first. A copy to another folder
+  without a delete is not checked; `--verify-roundtrip` still checks every
+  re-encode.
+- In place, group markers that could not be read replace no file (they used
+  to be replaced page by page); and a delete gate that refuses a whole run
+  ends it with exit 1.
+- `--repair-jbrd` writes the `checksums.md5` lines before it replaces the
+  file; a line that cannot be written leaves the file as it was (repaired
+  by the next run).
+- The Ctrl+C line says what happens: no new file starts and nothing is
+  deleted from then on, and the files in progress finish — an in-place
+  replacement in progress completes its swap.
+
+For upgrading.md at the release:
+
+- A recompression that deletes its sources or replaces them in place now
+  decodes and compares each re-encode (`VERIFY_ROUNDTRIP`, on): slower, and
+  it needs djxl, numpy and imagecodecs (exit 2 before any file without
+  them).
+- A delete gate that refuses a whole run (group markers that could not be
+  read) makes the run exit 1.
+- A move out of staging to another drive reads the copy back in every run
+  (`VERIFY_STAGING_COPY`, on; can be turned off for runs that do not
+  delete).
 
 ## v2.31.1-dev5
 

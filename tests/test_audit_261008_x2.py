@@ -49,9 +49,13 @@ def _load(script: str, tag: str):
 def _tiff(path: Path, seed: int):
     import tifffile
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Photo-like (a gradient plus grain), not pure noise: since 2.31.1-dev6 a
+    # deleting or in-place recompression decodes and compares (VERIFY_ROUNDTRIP,
+    # the owner's decision #1), and noise re-encoded lossy is below the 20 dB floor.
     rng = np.random.default_rng(seed)
-    tifffile.imwrite(str(path), rng.integers(0, 65535, (48, 64, 3), dtype=np.uint16),
-                     photometric="rgb")
+    grad = np.linspace(0.1, 0.9, 64)[None, :, None] * np.ones((48, 64, 3))
+    img = ((grad + rng.random((48, 64, 3)) * 0.1) * 65535).astype(np.uint16)
+    tifffile.imwrite(str(path), img, photometric="rgb")
     return path
 
 

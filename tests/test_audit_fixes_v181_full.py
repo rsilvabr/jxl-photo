@@ -965,6 +965,33 @@ def test_integrity_rejects_truncated_tiff(tmp_path):
     assert dec._verify_tiff_integrity(truncated) is False
 
 
+def _fail_moves_out_of(monkeypatch, staging):
+    """Every move out of `staging` fails (a locked destination). Since
+    2.31.1-dev6 a move out of staging is os.rename, then shutil.copy2 when the
+    rename fails — shutil.move is not used any more: both are made to fail
+    for a source in staging, and only for one."""
+    import os as _os
+    import shutil as _shutil
+    real_rename, real_copy2 = _os.rename, _shutil.copy2
+    root = _os.path.normcase(str(staging))
+
+    def _in(p):
+        return _os.path.normcase(str(p)).startswith(root)
+
+    def rename(a, b, *x, **k):
+        if _in(a):
+            raise OSError("destination locked")
+        return real_rename(a, b, *x, **k)
+
+    def copy2(a, b, *x, **k):
+        if _in(a):
+            raise OSError("destination locked")
+        return real_copy2(a, b, *x, **k)
+
+    monkeypatch.setattr(_os, "rename", rename)
+    monkeypatch.setattr(_shutil, "copy2", copy2)
+
+
 def test_staging_move_failure_does_not_abort(monkeypatch, tmp_path):
     """OSError during the staging move must not kill the batch."""
     src = tmp_path / "a.jxl"
@@ -977,8 +1004,7 @@ def test_staging_move_failure_does_not_abort(monkeypatch, tmp_path):
         return (str(main_jxl), "ok", str(final_path))
 
     monkeypatch.setattr(dec, "convert_multipage_jxl_group", fake_convert)
-    monkeypatch.setattr(dec.shutil, "move",
-                        lambda *a, **k: (_ for _ in ()).throw(OSError("locked")))
+    _fail_moves_out_of(monkeypatch, tmp_path / "staging")
     dec.TEMP2_DIR = str(tmp_path / "staging")
     results = dec.process_group(
         [{"type": "multi", "main_jxl": src, "entries": entries,

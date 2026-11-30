@@ -133,6 +133,12 @@ A decode to TIFF (16-bit integers, first frame) or to a 16-bit PNG is not a full
 
 If the finished output cannot be moved from the staging folder to its destination (the old file is open in a viewer, say), the file counts as an error: the summary says so and the exit code is 1. The source is kept, and the next `--sync` run does the file again.
 
+A move to another drive is a copy. Since v2.31.1-dev6 the copy is read back and compared with the staged file before it takes the output's name, in every run (`VERIFY_STAGING_COPY = False` skips that in runs that do not delete; a run that deletes always compares), and a file that appears at the output's name during the copy is never replaced: either is an error of that file, the output kept in staging (`MOVE FAILED, kept in staging`).
+
+## A file changed during a run is never deleted or written over on an older judgement
+
+A delete gate judges a source and its output, and acts later — after the whole run, on a big batch. Since v2.31.1-dev6 every gate asks again, right before it deletes, whether the file it judged is still that file: a source re-exported or saved over meanwhile, or an output saved over (a TIFF cropped in an editor), keeps the source (`KEEP` / `KEPT`). The transcoder refuses to replace a JPEG's archive when that JPEG changed after the run planned it (the next run judges the new version), and `--provenance adopt` does not stamp a TIFF that changed after it was compared.
+
 ## No `%` in the temp folder
 
 ExifTool reads a `%` in the name of a file it writes, or reads a tag from, as a format code, and the scripts keep such files in their temp folder. So every script stops before its first file (exit code 2, the folder named) when that folder has a `%` in its path: `TEMP_DIR` at the top of the script or in the overlay, else Windows' TEMP and TMP. Photos and folders with `%` in their names are fine; only the temp folder is concerned. Since v2.31.0-rc3; before it, some steps failed file by file there and the encoder kept only part of a TIFF's XMP.

@@ -253,7 +253,18 @@
   (`_jbrd_overwrite_refusal`, #558 — its verbatim copy may be the only one
   once `--delete-source` removed the source); multi-page groups (jxlphoto-mpg, keyed by folder) delete
   all-or-nothing — the gate must see EVERY planned page, including the ones
-  that failed, were policy-skipped or refused, or it cannot veto;
+  that failed, were policy-skipped or refused, or it cannot veto; group
+  markers that could not be read keep every source (the gate's refusal of
+  the whole run is an ERROR, exit 1: `_delete_gate` returns it, the owner's
+  decision #3) and replace NO in-place file (`_hold_incomplete_in_place_groups`
+  → `skip_unread`, and `process_group` when its own read fails: A-085,
+  decision #2); pass 3 checks each source and its output again right before
+  the unlink, a group's pages all before the first (`_changed_now`, A-014);
+  `VERIFY_ROUNDTRIP` (True since 2.31.1-dev6, a safety setting) is the gate's
+  switch as in the encoder: a run that deletes or a file replaced in place is
+  decoded and compared (`_verify_wanted`; `--verify-roundtrip`,
+  `_VERIFY_TYPED`, checks every re-encode; a derivative never), a plain copy
+  to another folder is not;
   in-place promotion goes through a temp file in the destination folder plus
   an atomic `os.replace`, never a cross-volume move onto the only copy; a
   group is swapped all or nothing (`_swap_group_in_place`, #752: each
@@ -766,9 +777,19 @@ changes first.
   earlier row had just written (second review S1).
 - **`--delete-source` works in every mode** (since v2.0.0). Every delete path is gated
   by an integrity check plus (for JPEG recovery) `djxl --reconstruct_jpeg` or a
-  same-run MD5 match. In a deleting run, a copy out of staging to another
-  volume is compared with the staged file (size + MD5) before either goes
-  (`_promote_from_staging`, `_same_volume`, #749); one volume is a rename. Keep those gates fail-CLOSED: an unverifiable output must
+  same-run MD5 match. A move out of staging tries `os.rename` first (one
+  volume: nothing to compare); a rename that fails is a copy to another
+  volume, compared with the staged file (size + MD5) before either goes — in
+  a deleting run ALWAYS (#749), in any other run unless the script's
+  `VERIFY_STAGING_COPY` (overlay-able, not a safety setting: the owner's
+  decision #12) is off. The volume serial number decides nothing (`_same_volume`
+  is gone: `\\localhost\C$` has the same one, A-019). After the copy the final
+  name is checked again with the caller's checker (`changed=`: the encoder,
+  transcoder and recompressor pass `_output_changed_since_planned`, the
+  decoder `_judged_change_reason`), it is taken with `_rename_into_place`
+  (`os.rename` when the output was not there as the move began: a file that
+  appeared meanwhile is never replaced, A-018), and
+  only then is the staged copy removed (`_promote_from_staging`). Keep those gates fail-CLOSED: an unverifiable output must
   block deletion, never be waved through. The encoder's pixel checks
   (`VERIFY_ROUNDTRIP`, 74 % of a deleting run) are started up front in a pool of
   the run's memory-capped worker count (`_delete_sources`, v2.31.0) — only for
@@ -977,9 +998,10 @@ changes first.
 - **Ctrl+C (#702, rc5).** While a backend's pool runs, the first Ctrl+C
   sets the run's own flag `_ctrl_c_seen` and latches the abort switch
   (`_ctrl_c_finishes_the_run`: a SIGINT handler in the main thread, no lock —
-  that thread may hold `_abort_lock`): no file starts, the ones in progress
-  finish, NO source is deleted after it (every delete gate asks `_interrupted`
-  per source, the recompressor's too), the summary is printed, and `main()`
+  that thread may hold `_abort_lock`): no NEW file starts, the ones in
+  progress finish — an in-place replacement in progress completes its swap
+  (the owner's decision #16) —, no source is deleted after it (every delete
+  gate asks `_interrupted` per source, the recompressor's too), the summary is printed, and `main()`
   ends with KeyboardInterrupt after it (`_end_if_interrupted`), which
   `__main__` turns into exit 130; a serve process ends with 130 without
   answering that job, as before. A second Ctrl+C raises at once, also after
@@ -989,7 +1011,10 @@ changes first.
   and their own `_reset_abort` arms it (`_ctrl_c_handler_active`; it also
   keeps a press already latched). A new pool and a new delete gate go inside
   that block, and a gate asks `_interrupted` at each source and again right
-  before its delete. The recompressor's gate runs inside it too, its first
+  before its delete — and, right before the delete too, checks that the file
+  it judged is still that file (the source as this run read it, the output as
+  this run wrote it: R3, A-014/A-015; a group's pages all before its first
+  unlink). The recompressor's gate runs inside it too, its first
   pass asks `_interrupted` before each costly check, and a group's deletes in
   the recompressor and the decoder run under `_run_with_ctrl_c_held` (common;
   #751, #762: a press waits until the group is done, then the run's handler

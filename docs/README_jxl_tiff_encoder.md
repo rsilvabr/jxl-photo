@@ -211,6 +211,13 @@ TEMP2_DIR = None
 # None (default) → write directly to the final destination.
 # Example: r"E:\staging"
 # Files are moved to their final destination after each folder group completes.
+
+VERIFY_STAGING_COPY = True
+# A move out of staging to ANOTHER drive is a copy: True (default) -> the copy
+# is read back and compared with the staged file (size + MD5) before it takes
+# the final name, in every run. False -> only in a run that deletes its
+# sources (there it always runs). One drive: a rename, nothing to compare.
+# In the overlay (menu 9 -> the scripts' settings). Since 2.31.1-dev6.
 # Can also be set via --staging CLI argument (overrides this variable).
 
 OVERWRITE = "smart"
@@ -1113,7 +1120,11 @@ With `USE_RAM_FOR_PNG = True` (default), the PNG intermediate lives entirely
 in RAM. Disk I/O per file = read TIFF + write JXL.
 
 With `--staging` (or `TEMP2_DIR`) set to a separate SSD, JXLs are written to fast storage during conversion
-and moved in bulk at the end — eliminates random write contention on HDD collections.
+and moved in bulk at the end — eliminates random write contention on HDD collections. A move to another drive is a copy, read back and
+compared with the staged file before it takes its name (`VERIFY_STAGING_COPY`;
+turn it off to skip that read in runs that do not delete — a run that
+deletes always compares). A file that appears at the output name during the
+move is never replaced.
 
 ### RAM per worker
 
