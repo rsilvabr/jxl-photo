@@ -640,7 +640,11 @@ def test_622_transcoder_png_decode_keeps_float_but_not_animation(tmp_path):
     hdr = _float_jxl(d / "hdr (2).jxl")
     anim = _anim_jxl(d / "anim (2).jxl")
     assert ctl.exists(), list(d.iterdir())
+    # --bit-depth 16: since 2.31.1-dev10 a PNG follows its master's depth
+    # (the owner's decision #25), and the 8-bit PNG of this 8-bit animation
+    # would keep its JXL for that reason (#600), not for the one tested here.
     rc, out = _tra(tmp_path, d, "--force-convert", "--decode", "--format", "png",
+                   "--bit-depth", "16",
                    "--mode", "0", "--delete-source", "--delete-confirm-off")
     assert hdr.exists(), out
     assert not anim.exists(), out

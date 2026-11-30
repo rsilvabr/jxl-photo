@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev9"
+TOOLKIT_VERSION = "2.31.1-dev10"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -7066,7 +7066,10 @@ class InteractiveMenu:
                 for _k in ('resize_mode', 'resize_value', 'allow_upscale', 'sharpen'):
                     adv.pop(_k, None)
         if dest == 'png':
-            workflow['bit_depth'] = int(_bit_depth_or_default(workflow, 'png'))
+            # The owner's decision #25 (2.31.1-dev10): no answer = no
+            # --bit-depth, the transcoder takes the master's depth. A depth
+            # chosen here, or kept by the last job / a preset, is sent.
+            workflow['bit_depth'] = workflow.get('bit_depth') or None
         if dest == 'tiff':
             workflow['bit_depth'] = int(_bit_depth_or_default(workflow, 'tiff'))
             if origin == 'jxl':
@@ -7367,9 +7370,12 @@ class InteractiveMenu:
             def _png_depth():
                 workflow['bit_depth'] = int(ui.choose("review.png_depth", "PNG bit depth",
                                                       [("8", "8 bits"), ("16", "16 bits")],
-                                                      str(workflow.get('bit_depth') or 16)))
+                                                      str(_bit_depth_or_default(workflow, 'png'))))
                 you('bit_depth')
-            rows.append(("bit_depth", "PNG bit depth", str(workflow.get('bit_depth')), _png_depth))
+            _png_ceiling = _child_default('jxl_jpeg_transcoder', 'bit_depth')
+            rows.append(("bit_depth", "PNG bit depth",
+                         str(workflow.get('bit_depth') or
+                             f"the master's (8, else {_png_ceiling})"), _png_depth))
         if dest == 'tiff':
             def _compression():
                 workflow['compression'] = ui.choose(

@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev9"
+TOOLKIT_VERSION = "2.31.1-dev10"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1126,7 +1126,7 @@ def _origin_unread_of(*a, **k): return _common._origin_unread_of(_G, *a, **k)
 _origin_for_output = _common._origin_for_output
 
 
-def _copy_metadata(src_path: Path, dst_path: Path) -> None:
+def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True) -> None:
     """Best-effort copy of EXIF/XMP/IPTC metadata using exiftool.
 
     Used for lossy convert paths where cjxl/djxl may not preserve metadata.
@@ -1143,8 +1143,10 @@ def _copy_metadata(src_path: Path, dst_path: Path) -> None:
     if shutil.which(_get_exiftool_cmd()) is None:
         return
     # #623: out of a JXL whose codestream carries an orientation, the pixels
-    # are already turned; the copied EXIF Orientation is reset to 1.
-    _reset = (_orientation_reset_args(src_path)
+    # are already turned; the copied EXIF Orientation is reset to 1, and the
+    # IFD1 thumbnail and the EXIF dimensions follow the upright pixels (A-036)
+    # unless the caller turns them back (`upright` False).
+    _reset = (_orientation_reset_args(src_path, upright=upright)
               if src_path.suffix.lower() in JXL_EXTS else [])
     try:
         # A '%' in the source's name is expanded by -tagsfromfile and the
@@ -1232,21 +1234,102 @@ def _copy_metadata(src_path: Path, dst_path: Path) -> None:
     except Exception as e:
         raise RuntimeError(f"metadata copy failed: {e}") from e
 
-def _write_converted_metadata(src_path: Path, write_path: Path) -> None:
+def _write_converted_metadata(src_path: Path, write_path: Path,
+                              distance=None, effort=None) -> None:
     """The metadata of a lossy JPEG/PNG -> JXL: the copy from the source, then
     the provenance, origin and History lines (never into a jbrd container: the
-    caller checks). RuntimeError when exiftool fails either call (#571)."""
+    caller checks). RuntimeError when exiftool fails either call (#571).
+
+    The History entry ends with the encode record (A-037, the owner's
+    decision #24): "gen=1 | cjxl d=<distance> e=<effort>", the record the
+    encoder writes, so the recompressor's guards see this generation. A
+    fresh chain: the JPEG/PNG holds none (an origin of jpeg is counted apart,
+    as one hidden generation)."""
     _copy_metadata(src_path, write_path)
+    _iptc_fill_into_xmp(src_path, write_path)            # A-035
+    record = ("" if distance is None or effort is None
+              else _append_encode_entry("", distance, effort)[0])
     r_prov = _run_exiftool_argfile(
         ["-overwrite_original"] + _inherited_marker_removal_lines(write_path)
         + _provenance_marker_args(src_path)
         + _origin_marker_lines(src_path)
-        + _history_args("converted", src_path, write_path, codec="cjxl")
+        + _history_args("converted", src_path, write_path, record=record, codec="cjxl")
         + [str(write_path)], timeout=EXIFTOOL_TIMEOUT)
     if r_prov.returncode != 0:
         raise RuntimeError(
             f"provenance/history write failed (exiftool rc={r_prov.returncode}): "
             f"{_stderr_tail(r_prov.stderr or r_prov.stdout)}")
+
+
+_iptc_fill_args = _common._iptc_fill_args
+_append_encode_entry = _common._append_encode_entry
+
+# A 1x1 grey baseline JPEG (159 bytes): the carrier of a JPEG's IPTC segments
+# when the JPEG's own name cannot be handed to exiftool (_jpeg_iptc_source).
+_IPTC_CARRIER_JPEG = bytes.fromhex(
+    "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e12"
+    "1110131828"
+    "1a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768"
+    "673e4d71797064785c656763ffc0000b080001000101011100ffc4001400010000000000"
+    "0000000000000000000001ffc40014100100000000000000000000000000000000ffda00"
+    "08010100003f001fffd9")
+_IRB_IPTC_ID = b"8BIM\x04\x04"
+
+
+def _jpeg_iptc_segments(path: Path) -> list:
+    """The APP13 "Photoshop 3.0" segments of a JPEG that hold an IPTC record
+    (resource 0x0404), each as its full segment bytes; [] when there is none.
+    Read from the header segments in Python, as _jpeg_gain_map reads its
+    APP1/APP2 (a JPEG without IPTC costs no exiftool run). Raises
+    RuntimeError/OSError when the file cannot be read as a JPEG."""
+    with open(path, "rb") as f:
+        segs = _jpeg_header_segments(f)
+    return [b"\xff\xed" + struct.pack(">H", len(p) + 2) + p for m, p in segs
+            if m == 0xED and p.startswith(b"Photoshop 3.0\x00") and _IRB_IPTC_ID in p]
+
+
+def _iptc_fill_into_xmp(src_path: Path, write_path: Path) -> None:
+    """A-035: the IPTC fields of a JPEG that its XMP does not hold, copied
+    into the XMP of the lossy JXL (`write_path`) — the encoder's fill (#640,
+    IPTC_TO_XMP_FILL in the common module): a JXL has no IPTC box, and the
+    `-iptc:all` of _copy_metadata writes nothing into it. With
+    --delete-source the caption, keywords and author used to go with the
+    JPEG. Only for a JPEG that HAS an IPTC record; a command of its own
+    (`-wm cg` is global to a call); the XMP already there always wins.
+
+    A source whose name has a '%' cannot be the -tagsFromFile operand as it
+    is (#550), and _exiftool_source's MIE dump turns non-Latin IPTC text into
+    '?': such a source is handed over as a 1x1 JPEG in TEMP_DIR carrying
+    only its IPTC segments, byte for byte. A failed command raises: the file
+    is an error and --delete-source keeps the JPEG (#571). Never called for a
+    jbrd archive (the caller's rule: no metadata is written into one)."""
+    try:
+        if not _is_jpeg_file(src_path):
+            return
+    except (OSError, RuntimeError):
+        return                          # not this step's to judge: cjxl read it
+    try:
+        segs = _jpeg_iptc_segments(src_path)
+    except (OSError, RuntimeError, struct.error) as e:
+        # Cannot tell in Python whether it holds IPTC: exiftool reads the file
+        # itself (one process). A '%' name cannot be handed to it, and no
+        # carrier can be made of segments that could not be read: an error.
+        if "%" in str(src_path):
+            raise RuntimeError(f"could not read the JPEG's IPTC segments: {e}") from None
+        segs = None
+    if segs == []:
+        return
+    with tempfile.TemporaryDirectory(prefix="jxltr_iptc_", dir=TEMP_DIR) as _it:
+        source = str(src_path)
+        if "%" in source:
+            source = os.path.join(_it, "iptc_source.jpg")
+            Path(source).write_bytes(_IPTC_CARRIER_JPEG[:20] + b"".join(segs)
+                                     + _IPTC_CARRIER_JPEG[20:])
+        r = _run_exiftool_argfile(_iptc_fill_args(source, write_path),
+                                  timeout=EXIFTOOL_TIMEOUT)
+    if r.returncode != 0:
+        raise RuntimeError(f"IPTC -> XMP copy failed (exiftool rc={r.returncode}): "
+                           f"{_stderr_tail(r.stderr or r.stdout)}")
 
 
 def _exif_tag_count(path: Path):
@@ -1445,12 +1528,19 @@ RESIZE_VALUE = None
 ALLOW_UPSCALE = False
 SHARPEN = "none"             # none / screen / print
 LABEL_QUALITY = None         # JPEG quality in the label (/q<N>): JPEG derivatives only
+LABEL_BITS = None            # a TYPED --bit-depth of a PNG run, for the planning's label
 SHARPEN_SIGMA = None         # expert overrides (deliberately OUTSIDE the label)
 SHARPEN_GAIN = None
 SHARPEN_THRESHOLD = None
 # --icc-profile/--to-srgb asked for (a colour conversion of the JXL decode):
 # its outputs are derivatives too (_derivative_output, #691).
 _COLOUR_DERIVATIVE = False
+# The owner's decision #25 (2.31.1-dev10): no --bit-depth typed, a PNG takes
+# the master's depth — 8 bits for an 8-bit master, PNG_DEFAULT_BIT_DEPTH (the
+# ceiling) for the others (_png_output_depth). Run state, reset in main().
+_PNG_DEPTH_FROM_MASTER = False
+# The encoder's DEPTH_XMP_PREFIX: the bit depth of the TIFF a master was made of.
+DEPTH_PREFIX = "jxlphoto-depth:"
 # Written into dc:Relation on every resized/sharpened output: it marks the file
 # as a DERIVATIVE — never an archive of its source.
 DERIVED_XMP_PREFIX = "jxlphoto-derived:"
@@ -5100,7 +5190,7 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
                                "cannot tell whether it is a lossless archive")
         if not _jb_written:
             try:
-                _write_converted_metadata(src_path, write_path)
+                _write_converted_metadata(src_path, write_path, distance, effort)
             except RuntimeError as _e_meta:
                 # #639: cjxl copied the JPEG's EXIF into the container as a
                 # block, and when that EXIF is malformed (a broken IFD1) exiftool
@@ -5134,7 +5224,7 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
                 if r.returncode != 0:
                     raise RuntimeError(f"cjxl: {_stderr_tail(r.stderr)}")
                 try:
-                    _write_converted_metadata(src_path, write_path)
+                    _write_converted_metadata(src_path, write_path, distance, effort)
                     _verify_exif_kept(src_path, write_path)
                 except RuntimeError as _e_retry:
                     raise RuntimeError(_with_makernote_hint(str(_e_retry))) from None
@@ -5224,6 +5314,9 @@ _JXLINFO_CACHE_MAX = 256
 def _jxlinfo_text(*a, **k): return _common._jxlinfo_text(_G, *a, **k)
 
 
+def _jxl_is_animation(*a, **k): return _common._jxl_is_animation(_G, *a, **k)
+
+
 _codestream_orientation = _common._codestream_orientation
 
 
@@ -5307,6 +5400,35 @@ def _stored_orientation(jxl_path):
     return None
 
 
+def _stored_size_args(jxl_path, unrot, out_path) -> list:
+    """exiftool arguments that put ExifImageWidth/Height of a JPEG turned
+    back into its stored order (`unrot`, JPEG_ORIENTATION "original") the way
+    of its pixels, or [] — the other side of A-036 (review of R7). A JXL that
+    carries the orientation in its CODESTREAM has the stored sizes in its
+    EXIF, copied as they are (nothing to do, no read). A recompressed copy
+    (the jxlphoto-orientation token) is upright, and since 2.31.1-dev10 its
+    EXIF sizes are the upright image's — one written before still has the
+    stored ones, so the copied tags are READ in the output: swapped only when
+    both are there and lie across the pixels (640x480 pixels, 480x640 in the
+    EXIF). Quarter turns only (5-8). A read that fails changes nothing: the
+    picture is right either way."""
+    if not unrot or unrot < 5 or _jxl_orientation(jxl_path) in _UNROTATE_MAGICK:
+        return []
+    try:
+        r = _run_exiftool_argfile(
+            ["-j", "-ExifIFD:ExifImageWidth#", "-ExifIFD:ExifImageHeight#",
+             "-File:ImageWidth", "-File:ImageHeight", str(out_path)],
+            timeout=EXIFTOOL_TIMEOUT)
+        d = json.loads(r.stdout)[0] if r.returncode == 0 and r.stdout else {}
+        ew, eh = int(d["ExifImageWidth"]), int(d["ExifImageHeight"])
+        pw, ph = int(d["ImageWidth"]), int(d["ImageHeight"])
+    except Exception:
+        return []
+    if ew != eh and pw != ph and (ew > eh) != (pw > ph):
+        return [f"-ExifIFD:ExifImageWidth#={eh}", f"-ExifIFD:ExifImageHeight#={ew}"]
+    return []
+
+
 _reduced_by_integer_decode = _common._reduced_by_integer_decode
 
 
@@ -5387,8 +5509,10 @@ def _decode_in_memory_for_magick(jxl_path: Path, bits: int, icc_args: list,
     djxl writes a PAM at the FILE's own depth whatever --bits_per_sample
     says (0.12 and 0.13; only its PNG writer obeys): the route is taken only
     when that depth is the one the PNG would have had (`bits`) — a 16-bit
-    master's resized copy, not its full-size 8-bit conversion, whose pixels
-    came out up to 46 levels apart when it was fed the 16-bit samples.
+    master's resized copy, and since 2.31.1-dev10 its full-size colour
+    conversion too (decoded at 16 bits, A-025). An 8-bit master keeps the
+    PNG route (its PAM is 8-bit): when the PNG route decoded a full-size
+    conversion at 8 bits, the 16-bit samples came out up to 46 levels apart.
 
     Anything that goes wrong here (a read, a djxl that fails) returns None:
     the PNG route then runs exactly as before #680 and reports its own
@@ -5565,6 +5689,9 @@ _png_iccp = _common._png_iccp
 # ImageMagick writes an sRGB chunk INSTEAD of the iCCP when the profile is one
 # of the standard sRGB ones it recognises; with this it writes the profile.
 _MAGICK_KEEP_ICCP = ["-define", "png:preserve-iCCP=true"]
+# A-109: ImageMagick writes the time it made a PNG (tIME, date:create and
+# date:modify text chunks): two derivatives of the same master differed by it.
+_MAGICK_PNG_NO_DATE = ["-define", "png:exclude-chunks=date,time"]
 
 
 def _source_profile_args(jxl_path: Path, png_path: Path, tmp_dir: Path) -> tuple:
@@ -6736,33 +6863,90 @@ def _output_icc_label(output_icc):
         return "icc-" + Path(output_icc).stem
 
 
-def _current_derived_label(output_icc) -> str:
+def _master_bits(jxl_path: Path):
+    """The bit depth of what a master was made of: its jxlphoto-depth mark
+    (the TIFF's BitsPerSample), else the codestream header's integer depth
+    (_header_image_info); None when neither can tell."""
+    try:
+        _creator, tokens = _read_creator_and_relation(jxl_path)
+    except Exception:
+        tokens = []
+    for t in tokens:
+        if t.startswith(DEPTH_PREFIX):
+            try:
+                return int(t[len(DEPTH_PREFIX):])
+            except ValueError:
+                break
+    info = _common._header_image_info(jxl_path)
+    if info and not info["float"]:
+        return info["bits"]
+    return None
+
+
+def _png_output_depth(jxl_path: Path, bit_depth: int) -> int:
+    """The depth of this file's PNG (the owner's decision #25): the run's
+    `bit_depth` when --bit-depth was typed; else 8 for an 8-bit master and
+    PNG_DEFAULT_BIT_DEPTH (the ceiling) for any other, or when the master's
+    depth cannot be told."""
+    if not _PNG_DEPTH_FROM_MASTER:
+        return bit_depth
+    return 8 if _master_bits(jxl_path) == 8 else PNG_DEFAULT_BIT_DEPTH
+
+
+def _current_derived_label(output_icc, png_bits=None, grey=False) -> str:
     """The recipe this run writes: _derived_label (the one the recompressor
-    uses too) plus, for a JPEG, its quality (`/q70`, v2.25.0)."""
-    label = _derived_label(_output_icc_label(output_icc), RESIZE_MODE,
-                           RESIZE_VALUE, ALLOW_UPSCALE, SHARPEN)
-    return label + (f"/q{LABEL_QUALITY}" if LABEL_QUALITY else "")
+    uses too) plus, for a JPEG, its quality (`/q70`, v2.25.0) and `/upright`
+    when JPEG_ORIENTATION is not the default; for a PNG, its depth (`/b8`,
+    `/b16`: `png_bits`, 2.31.1-dev10, A-065). `grey`: a grey master the run
+    did not colour-convert (it never is) carries GREY_LABEL in place of the
+    target's name (A-109): "sRGB" said a conversion that never happened."""
+    icc_label = GREY_LABEL if (grey and output_icc) else _output_icc_label(output_icc)
+    label = _derived_label(icc_label, RESIZE_MODE, RESIZE_VALUE, ALLOW_UPSCALE, SHARPEN)
+    if LABEL_QUALITY:
+        label += f"/q{LABEL_QUALITY}"
+        if JPEG_ORIENTATION == "upright":
+            label += "/upright"
+    if png_bits:
+        label += f"/b{int(png_bits)}"
+    return label
 
 
-_LABEL_QUALITY_RE = re.compile(r"/q(\d+)$")
+# The parts at the end of a label that are compared only when BOTH labels
+# carry them (_recipe_changed): the JPEG quality (v2.25.0), the PNG depth and
+# the upright JPEG (2.31.1-dev10, A-065) — a label written before a part
+# existed never redoes a derivative for it.
+_LABEL_TAIL_RE = re.compile(r"/(q\d+|b\d+|upright)$")
+GREY_LABEL = _common.GREY_LABEL
 
 
-def _recipe_changed(stored: str, wanted: str) -> bool:
+def _label_parts(label: str):
+    """(base, {"q": "q70", "b": "b8", "upright": "upright"}) of a label."""
+    base, parts = label, {}
+    while True:
+        m = _LABEL_TAIL_RE.search(base)
+        if not m:
+            return base, parts
+        part = m.group(1)
+        parts.setdefault("upright" if part == "upright" else part[0], part)
+        base = base[:m.start()]
+
+
+def _recipe_changed(stored: str, wanted: str, icc_label=None) -> bool:
     """Does an existing derivative's recorded recipe ask for a new one?
     A different colour/size/sharpening always does; a different JPEG
-    quality does too. A label without a quality (written before v2.25.0, or
-    a PNG) is not compared on it: the quality it was made with is unknown,
-    so an update never redoes every existing JPEG."""
+    quality, PNG depth or orientation does too — compared only when both
+    labels carry it: the quality a label written before v2.25.0 was made
+    with is unknown, and so is the depth or the orientation of one written
+    before 2.31.1-dev10, so an update never redoes every existing export. A
+    grey master's label (GREY_LABEL: never converted) matches any colour
+    target of the run (`icc_label`, its name in the wanted label)."""
     if stored == wanted:
         return False
-    s_q, w_q = _LABEL_QUALITY_RE.search(stored), _LABEL_QUALITY_RE.search(wanted)
-    s_base = stored[:s_q.start()] if s_q else stored
-    w_base = wanted[:w_q.start()] if w_q else wanted
-    if s_base != w_base:
+    s_base, s_parts = _label_parts(stored)
+    w_base, w_parts = _label_parts(wanted)
+    if s_base != w_base and not _common._grey_recipe_equal(s_base, w_base, icc_label):
         return True
-    if s_q is None or w_q is None:
-        return False
-    return s_q.group(1) != w_q.group(1)
+    return any(s_parts[k] != w_parts[k] for k in s_parts if k in w_parts)
 
 
 def _check_derivative_targets(pairs, output_icc, dry_run=False):
@@ -6782,7 +6966,7 @@ def _check_derivative_targets(pairs, output_icc, dry_run=False):
     if not existing:
         return pairs, []
     labels = _read_derived_markers_batch([o for _s, o in existing])
-    wanted = _current_derived_label(output_icc)
+    wanted = _current_derived_label(output_icc, png_bits=LABEL_BITS)
     # Review S7: a colour-only run (no resize, no sharpening) over an existing
     # output with no derived label whose marks name THIS source — what an
     # older version wrote with the same command, but also a faithful export of
@@ -6814,7 +6998,7 @@ def _check_derivative_targets(pairs, output_icc, dry_run=False):
                 logger.info(f" DRY | would REFUSE | {s.name} | {why}")
             else:
                 logger.error(f"REFUSED | {s.name} | {why}")
-        elif _recipe_changed(lab, wanted):
+        elif _recipe_changed(lab, wanted, _output_icc_label(output_icc)):
             _FORCE_REDERIVE.add(os.path.normcase(str(o)))
             logger.info(f" derivative recipe changed ({lab} -> {wanted}): "
                         f"re-deriving | {s.name}")
@@ -7065,6 +7249,11 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
         write_path.parent.mkdir(parents=True, exist_ok=True)
 
         is_png = (fmt == "png")
+        if is_png:
+            # The owner's decision #25: no --bit-depth typed, the master's
+            # depth (8 bits for an 8-bit master), PNG_DEFAULT_BIT_DEPTH the
+            # ceiling. An 8-bit PNG still never deletes its JXL (#600).
+            bit_depth = _png_output_depth(jxl_path, bit_depth)
         # NOTE: the JPEG+16-bit -> PNG switch happens in the CALLERS
         # (cmd_convert / _process_file_group) before output pairs are built,
         # so staging and final paths always agree. A runtime switch here would
@@ -7095,6 +7284,11 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
             raise RuntimeError(
                 "--resize-*/--sharpen need ImageMagick (magick) in PATH. "
                 "Install ImageMagick or drop the resize/sharpening flags.")
+        # A-038: ImageMagick takes the first frame of an animation; a
+        # derivative (resized, sharpened, colour-converted) would be an image
+        # of one frame. Refused before anything is written.
+        if marks_derivative and _jxl_is_animation(jxl_path):
+            raise RuntimeError(_common._ANIMATION_DERIVATIVE_MSG)
 
         # JPEG_ORIENTATION = "original": a JXL whose photo was a rotated JPEG
         # gives the JPEG its stored pixel order and its EXIF Orientation back.
@@ -7116,9 +7310,13 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
 
         # Resize/sharpening (and every ICC conversion) needs pixels in an
         # intermediate: ONE magick branch for PNG and JPEG. The intermediate is
-        # decoded at 16 bits whenever the pixels will be resized or sharpened —
-        # the final --bit-depth is applied at the end of the chain.
+        # decoded at 16 bits whenever the pixels will be resized, sharpened,
+        # turned or colour-converted — the final --bit-depth is applied at the
+        # end of the chain.
         size = None
+        # A grey image a colour conversion was asked for: never converted
+        # (_output_magick_args), so its label does not name the target (A-109).
+        _grey_kept = [False]
 
         def _via_magick():
             """The ImageMagick pipeline (colour conversion, derivative, and
@@ -7126,11 +7324,17 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
             size = None
             with tempfile.TemporaryDirectory(dir=TEMP_DIR) as tmp:
                 tmp_png = Path(tmp) / "tmp.png"
-                _decode_bits = 16 if (derivative or _unrot) else bit_depth
+                # A colour conversion too (A-025, the owner's decision #19):
+                # converted from an 8-bit decode in the master's space, an
+                # 8-bit export came out up to 19 levels off. The output depth
+                # is applied at the end of the chain (-depth).
+                _decode_bits = 16 if (derivative or _unrot or output_icc) else bit_depth
                 icc_args, out_icc, orig_icc = _djxl_icc_args(Path(tmp))
                 # The pixels in memory when nothing needs the PNG (#680) — a
-                # 16-bit decode only: a full-size 8-bit conversion of a 16-bit
-                # master would decode twice (djxl's PAM keeps the file's depth).
+                # 16-bit decode only (djxl's PAM keeps the file's depth): since
+                # A-025 that is every derivative, turn and colour conversion;
+                # what is left for the PNG is the 8-bit decode of a lossy
+                # ICC-blob file with none of them (#568).
                 mem = (None if is_png or _decode_bits != 16 else
                        _decode_in_memory_for_magick(jxl_path, _decode_bits, icc_args,
                                                     out_icc, orig_icc))
@@ -7202,7 +7406,8 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
                 _magick_out = ("png:" if is_png else "jpg:") + _magick_out_path(_magick_file)
                 if mem is None:
                     r = _run_captured(["magick", str(magick_in)] + magick_output
-                                      + (_MAGICK_KEEP_ICCP if is_png else [])    # #635
+                                      + (_MAGICK_KEEP_ICCP + _MAGICK_PNG_NO_DATE   # #635
+                                         if is_png else [])
                                       + [_magick_out], CODEC_TIMEOUT)
                 else:
                     r = _run_captured(["magick"] + mem[0] + magick_output + [_magick_out],
@@ -7213,6 +7418,12 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
                 shutil.move(str(_magick_file), str(actual_out))
                 if not grey:
                     _verify_profile_in_output(actual_out, is_png=is_png)
+                else:
+                    # A-109: a grey output keeps the grey profile the master
+                    # carries, as the direct decode does (#568); the colour
+                    # step above removed it (+profile "!icc,*", #672).
+                    _relabel_with_carried_icc(jxl_path, actual_out, is_png)
+                    _grey_kept[0] = bool(output_icc)
             return size
 
         _djxl_wrote_it = False
@@ -7271,8 +7482,11 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
             # #630: djxl's own copy of the EXIF/XMP, in non-standard chunks,
             # makes exiftool fail on a PNG with EXIF and no XMP.
             _drop_djxl_png_profiles(actual_out)
+        # A-036: a JPEG turned back into its stored order keeps the copied
+        # thumbnail and dimensions (they describe that order).
+        _copy_kw = {"upright": False} if _unrot else {}
         try:
-            _copy_metadata(jxl_path, actual_out)
+            _copy_metadata(jxl_path, actual_out, **_copy_kw)
         except RuntimeError as _e_meta:
             # #631: a malformed EXIF reaches a JPEG as a block (djxl and
             # ImageMagick copy it), and exiftool cannot rewrite it. Without
@@ -7282,17 +7496,25 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
                 raise
             logger.info(f"  >metadata copied again without the EXIF/XMP the codec "
                         f"wrote into the JPEG | {jxl_path.name} | first try: {_e_meta}")
-            _copy_metadata(jxl_path, actual_out)
+            _copy_metadata(jxl_path, actual_out, **_copy_kw)
         # The pixels were put back in their stored order: so is the tag
         # (_copy_metadata left it at 1, or at the token-less copy's 1).
         _orient = ([f"-IFD0:Orientation#={_unrot}", "-XMP-tiff:Orientation="]
                    if _unrot else [])
+        if not size:
+            # A resized output writes its own sizes in the command below
+            # (_resized_dimension_lines, already in the stored order): the
+            # swap here is read from the copied tags, the master's full size,
+            # and would be written over them (second review of R7).
+            _orient += _stored_size_args(jxl_path, _unrot, actual_out)
         if output_icc:
             # #637: the copied InteropIndex names the SOURCE's DCF colour
             # space; a converted output is in another one.
             _orient += ["-InteropIFD:InteropIndex=", "-InteropIFD:InteropVersion="]
         if marks_derivative:
-            _dlabel = _current_derived_label(output_icc)
+            _dlabel = _current_derived_label(output_icc,
+                                             png_bits=bit_depth if is_png else None,
+                                             grey=_grey_kept[0])
             # Separate CLEAR invocation (see _derivative_metadata_args): the
             # copied jxlphoto-src must not survive `=` + `+=` in one call.
             rc = _run_exiftool_argfile(
@@ -7627,7 +7849,8 @@ def cmd_convert(args, from_jxl: bool = True):
         # PNG default 16-bit, JPEG 8-bit
         if args.format == "png" and args.bit_depth is None:
             args.bit_depth = PNG_DEFAULT_BIT_DEPTH
-            logger.info(f"PNG output: defaulting to {PNG_DEFAULT_BIT_DEPTH}-bit depth")
+            logger.info(f"PNG output: the master's depth — 8 bits for an 8-bit master, "
+                        f"{PNG_DEFAULT_BIT_DEPTH} bits for the others (--bit-depth to choose)")
         elif args.bit_depth is None:
             args.bit_depth = 8
     else:
@@ -9123,7 +9346,7 @@ def _configure_run(parser, args):
     run is (transcode, convert, auto) and the tool checks. setup_logger runs in
     each cmd_*."""
     global ALLOW_UPSCALE, LABEL_QUALITY, RESIZE_MODE, RESIZE_VALUE, SHARPEN, SHARPEN_GAIN, SHARPEN_SIGMA, SHARPEN_THRESHOLD
-    global _COLOUR_DERIVATIVE
+    global _COLOUR_DERIVATIVE, LABEL_BITS, _PNG_DEPTH_FROM_MASTER
     if args.resize_long is not None:
         if args.resize_long <= 0:
             parser.error("--resize-long must be a positive number of pixels")
@@ -9148,6 +9371,12 @@ def _configure_run(parser, args):
     # re-derives it like a new size does (PNG: no quality).
     LABEL_QUALITY = (args.quality if (args.format or "jpeg").lower() in ("jpeg", "jpg")
                      else None)
+    # The owner's decision #25: a PNG with no --bit-depth typed follows its
+    # master's depth (_png_output_depth). The planning compares the depth of
+    # an existing derivative only with a TYPED one (A-065, _recipe_changed).
+    _png_run = (args.format or "").lower() == "png"
+    LABEL_BITS = args.bit_depth if _png_run else None
+    _PNG_DEPTH_FROM_MASTER = _png_run and args.bit_depth is None
     SHARPEN_SIGMA = args.sharpen_sigma
     SHARPEN_GAIN = args.sharpen_gain
     SHARPEN_THRESHOLD = args.sharpen_threshold
@@ -9522,12 +9751,14 @@ def main():
 
     global RESIZE_MODE, RESIZE_VALUE, ALLOW_UPSCALE
     global SHARPEN, SHARPEN_SIGMA, SHARPEN_GAIN, SHARPEN_THRESHOLD, LABEL_QUALITY
-    global _COLOUR_DERIVATIVE
+    global _COLOUR_DERIVATIVE, LABEL_BITS, _PNG_DEPTH_FROM_MASTER
     RESIZE_MODE = None
     RESIZE_VALUE = None
     ALLOW_UPSCALE = False
     SHARPEN = "none"
     LABEL_QUALITY = None
+    LABEL_BITS = None
+    _PNG_DEPTH_FROM_MASTER = False
     _COLOUR_DERIVATIVE = False
     SHARPEN_SIGMA = None
     SHARPEN_GAIN = None

@@ -159,7 +159,8 @@ def test_derivative_metadata_args_keeps_creator_tool_when_not_converted(tmp_path
                             lambda p, t=tokens: ("App", t))
         lines = rec._derivative_metadata_args(tmp_path / "a.jxl", converted=False)
         assert not any(l.startswith("-XMP-xmp:CreatorTool=") for l in lines), tokens
-        assert "-XMP-dc:Relation+=jxlphoto-derived:sRGB" in lines
+        # A-110 (2.31.1-dev10): not converted, so not labelled with the target.
+        assert "-XMP-dc:Relation+=jxlphoto-derived:grey" in lines
         # the master's own profile token is kept, no target added
         assert [l for l in lines if "jxlphoto-iccprofile:" in l] == [
             "-XMP-dc:Relation+=" + src_tok]
@@ -469,6 +470,7 @@ def test_real_grey_jxl_without_marker_keeps_its_creator_tool(tmp_path):
     out = tmp_path / "recompressed_jxl" / "grey.jxl"
     assert out.exists()
     assert _exif_value(out, "-XMP-xmp:CreatorTool") == "Other App"
-    assert "jxlphoto-derived:sRGB" + _label_suffix(1.0) in _relation_tokens(out)
+    # A-110 (2.31.1-dev10): a grey image is never converted: "grey", not "sRGB".
+    assert "jxlphoto-derived:grey" + _label_suffix(1.0) in _relation_tokens(out)
     assert not any(t.startswith("jxlphoto-iccprofile:") for t in _relation_tokens(out))
 

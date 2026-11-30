@@ -111,7 +111,8 @@ def test_dry_run_stays_quiet_without_delete(monkeypatch, tmp_path, cmd):
 
 
 # ---------------------------------------------------------------------------
-# 2. ICC intermediate decode must request the output bit depth
+# 2. ICC intermediate decode: 16 bits whatever the output depth (A-025;
+#    until 2.31.1-dev9 it requested the output bit depth)
 # ---------------------------------------------------------------------------
 
 def _png26(color_type=2):
@@ -169,7 +170,9 @@ def test_icc_intermediate_decode_requests_bit_depth(monkeypatch, tmp_path, fmt, 
     assert status[1] == "ok", status
     djxl_call = calls[0]
     assert djxl_call[0] == "djxl"
-    assert f"--bits_per_sample={bit_depth}" in djxl_call, djxl_call
+    # 2.31.1-dev10 (A-025, the owner's decision #19): a colour conversion is
+    # decoded at 16 bits whatever the output depth, quantized at the end.
+    assert "--bits_per_sample=16" in djxl_call, djxl_call
 
 
 # ---------------------------------------------------------------------------

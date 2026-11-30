@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev9"
+TOOLKIT_VERSION = "2.31.1-dev10"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2130,7 +2130,8 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
             reads.append(["-o", str(block)] + [str(a) for a in _block_lines])
         elif _block_lines:
             block = Path(str(_block_lines[0])[len("-XMP<="):])
-        reads.append(["-j", "-XMP-dc:Relation", str(jxl_path)])
+        # StructFormat=JSONQ: every value quoted, as the text it is (A-040).
+        reads.append(["-j", "-XMP-dc:Relation", "-api", "StructFormat=JSONQ", str(jxl_path)])
         res = _exiftool_commands(reads, EXIFTOOL_TIMEOUT, stop_at_failure=False)
         rr = res[-1]
         copied = True
@@ -2156,15 +2157,18 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
             # copied from the JXL, so they would stay in the TIFF.
             _relation_read_ok = rr.returncode == 0 and bool(rr.stdout)
             if rr.returncode == 0 and rr.stdout:
-                import json as _json
                 try:
-                    _data = _json.loads(rr.stdout)
+                    # A-040: values as the text exiftool printed ("1.50"
+                    # stays "1.50", "True" stays "True": StructFormat=JSONQ
+                    # in the read): they are written back into the TIFF.
+                    _data = _common._json_text(rr.stdout)
                     _rel = _data[0].get("Relation") if _data else None
                 except Exception:
                     _rel = None
                     _relation_read_ok = False
                 if _rel is not None:
-                    _values = _rel if isinstance(_rel, list) else [str(_rel)]
+                    _values = [_common._json_word(v) for v in
+                               (_rel if isinstance(_rel, list) else [_rel])]
                     def _is_internal_marker(token: str) -> bool:
                         t = token.strip()
                         return (
@@ -2247,7 +2251,10 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
             # #623/#634: a codestream orientation is already applied to the
             # decoded pixels: the copied EXIF Orientation is reset to 1 (in the
             # TIFF's command) and its XMP mirror removed (with the XMP edits).
-            _orient = _orientation_reset_args(jxl_path)
+            # A-036: ExifImageWidth/Height follow the upright pixels; a TIFF
+            # has no IFD1 thumbnail to clear (its IFD1 is the next page).
+            _orient = [a for a in _orientation_reset_args(jxl_path)
+                       if a != _common._IFD1_CLEAR]
             edit += [a for a in _orient if a.startswith("-XMP")]
             edit = _collapse_list_reset(edit)
 
@@ -3687,7 +3694,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     ["-overwrite_original", "-tagsfromfile", _exif_src,
                      "-exif:all#"] + [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]   # A-031
                     + _restored_tag_exclusions(_restored)
-                    + _orientation_reset_args(main_jxl)                   # #623, #684
+                    + [a for a in _orientation_reset_args(main_jxl)       # #623, #684
+                       if a != _common._IFD1_CLEAR]                       # A-036
                     + [str(write_path)], timeout=EXIFTOOL_TIMEOUT
                 )
                 _exif_back = _restored_tag_exif_copy(_restored, _exif_src, write_path)

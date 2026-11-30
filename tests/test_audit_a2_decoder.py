@@ -135,8 +135,9 @@ def test_dd_failed_relation_step_is_an_error(tmp_path, monkeypatch, which):
             return subprocess.CompletedProcess(lines, 1, "", "Error: simulated")
         # The dc:Relation read copy_metadata decides from: since v2.31.0 the
         # JXL's own (the block the TIFF gets), read BEFORE the one rewrite.
+        # (2.31.1-dev10, A-040: "-api StructFormat=JSONQ" after the tag.)
         if (which == "read" and lines[:2] == ["-j", "-XMP-dc:Relation"]
-                and len(lines) == 3 and lines[-1].lower().endswith(".jxl")):
+                and len(lines) in (3, 5) and lines[-1].lower().endswith(".jxl")):
             return subprocess.CompletedProcess(lines, 1, "", "Error: simulated")
         return real_call(lines, *a, **k)
     monkeypatch.setattr(dec, "_run_exiftool_argfile", fake)

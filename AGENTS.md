@@ -266,7 +266,14 @@
   re-encodes (copy/skip/ask), guards repeat lossy generations via
   `--on-regeneration` (gen ≥ 2 + lossy request — encoder outputs are born at
   gen=1, so the guard must not fire on a file's first recompression), copies
-  jbrd JXLs verbatim by default, keep-smaller net; same delete gates —
+  jbrd JXLs verbatim by default, keep-smaller net; a re-encode puts the
+  source's other boxes back byte for byte (`_carry_source_boxes`, common,
+  the owner's decision #23, 2.31.1-dev10) except the ones of the OLD
+  codestream (`jbrd`, `jhgm`, `jumb`, `jxli`: a WARNING per box — and cjxl
+  copies a JXL input's `jumb` and `jhgm` into its output ITSELF, as `brob`
+  boxes, so those copies are taken out of the new file,
+  `_OLD_BOXES_CJXL_COPIES`: a test of "left out" reads a `brob` by the box it
+  holds), and a derivative takes none (the same WARNING); same delete gates —
   the round-trip checks of the outputs that were already there
   (`--delete-skipped`) run in a pool, read in order (`_delete_gate`, as
   `_delete_sources`: `_gate_cheap_checks` is the one copy of pass 1's cheap
@@ -602,8 +609,11 @@ changes first.
   too (djxl writes none for 32-bit float samples, #683: a failed PAM decode
   never raises before the PNG route has run), and a route that asks another
   depth keeps the PNG
-  (a full-size 8-bit JPEG of a 16-bit master: fed 16-bit samples, its pixels
-  came out up to 46 levels apart). A derivative takes the memory route only
+  (an 8-bit decode of a 16-bit master fed the PAM's 16-bit samples came out
+  up to 46 levels apart; since 2.31.1-dev10, A-025, the transcoder's colour
+  conversion asks a 16-bit decode like a resize does, so a full-size sRGB
+  JPEG of a 16-bit master takes the memory route too, and the output depth
+  is applied at the end). A derivative takes the memory route only
   for an RGB/RGBA master with its ICC in XMP decoded in its own space
   (`_decode_in_memory_for_magick`, `_decode_in_memory_for_derivative`); a JPEG
   then gets the master's EXIF resolution from `_jfif_density_args` (the PNG's
@@ -729,7 +739,15 @@ changes first.
   doubling the History and `dc:Relation` (#531). Do not remove it. The
   record clean-up (`_strip_encode_params`) takes out only the toolkit's own
   blocks and keeps the rest of a field byte for byte (#697: it re-joined
-  every `|` of a caption).
+  every `|` of a caption); a block is a WHOLE `|` segment on both sides
+  (`_MACHINE_BLOCK_RE`, A-046: "cjxl d=1 e=7 was my export setting" is a
+  caption, never a generation) and a distance is written in fixed notation
+  (`_fixed_distance`, A-039; `_DISTANCE_NUM` still reads `1e-05`). Since
+  2.31.1-dev10 the transcoder's lossy JPEG/PNG → JXL ends its entry with the
+  record too (A-037); an older one without it (its transcoder History entry
+  and `jxlphoto-src`, `_transcoder_unrecorded`) counts as one hidden
+  generation in the recompressor, and the record written over it starts above
+  it (`_next_record(unrecorded=)`).
 - **`OVERWRITE_GUARD` (v2.14.0)** turns off ONLY the "marker names another
   source" refusal (encoder `_foreign_overwrite_reason`, decoder main()
   block + `_decode_output_is_ours`, recompressor
@@ -1223,7 +1241,12 @@ changes first.
   encoder (a) copies the IPTC fields the XMP lacks into the XMP
   (`IPTC_TO_XMP_FILL`, `_fill_xmp_from_iptc`: a call of its own because
   `-wm cg` is global to a call; only when page 0 has tag 33723 — never an
-  extra exiftool spawn for a TIFF without IPTC; nothing into the EXIF) and
+  extra exiftool spawn for a TIFF without IPTC; nothing into the EXIF; the
+  table and the command, `_iptc_fill_args`, live in the common module since
+  2.31.1-dev10, and the transcoder's lossy JPEG → JXL runs them too, A-035:
+  `_iptc_fill_into_xmp`, only for a JPEG whose APP13 holds an IPTC record,
+  found in Python; a `%` name goes through `_IPTC_CARRIER_JPEG`, a 1x1 JPEG
+  carrying only those segments, never the MIE dump) and
   (b) carries the block as `jxlphoto-tifftag:33723:7:<hex>` (LONG accepted,
   written back as UNDEFINED; WHOLE whatever its size since 2.31.1-dev9, the
   owner's decision #21 / A-030 — never a #620 veto, and a program's own
@@ -1372,7 +1395,15 @@ changes first.
   JPEG's pixels as stored and puts the EXIF Orientation in the CODESTREAM
   (lossless and lossy alike); djxl, and cjxl reading a JXL, turn the pixels
   upright. So every output made from such a JXL resets the copied EXIF
-  Orientation to 1 and removes XMP `tiff:Orientation`
+  Orientation to 1 and removes XMP `tiff:Orientation` — and since
+  2.31.1-dev10 (A-036) clears the IFD1 thumbnail (stored, lying order) and
+  swaps ExifImageWidth/Height for 5-8, in the same `-tagsfromfile` command
+  (the decoder drops `_IFD1_CLEAR`: a TIFF's IFD1 is its next page; a JPEG
+  turned back to its stored order passes `upright=False`, and when it comes
+  from a recompressed copy — upright, its EXIF sizes swapped already — the
+  sizes are put back the way of the pixels, `_stored_size_args` — never on
+  a resized output, whose own command writes its sizes: the swap is read
+  from the copied tags, the master's full size)
   (`_orientation_reset_args`; the value comes from `_jxl_orientation`:
   `jxlinfo` first, else `_header_orientation` reads the codestream header in
   Python (#636) — never call `_codestream_orientation(_jxlinfo_text())`

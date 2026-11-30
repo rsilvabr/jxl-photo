@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev9"
+TOOLKIT_VERSION = "2.31.1-dev10"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -994,30 +994,8 @@ _IPTC_TAG = 33723
 # the payload is the same.
 _IPTC_TAG_TYPES = frozenset({1, 2, 4, 6, 7})
 
-# IPTC field -> XMP field, in exiftool's names. At encode, each is copied into
-# the master's XMP ONLY IF the XMP does not already hold it (-wm cg:
-# _fill_xmp_from_iptc), so the capture date and the descriptive fields of a
-# file that kept them in the IPTC alone (SilverFast scans) are not lost. Not a
-# user setting: a mapping. Urgency, CodedCharacterSet, ApplicationRecordVersion,
-# DigitalCreation* and TimeCreated are left out on purpose (editor/camera
-# noise; the exact block comes back from the token).
-IPTC_TO_XMP_FILL = (
-    ("Keywords", "XMP-dc:Subject"),
-    ("Caption-Abstract", "XMP-dc:Description"),
-    ("By-line", "XMP-dc:Creator"),
-    ("ObjectName", "XMP-dc:Title"),
-    ("CopyrightNotice", "XMP-dc:Rights"),
-    ("Headline", "XMP-photoshop:Headline"),
-    ("City", "XMP-photoshop:City"),
-    ("Province-State", "XMP-photoshop:State"),
-    ("Country-PrimaryLocationName", "XMP-photoshop:Country"),
-    ("Country-PrimaryLocationCode", "XMP-iptcCore:CountryCode"),
-    ("Sub-location", "XMP-iptcCore:Location"),
-    ("Credit", "XMP-photoshop:Credit"),
-    ("Source", "XMP-photoshop:Source"),
-    ("SpecialInstructions", "XMP-photoshop:Instructions"),
-    ("DateCreated", "XMP-photoshop:DateCreated"),
-)
+# IPTC field -> XMP field (#640): one table, in the common module.
+IPTC_TO_XMP_FILL = _common.IPTC_TO_XMP_FILL
 
 DEPTH_XMP_PREFIX = "jxlphoto-depth:"
 # Prefix for the original BitsPerSample value stored in dc:Relation. The decoder
@@ -2769,10 +2747,11 @@ def _fill_xmp_from_iptc(tiff_path, write_path, tmp_dir) -> list:
     source = str(tiff_path)
     if "%" in source:
         source = _iptc_only_source(tiff_path, tmp_dir)
-    args = ["-overwrite_original", "-wm", "cg", "-tagsfromfile", source]
-    args += [f"-{xmp}<IPTC:{iptc}" for iptc, xmp in IPTC_TO_XMP_FILL]
-    args.append(str(write_path))
+    args = _iptc_fill_args(source, write_path)
     return args
+
+
+_iptc_fill_args = _common._iptc_fill_args
 
 
 _collapse_list_reset = _common._collapse_list_reset
@@ -2865,6 +2844,7 @@ _reconcile_gen = _common._reconcile_gen
 
 
 _append_encode_entry = _common._append_encode_entry
+_fixed_distance = _common._fixed_distance
 
 
 _merge_lineage_blocks = _common._merge_lineage_blocks
@@ -2891,8 +2871,10 @@ def _description_read_args(xmp_path):
 
 
 def _relation_read_args(xmp_path):
-    """The exiftool command read_existing_relation runs."""
-    return ["-j", "-XMP-dc:Relation", str(xmp_path)]
+    """The exiftool command read_existing_relation runs. StructFormat=JSONQ:
+    every value quoted, as the text it is (A-040: a bare JSON `true` was the
+    value "True" as well as "true")."""
+    return ["-j", "-XMP-dc:Relation", "-api", "StructFormat=JSONQ", str(xmp_path)]
 
 
 def _creator_tool_read_args(xmp_path):
@@ -3000,7 +2982,9 @@ def read_existing_relation(xmp_path):
     if not (r.stdout or "").strip():
         return []
     try:
-        data = json.loads(r.stdout)
+        # A-040: every value as the text exiftool printed ("1.50" stays
+        # "1.50", "true" stays "true"): they are written back into the master.
+        data = _json_text(r.stdout)
     except ValueError:
         raise RuntimeError(f"exiftool could not read dc:Relation from the TIFF's XMP: "
                            f"output is not JSON ({(r.stdout or '')[:80]!r})")
@@ -3009,9 +2993,13 @@ def read_existing_relation(xmp_path):
     rel = data[0].get("Relation")
     if rel is None:
         return []
-    values = rel if isinstance(rel, list) else [str(rel)]
-    return [str(v).strip() for v in values
-            if str(v).strip() and not str(v).strip().startswith(_INTERNAL_RELATION_PREFIXES)]
+    values = [_json_word(v) for v in (rel if isinstance(rel, list) else [rel])]
+    return [v.strip() for v in values
+            if v.strip() and not v.strip().startswith(_INTERNAL_RELATION_PREFIXES)]
+
+
+_json_text = _common._json_text
+_json_word = _common._json_word
 
 
 _icc_profile_token = _common._icc_profile_token
@@ -3170,7 +3158,7 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
         existing_desc, original_sw, existing_history)
     merged_chain = " | ".join(
         ([f"gen={merged_stored}"] if merged_stored else [])
-        + [f"cjxl d={d} e={e}" for d, e in merged_entries])
+        + [f"cjxl d={_fixed_distance(d)} e={e}" for d, e in merged_entries])
     record, stored, counted, _orphans = _append_encode_entry(
         merged_chain, _rec_d, CJXL_EFFORT)
     _log_gen_notes_once(stored, counted)
@@ -6438,7 +6426,11 @@ _ENCODE_DISTANCE_HEAD = ("-j", "-s", "-s", "-s", "-XMP-dc:Description", "-Softwa
 
 
 _RECORD_ENTRY_START_RE = re.compile(r"cjxl\s+d=")
-_RECORD_ENTRY_RE = re.compile(r"cjxl\s+d=([0-9.]+)\s+e=(\d+)")
+_RECORD_ENTRY_RE = re.compile(r"cjxl\s+d=(" + _common._DISTANCE_NUM + r")\s+e=(\d+)")
+# A segment shaped like ONE entry ("cjxl d=<token> e=<token>", nothing else)
+# that does not parse is a malformed record (R2-S1: cannot tell); a segment
+# with more words after it is the user's text (A-046).
+_RECORD_ENTRY_SHAPE_RE = re.compile(r"cjxl\s+d=\S*(?:\s+e=\S*)?")
 
 
 def _chain_max_distance(texts):
@@ -6453,7 +6445,9 @@ def _chain_max_distance(texts):
     is still a d=1 image. A "no encode record" entry adds nothing and hides
     nothing. An entry is a " | "-delimited segment that starts with
     "cjxl d="; one that is not exactly "cjxl d=<number> e=<n>" is "cannot
-    tell" (False), never "no record"."""
+    tell" (False), never "no record". A segment with words after the entry
+    ("cjxl d=1 e=7 was my export setting") is the user's caption, not an
+    entry (A-046): it used to keep the TIFF for ever."""
     found = []
     for text in texts:
         for seg in str(text or "").split("|"):
@@ -6462,6 +6456,8 @@ def _chain_max_distance(texts):
                 continue
             m = _RECORD_ENTRY_RE.fullmatch(seg)
             if not m:
+                if not _RECORD_ENTRY_SHAPE_RE.fullmatch(seg):
+                    continue
                 return False
             try:
                 found.append(float(m.group(1)))

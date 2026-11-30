@@ -1098,25 +1098,17 @@ def transcoder_checks(A1, A2):
     check("16-bit PNG --force-convert -d 1: origin recorded as png16",
           origins == ["jxlphoto-origin:png16"], str(origins))
 
-    # The guard counts the lossy origin as one generation (2026-10-11 plan):
-    # the transcoder output has origin `jpeg` and no gen= record, so gen=1
-    # after the first recompression already meets --on-regeneration.
+    # The guard counts the lossy origin as one generation (2026-10-11 plan).
+    # Since 2.31.1-dev10 the transcoder's lossy JXL carries its own encode
+    # record (gen=1, A-037): its FIRST lossy recompression already meets
+    # --on-regeneration (before, with no record, only the second one did).
     g1 = B / "g1"
     cp(a / "out_lossy" / "a.jxl", g1 / "a.jxl")
-    run("regen_g1", [REC, g1, "--mode", "1", "--distance", "2", "--effort", "3",
-                     "--no-preflight", "--no-keep-smaller",
-                     "--on-unknown", "convert"])
-    g1e = g1 / "recompressed_jxl" / "a.jxl"
-    if not g1e.exists():
-        check("a JPEG-origin file at gen=1 meets the regeneration guard", False,
-              "no output from the first recompression")
-        return
-    cp(g1e, B / "g2" / "a.jxl")
-    rc, out = run("regen_g2", [REC, B / "g2", "--mode", "1", "--distance", "3",
-                               "--effort", "3", "--no-preflight",
-                               "--no-keep-smaller", "--on-regeneration", "skip"])
+    rc, out = run("regen_g1", [REC, g1, "--mode", "1", "--distance", "2", "--effort", "3",
+                               "--no-preflight", "--no-keep-smaller",
+                               "--on-unknown", "convert", "--on-regeneration", "skip"])
     check("a JPEG-origin file at gen=1 meets the regeneration guard",
-          not (B / "g2" / "recompressed_jxl" / "a.jxl").exists()
+          not (g1 / "recompressed_jxl" / "a.jxl").exists()
           and "before this toolkit" in out, f"rc={rc}")
 
 

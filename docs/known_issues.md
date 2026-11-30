@@ -40,6 +40,95 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### An 8-bit JPEG or PNG with a colour conversion made from an 8-bit decode — before v2.31.1-dev10 (#864)
+
+**What:** a JPEG, or a PNG with `--bit-depth 8`, exported with `--to-srgb` or
+`--icc-profile` and no resize or sharpening was converted from an 8-bit
+decode in the master's own space. Rare colours (saturated, dark) of a wide
+master (ProPhoto) came out a few levels off, up to 23 in the worst case
+measured; a resized or sharpened copy was always made from 16 bits and is
+not concerned. The masters are not concerned.
+**Which files:** those exports, written since v2.31.0-rc5 (the version that
+labels them; older ones carry no label and cannot be told from a plain
+export).
+**How to tell:** (in `cmd`)
+
+```
+exiftool -r -if "$XMP-dc:Relation =~ /jxlphoto-derived:(sRGB|AdobeRGB|icc-\w+)(\/q\d+)?(,|$)/ and ($FileType eq 'JPEG' or $BitDepth == 8) and $HistorySoftwareAgent =~ /jxl-photo 2\.(1\d|2\d|30)\.|jxl-photo 2\.31\.0|jxl-photo 2\.31\.1-dev[1-9] /" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(tested: it lists such a JPEG of v2.31.1-dev9, not the one v2.31.1-dev10
+makes with the same command).
+**What to do:** nothing is needed for a picture to share. A sync does not
+remake them; run the same command with `--overwrite` on the ones you want
+exact.
+
+### A JPEG's IPTC fields not in its lossy JXL; an upright export with its EXIF thumbnail lying; a grey derivative labelled sRGB — before v2.31.1-dev10 (#865, #866, #868, #875, #876)
+
+**What:** (1) a JPEG converted lossy to JXL (`--force-convert`, a distance
+above 0) whose caption, keywords or author lived only in its IPTC lost them
+(a JXL has no IPTC box); with `--delete-source` the JPEG went too. (2) A PNG,
+an upright JPEG (`--jpeg-orientation upright`) or a recompression of a JXL
+made from a photo turned by its EXIF Orientation kept the EXIF thumbnail in
+the stored order (shown lying) and the stored width and height. (3) A
+derivative of an animated JXL held its first frame only. (4) A derivative of a
+grey master asked for a colour conversion was labelled with the target
+(`sRGB`) though grey is never converted, and its JPEG had no profile.
+**Which files:** (1) lossy JXLs of the transcoder made from JPEGs with IPTC;
+(2) such upright outputs; (3) derivatives of animations (other programs'
+JXLs); (4) derivatives of grey scans since v2.31.0-rc5.
+**How to tell:** (1) the lossy JXLs of JPEGs; look at whether the JPEG still
+exists and has IPTC; (2) the outputs with a lying thumbnail; (4) the grey
+derivatives labelled with a colour:
+
+```
+exiftool -r -ext jxl -if "$HistoryParameters =~ /jxl_jpeg_transcoder: from image\/jpeg to image\/jxl/ and $HistorySoftwareAgent =~ /jxl-photo 2\.(1\d|2\d|30)\.|jxl-photo 2\.31\.0|jxl-photo 2\.31\.1-dev[1-9] /" -p "$Directory/$FileName" "D:\Photos"
+exiftool -r -if "$ThumbnailLength and $Orientation# == 1 and $ExifImageWidth > $ExifImageHeight and $ImageHeight > $ImageWidth" -p "$Directory/$FileName" "D:\Photos"
+exiftool -r -if "$XMP-dc:Relation =~ /jxlphoto-derived:(sRGB|AdobeRGB|icc-)/ and ($ColorComponents == 1 or $ColorType =~ /Gr[ae]y/)" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(each tested on files of v2.31.1-dev9: they list the lossy JXL of a rotated
+JPEG, its PNG and a grey scan's sRGB JPEG, and none of what v2.31.1-dev10
+writes from the same files). An animation is told by `jxlinfo` ("JPEG XL
+animation") on the master.
+**What to do:** (1) if the JPEG is still there, convert it again with
+`--overwrite`; if it was deleted, its IPTC-only fields are gone. (2) remove the
+thumbnail with `exiftool -IFD1:all= <file>`, or export again with
+`--overwrite`. (3) export again: the derivative is refused now. (4) nothing
+is needed (the pixels are right); a new export with `--overwrite` gets the
+`grey` label and the grey profile.
+
+### Lineage: a caption cut, a record not read, a transcoder JXL without one, `dc:Relation` values rewritten — before v2.31.1-dev10 (#867, #869, #870, #871)
+
+**What:** (1) a caption that started like an encode record ("cjxl d=1 e=7 was
+my export setting") was cut to "was my export setting" in the master and
+every copy, and counted as a lossy generation; (2) a master made with
+`--distance` below 0.0001 recorded `d=1e-05`, which no reader parsed; (3) a
+lossy JXL of the transcoder carried no encode record, so a recompression saw
+no generation; (4) `dc:Relation` values that looked like numbers or
+booleans were rewritten in the master and in the TIFF decoded from it
+("1.50" → "1.5", "1e3" → "1000.0", "true" → "True").
+**Which files:** (1) masters of TIFFs with such a caption; (2) masters made
+at such a distance; (3) lossy JXLs of the transcoder; (4) masters of TIFFs
+with such values, and their decoded TIFFs.
+**How to tell:** (1) the TIFFs with such a caption (their masters are the
+ones cut); (2), (3) the files; (4) the masters with a value that is a number
+with a decimal point, `True` or `False`:
+
+```
+exiftool -r -ext tif -if "$XMP-dc:Description =~ /(^|\|)\s*cjxl d=\S+ e=\d+ +[^|\s]/" -p "$Directory/$FileName" "D:\Photos"
+exiftool -r -ext jxl -if "$HistoryParameters =~ /cjxl d=[0-9.]+e-/" -p "$Directory/$FileName" "D:\Photos"
+exiftool -r -ext jxl -if "$HistoryParameters =~ /jxl_jpeg_transcoder: from image\/(jpeg|png) to image\/jxl(,|$)/" -p "$Directory/$FileName" "D:\Photos"
+exiftool -r -ext jxl -if "$XMP-dc:Relation =~ /(^|, )(-?\d+\.\d+|True|False)(,|$)/ and $HistorySoftwareAgent =~ /jxl-photo 2\.(1\d|2\d|30)\.|jxl-photo 2\.31\.0|jxl-photo 2\.31\.1-dev[1-9] /" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(each tested on files of v2.31.1-dev9; the last also lists a value that was
+written that way on purpose — compare with the TIFF).
+**What to do:** (1), (4) encode the TIFF again with `--overwrite` (the
+caption and the values come back as they are); (2) nothing: since
+v2.31.1-dev10 the old form is read; (3) nothing: the recompressor counts such
+a file as one lossy generation of unknown distance.
+
 ### A Capture One export's TIFF back with one page less; `CreatorTool` "jxl_tiff_decoder" — before v2.31.1-dev9 (#863, #859)
 
 **What:** the encoder leaves a Capture One export's small preview page out of

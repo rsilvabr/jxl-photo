@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #864.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #877.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-105 — exports and lineage: what the transcoder and the recompressor write](#round-105--exports-and-lineage-what-the-transcoder-and-the-recompressor-write-2026-11-30) | 2026-11-30 | v2.31.1-dev10 (not published) | #864–#876 (13) |
 | [Round-104 — the TIFF that comes back is the TIFF that went in](#round-104--the-tiff-that-comes-back-is-the-tiff-that-went-in-2026-11-30) | 2026-11-30 | v2.31.1-dev9 (not published) | #849–#863 (15) |
 | [Round-103 — the wizard says and sends what the script does](#round-103--the-wizard-says-and-sends-what-the-script-does-2026-11-30) | 2026-11-30 | v2.31.1-dev8 (not published) | #813–#848 (36) |
 | [Round-102 — only a faithful copy proves an archive; a file of another origin is not written over](#round-102--only-a-faithful-copy-proves-an-archive-a-file-of-another-origin-is-not-written-over-2026-11-30) | 2026-11-30 | v2.31.1-dev7 (not published) | #799–#812 (14) |
@@ -122,6 +123,33 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-105 — exports and lineage: what the transcoder and the recompressor write (2026-11-30)
+
+Round R7 of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-025, A-035–A-040, A-046, A-065,
+A-109, A-110; the owner's decisions #19, #23, #24 and #25 (the PNG); #20 is
+documentation only). Transcoder, recompressor, the common module, and small
+parts of the encoder, the decoder and the wizard. Fixed with
+`tests/test_auditfix_r7_export_fidelity.py` (real cjxl/djxl/ExifTool/ImageMagick,
+hostile folders with and without `%`), which fails on v2.31.1-dev9 but for its
+declared controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 864 | A-025: an 8-bit JPEG or PNG with a colour conversion (`--to-srgb`, `--icc-profile`, no resize) was converted from an 8-bit decode in the master's space: a ProPhoto master's sRGB PNG came out up to 23 levels off (three real masters: 19, 20, 23; 0 now against an independent 16-bit conversion). The ImageMagick route decodes a colour conversion at 16 bits too and rounds at the end (the owner's decision #19); the recipe label does not change, so exports already made are not remade. | jxl_jpeg_transcoder.py | Fixed |
+| 865 | A-035: a lossy JPEG → JXL lost the IPTC fields its XMP did not hold (`-iptc:all` writes nothing into a JXL); with `--delete-source` they went with the JPEG. The encoder's fill (#640) moved to the common module (`IPTC_TO_XMP_FILL`, `_iptc_fill_args`; the move proven by `tools/move_check.py`) and the convert route runs it when the JPEG has an IPTC record (found in Python: no process for a JPEG without); a name with `%` goes through a small JPEG carrying only the IPTC segments, never the MIE dump. | jxl_jpeg_transcoder.py, jxl_tiff_encoder.py, jxl_photo_common.py | Fixed |
+| 866 | A-036: an upright output (a PNG, a JPEG with `--jpeg-orientation upright`, a recompression) of a JXL with a codestream orientation kept the EXIF thumbnail (IFD1) lying down and ExifImageWidth/Height of the stored pixels. `_orientation_reset_args` clears IFD1 and, for the quarter turns, swaps the two sizes in the same copy command; the decoder's TIFF gets the swap (a TIFF has no IFD1 thumbnail); a JPEG turned back to its stored order keeps both, and one made from a recompressed copy, whose EXIF sizes are the upright image's, gets the stored ones (`_stored_size_args`). | jxl_photo_common.py, jxl_jpeg_transcoder.py, jxl_tiff_decoder.py | Fixed |
+| 867 | A-037: a lossy JXL written by the transcoder had no encode record: the recompressor re-encoded it with no guard and wrote gen=1. Its History entry ends with the record now; an older one (the transcoder's History entry, its `jxlphoto-src`, no record) counts as one generation of unknown distance for `--on-regeneration`, and the record a recompression writes starts above it (the owner's decision #24). | jxl_jpeg_transcoder.py, jxl_recompressor.py | Fixed |
+| 868 | A-038: a derivative of an animated JXL (`--output-icc`, resize, sharpening; the transcoder's colour-converted or resized JPEG/PNG) kept the first frame and said DERIVE OK. Refused per file before anything is written (`_jxl_is_animation`: jxlinfo, else the header read in Python). | jxl_recompressor.py, jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
+| 869 | A-039: `--distance` below 0.0001 recorded `cjxl d=1e-05`, which no reader parsed: the generation was missing from the lineage. Written in fixed notation (`_fixed_distance`); the readers take the exponent form of the files already written. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_recompressor.py | Fixed |
+| 870 | A-046: a caption that started a segment with "cjxl d=N e=N …" was cut from `dc:Description`, counted as a generation (the guard stopped the first recompression) and kept the TIFF for ever under `MASTER_MAX_DISTANCE`. A machine block now ends at a segment boundary too; a segment that is only a malformed entry stays "cannot tell". | jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
+| 871 | A-040: `dc:Relation` values read with `-j` and written back changed their text ("1.50" → "1.5", "1e3" → "1000.0", "true" → "True"). The two readers that write them back (the encoder's master, the decoder's TIFF) ask ExifTool for every value quoted (`-api StructFormat=JSONQ`) and keep numbers as text. | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_photo_common.py | Fixed |
+| 872 | The owner's decision #23: a recompression kept only the Exif and the XMP; another program's box was gone in silence. The source's other boxes come back byte for byte (`_carry_source_boxes`, the order of `_ordered_box_parts`); `jbrd`, `jhgm`, `jumb` (C2PA) and `jxli` describe the old codestream and are left out with a WARNING each (cjxl copies a JXL input's `jumb` and `jhgm` into its output itself, as `brob` boxes: those copies are taken out of the new file too, `_OLD_BOXES_CJXL_COPIES`); a derivative takes none, with the same WARNING. | jxl_recompressor.py, jxl_photo_common.py | Changed |
+| 873 | The owner's decision #25 (the PNG): without `--bit-depth` a PNG follows its master's depth (`jxlphoto-depth`, else the header): 8 bits for an 8-bit master, `PNG_DEFAULT_BIT_DEPTH` for the others; the wizard sends a depth only when one is chosen. An 8-bit PNG still never deletes its JXL (#600). | jxl_jpeg_transcoder.py, jxl_photo.py | Changed |
+| 874 | A-065: a PNG derivative's recipe had no depth and a JPEG's no orientation: `--bit-depth 8` over 16-bit derivatives said SKIP. The label records `/b<depth>` (PNG) and `/upright` (an upright JPEG), compared only when both labels carry them, so a label written before never redoes an export. | jxl_jpeg_transcoder.py | Fixed |
+| 875 | A-109: a grey master's colour-converted derivative was labelled `sRGB` though a grey image is never converted, its JPEG lost the grey profile, and ImageMagick's PNG carried date chunks (two equal derivatives differed). The label says `grey` (it matches any colour target: no redo loop), the grey profile the master carries is put back, and PNGs are written without `tIME`/`date:*`. | jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
+| 876 | A-110: the recompressor's grey derivative with `--output-icc` was labelled with the target too. Labelled `grey`, with the same matching rule. | jxl_recompressor.py | Fixed |
 
 ## Round-104 — the TIFF that comes back is the TIFF that went in (2026-11-30)
 

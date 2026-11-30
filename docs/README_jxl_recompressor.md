@@ -92,6 +92,14 @@ unattended run resolves the `ask` as *skip*. The stored `gen=` never changes —
 the hidden generation exists only for this decision. `tiff8`/`tiff16`,
 `png8`/`png16`/`png` and `jxl-lossless` sources are unaffected.
 
+A lossy JXL that `jxl_jpeg_transcoder.py` wrote before 2.31.1-dev10 has no
+encode record (since then it has one): its History entry names the
+transcoder, it carries `jxlphoto-src`, and nothing records its distance. Such
+a file counts as **one more hidden generation**, of unknown distance (the
+owner's decision #24) — on top of its `jpeg` origin, so its first lossy
+recompression meets the guard — and the record the recompression writes
+starts above it (`gen=2`, never `gen=1`).
+
 ### Film scans are not re-encoded lossy (`--on-scan`)
 
 A film scan is never re-encoded **lossy** unless you ask: by default it is
@@ -233,6 +241,20 @@ entries stay — the chain is the history the regeneration guard reads), and
 preserves the provenance markers (`jxlphoto-src:`, `jxlphoto-srcsum:`,
 multi-page `jxlphoto-mpg:`, …) verbatim — an archive made by
 `jxl_tiff_encoder.py` stays provable as-is.
+
+Since 2.31.1-dev10 the source's **other boxes come back** too, byte for byte
+(cjxl rewrites the file and kept only Exif and XMP: a box another program
+wrote was gone without a word). Left out, each with a WARNING naming it: the
+boxes that describe the OLD codestream — `jbrd` (rebuilds the original JPEG
+from it), `jhgm` (an HDR gain map), `jumb` (JUMBF/C2PA: its signature covers
+the old file) and `jxli` (a frame index). cjxl copies a JXL's `jumb` and `jhgm`
+into its output by itself: those copies are removed, so the new file holds
+neither. The Explorer thumbnail box is made
+again from the new file. A derivative (`--output-icc`, resize, sharpening)
+takes no other box, with the same WARNING per box.
+
+A derivative of an **animated** JXL is refused (an ERROR, no output): every
+step of the recipe reads the first frame only.
 
 The metadata is written as **plain** `Exif`/`xml ` boxes placed **before** the
 codestream — the same layout the encoder produces. cjxl 0.12 would otherwise
@@ -583,7 +605,8 @@ Guarantees, all fail-closed:
   masters.
 - **Re-derives when the recipe changes.** Each output records
   `jxlphoto-derived:<recipe>` (`sRGB` / `AdobeRGB` / `icc-<md5[:12]>` / `keep`
-  for no conversion, plus `@long2048`/`@short1080`/`@pct50` (`+up` when an
+  for no conversion, `grey` for a grey master a conversion was asked for —
+  never converted, and never re-derived for it, since 2.31.1-dev10, plus `@long2048`/`@short1080`/`@pct50` (`+up` when an
   upscale was allowed) and `+screen`/`+print`), followed by the encode record
   `/d<distance>e<effort>` (e.g. `sRGB/d4e9`). A run with another recipe
   re-derives instead of trusting (and skipping) the old file. An identical

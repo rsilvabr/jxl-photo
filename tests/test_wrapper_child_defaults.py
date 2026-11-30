@@ -259,9 +259,13 @@ def test_step6_recompressor_distance_is_the_recompressor_setting(menu, monkeypat
 
 
 def test_png_bit_depth_is_the_transcoders_setting(menu, monkeypatch):
+    """Since 2.31.1-dev10 (the owner's decision #25) the wizard sends no
+    --bit-depth unless one is chosen: the transcoder follows the master's
+    depth, its PNG_DEFAULT_BIT_DEPTH the ceiling — the review says so."""
     monkeypatch.setattr(tra, "PNG_DEFAULT_BIT_DEPTH", 8)
-    wf, _shown = _reviewed(menu, "jxl", "png", "jxl_to_png")
-    assert wf["bit_depth"] == 8
+    wf, shown = _reviewed(menu, "jxl", "png", "jxl_to_png")
+    assert wf["bit_depth"] is None
+    assert shown["bit_depth"] == "the master's (8, else 8)", shown
 
 
 def test_provenance_question_offers_the_child_setting(menu, monkeypatch, edited_decoder):

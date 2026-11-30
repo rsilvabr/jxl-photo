@@ -109,7 +109,8 @@ JPEG_DEFAULT_QUALITY = 95
 # 1-100. 95 = high quality archival. Ignored for PNG output.
 
 PNG_DEFAULT_BIT_DEPTH = 16
-# 8 or 16. Default 16-bit for PNG preserves full tonal range.
+# 8 or 16. Without --bit-depth a PNG follows its master's depth (since
+# 2.31.1-dev10): 8 bits for an 8-bit master, this value for the others.
 # Automatically switches to PNG if 16-bit requested with JPEG format.
 
 FORCE_CONTAINER_FOR_LOSSY = True
@@ -384,7 +385,8 @@ Options:
   --format jpeg|png  Output format for JXL decode (default: jpeg)
                      PNG defaults to 16-bit depth
   --quality 1-100    JPEG quality (default: 95)
-  --bit-depth 8|16   Output bit depth (PNG only, default: 16)
+  --bit-depth 8|16   Output bit depth (PNG only; default: the master's, 8 for
+                     an 8-bit master, else PNG_DEFAULT_BIT_DEPTH)
 
   --icc-profile PATH Path to ICC profile for color conversion.
                      Can be a file path (e.g., "C:\icc\AdobeRGB.icc") or a
@@ -695,7 +697,9 @@ themselves).
   does).
   `--jpeg-orientation upright` (or the setting) gives the turned pixels with
   Orientation 1 instead, which is also what a PC without ImageMagick writes
-  (one warning per run).
+  (one warning per run). Since 2.31.1-dev10 such an upright output (and every
+  PNG) drops the EXIF thumbnail, which shows the stored, lying order, and
+  swaps ExifImageWidth/Height for a quarter turn.
 - **To PNG**: always upright, with Orientation 1 — many viewers ignore a
   PNG's orientation.
 - A copy the recompressor re-encoded has lost the codestream orientation; it
@@ -795,6 +799,15 @@ A lossy conversion whose metadata copy or marker write fails (exiftool exits
 with an error) is an ERROR for that file: the output is removed and the
 source kept, as the encoder and the decoder do. A source with nothing to copy
 ("No writable tags") is not a failure.
+
+A lossy JPEG → JXL (since 2.31.1-dev10) copies the JPEG's **IPTC fields** the
+XMP does not hold yet (caption, keywords, author, title, copyright, place,
+credit…) into the JXL's XMP — the encoder's rule for a TIFF: a JXL has no
+IPTC box, and with `--delete-source` they used to go with the JPEG. The XMP
+already there always wins; only a JPEG with an IPTC record costs the extra
+exiftool command. Its History entry also ends with the **encode record**
+(`gen=1 | cjxl d=1.0 e=7`), which the recompressor's guards read; the
+lossless archive (`jbrd`) still gets no metadata at all.
 
 > ### Bit-exact recovery is proven, not assumed
 >
@@ -1019,6 +1032,8 @@ py jxl_jpeg_transcoder.py photo.jxl --icc-profile "C:\ICC\sRGB.icc"
 | Print workflow | `--icc-profile AdobeRGB` (built-in) or a lab's `.icc` | Convert to target profile |
 | Client delivery (generic) | No ICC flags | Preserve original |
 
+**8-bit exports are converted from 16 bits** (since 2.31.1-dev10): the master is decoded at 16 bits, converted, and rounded to 8 bits at the end — converting an 8-bit decode in the master's own space (ProPhoto) put some colours up to 23 levels off (three real masters measured). JPEGs and 8-bit PNGs made before are not remade by a sync.
+
 **Note:** `--to-srgb` and `--icc-profile sRGB` convert through a real sRGB ICC profile (LittleCMS via Pillow), relative colorimetric, from the source's own profile — not ImageMagick's mathematical `-colorspace sRGB` (that is only the fallback when Pillow is missing). `AdobeRGB` works the same way with the built-in profile.
 
 * * *
@@ -1029,7 +1044,16 @@ Every resized or sharpened JPEG/PNG records its recipe, `jxlphoto-derived:sRGB@l
 (colour, size, sharpening and, for a JPEG, its quality): a sync run redoes
 it when the recipe asked for differs, so a new size, sharpening or quality
 needs no `--overwrite`. A JPEG written before v2.25.0 has no quality in its
-recipe and is kept when the quality changes.
+recipe and is kept when the quality changes. Since 2.31.1-dev10 a PNG's recipe
+records its depth (`/b8`, `/b16`) and an upright JPEG's `/upright`; each part is
+compared only when both recipes carry it (a typed `--bit-depth` over a PNG of
+another depth redoes it; an older recipe never). A grey master is never
+colour-converted: its derivative's recipe says `grey` instead of the target,
+it keeps the master's grey profile, and a later run with any colour target
+leaves it alone. ImageMagick's PNGs carry no date chunks (`tIME`, `date:*`).
+A derivative of an **animated** JXL is refused (it would keep one frame).
+
+A JPEG made through ImageMagick (a colour conversion, a resize or sharpening) uses 4:2:0 chroma subsampling below quality 90 and 4:4:4 from 90 up; a JPEG written directly by djxl is 4:4:4 at any quality.
 
 On the JXL → JPEG/PNG direction the transcoder can deliver a master at any
 size, with output sharpening tuned for the destination:

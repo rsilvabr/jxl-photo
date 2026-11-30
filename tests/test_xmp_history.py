@@ -309,14 +309,17 @@ def test_h8_transcoder_encode_appends_converted(tmp_path):
     _run("jxl_jpeg_transcoder.py", jpg, "--force-convert", "--distance", "1")
     h = _history(tmp_path / "photo.jxl")
     assert len(h) == 1, h
-    _ours(h[0], "converted", "jxl_jpeg_transcoder: from image/jpeg to image/jxl")
+    # A-037 (2.31.1-dev10): the lossy JXL's entry ends with its encode record.
+    _ours(h[0], "converted",
+          "jxl_jpeg_transcoder: from image/jpeg to image/jxl | gen=1 | cjxl d=1.0 e=7")
 
     png = tmp_path / "a.png"
     _random_png(png, seed=8)
     _run("jxl_jpeg_transcoder.py", png, "--force-convert", "--distance", "1")
     h = _history(tmp_path / "a.jxl")
     assert len(h) == 1, h
-    _ours(h[0], "converted", "jxl_jpeg_transcoder: from image/png to image/jxl")
+    _ours(h[0], "converted",
+          "jxl_jpeg_transcoder: from image/png to image/jxl | gen=1 | cjxl d=1.0 e=7")
 
 
 @real

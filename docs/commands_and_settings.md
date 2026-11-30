@@ -64,7 +64,7 @@ py jxl_jpeg_transcoder.py "F:\Photos\2024"
 # JXL → JPEG (auto: lossless recovery if jbrd present, else lossy)
 py jxl_jpeg_transcoder.py "F:\Photos\2024" --mode 8
 
-# JXL → PNG 16-bit (archival)
+# JXL → PNG at the master's depth (8 bits for an 8-bit master, else 16)
 py jxl_jpeg_transcoder.py "F:\Photos\2024" --format png
 
 # JXL → sRGB JPEG (ICC conversion via ImageMagick)
@@ -164,6 +164,6 @@ XYB, ICC blobs and the table-curve profiles that need special handling: [docs/jx
 
 ## The encode record
 
-Every JXL the toolkit writes also records how it was encoded, for example `gen=2 | cjxl d=0.05 e=7 | cjxl d=0.7 e=7`. Each `cjxl d= e=` entry is one encode, with its distance and effort, oldest first; `gen=` counts the lossy ones — how many times the photo has lost quality. A file re-encoded from another keeps the old entries and adds its own, so a copy made from a master still shows where it came from. The recompressor reads the record to decide what is worth doing: it asks before an encode that would only lose quality (the same or a finer distance than the file already has) and before a third lossy generation.
+Every JXL the toolkit writes also records how it was encoded (the transcoder's lossy JPEG/PNG → JXL too, since 2.31.1-dev10; its lossless JPEG archive never), for example `gen=2 | cjxl d=0.05 e=7 | cjxl d=0.7 e=7`. Each `cjxl d= e=` entry is one encode, with its distance and effort, oldest first; `gen=` counts the lossy ones — how many times the photo has lost quality. A file re-encoded from another keeps the old entries and adds its own, so a copy made from a master still shows where it came from. The recompressor reads the record to decide what is worth doing: it asks before an encode that would only lose quality (the same or a finer distance than the file already has) and before a third lossy generation.
 
 The record lives in the file's XMP processing history (`xmpMM:History`), out of the way: your caption stays alone in the photo's Title. To see it in Windows Explorer as well, `--encode-tag comment` copies it into Comments (or `title`, after the caption). Every field the toolkit writes: [docs/metadata_written.md](metadata_written.md#the-encode-record).

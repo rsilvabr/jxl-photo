@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev9"
+TOOLKIT_VERSION = "2.31.1-dev10"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1721,6 +1721,7 @@ _reconcile_gen = _common._reconcile_gen
 
 
 _append_encode_entry = _common._append_encode_entry
+_fixed_distance = _common._fixed_distance
 
 
 _merge_lineage_blocks = _common._merge_lineage_blocks
@@ -1821,9 +1822,17 @@ def _read_encode_params_batch(paths: list) -> dict:
                 if t.startswith(ORIGIN_PREFIX) and len(t) > len(ORIGIN_PREFIX):
                     origin = t[len(ORIGIN_PREFIX):]
                     break
+            # A-037 (the owner's decision #24): a lossy JXL the transcoder
+            # wrote before 2.31.1-dev10 carries no encode record — "lossy,
+            # distance unknown", one generation the chain never saw
+            # (_hidden_generations).
+            unrecorded = int(not merged_entries and not merged_stored
+                             and _transcoder_unrecorded(
+                                 rel_values, entry.get("HistoryParameters")))
             info[index[key]] = {"desc": desc, "software": software,
                                 "history": history, "comment": comment,
                                 "params": params, "gen": gen,
+                                "unrecorded": unrecorded,
                                 "pixels": pixels, "width": width,
                                 "height": height, "origin": origin,
                                 "scan": _scan_kind_of(
@@ -1959,15 +1968,41 @@ def _more_conservative(a: str, b: str) -> str:
 _ORIGINS_WITH_HIDDEN_LOSS = ("jpeg", "jxl", "jxl-lossy")
 
 
-def _hidden_generations(origin) -> int:
+def _hidden_generations(origin, unrecorded: int = 0) -> int:
     """1 when `origin` (the jxlphoto-origin value, or None) names a lossy step
     before the first encode this toolkit recorded, else 0. tiff8/tiff16 and
     png8/png16/png are lossless sources; None or an unknown value adds
-    nothing (the guard then behaves exactly as before v2.11)."""
-    return 1 if origin in _ORIGINS_WITH_HIDDEN_LOSS else 0
+    nothing (the guard then behaves exactly as before v2.11).
+
+    `unrecorded` (A-037, the owner's decision #24): the lossy encodes the
+    file went through that no record names — a JXL the transcoder wrote
+    before 2.31.1-dev10 (_transcoder_unrecorded) is one, at an unknown
+    distance. Added on top of the origin's."""
+    return (1 if origin in _ORIGINS_WITH_HIDDEN_LOSS else 0) + int(unrecorded or 0)
 
 
-def _regeneration_action(gen: int, new_d: float, origin=None):
+# The History entry of a JPEG/PNG -> JXL conversion of the transcoder
+# ("jxl_jpeg_transcoder: from image/jpeg to image/jxl"): the parameters
+# _history_args writes, the script's name first.
+_TRANSCODER_ENCODE_ENTRY_RE = re.compile(
+    r"\s*jxl_jpeg_transcoder:\s*from\s+image/(?:jpeg|png)\s+to\s+image/jxl\b")
+
+
+def _transcoder_unrecorded(relation_values, history_parameters) -> bool:
+    """True for a JXL the transcoder's lossy convert wrote before
+    2.31.1-dev10 (A-037): it carries the transcoder's jxlphoto-src and a
+    History entry of the transcoder, and the caller found no encode record in
+    any field. A lossless archive (jbrd) carries no XMP at all, so it never
+    matches. Pure."""
+    if not any(str(t).strip().startswith(SRC_PREFIX) for t in relation_values or ()):
+        return False
+    items = ([] if history_parameters is None else
+             history_parameters if isinstance(history_parameters, list)
+             else [history_parameters])
+    return any(_TRANSCODER_ENCODE_ENTRY_RE.match(str(h)) for h in items)
+
+
+def _regeneration_action(gen: int, new_d: float, origin=None, unrecorded: int = 0):
     """ON_REGENERATION when this request would add a REPEATED lossy generation
     to a file that has already been lossy-recompressed at least once; None
     when the guard does not apply.
@@ -1989,7 +2024,7 @@ def _regeneration_action(gen: int, new_d: float, origin=None):
     origin is one generation the chain never recorded (_hidden_generations), so
     a gen=1 file made from one already counts as two.
     """
-    if gen + _hidden_generations(origin) >= 2 and new_d > 0:
+    if gen + _hidden_generations(origin, unrecorded) >= 2 and new_d > 0:
         return ON_REGENERATION
     return None
 
@@ -2019,7 +2054,8 @@ def _scan_kind_of(relation_values, software: str, camera: bool = True):
         return "unknown"
     # The encode record can sit in Software (--encode-tag software): only
     # the text around it says what wrote the TIFF.
-    _plain = re.sub(r"(?:^|\|)\s*(?:gen=\d+|cjxl\s+d=[0-9.]+\s+e=\d+)\s*(?=\||$)", "", sw)
+    _plain = re.sub(r"(?:^|\|)\s*(?:gen=\d+|cjxl\s+d=" + _common._DISTANCE_NUM
+                    + r"\s+e=\d+)\s*(?=\||$)", "", sw)
     from_tiff = any(t.startswith(ORIGIN_PREFIX + "tiff") for t in tokens)
     if from_tiff and not _plain.strip(" |") and not camera:
         return "unknown"
@@ -2050,14 +2086,31 @@ def _encode_tag_mode(*a, **k): return _common._encode_tag_mode(_G, *a, **k)
 def _visible_record_args(*a, **k): return _common._visible_record_args(_G, *a, **k)
 
 
-def _next_record(desc: str, software: str, history: str = "") -> str:
+def _next_record(desc: str, software: str, history: str = "",
+                 unrecorded: int = 0) -> str:
     """The output's encode record: the source's chain (the union of its
     dc:Description, Software and History records) with this run's
-    "cjxl d= e=" appended and gen= reconciled."""
+    "cjxl d= e=" appended and gen= reconciled.
+
+    `unrecorded`: lossy encodes no record names (A-037: a lossy JXL of the
+    transcoder written before 2.31.1-dev10). They are generations all the
+    same: gen= starts above them, never at 1."""
     merged_entries, merged_stored = _merge_lineage_blocks(desc, software, history)
+    if unrecorded:
+        _lossy = 0
+        for _d, _e in merged_entries:
+            try:
+                _lossy += float(_d) > 0
+            except ValueError:
+                pass
+        try:
+            _new = float(CJXL_DISTANCE) > 0
+        except (TypeError, ValueError):
+            _new = False
+        merged_stored = max(merged_stored, int(unrecorded) + _lossy + int(_new))
     merged_chain = " | ".join(
         ([f"gen={merged_stored}"] if merged_stored else [])
-        + [f"cjxl d={d} e={e}" for d, e in merged_entries])
+        + [f"cjxl d={_fixed_distance(d)} e={e}" for d, e in merged_entries])
     record, stored, counted, _o = _append_encode_entry(
         merged_chain, CJXL_DISTANCE, CJXL_EFFORT)
     _log_gen_notes_once(stored, counted)
@@ -2703,6 +2756,12 @@ _JXLINFO_CACHE_MAX = 256
 def _jxlinfo_text(*a, **k): return _common._jxlinfo_text(_G, *a, **k)
 
 
+def _jxl_is_animation(*a, **k): return _common._jxl_is_animation(_G, *a, **k)
+
+
+def _carry_source_boxes(*a, **k): return _common._carry_source_boxes(_G, *a, **k)
+
+
 _codestream_orientation = _common._codestream_orientation
 
 
@@ -3200,7 +3259,10 @@ def _rederive_reason(stored, wanted, check_encode, lower_effort=False):
     (REDERIVE_ON_LOWER_EFFORT) also accepts a worse one."""
     s_recipe, s_enc = _split_encode_suffix(stored)
     w_recipe, w_enc = _split_encode_suffix(wanted)
-    if s_recipe != w_recipe:
+    # A grey master's derivative (GREY_LABEL, A-110) matches any colour
+    # target: a grey image is never converted, so it is not made again.
+    if s_recipe != w_recipe and not _common._grey_recipe_equal(
+            s_recipe, w_recipe, _OUTPUT_ICC_LABEL):
         return f"derivative recipe changed ({s_recipe} -> {w_recipe})"
     if not check_encode or s_enc is None or w_enc is None:
         return None
@@ -3401,6 +3463,11 @@ def _derive_pixels(jxl_path: Path, write_path: Path) -> tuple:
     marker (not written by this toolkit) was left unconverted here but got the
     RGB target profile stamped into its CreatorTool.
     """
+    # A-038: djxl, the memory route and ImageMagick all take the FIRST frame
+    # of an animation; the derivative was an image of one frame, reported
+    # DERIVE OK. Refused before anything is written.
+    if _jxl_is_animation(jxl_path):
+        raise RuntimeError(_common._ANIMATION_DERIVATIVE_MSG)
     with tempfile.TemporaryDirectory(dir=TEMP_DIR) as tmp:
         tmp = Path(tmp)
         dec_png = tmp / "dec.png"
@@ -3670,7 +3737,12 @@ def _derivative_metadata_args(jxl_path: Path, converted: bool = True,
             if t and not t.startswith(drop) and t != ICC_INHERITED_XMP_FLAG]
     lines = ["-XMP-dc:Relation="]
     lines += ["-XMP-dc:Relation+=" + _argfile_safe(t) for t in keep]
-    lines.append("-XMP-dc:Relation+=" + DERIVED_XMP_PREFIX + _DERIVED_LABEL)
+    label = _DERIVED_LABEL
+    if not converted and _OUTPUT_ICC_LABEL and label.startswith(_OUTPUT_ICC_LABEL):
+        # A-110: a grey image is never colour-converted; its label does not
+        # name the target ("sRGB" said a conversion that never happened).
+        label = _common.GREY_LABEL + label[len(_OUTPUT_ICC_LABEL):]
+    lines.append("-XMP-dc:Relation+=" + DERIVED_XMP_PREFIX + label)
     if converted:
         lines.append("-XMP-dc:Relation+=" + _icc_profile_token(_OUTPUT_ICC_BYTES))
     lines += _legacy_icc_lines(creator, keep, migrate=not converted)
@@ -3731,7 +3803,8 @@ def _orientation_marker_lines(jxl_path: Path) -> list:
 
 def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
                 action: str, in_place: bool, desc: str, software: str,
-                src_distance, history: str = "", comment: str = ""):
+                src_distance, history: str = "", comment: str = "",
+                unrecorded: int = 0):
     """Recompress (or verbatim-copy) one JXL.
 
     action: "convert" (cjxl re-encode + metadata restamp) or "copy" (verbatim
@@ -3862,7 +3935,7 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
         # final_path, not write_path: the in-place temp is '<uuid>_<stem>.tmp'
         # (no extension left to name the type); only the MIME type is read.
         # The record rides on that entry (v2.24.0); "off" says there is none.
-        _record = _next_record(desc, software, history)
+        _record = _next_record(desc, software, history, unrecorded)
         _extra = _extra + _history_args(
             "derived" if DERIVATIVE else "converted", jxl_path, final_path,
             record=_NO_RECORD_SEGMENT if _encode_tag_mode() == "off" else _record,
@@ -3911,6 +3984,10 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
         # hides the Exif/XMP from viewers that only scan the boxes before it
         # (IrfanView — named in the README as supported). Reorder BEFORE the
         # integrity check so the verified bytes are the final on-disk bytes.
+        # The source's other boxes come back first (decision #23): cjxl kept
+        # only the Exif and the XMP, and another program's box was gone in
+        # silence. A derivative takes none (a WARNING per box left out).
+        _carry_source_boxes(jxl_path, write_path, DERIVATIVE)
         reorder_jxl_boxes(write_path)
         if not _verify_jxl_integrity(write_path):
             raise RuntimeError("output failed the JXL integrity check")
@@ -4017,7 +4094,8 @@ def process_group(items, workers: int):
         return ex.submit(convert_one, it["src"], it["write"], it["final"],
                          it["action"], it["in_place"], it["desc"],
                          it["software"], it["src_d"],
-                         history=it.get("history", ""), comment=it.get("comment", ""))
+                         history=it.get("history", ""), comment=it.get("comment", ""),
+                         unrecorded=it.get("unrecorded", 0))
 
     # In-place multi-page documents (jxlphoto-mpg) are replaced
     # all-or-nothing. Only their pages wait for the group: every other in-place
@@ -6397,11 +6475,19 @@ def main():
         # top of the byte savings, measured at a fixed file size)
         # — the gen= count can. Independent of --on-downgrade: when both fire,
         # the more conservative action wins.
-        regen = _regeneration_action(it["gen"], CJXL_DISTANCE, it["origin"])
+        it["unrecorded"] = info.get("unrecorded", 0)
+        regen = _regeneration_action(it["gen"], CJXL_DISTANCE, it["origin"],
+                                     it["unrecorded"])
         if regen is not None:
-            _hidden = _hidden_generations(it["origin"])
-            _before = (f" (+{_hidden} before this toolkit: the first master "
-                       f"came from '{it['origin']}')") if _hidden else ""
+            _hidden = _hidden_generations(it["origin"], it["unrecorded"])
+            _before = ""
+            if _hidden and it["unrecorded"]:
+                _before = (f" (+{_hidden} the record does not name: a lossy JXL "
+                           f"of the transcoder written without its encode "
+                           f"record, origin '{it['origin']}')")
+            elif _hidden:
+                _before = (f" (+{_hidden} before this toolkit: the first master "
+                           f"came from '{it['origin']}')")
             it["reason"] += (f" | already at generation {it['gen']}{_before}: "
                              f"another lossy re-encode adds ~0.2-0.6 dB of loss "
                              f"on top of the byte savings (--on-regeneration)")

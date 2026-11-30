@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev10](#v2311-dev10) | 2026-11-30 | Development version, not published (tag only). Exports and lineage: an 8-bit export with a colour conversion is converted from 16 bits; a lossy JPEG → JXL keeps its IPTC fields in the XMP and its encode record; an upright export drops the lying EXIF thumbnail; a caption that starts like a record is kept; a PNG follows its master's depth; a recompression puts other programs' boxes back (#864–#876). |
 | [v2.31.1-dev9](#v2311-dev9) | 2026-11-30 | Development version, not published (tag only). The TIFF that comes back is the TIFF that went in: each page keeps its own resolution, EXIF and XMP; the whole IPTC block and numeric private tags travel in the master; a Capture One export comes back with its preview page rebuilt; `--matrix` refuses what it cannot decode; the decoder keeps each page's bit depth by default (#849–#863). |
 | [v2.31.1-dev8](#v2311-dev8) | 2026-11-30 | Development version, not published (tag only). The wizard says and sends what the script does: a word in the expert flags no longer becomes the output folder, a delete set at the top of a script asks the HHMM, an adoption without the scan is never saved with a job, the effort/quality/distance of a new job follow the scripts' settings, a manifest row that stops goes on to the next, the settings file and two open windows keep every preset (#813–#848). |
 | [v2.31.1-dev7](#v2311-dev7) | 2026-11-30 | Development version, not published (tag only). Only a faithful copy proves a source archived, and a file of another origin is not written over: a JPEG archive is never adopted as a TIFF's master, a reduced TIFF (`--depth 8`, `--matrix`, `--basic`) never deletes its master in a later run, an export never comes back over the JXL it came from; the recompressor's check of outputs already there runs in parallel (#799–#812). |
@@ -129,6 +130,53 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev10
+
+**Not published: a development version** (2026-11-30), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev10` in
+its `xmpMM:History`. Since v2.31.1-dev9 — the seventh round of fixes of the
+2026-11-30 audit, the exports of the transcoder and the lineage of the
+recompressor:
+
+- An 8-bit JPEG or PNG with a colour conversion (`--to-srgb`,
+  `--icc-profile`) is converted from a 16-bit decode and rounded at the end
+  (it was converted from an 8-bit decode in the master's space: a ProPhoto
+  master's sRGB export came out up to 23 levels off). Exports already made are
+  not remade.
+- A lossy JPEG → JXL copies the IPTC fields its XMP lacks (caption, keywords,
+  author…) into the XMP, as the encoder does for a TIFF, and its History entry
+  ends with the encode record (`gen=1 | cjxl d= e=`). The recompressor counts
+  an older such JXL, which has no record, as one generation of unknown
+  distance.
+- An upright output (a PNG, an upright JPEG, a recompression, a TIFF) of a
+  photo turned by its EXIF Orientation no longer carries the EXIF thumbnail
+  lying down, and its EXIF width and height follow the upright image.
+- A caption that starts like an encode record ("cjxl d=1 e=7 was my export
+  setting") is the user's text and is kept as it is; a distance below 0.0001
+  is recorded without an exponent; `dc:Relation` values come back as the text
+  they were ("1.50", "True").
+- A derivative of an animated JXL is refused (it kept the first frame). A grey
+  master's derivative is labelled `grey`, keeps its grey profile and is not
+  remade on every run; a PNG made by ImageMagick has no date chunks.
+- A PNG export follows its master's depth when `--bit-depth` is not given (8
+  bits for an 8-bit master, `PNG_DEFAULT_BIT_DEPTH` the ceiling); the wizard
+  sends a depth only when one is chosen. A PNG derivative's recipe records its
+  depth (`/b8`, `/b16`) and an upright JPEG's `/upright`.
+- A recompression puts the boxes of other programs back into the new file;
+  the ones that describe the old codestream (`jbrd`, `jhgm`, `jumb`, `jxli`)
+  are left out with a warning each, and a derivative takes none.
+
+For upgrading.md at the release:
+
+- A PNG decoded without `--bit-depth` follows its master's depth: an 8-bit
+  master gives an 8-bit PNG (it was 16-bit), and with `--delete-source` such a
+  JXL is kept (an 8-bit PNG never deletes, #600); type `--bit-depth 16` for
+  the old result. A wizard job saved with a PNG depth keeps sending it.
+- 8-bit exports with a colour conversion come out different from the old ones
+  (more exact); the old ones are not remade by a sync.
+- A grey master's new derivatives are labelled `grey` instead of the target's
+  name; existing ones are kept.
 
 ## v2.31.1-dev9
 

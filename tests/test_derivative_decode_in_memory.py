@@ -181,8 +181,22 @@ def test_resized_jxl_takes_memory_and_is_the_same_file(tmp_path, monkeypatch, fr
 
 
 @needs_tools
-@pytest.mark.parametrize("case", ["grey16", "png output", "8-bit master",
-                                  "full-size 8-bit conversion", "no resolution"])
+def test_a_full_size_8bit_conversion_takes_memory_and_is_the_same_file(tmp_path, monkeypatch,
+                                                                       frozen):
+    """A-025 (2.31.1-dev10, the owner's decision #19): a colour conversion is
+    decoded at 16 bits whatever the output depth, so the 16-bit PAM is the
+    decode the PNG route makes too (it kept the PNG route while that route
+    decoded at 8 bits)."""
+    jxl = _master(tmp_path, "写真 8", _photo(400, 600, 3, 65535), romm_toe_icc())
+    out = tmp_path / HOSTILE / "jpeg8"
+    argv = lambda o: [jxl.parent, o] + JPEG_ARGS
+    new, old, took = _both_routes(monkeypatch, tr, "_decode_in_memory_for_magick", argv, out, tmp_path)
+    assert took == [True], took
+    assert new == old
+
+
+@needs_tools
+@pytest.mark.parametrize("case", ["grey16", "png output", "8-bit master", "no resolution"])
 def test_what_keeps_the_png_route(tmp_path, monkeypatch, frozen, case):
     if case == "grey16":
         jxl = _master(tmp_path, "灰色", _photo(400, 600, 1, 65535), grey_toe_icc(), "minisblack")
@@ -196,8 +210,6 @@ def test_what_keeps_the_png_route(tmp_path, monkeypatch, frozen, case):
     if case == "png output":
         args = ["--mode", "2", "--force-convert", "--decode", "--format", "png", "--bit-depth", "16",
                 "--icc-profile", "sRGB", "--resize-long", "300"]
-    elif case == "full-size 8-bit conversion":
-        args = JPEG_ARGS
     else:
         args = JPEG_ARGS + ["--resize-long", "300"]
     argv = lambda o: [jxl.parent, o] + args

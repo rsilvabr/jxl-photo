@@ -42,9 +42,10 @@ import time
 import uuid
 import zlib
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev9"
+TOOLKIT_VERSION = "2.31.1-dev10"
 
 
 class Script:
@@ -238,6 +239,112 @@ def _ordered_box_parts(boxes):
                     f"exceeds the 32-bit box size field") from None
         parts.append((name, h, p))
     return parts
+
+
+# The owner's decision #23 (2.31.1-dev10): on a recompression, the boxes of
+# the old file that describe its OLD codestream are left out, each with a
+# WARNING — the rest come back (_carry_source_boxes).
+_BOXES_OF_THE_OLD_CODESTREAM = {
+    b"jbrd": "it rebuilds the original JPEG from the old codestream",
+    b"jhgm": "an HDR gain map made for the old codestream",
+    b"jumb": "a JUMBF/C2PA box: its signature covers the old file",
+    b"jxli": "a frame index of the old codestream",
+}
+# Boxes every output gets from its own encode or its own metadata writes.
+_BOXES_WRITTEN_AGAIN = {b"JXL ", b"ftyp", b"jxll", b"jxlc", b"jxlp", b"Exif", b"xml "}
+# The ones of _BOXES_OF_THE_OLD_CODESTREAM that cjxl copies ITSELF from a JXL
+# input into its output, as `brob` boxes (measured with cjxl 0.13.0,
+# 2026-11-30: `jumb` and `jhgm`; the versions before this fix kept them the
+# same way). Leaving them out of what is carried is not enough: they are
+# taken out of the new file too. Never `jxli` (cjxl's own index of the NEW
+# codestream) nor `jbrd` (cjxl writes none from a JXL input).
+_OLD_BOXES_CJXL_COPIES = frozenset({b"jumb", b"jhgm"})
+
+
+def _carry_source_boxes(g, src_path, dst_path, derivative: bool = False) -> int:
+    """Put the boxes of `src_path` that cjxl and the metadata writes do not
+    make again into `dst_path` (the new encode of it), byte for byte, in the
+    order of _ordered_box_parts; return how many (decision #23). cjxl
+    rewrites the file and only Exif and XMP came back: another program's
+    box (a `uuid`, a `jumb`...) was gone without a word.
+
+    Left out: the structure and codestream boxes, Exif and XMP (a `brob`
+    holding one of them), the Explorer thumbnail (made again from the new
+    file) — silently; the boxes of _BOXES_OF_THE_OLD_CODESTREAM — with a
+    WARNING each; and, for a `derivative`, every other box too, with a
+    WARNING each (a derivative is a new image). A `brob` is judged by the
+    box it holds. Raises when a file cannot be read: a box must not go
+    missing in silence.
+
+    "Left out" is true of the new file, not only of what is carried: cjxl
+    copies a JXL input's `jumb` and `jhgm` into its output itself, as `brob`
+    boxes (_OLD_BOXES_CJXL_COPIES) — when the source holds one, the copies
+    are taken out of `dst_path` (review of R7: the WARNING said "left out"
+    and the box was still there). A source whose box chain stops before the
+    end of the file (a malformed header) gets a WARNING: what follows cannot
+    be read as boxes and is not carried."""
+    src_path, dst_path = Path(src_path), Path(dst_path)
+    with open(src_path, "rb") as f:
+        end = f.seek(0, 2)
+        f.seek(0)
+        if f.read(2) == b"\xff\x0a":
+            return 0                                     # a bare codestream
+        boxes = _jxl_boxes(f, end)
+        _read_to = boxes[-1][1] + boxes[-1][3] if boxes else 0
+        if _read_to != end:
+            g.logger.warning(f"  >the boxes of the source could be read up to byte "
+                             f"{_read_to} of {end} only: what follows is not in the "
+                             f"new file | {src_path.name}")
+        carried, seen_cs, stale = [], False, set()
+        for typ, pos, hdr, size in boxes:
+            if typ in (b"jxlc", b"jxlp"):
+                seen_cs = True
+            inner = typ
+            if typ == b"brob":
+                f.seek(pos + hdr)
+                inner = f.read(4)
+            if typ in _BOXES_WRITTEN_AGAIN or inner in _BOXES_WRITTEN_AGAIN:
+                continue
+            if typ == b"uuid":
+                f.seek(pos + hdr)
+                if f.read(16) == THUMB_BOX_UUID:
+                    continue
+            name = inner.decode("latin-1")
+            why = _BOXES_OF_THE_OLD_CODESTREAM.get(inner)
+            if why is None and derivative:
+                why = "a derivative is a new image"
+            if why is not None:
+                if inner in _OLD_BOXES_CJXL_COPIES:
+                    stale.add(inner)
+                g.logger.warning(f"  >box '{name}' of the source left out of the new "
+                                 f"file: {why} | {src_path.name}")
+                continue
+            f.seek(pos)
+            data = f.read(size)
+            if len(data) != size:
+                raise RuntimeError(f"could not read the box '{name}' of {src_path.name}")
+            carried.append((typ, data[:hdr], memoryview(data)[hdr:], seen_cs))
+    if not carried and not stale:
+        return 0
+    out = _box_list(dst_path.read_bytes())
+    if stale:
+        # cjxl's own copies of the old codestream's boxes (plain, or the
+        # `brob` it writes them as).
+        kept = [b for b in out
+                if (bytes(b[2][:4]) if b[0] == b"brob" else b[0]) not in stale]
+        if not carried and len(kept) == len(out):
+            return 0                                     # cjxl copied none
+        out = kept
+    first_cs = next((i for i, b in enumerate(out) if b[0] in (b"jxlc", b"jxlp")), len(out))
+    # Where each sat in the source: before the codestream, or after it.
+    ahead = [(t, h, p) for t, h, p, past_cs in carried if not past_cs]
+    behind = [(t, h, p) for t, h, p, past_cs in carried if past_cs]
+    parts = _ordered_box_parts(out[:first_cs] + ahead + out[first_cs:] + behind)
+    with open(dst_path, "wb") as w:
+        for _name, h, p in parts:
+            w.write(h)
+            w.write(p)
+    return len(carried)
 
 
 def _exif_box_rank(box) -> int:
@@ -772,6 +879,22 @@ def _reduced_by_header(info, frames_kept: bool):
     if len(extras) > 1 or (extras and extras[0] != "Alpha"):
         return f"extra channels ({'+'.join(extras)}) that a decode cannot keep whole"
     return None
+
+
+def _jxl_is_animation(g, jxl_path) -> bool:
+    """True when the JXL is an animation: jxlinfo's first line when it
+    answers, else the codestream header read in Python (_header_image_info).
+    False when it is a still image or neither can tell (A-038: positive
+    evidence refuses a derivative, which would keep only the first frame)."""
+    m = re.search(r"^JPEG XL (image|animation),", g._jxlinfo_text(jxl_path) or "", re.M)
+    if m:
+        return m.group(1) == "animation"
+    info = _header_image_info(jxl_path)
+    return bool(info and info["animation"])
+
+
+# The derivative refusal of an animation (A-038), one wording for both scripts.
+_ANIMATION_DERIVATIVE_MSG = "an animation: a derivative would keep only its first frame"
 
 
 def _codestream_orientation(info_text):
@@ -1640,7 +1763,13 @@ def _stderr_tail(stderr, limit=_STDERR_LIMIT):
 # reader is the recompressor's --on-regeneration guard (_hidden_generations).
 ORIGIN_PREFIX = "jxlphoto-origin:"
 
-_ENCODE_TAG_RE = re.compile(r"cjxl\s+d=([0-9.]+)\s+e=(\d+)")
+# A distance as the records hold it. Since 2.31.1-dev10 every writer stores it
+# in fixed notation (_fixed_distance); the exponent form is still READ (A-039:
+# `--distance 0.00001` wrote "cjxl d=1e-05", which no reader parsed, and the
+# master's generation was missing from its lineage).
+_DISTANCE_NUM = r"[0-9.]+(?:e-?\d+)?"
+
+_ENCODE_TAG_RE = re.compile(r"cjxl\s+d=(" + _DISTANCE_NUM + r")\s+e=(\d+)")
 
 # The stored generation token, read ONLY as a complete " | "-delimited segment
 # (or bounded by the field's start/end): "Project gen=3 phase 2" is running
@@ -1653,11 +1782,15 @@ _GEN_TAG_RE = re.compile(r"(?:^|\|)\s*gen=(\d+)\s*(?=\||$)")
 # matching only the first cjxl entry would leave an orphaned gen= and a
 # partial chain behind. Legacy fields (a chain with no gen=) are the normal
 # case and match in full.
+# It also ENDS at a segment boundary (A-046): "cjxl d=1 e=7 was my export
+# setting" is the user's text, kept byte for byte — it used to be cut down to
+# "was my export setting" and counted as a generation.
 _MACHINE_BLOCK_RE = re.compile(
     r"(?:^|\|)\s*"
     r"(?:gen=\d+\s*\|\s*)?"
-    r"cjxl\s+d=[0-9.]+\s+e=\d+"
-    r"(?:\s*\|\s*cjxl\s+d=[0-9.]+\s+e=\d+)*"
+    r"cjxl\s+d=" + _DISTANCE_NUM + r"\s+e=\d+"
+    r"(?:\s*\|\s*cjxl\s+d=" + _DISTANCE_NUM + r"\s+e=\d+)*"
+    r"(?=\s*(?:\||$))"
 )
 
 # The History entry a deliberate "--encode-tag off" writes: a reader that meets
@@ -1666,6 +1799,43 @@ _MACHINE_BLOCK_RE = re.compile(
 _NO_RECORD_SEGMENT = "no encode record"
 
 _TOOLKIT_MARKER_NAMESPACE = "jxlphoto-"
+
+
+def _json_text(stdout):
+    """exiftool's `-j` answer with every value kept as TEXT (A-040): a number
+    stays the string exiftool printed ("1.50", "1e3", not 1.5 / 1000.0), and
+    a JSON true/false/null comes back as that word in lower case
+    (_json_word). For the readers that write the values back (dc:Relation):
+    a value read as a Python float or bool was written back changed."""
+    return json.loads(stdout, parse_float=str, parse_int=str)
+
+
+def _json_word(v) -> str:
+    """One value of a _json_text answer as the text it was: a JSON literal
+    (true, false, null) as its word, anything else str()."""
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if v is None:
+        return "null"
+    return str(v)
+
+
+def _fixed_distance(d) -> str:
+    """A distance as a record entry stores it: its own text ("0.1", "1.0",
+    "0.10" stay as they are), never an exponent (A-039: str(1e-05) is
+    "1e-05", which the readers did not take before 2.31.1-dev10). An entry
+    read from an older file in that form is rewritten in fixed notation when
+    the chain is written again; anything that is not a number is returned as
+    it came."""
+    s = str(d)
+    if "e" not in s.lower():
+        return s
+    try:
+        return format(Decimal(s), "f")
+    except (InvalidOperation, ValueError):
+        return s
 
 
 def _append_encode_entry(text: str, new_d, new_e):
@@ -1691,9 +1861,9 @@ def _append_encode_entry(text: str, new_d, new_e):
     user, orphans = _strip_encode_params(s)
     entries = []
     for block in _MACHINE_BLOCK_RE.findall(s):
-        entries.extend(f"cjxl d={d} e={e}"
+        entries.extend(f"cjxl d={_fixed_distance(d)} e={e}"
                        for d, e in _ENCODE_TAG_RE.findall(block))
-    entries.append(f"cjxl d={new_d} e={new_e}")
+    entries.append(f"cjxl d={_fixed_distance(new_d)} e={new_e}")
     counted_new = counted
     try:
         if float(new_d) > 0:
@@ -2348,6 +2518,22 @@ def _derived_label(icc_label, resize_mode=None, resize_value=None,
     return ((icc_label or "keep")
             + _resize_label(resize_mode, resize_value, allow_upscale)
             + (f"+{sharpen}" if sharpen and sharpen != "none" else ""))
+
+
+# The colour part of the label of a derivative of a GREY master that a colour
+# conversion was asked for and not made (a grey image is never converted:
+# A-109, A-110, 2.31.1-dev10). It used to carry the target's name ("sRGB").
+GREY_LABEL = "grey"
+
+
+def _grey_recipe_equal(stored: str, wanted: str, icc_label) -> bool:
+    """True when `stored` is a grey master's recipe (GREY_LABEL) and `wanted`
+    the same recipe with the run's colour part (`icc_label`, "keep" when
+    none) — pure. A grey master is never converted, whatever the target: the
+    derivative is up to date, never re-derived for it on every run."""
+    lead = icc_label or "keep"
+    return (stored.startswith(GREY_LABEL) and wanted.startswith(lead)
+            and stored[len(GREY_LABEL):] == wanted[len(lead):])
 
 
 def md5_of_file(path: Path) -> str:
@@ -4985,17 +5171,38 @@ def _log_other_tool_skips(g, count: int) -> None:
                       "mode to process them")
 
 
-def _orientation_reset_args(g, jxl_path) -> list:
+def _orientation_reset_args(g, jxl_path, upright: bool = True) -> list:
     """exiftool arguments that set the copied EXIF Orientation to 1 when the
     JXL's CODESTREAM carries one (#623): djxl, and cjxl reading a JXL, have
     already turned the pixels, so the tag copied from the Exif box would turn
     them a second time. A JXL made from a TIFF has codestream orientation 1
-    and keeps its tag."""
+    and keeps its tag.
+
+    A-036: the output is upright, so what the copied EXIF says about the
+    stored pixels goes too — the IFD1 thumbnail (still in the stored, turned
+    order: it showed lying down) and, for the quarter turns (5-8),
+    ExifImageWidth/Height swapped to the upright image's. They ride in the
+    same `-tagsfromfile` command (the copy of the source comes first; the
+    later assignments win, measured with ExifTool 13.59). A TIFF has no IFD1
+    thumbnail (its IFD1 is the next page): the decoder drops "-IFD1:all=".
+    `upright` False: the caller turns the pixels back into their stored order
+    (the transcoder's JPEG_ORIENTATION "original") and writes the tag back —
+    the thumbnail and the dimensions are right as they are."""
     o = g._jxl_orientation(jxl_path)
+    if o in (None, 1):
+        return []
     # The XMP mirror of the tag goes too (#634): a reader that prefers the
     # XMP would turn the upright pixels again.
-    return (["-IFD0:Orientation#=1", "-XMP-tiff:Orientation="]
-            if o not in (None, 1) else [])
+    args = ["-IFD0:Orientation#=1", "-XMP-tiff:Orientation="]
+    if upright:
+        args.append(_IFD1_CLEAR)
+        if o >= 5:
+            args += ["-ExifImageWidth<ExifImageHeight", "-ExifImageHeight<ExifImageWidth"]
+    return args
+
+
+# The thumbnail of an upright output's copied EXIF (_orientation_reset_args).
+_IFD1_CLEAR = "-IFD1:all="
 
 
 def _jxl_orientation(g, jxl_path):
@@ -5429,6 +5636,46 @@ _EXIF_UNSAFE_TAGS = ("InteropIFD:InteropIndex", "InteropIFD:InteropVersion")
 # A TIFF's copies (the encoder's master, the decoder's TIFF) also name
 # CompressedBitsPerPixel (A-031: SilverFast and some cameras write it).
 _EXIF_UNSAFE_TIFF_TAGS = _EXIF_UNSAFE_TAGS + ("ExifIFD:CompressedBitsPerPixel",)
+
+
+# === IPTC fields into the XMP (#640) ===
+
+# IPTC field -> XMP field, in exiftool's names. At encode, each is copied into
+# the master's XMP ONLY IF the XMP does not already hold it (-wm cg:
+# _fill_xmp_from_iptc), so the capture date and the descriptive fields of a
+# file that kept them in the IPTC alone (SilverFast scans) are not lost. Not a
+# user setting: a mapping. Urgency, CodedCharacterSet, ApplicationRecordVersion,
+# DigitalCreation* and TimeCreated are left out on purpose (editor/camera
+# noise; the exact block comes back from the token).
+IPTC_TO_XMP_FILL = (
+    ("Keywords", "XMP-dc:Subject"),
+    ("Caption-Abstract", "XMP-dc:Description"),
+    ("By-line", "XMP-dc:Creator"),
+    ("ObjectName", "XMP-dc:Title"),
+    ("CopyrightNotice", "XMP-dc:Rights"),
+    ("Headline", "XMP-photoshop:Headline"),
+    ("City", "XMP-photoshop:City"),
+    ("Province-State", "XMP-photoshop:State"),
+    ("Country-PrimaryLocationName", "XMP-photoshop:Country"),
+    ("Country-PrimaryLocationCode", "XMP-iptcCore:CountryCode"),
+    ("Sub-location", "XMP-iptcCore:Location"),
+    ("Credit", "XMP-photoshop:Credit"),
+    ("Source", "XMP-photoshop:Source"),
+    ("SpecialInstructions", "XMP-photoshop:Instructions"),
+    ("DateCreated", "XMP-photoshop:DateCreated"),
+)
+
+
+def _iptc_fill_args(source, write_path):
+    """The exiftool command of the IPTC -> XMP fill: from `source` (a file
+    exiftool may name as it is), the IPTC_TO_XMP_FILL fields the XMP of
+    `write_path` does not hold yet — pure. The caller picks the source (a
+    name with '%' cannot be one, #550) and runs it as a command of its own
+    (`-wm cg` is global to a call)."""
+    args = ["-overwrite_original", "-wm", "cg", "-tagsfromfile", source]
+    args += [f"-{xmp}<IPTC:{iptc}" for iptc, xmp in IPTC_TO_XMP_FILL]
+    args.append(str(write_path))
+    return args
 
 
 def _exif_page_copy_args(layout, page=0) -> list:
