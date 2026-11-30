@@ -1612,6 +1612,13 @@ _AUTO_OUTPUT_OVERRIDE = {}
 _RECOVERED_TWIN_PROOFS = {}
 # Seconds between two progress lines of that proof (_drop_recovered_twins).
 _TWIN_PROOF_TICK_S = 10.0
+# The wizard's plan (jxl_photo.py: its file count and collision walk) runs
+# that proof in process with this script's logger off, so the lines above
+# never show there (R8c-S2): while it plans it puts a callable here, called
+# (kind, folder, i, n) before the first candidate (i = 0) and after each one,
+# and draws its own progress line. None everywhere else — a run, a dry run, a
+# serve job: nothing new in their logs or on their stdout.
+_TWIN_PROOF_PROGRESS = None
 
 
 def record_summary(*, ok=0, overwritten=0, skipped=0, errors=0, log_file="",
@@ -2301,6 +2308,18 @@ def _is_recovered_copy(twin: Path, others, input_root: Path, mode) -> bool:
     return False
 
 
+def _say_twin_progress(kind, folder, i, n):
+    """Hand where A-058's proof is to the wizard's plan, when it asked
+    (_TWIN_PROOF_PROGRESS); its failure never changes the proof's answer."""
+    hook = _TWIN_PROOF_PROGRESS
+    if hook is None:
+        return
+    try:
+        hook(kind, folder, i, n)
+    except Exception:
+        pass
+
+
 def _drop_recovered_twins(files, input_path: Path, args, names, kind: str):
     """`files` (the JPEG or the PNG sources a recursive finder found) without
     the PROVEN recovered copies in a folder only the settings name
@@ -2318,9 +2337,11 @@ def _drop_recovered_twins(files, input_path: Path, args, names, kind: str):
     # Each candidate and its original are read whole: said while it lasts (a
     # folder of recovered copies is all candidates; the R8c review).
     proven, last = set(), time.monotonic()
+    _say_twin_progress(kind, own, 0, len(candidates))
     for i, (f, others) in enumerate(candidates.items(), 1):
         if _is_recovered_copy(f, others, input_path, mode):
             proven.add(f)
+        _say_twin_progress(kind, own, i, len(candidates))
         if time.monotonic() - last >= _TWIN_PROOF_TICK_S:
             last = time.monotonic()
             logger.info(f"  comparing the {kind} files of '{own}' (EXPORT_JPEG_FOLDER) with "

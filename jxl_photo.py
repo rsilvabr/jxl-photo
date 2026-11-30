@@ -1139,6 +1139,55 @@ _CHILD_SUBFOLDER_GLOBALS = ('EXPORT_TIFF_SUBFOLDER', 'EXPORT_JXL_SUBFOLDER',
                             'EXPORT_JPEG_SUBFOLDER')
 
 
+# Seconds between two lines of the plan's progress (_child_plan_progress): a
+# proof shorter than this prints nothing.
+_PLAN_PROGRESS_TICK_S = 3.0
+
+
+def _short_duration(seconds: float) -> str:
+    s = max(0, int(round(seconds)))
+    return f"{s} s" if s < 60 else f"{s // 60} min {s % 60:02d} s"
+
+
+@contextmanager
+def _child_plan_progress(child, ui):
+    """While the wizard plans with a child in process (the file count, the
+    collision walk), say where a long proof of the child is — its logger is
+    off there, so the lines a run logs never show (R8c-S2: the transcoder's
+    proof of A-058's recovered copies reads every candidate and its original
+    whole, minutes on a hard disk). The child calls the hook it offers
+    (`_TWIN_PROOF_PROGRESS`); the wizard only draws the line, through `ui`,
+    at most every _PLAN_PROGRESS_TICK_S, and nothing for a proof shorter
+    than that. A child without the hook: nothing. Put back on the way out."""
+    if child is None or not hasattr(child, "_TWIN_PROOF_PROGRESS"):
+        yield
+        return
+    state = {"start": 0.0, "last": 0.0, "said": False}
+
+    def say(kind, folder, i, n):
+        now = time.monotonic()
+        if i == 0:
+            state.update(start=now, last=now, said=False)
+            return
+        if not (now - state["last"] >= _PLAN_PROGRESS_TICK_S
+                or (i == n and state["said"])):
+            return
+        state["last"], state["said"] = now, True
+        spent = now - state["start"]
+        left = (f"done in {_short_duration(spent)}" if i >= n
+                else f"about {_short_duration(spent / i * (n - i))} left")
+        text = (f"Checking {n} name collision(s) of {kind} files in '{folder}' "
+                f"(EXPORT_JPEG_FOLDER) by their content: {i}/{n}, {left}")
+        ui.markup(f"[grey70]{_rich_safe(text)}[/grey70]", text)
+
+    saved = child._TWIN_PROOF_PROGRESS
+    child._TWIN_PROOF_PROGRESS = say
+    try:
+        yield
+    finally:
+        child._TWIN_PROOF_PROGRESS = saved
+
+
 @contextmanager
 def _with_child_marker(child, marker: Optional[str], subfolder: Optional[str] = None,
                        jxl_folder: Optional[str] = None,
@@ -9025,7 +9074,8 @@ class InteractiveMenu:
             child.logger.disabled = True        # its finders log; this is a preview
             try:
                 with _with_child_marker(child, *_child_plan_globals(
-                        args, _direction(origin, dest))):
+                        args, _direction(origin, dest))), \
+                        _child_plan_progress(child, self.ui):
                     # read_markers=False: the review redraws this count on
                     # every turn, and the recompressor's modes 6/7 would read
                     # the derivative markers of every JXL with exiftool each
@@ -11091,8 +11141,9 @@ class InteractiveMenu:
                             # One walk, one place per file (#665); None-placed
                             # files (outside the export marker in modes 6/7)
                             # are not in the list.
-                            pairs = sorted(_child._planned_pairs(ns, read_markers=False),
-                                           key=lambda p: p[0])
+                            with _child_plan_progress(_child, self.ui):
+                                pairs = sorted(_child._planned_pairs(ns, read_markers=False),
+                                               key=lambda p: p[0])
                         except (OSError, SystemExit):
                             continue
                         # Modes 6/7 with no explicit subfolder: the child leaves

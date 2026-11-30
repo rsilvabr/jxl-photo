@@ -195,7 +195,10 @@
   the file's MD5; only the files that share an output are hashed, which in a
   folder of recovered copies is every copy and its original, once per run:
   `_RECOVERED_TWIN_PROOFS`, run state, in `_SERVE_FILE_CACHES`; the wizard's
-  plan asks the same finder, so its first count pays that too) — the
+  plan asks the same finder, so its first count pays that too, and says
+  where it is: the child calls `_TWIN_PROOF_PROGRESS` when the wizard set
+  one, `_child_plan_progress` draws the line through the UI layer at most
+  every `_PLAN_PROGRESS_TICK_S` — None in a run and a serve job, R8c-S2) — the
   recovered copy that ended every auto run from the third on with exit 2. Never by the name alone: another photo of that name stays
   a source and the duplicate abort exits 2, as dev11 (dev12's name rule left
   it out, exit 0, never archived); a read that fails is no proof) and mode 4's `JPEG_SUFFIX_REPLACE_DEC` as a TOKEN

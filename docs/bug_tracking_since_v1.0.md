@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #932.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #933.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-110 — the wizard's count says where the recovered-copy proof is (no new version)](#round-110--the-wizards-count-says-where-the-recovered-copy-proof-is-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #932 (1) |
 | [Round-109 — messages, the setup and the tests (no new version)](#round-109--messages-the-setup-and-the-tests-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #916–#931 (16) |
 | [Round-108 — a recovered copy proven by its content](#round-108--a-recovered-copy-proven-by-its-content-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published) | #915 (1) |
 | [Round-107 — paths, the tools' own folders, small exit codes, the wizard](#round-107--paths-the-tools-own-folders-small-exit-codes-the-wizard-2026-12-01) | 2026-12-01 | v2.31.1-dev12 (not published) | #897–#914 (18) |
@@ -127,6 +128,17 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-110 — the wizard's count says where the recovered-copy proof is (no new version) (2026-12-01)
+
+The R8c review's S2: a screen change only, no new version (TOOLKIT_VERSION
+stays 2.31.1-dev13). Pinned by `tests/test_wizard_count_progress.py` (a
+hostile folder), which fails on v2.31.1-dev13 (f54ea54) but for its declared
+control.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 932 | R8c review S2 (A-058, #915): the wizard's file count and its collision walk run the transcoder's finder in process with its logger off, so #915's proof of the recovered copies — every colliding JPEG of the renamed `EXPORT_JPEG_FOLDER` and its original read whole, minutes on a hard disk — left the screen silent. The transcoder offers a hook (`_TWIN_PROOF_PROGRESS`: None in a run, a dry run and a serve job, nothing new in their logs) and the wizard draws `N/total` and the time left at most every `_PLAN_PROGRESS_TICK_S` (3 s) while it plans (`_child_plan_progress`, the hook put back on the way out); a proof shorter than that prints nothing. Never released. | jxl_photo.py, jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-109 — messages, the setup and the tests (no new version) (2026-12-01)
 

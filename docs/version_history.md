@@ -158,7 +158,8 @@ encoder's `--help`, a dozen log and wizard texts that named the wrong cause,
 the `setup` (looks again after a write, no backup left by a failed write,
 quotes in PATH entries, an empty value refused in both scopes), a WARNING for
 a temp folder of 233-260 characters when ImageMagick is on the PATH, and
-tests that no longer fail on older Pythons or under load (#916-#931).
+tests that no longer fail on older Pythons or under load (#916-#931). The wizard's
+file count shows its progress while the transcoder proves recovered copies (#932).
 
 ## v2.31.1-dev12
 
