@@ -80,7 +80,7 @@ Rules that apply to the file itself:
 | Column | Can it be empty? | Meaning |
 |--------|------------------|---------|
 | `Source` | **No** — an empty cell turns the row into a comment | Input folder (a file also works in the flat modes 0/1). |
-| `Destination` | Yes — empty falls back to `Source` | Only honored by modes **0** and **2**; every other mode computes its own output location, and a value here is ignored (the wrapper warns). Mode 2 wants a real destination: empty ⇒ Destination = Source, which flattens the tree next to the originals (the recompressor refuses that, exit 2). A **file** Source with an empty Destination writes where its script's mode puts a single file — in mode 2, `converted_jxl\` next to it for TIFF → JXL and JXL → JXL, next to it for JXL → TIFF and the JPEG/PNG directions. |
+| `Destination` | Yes — empty falls back to `Source` | Only honored by modes **0** and **2**; every other mode computes its own output location, and a value here is ignored (the wrapper warns; since 2.31.1-dev8 a Destination equal to the Source is not passed to the script in those modes at all). Mode 2 wants a real destination: empty ⇒ Destination = Source, which flattens the tree next to the originals (for `jxl2jxl` the wrapper refuses the manifest before the first row; the recompressor refuses it too). A **file** Source with an empty Destination writes where its script's mode puts a single file — in mode 2, `converted_jxl\` next to it for TIFF → JXL and JXL → JXL, next to it for JXL → TIFF and the JPEG/PNG directions. |
 | `Mode` | Yes — empty = auto-detect (legacy behaviour) | 0–8, per row; different folders can use different modes (see the [mode table](README_jxl_tools.md#mode)). Excel's `7.0` is accepted; a fraction like `7.5` is refused, not truncated. |
 | `Direction` | Yes, per row — but if *no* row fills it, the file is legacy and only assumed to match, with a warning | `tiff2jxl`, `jxl2tiff`, `jpeg2jxl`, `jxl2jpeg`, `jxl2png` or `jxl2jxl`. Every filled cell must equal the workflow you start — a TIFF→JXL manifest can never be replayed by a JXL→TIFF session, and one file never mixes two directions. |
 
@@ -99,6 +99,8 @@ same three states — but what an **empty cell** means depends on the family:
 
 Any invalid value refuses the **whole manifest before anything runs**, with the
 row and column named — a typo must never become a silent "option not applied".
+So do a column named twice in the header and a value in a column that has no
+name in the header (since 2.31.1-dev8: both used to be ignored without a word).
 The confirmation preview lists each row's recipe next to it
 (`sRGB · long:2048 · screen`).
 
@@ -112,7 +114,7 @@ writes these columns in these three directions.
 | `OutputICC` | `sRGB`, `AdobeRGB`, or a path to a `.icc`/`.icm` file (relative anchors to the CSV folder) | Colour-converted 16-bit derivative, converted from the source's own profile. |
 | `Resize` | `long:2048`, `short:1024`, `50%` — add `+up` to allow upscaling (`long:3000+up`) | Resize the output, aspect ratio kept. |
 | `Sharpen` | `none`, `screen`, `print` | Output sharpening after the resize. |
-| `RenameFrom` / `RenameTo` | Literal text — no path characters, no `..` | The first occurrence of `RenameFrom` in the output **file name** becomes `RenameTo` (case-sensitive). `RenameTo` requires `RenameFrom` on the same row. Refused on a bit-exact `jxl2jpeg` recovery row (the recovered JPEG keeps the original file name). |
+| `RenameFrom` / `RenameTo` | Literal text — no path characters, no `..` | The first occurrence of `RenameFrom` in the output **file name** becomes `RenameTo` (case-sensitive). `RenameTo` requires `RenameFrom` on the same row. The two columns go together: a manifest with one of them and not the other is refused when it is read (since 2.31.1-dev8; an empty cell = no rename on that row). Refused on a bit-exact `jxl2jpeg` recovery row (the recovered JPEG keeps the original file name). |
 
 The safety rules of a direct run apply per row:
 
@@ -352,9 +354,10 @@ Each row runs as a **separate child process**, and a child can only see its own
 entry — so everything that spans two rows is checked by the wrapper first:
 
 **Load-time** (each refuses the whole manifest, naming the row/column):
-encoding; unknown column names; Direction mismatch; Mode out of range or
-fractional; `..` in a path; invalid option values; `ExportSubfolder` on an
-explicit mode ≠ 7.
+encoding; unknown column names; a column named twice; a value under no column
+name; `RenameFrom` without `RenameTo` (or the reverse); Direction mismatch;
+Mode out of range or fractional; `..` in a path; invalid option values;
+`ExportSubfolder` on an explicit mode ≠ 7.
 
 **Planning-time:**
 
@@ -387,11 +390,20 @@ explicit mode ≠ 7.
   folder inside its Source that already holds JXLs: the run puts them back on
   themselves) asks the in-place confirmation up front; unattended, refused.
 
+- **Output folder names** — a mode 6/7 row's output folder name is checked
+  as its script checks it at start (for `jxl2jpeg`/`jxl2png` too since
+  2.31.1-dev8), and a `jxl2jxl` mode-2 row whose Destination is its Source is
+  refused (the recompressor refuses it).
+
 **Run-time:** a row whose Source is not there (a drive not plugged in, a
 renamed folder) is an error of that row: the other rows run, and the
-manifest ends with an error (v2.31.0-rc6; it used to stop every row). An
-unattended manifest with a row cancelled by its script's own question ends
-with an error too.
+manifest ends with an error (v2.31.0-rc6; it used to stop every row). Since
+2.31.1-dev8 the same holds for a row whose script stops with exit 2 (it
+refused its command line, or a safety check stopped it): that row's error,
+the next rows run. Only a script that was killed (no output for too long) or
+a Ctrl+C stops the list. An unattended manifest with a failed row, or with a
+row cancelled by its script's own question, ends with an error (exit 1 of
+`--run-preset`).
 
 * * *
 
@@ -399,9 +411,10 @@ with an error too.
 
 A manifest containing **mode-8** rows is asked once whether to delete the
 originals, and the answer applies to **every** row — deleting is a run-wide
-setting, not a per-row one, and the question says so, naming the entry count
-and the other modes whose originals go too. Answering yes then asks the same
-gates the `[D]` menu asks for a single run:
+setting, not a per-row one (mode 8 itself is a layout and deletes nothing),
+and the question says so, naming the entry count and the other modes whose
+originals go too. Answering yes then asks the same gates the `[D]` menu asks
+for a single run:
 
 - **round-trip verification** before each delete (TIFF→JXL only);
 - whether to delete originals that were **already converted** (`SKIP`) — lossy

@@ -52,6 +52,10 @@ def _jxl2jpeg_workflow(tmp_path, advanced):
     return {
         'mode': 1, 'advanced_options': advanced, 'dry_run': True,
         'origin_format': 'jxl', 'dest_format': 'jpeg',
+        # A transcoder job names its conversion (A-021, 2.31.1-dev8: one that
+        # does not is refused before any child — without one the transcoder
+        # ran in pure auto mode, both directions).
+        'conversion_type': 'jxl_to_jpeg_auto',
         'input_dir': str(tmp_path), 'workers': 2, 'compression': 'zip',
         'bit_depth': 16, 'mode_config': {}, 'expert_flags': '',
         'quality': 95, 'effort': 7, 'use_ram': True,

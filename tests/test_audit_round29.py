@@ -126,11 +126,13 @@ def test_single_run_exit2_message_names_the_usage_error(monkeypatch, capsys):
 
 def test_manifest_exit2_does_not_promise_nothing_was_deleted():
     """Exit 2 is also the disk-full abort, which fires part way through a run,
-    and completed entries did their own deleting."""
+    and completed entries did their own deleting. Since 2.31.1-dev8 (A-076)
+    the row's exit 2 no longer stops the manifest: its message names the row's
+    error and promises nothing about deletes."""
     src = (REPO / "jxl_photo.py").read_text(encoding="utf-8")
     assert "Nothing was deleted; fix the cause" not in src, (
         "the manifest abort message still promises nothing was deleted")
-    assert "stay deleted" in src
+    assert "this entry's error — the other entries run" in src
 
 
 # ── #278: adopt is an encoder-only flag ─────────────────────────────────────

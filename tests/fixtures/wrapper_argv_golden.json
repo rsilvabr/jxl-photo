@@ -159,7 +159,6 @@
   "<PY>",
   "<SCRIPTS>/jxl_tiff_decoder.py",
   "<ROOT>/250118_吾妻山公園_菜の花 [FINAL]/01_Z7",
-  "<ROOT>/250118_吾妻山公園_菜の花 [FINAL]/01_Z7",
   "--mode",
   "7",
   "--workers",
@@ -204,7 +203,6 @@
  "m_enc_mode6": [
   "<PY>",
   "<SCRIPTS>/jxl_tiff_encoder.py",
-  "<ROOT>/250118_吾妻山公園_菜の花 [FINAL]/01_Z7",
   "<ROOT>/250118_吾妻山公園_菜の花 [FINAL]/01_Z7",
   "--mode",
   "6",
@@ -302,7 +300,6 @@
  "m_tra_jxl2jpeg_delete_icc": [
   "<PY>",
   "<SCRIPTS>/jxl_jpeg_transcoder.py",
-  "<ROOT>/250118_吾妻山公園_菜の花 [FINAL]/01_Z7",
   "<ROOT>/250118_吾妻山公園_菜の花 [FINAL]/01_Z7",
   "--mode",
   "6",

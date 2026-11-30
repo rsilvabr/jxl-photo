@@ -676,11 +676,13 @@ def test_w2_3_and_w2_4_rc130_stops_and_header_sums(tmp_path, monkeypatch,
     assert "interrupted" in out and "not started" in out
 
 
-def test_w2_3_rc2_behaviour_unchanged(tmp_path, monkeypatch, capsys):
+def test_w2_3_rc2_is_the_rows_error(tmp_path, monkeypatch, capsys):
+    """The owner's manifest decision (A-076, 2.31.1-dev8): exit 2 is that
+    row's error, the next row runs; the manifest ends with an error."""
     ok, launched, out = _manifest_2_rows(tmp_path, monkeypatch, [2, 0], capsys)
     assert ok is False
-    assert len(launched) == 1
-    assert "Entry aborted (exit 2)" in out
+    assert len(launched) == 2
+    assert "the other entries run" in out
 
 
 def test_w2_4_normal_run_header_unchanged(tmp_path, monkeypatch, capsys):

@@ -357,10 +357,12 @@ def test_refresh_skips_lossy_in_auto_wraps_a_bare_file_never_touches_jbrd(tmp_pa
 
 
 # ── wrapper: menu option 9 ─────────────────────────────────────────────────
+# Enter on "Dry run first?" is a dry run since 2.31.1-dev8 (P-24), as in
+# menus 5 and 7.
 @pytest.mark.parametrize("answers,mode,policy,dry", [
-    (["", "", "", ""], "8", "auto", False),
+    (["", "", "", ""], "8", "auto", True),
     (["", "n", "2", "y"], "0", "on", True),
-    (["", "", "3", ""], "8", "off", False),
+    (["", "", "3", "n"], "8", "off", False),
 ])
 def test_menu_option_9_runs_the_refresh(tmp_path, monkeypatch, answers, mode, policy, dry):
     import jxl_photo as wp

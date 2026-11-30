@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev7"
+TOOLKIT_VERSION = "2.31.1-dev8"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -4588,6 +4588,8 @@ def _planned_pairs(args, read_markers=True) -> list:
         for f in files:
             out = (_auto_jxl_output(f, args, single_file) if lossless is None
                    else _output_on_route(f, args, lossless, single_file))
+            if lossless is None and out is not None:
+                out = _auto_twin_output(f, out, args, read_markers)
             if out is not None:
                 pairs.append((f, out))
     # The transcode route's JPEG archiving leaves out JPEG exports too (rc7,
@@ -4597,6 +4599,30 @@ def _planned_pairs(args, read_markers=True) -> list:
         pairs = _drop_derivative_pairs(pairs, args.mode,
                                        overwrite=bool(getattr(args, "overwrite", False)))
     return pairs
+
+
+def _auto_twin_output(src: Path, out, args, read_markers: bool):
+    """An auto run's JPEG archive whose recovered JPEG is already there under
+    another JPEG extension (foto.jpeg; the decode's name is foto.jpg): the run
+    names its output after that file (A-051, cmd_auto's _AUTO_OUTPUT_OVERRIDE),
+    so the plan does too (R4 review, S2: the wizard's count showed a file to
+    write that the run skips). Only on the bit-exact route — a derivative run
+    re-encodes every archive — and only for a JXL with a jbrd box. The run
+    proves the pair by content (_archive_of); read_markers=False (the
+    wizard's count and collision walk, which read no marker, #652) takes the
+    twin by its name and the box alone (_jbrd_box_state: a box that cannot be
+    read keeps the decode's own name)."""
+    if _derivative_requested(args) or getattr(args, "icc_profile", None) \
+            or getattr(args, "to_srgb", False):
+        return out
+    twin = _existing_jpeg_twin(out)
+    # A box that cannot be read is "cannot tell": the plan keeps the name the
+    # decode would give (the run makes such a file an error, A-042).
+    if twin is None or _jbrd_box_state(src) is not True:
+        return out
+    if read_markers and not _archive_of(src, twin):
+        return out
+    return twin
 
 
 def _transcode_sources(args, decode):

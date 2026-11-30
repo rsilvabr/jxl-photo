@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev7"
+TOOLKIT_VERSION = "2.31.1-dev8"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -179,28 +179,80 @@ def _display_cmd(cmd: List) -> List[str]:
 def _split_expert_flags(flags: str) -> List[str]:
     """Split a free-form expert-flags string into argv tokens.
 
-    shlex posix=False keeps Windows backslashes intact AND groups quoted
-    segments, but retains the surrounding quote characters — so we strip
-    balanced surrounding quotes from each token afterwards. This handles
-    both quoted paths with spaces (--staging "E:\\my dir\\x") and plain
-    backslash paths (--staging E:\\temp_jxl).
-    """
-    import shlex
-    try:
-        tokens = shlex.split(flags, posix=False)
-    except ValueError:
-        tokens = flags.split()
-    stripped = []
-    for t in tokens:
-        if len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'"):
-            t = t[1:-1]
-        stripped.append(t)
-    return stripped
+    Backslashes are kept as they are (Windows paths: --staging E:\\temp_jxl).
+    A quote opens a quoted segment only where a value starts: at the start of
+    a token (--staging "E:\\my dir\\x") or right after the first '=' of an
+    option (--staging="E:\\my dir\\x", A-068: the quotes stayed IN the value
+    and a space inside them split it in two, the second half a bare word);
+    the quotes are taken out, the spaces inside kept. A quote anywhere else is
+    a character of the value (D:\\Bob's photos). An unclosed quote: the old
+    reading (shlex posix=False, balanced quotes stripped per token)."""
+    tokens: List[str] = []
+    cur: List[str] = []
+    in_token = False
+    quote = None
+    i, n = 0, len(flags or "")
+    text = flags or ""
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                cur.append(ch)
+            i += 1
+            continue
+        if ch.isspace():
+            if in_token:
+                tokens.append("".join(cur))
+                cur, in_token = [], False
+            i += 1
+            continue
+        value_starts = (not in_token
+                        or (cur and cur[0] == '-' and ch in ('"', "'")
+                            and cur[-1] == '=' and cur.count('=') == 1))
+        if ch in ('"', "'") and value_starts:
+            quote = ch
+            in_token = True
+            i += 1
+            continue
+        cur.append(ch)
+        in_token = True
+        i += 1
+    if quote:
+        import shlex
+        try:
+            old = shlex.split(text, posix=False)
+        except ValueError:
+            old = text.split()
+        return [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'") else t
+                for t in old]
+    if in_token:
+        tokens.append("".join(cur))
+    return tokens
 
 
 # The `mode` a probe parse starts from: tells "no --mode in the flags" from
 # every value the flags could give it.
 _MODE_NOT_GIVEN = object()
+# The input positional of every probe parse of the expert flags. The flags
+# never carry a positional of their own: the wizard gives the input (and the
+# output where the job sends one).
+_PROBE_INPUT = "__jxlphoto_probe__"
+
+
+def _stray_words(ns, extras) -> List[str]:
+    """The words of the expert flags that are no option and no option's value
+    (A-027): in a probe parse (`_PROBE_INPUT` + the flags) such a word lands
+    in the child's `output` positional — the run then wrote its outputs into
+    a folder of that name, beside the wizard's working folder, with rc 0 —
+    or among the extras (a job that sends its own output: the child exit 2,
+    after the HHMM). Both are the same mistake."""
+    words = [str(t) for t in (extras or []) if not str(t).startswith('-')]
+    out = getattr(ns, 'output', None)
+    if out is not None:
+        words.insert(0, str(out))
+    return words
 
 
 def _child_flags(origin: Optional[str], dest: Optional[str], flags: Optional[str]):
@@ -224,8 +276,12 @@ def _child_flags(origin: Optional[str], dest: Optional[str], flags: Optional[str
         return None
     try:
         with redirect_stderr(io.StringIO()):
-            ns, _extras = parser.parse_known_args(["__jxlphoto_probe__"] + tokens)
+            ns, _extras = parser.parse_known_args([_PROBE_INPUT] + tokens)
     except SystemExit:
+        return None
+    if _stray_words(ns, _extras):
+        # A word that is no option (A-027): the gates refuse such flags; the
+        # callers read the tokens, which fails closed.
         return None
     return ns
 
@@ -318,7 +374,7 @@ def _expert_flags_problem(origin: str, dest: str, flags: Optional[str]) -> Optio
     err = io.StringIO()
     try:
         with redirect_stderr(err):
-            _ns, extras = parser.parse_known_args(["__jxlphoto_probe__"] + tokens)
+            _ns, extras = parser.parse_known_args([_PROBE_INPUT] + tokens)
     except SystemExit:
         last = [ln for ln in err.getvalue().strip().splitlines() if ln.strip()]
         why = last[-1].split("error: ", 1)[-1] if last else "invalid"
@@ -326,10 +382,66 @@ def _expert_flags_problem(origin: str, dest: str, flags: Optional[str]) -> Optio
     unknown = [t for t in extras if t.startswith('-')]
     if unknown:
         return f"{' '.join(unknown)} {'is' if len(unknown) == 1 else 'are'} not an option of {module}.py"
+    stray = _stray_words(_ns, extras)
+    if stray:
+        # A-027: the child would take it as its OUTPUT folder (a job with no
+        # output of its own: the files went to a folder of that name, rc 0),
+        # or refuse it after the HHMM (a mode-2 job).
+        return (f"{' '.join(repr(w) for w in stray)} {'is' if len(stray) == 1 else 'are'} "
+                f"not an option (no '--'): {module}.py would take it as its OUTPUT "
+                f"folder — the folders come from the job, not from the flags")
     if getattr(_ns, "serve", False):
         return ("--serve is for a program that sends the script its files one by one "
                 "(photo-backup), not for a run of the wizard")
+    # A-071: a maintenance mode (menus 5-8) has its own screen, with its own
+    # dry run first; typed here it ran with every gate of a conversion and
+    # stayed in the preset.
+    _maint = sorted(o for o in _flags_set_options(flags, origin, dest)
+                    if f"{module}:{o}" in MAINTENANCE_FLAGS)
+    if _maint:
+        return (f"{', '.join(_maint)} {'is' if len(_maint) == 1 else 'are'} a maintenance "
+                f"mode: use {_maintenance_menu_of(module, _maint)} of the main menu, "
+                f"which runs it with a dry run first")
     return None
+
+
+def _child_parse_error(module: str, argv: List[str]) -> Optional[str]:
+    """The child's own argparse error for this argv (input positional
+    first), or None when it parses — or when the child cannot be imported
+    (the child decides, as before)."""
+    try:
+        parser = importlib.import_module(module).build_parser()
+    except Exception:
+        return None
+    err = io.StringIO()
+    try:
+        with redirect_stderr(err):
+            parser.parse_args([str(t) for t in argv])
+    except SystemExit as e:
+        if e.code in (0, None):
+            return None
+        last = [ln for ln in err.getvalue().strip().splitlines() if ln.strip()]
+        return last[-1].split("error: ", 1)[-1] if last else "invalid"
+    return None
+
+
+def _child_rejects_value(module: str, flag: str, value: str) -> Optional[str]:
+    """Why the child's parser refuses `flag value`, or None (A-070)."""
+    return _child_parse_error(module, [_PROBE_INPUT, flag, value])
+
+
+# The main-menu entry of each maintenance mode (MAINTENANCE_FLAGS), named
+# when one is typed in the expert flags (A-071).
+_MAINTENANCE_MENU = {
+    "--restamp-moved": "menu 5", "--refresh-explorer-thumbnails": "menu 6",
+    "--repair-jbrd": "menu 7", "--clear-icc-cache": "menu 8",
+}
+
+
+def _maintenance_menu_of(module: str, flags: List[str]) -> str:
+    """'menu N' (or 'menus N and M') for the maintenance flags typed."""
+    menus = sorted({_MAINTENANCE_MENU.get(f, "menus 5-8") for f in flags})
+    return " and ".join(menus)
 
 
 def _strip_surrounding_quotes(value: str) -> str:
@@ -339,6 +451,50 @@ def _strip_surrounding_quotes(value: str) -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
         return value[1:-1]
     return value
+
+
+def _folder_text(raw) -> str:
+    """A folder as typed or pasted, made a path (A-054, A-126): surrounding
+    quotes out (Explorer's "Copy as path"), then %VAR% and ~ expanded. Every
+    folder question of the wizard reads its answer through it
+    (InteractiveMenu._ask_folder)."""
+    text = _strip_surrounding_quotes(str(raw or ""))
+    if not text:
+        return ""
+    return os.path.expanduser(os.path.expandvars(text))
+
+
+# Characters Windows refuses in a path (the drive's ':' excepted): a pasted
+# path that still holds a quote failed every job with [WinError 123].
+_BAD_PATH_CHARS = set('<>"|?*')
+
+
+def _folder_problem(path: str, kind: str = "dir") -> Optional[str]:
+    """Why `path` cannot be used as the folder a question asked for, or None.
+    kind: "dir" = an existing folder; "dir_or_jxl" = that or a .jxl file
+    (menu 7); "creatable" = a folder that exists or can be made under an
+    existing one (the staging folder: the scripts create it)."""
+    if not path:
+        return "no folder given"
+    _rest = path[2:] if len(path) > 1 and path[1] == ':' else path
+    if any(c in _BAD_PATH_CHARS for c in _rest):
+        return f"not a usable path (it holds one of < > \" | ? *): {path}"
+    p = Path(path)
+    try:
+        if kind == "dir_or_jxl" and p.is_file() and p.suffix.lower() == ".jxl":
+            return None
+        if p.exists() and not p.is_dir():
+            return f"not a folder: {path}"
+        if kind in ("dir", "dir_or_jxl"):
+            return None if p.is_dir() else f"folder not found: {path}"
+        # creatable: the nearest folder that exists must be a folder.
+        q = p if p.is_absolute() else Path(os.path.abspath(path))
+        for parent in [q] + list(q.parents):
+            if parent.exists():
+                return None if parent.is_dir() else f"not a usable folder: {path}"
+        return f"its drive or top folder does not exist: {path}"
+    except (OSError, ValueError) as e:
+        return f"not a usable path: {path} ({e})"
 
 
 def _same_folder(a, b) -> bool:
@@ -491,6 +647,17 @@ def _session_number_error(session: Dict) -> Optional[str]:
         if not isinstance(raw, str) or raw not in allowed:
             return (f"{key[len('last_'):]} is not a known value: {raw!r} "
                     f"(valid: {'/'.join(allowed)})")
+
+    # A-021: the conversion type is checked against the tasks of the SAVED
+    # direction, not alone: a JPEG -> JXL job holding 'jxl_recompress' ran the
+    # transcoder in pure auto mode (both directions) with its delete.
+    _conv = session.get("last_conversion_type")
+    _o, _d = session.get("last_origin_format"), session.get("last_dest_format")
+    if _conv not in (None, "") and _o and _d:
+        _ok = _task_conversions(_o, _d)
+        if _conv not in _ok:
+            return (f"conversion_type {_conv!r} is not one of a {_o} -> {_d} job "
+                    f"(valid: {'/'.join(sorted(_ok)) or 'none'})")
 
     # Same refuse-corrupt rule for a free-form string field that reaches the
     # child's command line (#319e pattern): a hand-edited
@@ -1000,10 +1167,16 @@ def _with_child_marker(child, marker: Optional[str], subfolder: Optional[str] = 
     """
     saved = {}
     try:
-        if marker and hasattr(child, 'EXPORT_MARKER'):
+        # `is not None`, as the children read --export-marker and
+        # --export-subfolder (A-069): an EMPTY value given on the command line
+        # (`--export-subfolder ""` in the expert flags) changes the run — no
+        # subfolder filter, every subfolder of the marker — and used to leave
+        # the plan on the script's own setting. Every caller hands the run's
+        # own parse here (_child_plan_globals): None = not given.
+        if marker is not None and hasattr(child, 'EXPORT_MARKER'):
             saved['EXPORT_MARKER'] = child.EXPORT_MARKER
             child.EXPORT_MARKER = marker
-        if subfolder:
+        if subfolder is not None:
             for name in _CHILD_SUBFOLDER_GLOBALS:
                 if hasattr(child, name):
                     saved[name] = getattr(child, name)
@@ -1072,13 +1245,17 @@ class ToolConfig:
 
     staging_dir: Optional[str] = None
     default_workers: int = 4
-    default_quality: int = 95
-    default_effort: int = 7
-    # Preferred cjxl distance for TIFF -> JXL. Drives the label AND the value of
-    # menu entry [2] in Step 2, so a photographer who always shoots at d=0.05
-    # gets it with one keystroke instead of going through [4] Custom every time.
-    # 0.1 keeps the historical "near-lossless (recommended)" entry unchanged.
-    default_distance: float = 0.1
+    # Decision #26 (A-052): None = the script's own setting
+    # (JPEG_DEFAULT_QUALITY, CJXL_EFFORT, the encoder's CJXL_DISTANCE), read
+    # through _child_default; a number only when the user chose one in
+    # Settings (menu 9 -> 1). The wizard used to send its own 95 / 7 / 0.1,
+    # and a setting edited in the script or the overlay never reached a job.
+    # Written to the file only when chosen (save_config): older copies that
+    # share the file then keep their own default.
+    default_quality: Optional[int] = None
+    default_effort: Optional[int] = None
+    # Preferred cjxl distance for TIFF -> JXL (the Enter of the quality step).
+    default_distance: Optional[float] = None
     confirm_delete: bool = True
     export_marker: str = "_EXPORT"
     # The menu's line about JXL thumbnails in Explorer (_jxl_thumbnail_tip).
@@ -1178,6 +1355,7 @@ class ConfigManager:
         # (save_update_answer); every write of the file holds this lock.
         self._save_lock = threading.RLock()
         self._load_config()
+        self._remember_saved_state()
 
     def _get_config_path(self) -> Path:
         script_config = SCRIPT_DIR / ".jxl_tools_config.json"
@@ -1189,18 +1367,65 @@ class ConfigManager:
             config_dir = Path.home()
         return config_dir / ".jxl_tools_config.json"
 
+    # The wrapper's own Enter values up to 2.31.1-dev7 (ToolConfig's old
+    # defaults), written into every config by asdict(): such a value is "not
+    # chosen" (decision #26, A-052) — the script's setting counts. A value
+    # the user chose (0.05) stays.
+    _OLD_WRAPPER_DEFAULTS = {'default_effort': 7, 'default_quality': 95,
+                             'default_distance': 0.1}
+
     def _load_config(self) -> None:
         if self.config_path.exists():
             try:
-                with open(self.config_path, 'r', encoding='utf-8') as f:
+                # utf-8-sig (A-072): a valid config saved with a BOM by an
+                # editor was "corrupted" and every preset was lost.
+                with open(self.config_path, 'r', encoding='utf-8-sig') as f:
                     data = json.load(f)
-                    valid_fields = {k: v for k, v in data.items()
-                                  if k in ToolConfig.__dataclass_fields__}
-                    self.config = ToolConfig(**valid_fields)
-                    self._sanitise_presets()
+                if not isinstance(data, dict):
+                    raise ValueError("it is not a JSON object")
+                valid_fields = {k: v for k, v in data.items()
+                                if k in ToolConfig.__dataclass_fields__}
+                self.config = ToolConfig(**valid_fields)
+                self._sanitise_presets()
+                self._forget_old_wrapper_defaults()
             except Exception as e:
-                print(f"Warning: Corrupted config file: {e}. Using defaults.")
+                # A-072: the file that cannot be read is put aside FIRST — the
+                # next save wrote the defaults over it, every preset gone.
+                kept = self._set_aside_corrupt_config()
+                print(f"Warning: Corrupted config file: {e}. Using defaults."
+                      + (f" The unreadable file was kept as: {kept}" if kept else
+                         " (It could not be set aside: it will be replaced on the "
+                         "next save.)"))
                 self.config = ToolConfig()
+
+    def _set_aside_corrupt_config(self) -> Optional[Path]:
+        """Move the config that cannot be read to <config>.corrupt-<time>
+        (os.replace, same folder). Its new path, or None."""
+        from datetime import datetime
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = self.config_path.with_name(f"{self.config_path.name}.corrupt-{stamp}")
+        n = 1
+        while target.exists():
+            n += 1
+            target = self.config_path.with_name(
+                f"{self.config_path.name}.corrupt-{stamp}-{n}")
+        try:
+            os.replace(str(self.config_path), str(target))
+        except OSError:
+            return None
+        return target
+
+    def _forget_old_wrapper_defaults(self) -> None:
+        """Decision #26 (A-052): a stored effort/quality/distance equal to the
+        wrapper's old Enter value is read as "not chosen" (None = the
+        script's setting)."""
+        for name, old in self._OLD_WRAPPER_DEFAULTS.items():
+            value = getattr(self.config, name, None)
+            try:
+                if value is not None and float(value) == float(old):
+                    setattr(self.config, name, None)
+            except (TypeError, ValueError):
+                setattr(self.config, name, None)
 
     def _sanitise_presets(self) -> None:
         """Drop presets that are not a name -> settings mapping.
@@ -1233,9 +1458,69 @@ class ConfigManager:
                   + (" ..." if len(bad) > 5 else ""))
         self.config.presets = clean
 
+    def _remember_saved_state(self) -> None:
+        """The presets and task memories as this window last read or wrote
+        them: what save_config compares with to tell this window's changes
+        from another window's (A-073)."""
+        import copy
+        self._seen_presets = copy.deepcopy(self.config.presets
+                                           if isinstance(self.config.presets, dict) else {})
+        self._seen_tasks = copy.deepcopy(self.config.task_memory
+                                         if isinstance(self.config.task_memory, dict) else {})
+
+    @staticmethod
+    def _merge_keyed(disk: Dict, mine: Dict, seen: Dict) -> Dict:
+        """The file's mapping with only THIS window's changes applied: a key
+        whose value differs from what this window read (added or changed
+        here) takes this window's value, a key this window removed goes; every
+        other key keeps the file's (another window's preset, saved meanwhile,
+        stays)."""
+        merged = dict(disk)
+        for key, value in mine.items():
+            if key not in seen or seen[key] != value:
+                merged[key] = value
+        for key in seen:
+            if key not in mine:
+                merged.pop(key, None)
+        return merged
+
     def save_config(self) -> None:
         with self._save_lock:
-            self._write_config(asdict(self.config))
+            # A-073: two wizard windows share the file. Each save re-reads it
+            # and keeps the presets and task memories the other window saved
+            # since this one read it; only this window's own changes are
+            # applied. A file that does not parse (or is gone) is not merged.
+            disk: Dict[str, Any] = {}
+            try:
+                if self.config_path.exists():
+                    with open(self.config_path, 'r', encoding='utf-8-sig') as f:
+                        disk = json.load(f)
+            except Exception:
+                disk = {}
+            if not isinstance(disk, dict):
+                disk = {}
+            seen_p = getattr(self, '_seen_presets', None)
+            seen_t = getattr(self, '_seen_tasks', None)
+            if disk and seen_p is not None:
+                mine = self.config.presets if isinstance(self.config.presets, dict) else {}
+                theirs = disk.get('presets') if isinstance(disk.get('presets'), dict) else {}
+                theirs = {k: v for k, v in theirs.items()
+                          if isinstance(k, str) and isinstance(v, dict)}
+                self.config.presets = self._merge_keyed(theirs, mine, seen_p)
+            if disk and seen_t is not None:
+                mine = (self.config.task_memory
+                        if isinstance(self.config.task_memory, dict) else {})
+                theirs = (disk.get('task_memory')
+                          if isinstance(disk.get('task_memory'), dict) else {})
+                self.config.task_memory = self._merge_keyed(theirs, mine, seen_t)
+            data = asdict(self.config)
+            # Decision #26: written only when chosen (older copies sharing the
+            # file keep their own default; a null would break their screen).
+            for name in self._OLD_WRAPPER_DEFAULTS:
+                if data.get(name) is None:
+                    data.pop(name, None)
+            self._write_config(data)
+            self._remember_saved_state()
 
     def save_update_answer(self, checked_on: str, tag: Optional[str],
                            thumb: Optional[str]) -> None:
@@ -1256,7 +1541,7 @@ class ConfigManager:
             data: Dict[str, Any] = {}
             if self.config_path.exists():
                 try:
-                    with open(self.config_path, 'r', encoding='utf-8') as f:
+                    with open(self.config_path, 'r', encoding='utf-8-sig') as f:
                         data = json.load(f)
                 except Exception:
                     return
@@ -1654,6 +1939,22 @@ def _mode6_preview_skips(origin: str, dest: str, below_lower: List[str]) -> bool
                    or p.endswith("_jxl_small") for p in below_lower)
 
 
+def _mode_0_8_text(origin: str, dest: str, rich: bool = False) -> Tuple[str, str]:
+    """What modes 0 and 8 do for this direction, in the mode step's own words
+    (one text for the mode table and Auto Mode's reasoning, A-079): JXL ->
+    JXL REPLACES each source in place; every other direction writes beside
+    it. `rich` adds the mode table's red."""
+    if origin == 'jxl' and dest == 'jxl':
+        kept = "[bold red]NOT kept[/bold red]" if rich else "NOT kept"
+        return (f"Replaces each source JXL with the recompressed one, in the same "
+                f"folder (originals {kept})",
+                f"Like mode 0, RECURSIVE: every source JXL is REPLACED in place, all "
+                f"subfolders (originals {kept})")
+    return (f"{origin.upper()} and {dest.upper()} side by side in the same folder",
+            "JXL next to each source file, all subfolders (originals kept — use [D] "
+            "to delete)")
+
+
 class FolderAnalyzer:
     """Analyzes folder structure to recommend best mode."""
 
@@ -1723,6 +2024,12 @@ class FolderAnalyzer:
         # Analyze structure
         immediate_subfolders = [d for d in self.root.iterdir() if d.is_dir() and not self._is_hidden(d)]
 
+        # Origin files in the root itself — with or without subfolders (A-079:
+        # it was only looked at when there were subfolders, so a flat folder
+        # fell through to "No clear structure").
+        if any(f.parent == self.root for f in origin_files):
+            result['has_flat_structure'] = True
+
         if len(immediate_subfolders) > 0:
             result['has_subfolders'] = True
             # Keep the REAL count for mode logic/messages; the list itself is
@@ -1734,10 +2041,6 @@ class FolderAnalyzer:
             # subfolders[:3], so a tree whose only '*_TIFF' folder sorted past
             # position 5 never got the rename mode recommended.
             result['subfolder_names'] = [d.name for d in immediate_subfolders]
-
-            # Check if it's a flat structure (origin files in root)
-            if any(f.parent == self.root for f in origin_files):
-                result['has_flat_structure'] = True
 
             # Check if subfolders contain origin files
             subfolder_with_files = set(f.parent for f in origin_files if f.parent != self.root)
@@ -1858,25 +2161,56 @@ class FolderAnalyzer:
             reasoning.append(f"Multiple subfolders found ({result.get('subfolder_count', len(result['subfolders']))}) with many files")
             reasoning.append("Mode 2 recommended — merges all to single output folder")
 
-        # Mode 1: single subfolder
-        elif result['has_subfolders'] and result.get('subfolder_count', len(result['subfolders'])) == 1:
+        # Mode 1: single subfolder AND files in the root (modes 0/1 take the
+        # root's files only). A-053: with the files only inside that one
+        # subfolder, mode 1 converted nothing and said it succeeded — the
+        # subfolder's files need a recursive mode.
+        elif (result['has_subfolders'] and result['has_flat_structure']
+                and result.get('subfolder_count', len(result['subfolders'])) == 1):
             result['recommended_mode'] = 1
             confidence = 'medium'
             reasoning.append("Single subfolder structure detected")
             reasoning.append(f"Mode 1 recommended — creates "
                              f"'{_dest_folder_names(self.origin, self.dest)[0]}' subfolder")
 
-        # Mode 0: flat (files in root)
+        elif result['has_subfolders'] and result['total_files'] > 0 and not result['has_flat_structure']:
+            result['recommended_mode'] = 3
+            confidence = 'medium'
+            reasoning.append("The files are in a subfolder, none in the root folder")
+            reasoning.append(f"Mode 3 recommended — creates "
+                             f"'{_dest_folder_names(self.origin, self.dest)[1]}' "
+                             f"subfolder in each location")
+
+        # Mode 0: flat (files in root). JXL -> JXL: mode 0 REPLACES each
+        # source in place (A-079, P-25) — Auto Mode never recommends that by
+        # default; mode 1 writes the copies to a subfolder instead.
         elif result['has_flat_structure'] and result['total_files'] > 0:
-            result['recommended_mode'] = 0
-            confidence = 'high'
-            reasoning.append("Files found in root folder — in-place mode works well")
-            reasoning.append("Mode 0 recommended — files stay side by side")
+            if (self.origin, self.dest) == ('jxl', 'jxl'):
+                result['recommended_mode'] = 1
+                confidence = 'medium'
+                reasoning.append("Files found in root folder")
+                reasoning.append(f"Mode 0 {_mode_0_8_text(self.origin, self.dest)[0]} — "
+                                 f"Auto Mode does not pick it; choose it yourself if that "
+                                 f"is what you want")
+                reasoning.append(f"Mode 1 recommended — creates "
+                                 f"'{_dest_folder_names(self.origin, self.dest)[0]}' subfolder")
+            else:
+                result['recommended_mode'] = 0
+                confidence = 'high'
+                reasoning.append("Files found in root folder — in-place mode works well")
+                reasoning.append(f"Mode 0 recommended — "
+                                 f"{_mode_0_8_text(self.origin, self.dest)[0]}")
 
         else:
-            result['recommended_mode'] = 0
-            confidence = 'low'
-            reasoning.append("No clear structure pattern — defaulting to Mode 0 (in-place)")
+            if (self.origin, self.dest) == ('jxl', 'jxl'):
+                result['recommended_mode'] = 1
+                confidence = 'low'
+                reasoning.append("No clear structure pattern — defaulting to Mode 1 "
+                                 "(a subfolder): Mode 0 would replace the sources in place")
+            else:
+                result['recommended_mode'] = 0
+                confidence = 'low'
+                reasoning.append("No clear structure pattern — defaulting to Mode 0 (in-place)")
             reasoning.append("Use manual mode selection if this doesn't fit your workflow")
 
         result['confidence'] = confidence
@@ -1980,9 +2314,15 @@ class FolderAnalyzer:
             totals[owner[folder]] = totals.get(owner[folder], 0) + count
         return [(f, totals[f]) for f, _c in eligible if owner[f] == f]
 
-    def compute_folder_mappings(self, analysis: Dict, mode: int) -> List[Tuple[str, str, int]]:
+    def compute_folder_mappings(self, analysis: Dict, mode: int,
+                                for_manifest: bool = False) -> List[Tuple[str, str, int]]:
         """Compute source -> destination folder mappings for a given mode.
         Returns list of (source_path, dest_path, file_count).
+
+        `for_manifest`: the rows of a generated manifest (one per folder with
+        files, each its own child run). Without it, the preview of ONE run of
+        the analysed folder (Auto Mode): modes 0/1 take its root's files only
+        (A-053), and modes 6/7 show the folder the child really writes (A-123).
         """
         mappings = []
         origin_exts = self._get_extensions(self.origin)
@@ -2002,7 +2342,10 @@ class FolderAnalyzer:
                         [part.lower() for part in f.relative_to(export_dir).parts[:-1]])
                 ]
                 if origin_files:
-                    mappings.append((str(export_dir), str(export_dir), len(origin_files)))
+                    # A-123: the folder the child writes below the marker.
+                    mappings.append((str(export_dir),
+                                     str(export_dir / _export_folder_name(self.origin, self.dest)),
+                                     len(origin_files)))
 
         elif mode == 7:
             # Export folder / specific subfolder (auto-detect or default to JXL)
@@ -2036,10 +2379,24 @@ class FolderAnalyzer:
                     if f.is_file() and f.suffix.lower() in origin_exts
                 ] if jxl_subfolder.exists() else []
                 if origin_files:
-                    mappings.append((str(jxl_subfolder), str(jxl_subfolder), len(origin_files)))
+                    # A-123: mode 7 writes below the marker too
+                    # (<marker>/<export folder>/...), never into the subfolder.
+                    mappings.append((str(jxl_subfolder),
+                                     str(export_dir / _export_folder_name(self.origin, self.dest)),
+                                     len(origin_files)))
+
+        elif mode in (0, 1) and not for_manifest:
+            # ONE run of the root: modes 0 and 1 are flat in every child, so
+            # only the root's files (A-053: the preview counted the
+            # subfolders' files, which the run never takes).
+            count = analysis['file_distribution'].get('.', 0)
+            if count > 0:
+                dest = (str(self.root) if mode == 0 else
+                        str(self.root / _dest_folder_names(self.origin, self.dest)[0]))
+                mappings.append((str(self.root), dest, count))
 
         elif mode == 0:
-            # In-place: each folder that has files
+            # In-place: each folder that has files (a manifest row each)
             for folder, count in analysis['file_distribution'].items():
                 if count > 0:
                     src = str(self.root / folder) if folder != '.' else str(self.root)
@@ -2086,14 +2443,8 @@ class FolderAnalyzer:
             # recovered_jpeg; jpeg->jxl is JXL_jpeg, not converted_jxl), so the
             # mode-3 helper cannot be reused here. Only the jxl->jxl case was
             # wrong: the recompressor writes JXL_recompressed.
-            if self.origin == 'jxl' and self.dest == 'jxl':
-                sibling_name = _dest_folder_names(self.origin, self.dest)[1]
-            else:
-                sibling_name = {
-                    'tiff': 'TIFF_16bits',
-                    'jpeg': 'JPEG_recovered',
-                    'png': 'JPEG_recovered',
-                }.get(self.dest, 'JXL_16bits' if self.origin == 'tiff' else 'JXL_jpeg')
+            # The names are the child's own settings (A-081), never copies.
+            _to_replace, _dest_suffix, sibling_name = _mode45_names(self.origin, self.dest)
             # Same recursion rule as mode 3, but the root is not an eligible
             # entry here, so it must not be treated as an ancestor either —
             # otherwise every entry would collapse onto a folder that is never
@@ -2106,13 +2457,7 @@ class FolderAnalyzer:
                     # Replace origin in the FOLDER NAME (not the relative
                     # path — the scripts operate on parent.name) with the
                     # script's actual destination suffix.
-                    if self.origin == 'jxl' and self.dest == 'jxl':
-                        _dest_suffix = 'JXL_small'   # jxl_recompressor.JXL_SUFFIX_REPLACE
-                    elif self.dest in ('jpeg', 'png'):
-                        _dest_suffix = 'JPEG_recovered'
-                    else:
-                        _dest_suffix = self.dest.upper()
-                    new_name = _replace_suffix_token(Path(folder).name, self.origin, _dest_suffix)
+                    new_name = _replace_suffix_token(Path(folder).name, _to_replace, _dest_suffix)
                     if new_name == Path(folder).name:
                         new_name = Path(folder).name + "_" + _dest_suffix
                     dest = str(self.root / str(Path(folder).parent / new_name))
@@ -2181,7 +2526,8 @@ class FolderAnalyzer:
             # For other modes, use compute_folder_mappings
             mappings = [
                 (src, dst, count, mode)
-                for src, dst, count in self.compute_folder_mappings(analysis, mode)
+                for src, dst, count in self.compute_folder_mappings(analysis, mode,
+                                                                    for_manifest=True)
             ]
 
         return mappings
@@ -2268,6 +2614,36 @@ def _dest_folder_names(origin: str, dest: str) -> tuple:
     return (_rj, _rj)
 
 
+def _mode45_names(origin: str, dest: str) -> Tuple[str, str, str]:
+    """(token replaced, its replacement, sibling folder) of modes 4 and 5, READ
+    from the child that creates them (A-081: the preview and the generated
+    manifest named the shipped folders after the setting was edited). The
+    literals are only the fallbacks for a child that cannot be imported."""
+    if (origin, dest) == ('tiff', 'jxl'):
+        m = 'jxl_tiff_encoder'
+        return (_child_setting(m, 'TIFF_SUFFIX_TO_REPLACE', 'TIFF'),
+                _child_setting(m, 'JXL_SUFFIX_REPLACE', 'JXL'),
+                _child_setting(m, 'JXL_FOLDER_NAME', 'JXL_16bits'))
+    if (origin, dest) == ('jxl', 'tiff'):
+        m = 'jxl_tiff_decoder'
+        return (_child_setting(m, 'JXL_SUFFIX_TO_REPLACE', 'JXL'),
+                _child_setting(m, 'TIFF_SUFFIX_REPLACE', 'TIFF'),
+                _child_setting(m, 'TIFF_FOLDER_NAME', 'TIFF_16bits'))
+    if (origin, dest) == ('jxl', 'jxl'):
+        m = 'jxl_recompressor'
+        return (_child_setting(m, 'JXL_SUFFIX_TO_REPLACE', 'JXL'),
+                _child_setting(m, 'JXL_SUFFIX_REPLACE', 'JXL_small'),
+                _child_setting(m, 'JXL_FOLDER_NAME', 'JXL_recompressed'))
+    m = 'jxl_jpeg_transcoder'
+    if origin == 'jxl':
+        return (_child_setting(m, 'JXL_SUFFIX_TO_REPLACE', 'JXL'),
+                _child_setting(m, 'JPEG_SUFFIX_REPLACE_DEC', 'JPEG_recovered'),
+                _child_setting(m, 'JPEG_SIBLING_FOLDER', 'JPEG_recovered'))
+    return (_child_setting(m, 'JPEG_SUFFIX_TO_REPLACE', 'JPEG'),
+            _child_setting(m, 'JXL_SUFFIX_REPLACE', 'JXL'),
+            _child_setting(m, 'JXL_SIBLING_FOLDER', 'JXL_jpeg'))
+
+
 def _row_effective_options(workflow: Dict, advanced: Dict, row_opts: Optional[Dict],
                            origin: str, dest: str) -> Tuple[Dict, Dict]:
     """(workflow_row, advanced_row): shallow copies with this row's manifest
@@ -2279,6 +2655,11 @@ def _row_effective_options(workflow: Dict, advanced: Dict, row_opts: Optional[Di
     lands as None (removes), a value is the row's own raw string."""
     wf = dict(workflow)
     adv = dict(advanced)
+    # The manifest's mode-7 subfolder derived from its Sources (A-075): the
+    # run's, below a row's own ExportSubfolder and the job's own subfolder.
+    _derived_sub = workflow.get('_manifest_derived_subfolder')
+    if _derived_sub and not (wf.get('mode_config') or {}).get('export_subfolder'):
+        wf['mode_config'] = dict(wf.get('mode_config') or {}, export_subfolder=_derived_sub)
     if not row_opts:
         return wf, adv
     if 'exclude_folders' in row_opts:
@@ -2377,15 +2758,17 @@ def _drop_derivative_options(advanced: Dict) -> None:
 
 
 def _step6_delete_on(workflow: Dict) -> bool:
-    """Step 6: is a delete already requested (Step 4's [D], or expert flags)?
-    A derivative never deletes its source, so Step 6 does not offer one then
-    — the run would only be refused later, after the Step 7 YES (W7 of the
-    2026-10-08 audit)."""
+    """Step 6: is a delete already requested (Step 4's [D], expert flags, or
+    the script's own DELETE_SOURCE, #9)? A derivative never deletes its
+    source, so Step 6 does not offer one then — the run would only be
+    refused later, after the Step 7 YES (W7 of the 2026-10-08 audit)."""
     return bool(workflow.get('delete_source')
                 or (workflow.get('advanced_options') or {}).get('delete_source')
                 or _flags_request_delete(workflow.get('expert_flags'),
                                          workflow.get('origin_format'),
-                                         workflow.get('dest_format')))
+                                         workflow.get('dest_format'))
+                or _script_deletes(workflow.get('origin_format'),
+                                   workflow.get('dest_format'))[0])
 
 
 _NO_DERIVATIVE_WITH_DELETE = ("A derivative (colour conversion, resize, sharpening) never "
@@ -2399,6 +2782,25 @@ def _has_derivative_options(advanced: Dict) -> bool:
     jxlphoto-derived recipe marker."""
     return bool(advanced.get('output_icc') or advanced.get('resize_mode')
                 or (advanced.get('sharpen') or 'none') != 'none')
+
+
+def _script_derivative(origin: Optional[str], dest: Optional[str]) -> bool:
+    """Does the child's OWN setting make every run of this direction write a
+    derivative (A-100)? OUTPUT_ICC, RESIZE_MODE or SHARPEN at the top of the
+    recompressor (JXL -> JXL), RESIZE_MODE or SHARPEN at the top of the
+    transcoder (its JXL -> JPEG/PNG decode). The wizard does not send those
+    flags unless asked, so the child takes its setting: a delete or an
+    in-place run then charged the HHMM and the child exited 2."""
+    if origin != 'jxl' or dest not in ('jxl', 'jpeg', 'png'):
+        return False
+    module = _child_module(origin, dest)
+    try:
+        mod = importlib.import_module(module)
+    except Exception:
+        return False
+    icc = getattr(mod, 'OUTPUT_ICC', None) if dest == 'jxl' else None
+    return bool(icc or getattr(mod, 'RESIZE_MODE', None)
+                or (getattr(mod, 'SHARPEN', None) or 'none') != 'none')
 
 
 # --- A delete or a derivative typed in the expert flags (rc6, D15) -----------
@@ -2452,13 +2854,73 @@ def _flags_turn_guard_off(flags: Optional[str], origin: Optional[str],
     return '--no-overwrite-guard' in _split_expert_flags(flags or '')
 
 
+def _script_deletes(origin: Optional[str], dest: Optional[str]) -> Tuple[bool, bool]:
+    """(DELETE_SOURCE, DELETE_SKIPPED) as the child script of this direction
+    has them at its top (#9, A-062: a safety setting — never in the overlay —
+    that the README tells the user to edit there). The wizard never read
+    them: such a job deleted with no HHMM and a review saying it did not.
+    Read from the child itself (_child_bool_setting); False when the
+    direction is unknown or the child cannot be imported."""
+    if not origin or not dest:
+        return (False, False)
+    module = _child_module(origin, dest)
+    src = _child_bool_setting(module, 'DELETE_SOURCE', False)
+    return (src, src and _child_bool_setting(module, 'DELETE_SKIPPED', False))
+
+
 def _job_deletes(workflow: Dict) -> bool:
-    """Does this run delete its sources — [D] or --delete-source in the
-    expert flags (rc6, D15: both count the same before the HHMM)?"""
+    """Does this run delete its sources — [D], --delete-source in the expert
+    flags (rc6, D15: both count the same before the HHMM), or DELETE_SOURCE
+    = True at the top of the child script (#9, A-062)?"""
     return bool((workflow.get('advanced_options') or {}).get('delete_source')
                 or _flags_request_delete(workflow.get('expert_flags'),
                                          workflow.get('origin_format'),
-                                         workflow.get('dest_format')))
+                                         workflow.get('dest_format'))
+                or _script_deletes(workflow.get('origin_format'),
+                                   workflow.get('dest_format'))[0])
+
+
+def _hhmm_delete_text(workflow: Optional[Dict]) -> str:
+    """The HHMM confirmation's words for a deleting run, by task and
+    direction (decision #27): what is deleted, once what is written. A run
+    of the transcoder with no conversion of its own (pure auto) runs both
+    directions, and says so. Without a run: the old generic words."""
+    if not workflow:
+        return "Original files will be DELETED"
+    origin, dest = workflow.get('origin_format'), workflow.get('dest_format')
+    conv = workflow.get('conversion_type') or ''
+    rows = " (in every manifest row that deletes)" if workflow.get('mode') == 99 else ""
+    if (origin, dest) == ('tiff', 'jxl'):
+        text = ("The original TIFF files will be DELETED, each once its JXL master is "
+                "written and verified")
+    elif (origin, dest) == ('jxl', 'tiff'):
+        text = ("The source JXL masters will be DELETED, each once its TIFF is written "
+                "and verified (JPEG archives are kept)")
+    elif (origin, dest) == ('jxl', 'jxl'):
+        text = ("The source JXL files will be DELETED, each once its recompressed JXL is "
+                "written and verified")
+    elif conv == 'transcode_lossless':
+        text = ("The original JPEG files will be DELETED, each once its JXL is proven to "
+                "rebuild it bit for bit")
+    elif conv == 'convert_lossy':
+        text = ("The original JPEG files will be DELETED, each once its LOSSY JXL is "
+                "written (the JXL does not rebuild the JPEG)")
+    elif conv == 'jxl_to_jpeg_lossless':
+        text = ("The JXL archives will be DELETED, each once its original JPEG is rebuilt "
+                "bit for bit")
+    elif conv == 'jxl_to_jpeg_auto':
+        text = ("The JXL archives that rebuild their original JPEG bit for bit will be "
+                "DELETED; the JXLs converted lossy are kept")
+    elif conv == 'jxl_to_png':
+        text = ("The source JXL files will be DELETED, each once its 16-bit PNG is "
+                "written and verified")
+    elif conv:
+        text = (f"The source {str(origin).upper()} files will be DELETED, each once its "
+                f"{str(dest).upper()} is written and verified")
+    else:
+        text = ("The transcoder runs in AUTO mode, BOTH directions (JPEG/PNG → JXL and "
+                "JXL → JPEG): files of both kinds may be DELETED once converted")
+    return text + rows
 
 
 def _lossy_decode_never_deletes(workflow: Dict) -> Optional[str]:
@@ -3525,20 +3987,23 @@ REGISTRY: Tuple[Opt, ...] = (
         choices=('force16', 'preserve_thumbnails', 'preserve_original'),
         legacy_key="advanced.depth_policy"),
     # -- JXL -> JXL ------------------------------------------------------------
+    # No 'ask' in the four policies below (A-063): under the wizard the child
+    # cannot ask (its stdin is the wizard's pipe), and 'ask' became a silent
+    # 'skip'.
     Opt("on_downgrade", "--on-downgrade", _JXL2JXL, "value", "existing", "advanced",
         "Counterproductive re-encode", "What to do when the request is no better "
-        "than the file.", choices=('ask', 'copy', 'skip', 'convert'),
+        "than the file.", choices=('copy', 'skip', 'convert'),
         legacy_key="advanced.on_downgrade"),
     Opt("on_regeneration", "--on-regeneration", _JXL2JXL, "value", "existing",
         "advanced", "Repeat lossy generation", "What to do with a gen >= 2 lossy "
-        "request.", choices=('ask', 'copy', 'skip', 'convert'),
+        "request.", choices=('copy', 'skip', 'convert'),
         legacy_key="advanced.on_regeneration"),
     Opt("on_unknown", "--on-unknown", _JXL2JXL, "value", "existing", "advanced",
         "Unknown origin", "What to do with a JXL without an encode record.",
-        choices=('ask', 'copy', 'skip', 'convert'), legacy_key="advanced.on_unknown"),
+        choices=('copy', 'skip', 'convert'), legacy_key="advanced.on_unknown"),
     Opt("on_scan", "--on-scan", _JXL2JXL, "value", "existing", "advanced",
         "Film scans", "What to do with a film scan.",
-        choices=('ask', 'copy', 'skip', 'convert'), legacy_key="advanced.on_scan"),
+        choices=('copy', 'skip', 'convert'), legacy_key="advanced.on_scan"),
     Opt("jbrd_policy", "--jbrd-policy", _JXL2JXL, "value", "existing", "advanced",
         "JPEG archives", "What to do with a lossless JPEG archive (jbrd).",
         choices=('copy', 'skip', 'convert'), legacy_key="advanced.jbrd_policy"),
@@ -3761,6 +4226,19 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
     origin, dest = workflow.get('origin_format'), workflow.get('dest_format')
     if not origin or not dest:
         return None
+    # A-063: 'ask' cannot be answered under the wizard (the child's stdin is
+    # the wizard's pipe): it became a silent 'skip'. The options screen no
+    # longer offers it; a job saved with it (an older version, a hand edit)
+    # is refused rather than skipping every such file without a word.
+    if _direction(origin, dest) == "jxl2jxl":
+        _adv0 = workflow.get('advanced_options') or {}
+        _asks = [f"--{k.replace('_', '-')}" for k in
+                 ('on_downgrade', 'on_regeneration', 'on_unknown', 'on_scan')
+                 if _adv0.get(k) == 'ask']
+        if _asks:
+            return (f"{', '.join(_asks)} 'ask' cannot be answered in a run of the wizard "
+                    f"(the script would skip those files without asking): pick copy, "
+                    f"skip or convert")
     # A delete typed in the expert flags is a delete here too (rc6, D15): its
     # conflicts (--restamp-then-sync, --exiftool-ignore-minor) were met by
     # the child, with exit 2 after the HHMM.
@@ -3769,6 +4247,12 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
     if _flags_request_delete(workflow.get('expert_flags'), origin, dest):
         adv['delete_source'] = True
         if _flags_ns is not None and getattr(_flags_ns, 'delete_skipped', False):
+            adv['delete_skipped'] = True
+    # So is the script's own DELETE_SOURCE (#9, A-062).
+    _sd_src, _sd_skipped = _script_deletes(origin, dest)
+    if _sd_src:
+        adv['delete_source'] = True
+        if _sd_skipped:
             adv['delete_skipped'] = True
     ctx = _CmdCtx(origin, dest, workflow.get('input_dir'), None, workflow.get('mode'),
                   workflow.get('workers'), workflow, adv, False, None)
@@ -3782,8 +4266,10 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
                if ctx.direction in o.directions and o.flag in typed}
     if "delete_source" not in on | flag_on:
         # A --delete-skipped alone is inert (every script ignores it without
-        # --delete-source): no conflict for it (rc6's second review, N2).
+        # --delete-source): no conflict for it (rc6's second review, N2) —
+        # the wizard's own option alone neither (A-099).
         flag_on.discard("delete_skipped")
+        on.discard("delete_skipped")
     label = {o.id: o.label for o in REGISTRY}
     for o in REGISTRY:
         if o.id not in on | flag_on:
@@ -3816,9 +4302,13 @@ def _flags_set_options(flags: Optional[str], origin: Optional[str],
         return set()
     try:
         with redirect_stderr(io.StringIO()):
-            ns, _x = parser.parse_known_args(["__jxlphoto_probe__"] + tokens)
-            ns0, _y = parser.parse_known_args(["__jxlphoto_probe__"])
+            ns, _x = parser.parse_known_args([_PROBE_INPUT] + tokens)
+            ns0, _y = parser.parse_known_args([_PROBE_INPUT])
     except SystemExit:
+        return set()
+    if _stray_words(ns, _x):
+        # A word that is no option (A-027): nothing is read from such flags;
+        # _expert_flags_problem refuses them before every other check.
         return set()
     return {opt for opt, action in parser._option_string_actions.items()
             if action.dest not in ("help", "version")
@@ -4591,6 +5081,12 @@ TASKS: Tuple[Tuple[str, str, str, str, Tuple[str, ...]], ...] = (
     ("reencode_jpeg", "Re-encode JPEGs lossy", "jpeg", "jxl", ("convert_lossy",)),
 )
 _TASK_BY_ID = {t[0]: t for t in TASKS}
+
+
+def _task_conversions(origin: Optional[str], dest: Optional[str]) -> frozenset:
+    """Every conversion type a task of this (origin, dest) offers: what a
+    saved job of that direction may hold (A-021)."""
+    return frozenset(c for t in TASKS if t[2] == origin and t[3] == dest for c in t[4])
 # The conversion types more than one task offers (jxl_to_jpeg_auto: "Export
 # JPEGs" and "Get the original JPEGs back"): a job of one names no task.
 _CONVERSIONS_OF_TWO_TASKS = frozenset(
@@ -4656,6 +5152,16 @@ def _script_own_fields(origin: Optional[str], dest: Optional[str]):
                  ('last_bit_depth', 'jxl_tiff_decoder', 'bit_depth', False)]
     elif dest == 'png':
         rows.append(('last_bit_depth', 'jxl_jpeg_transcoder', 'bit_depth', False))
+    # Decision #26 (A-052): the effort, the distance and the JPEG quality the
+    # job took from the script are the script's again for the next new job.
+    module = _child_module(origin, dest) if origin and dest else None
+    if module and 'effort' in _CHILD_OPTION_DEFAULTS.get(module, {}) and not (
+            origin == 'jxl' and dest in ('tiff', 'jpeg', 'png')):
+        rows.append(('last_effort', module, 'effort', False))
+    if module and 'distance' in _CHILD_OPTION_DEFAULTS.get(module, {}):
+        rows.append(('last_distance', module, 'distance', False))
+    if (origin, dest) == ('jxl', 'jpeg'):
+        rows.append(('last_quality', 'jxl_jpeg_transcoder', 'quality', False))
     return rows
 
 
@@ -4687,6 +5193,9 @@ def _task_memory_entry(snapshot: Dict, workflow: Dict, previous: Optional[Dict])
     else:
         for f in _DELETE_ANSWER_FIELDS:
             entry[f] = previous.get(f)
+    # Decision #8 (A-002): an adoption without the scan is never remembered,
+    # not even one a task memory saved before this release carries.
+    entry['last_adopt_scan'] = None
     for f, module, option, inverted in _script_own_fields(origin, dest):
         value = entry.get(f)
         if value is None:
@@ -4815,6 +5324,15 @@ def _preset_session(preset: Dict) -> Dict:
     copy, with a warning (a hand edit)."""
     if not isinstance(preset, dict):
         return {}
+    _schema = preset.get("schema")
+    if isinstance(_schema, (int, float)) and not isinstance(_schema, bool) and _schema > 2:
+        # A-121: saved by a NEWER copy of the toolkit; this one replays its
+        # saved settings (the v1 copy every version writes), which may leave
+        # out what the newer one added.
+        print(f"WARNING: this preset was saved by a newer version of the toolkit "
+              f"(preset format {_schema}; this one reads 2): its saved settings are "
+              f"replayed, and anything newer in it is ignored. Update the toolkit to "
+              f"run it as saved.")
     if preset.get("schema") == 2 and "job" in preset:
         try:
             return session_v1_from_job(Job.from_dict(preset["job"]))
@@ -4857,6 +5375,54 @@ def _gate_expert_flags_parse(menu, wf, ctx) -> bool:
     if _xprob:
         menu._print_error(f"Expert flags cannot run: {_xprob}. Nothing was started; "
                           f"fix or remove them.")
+        return True
+    return False
+
+
+def _gate_conversion_known(menu, wf, ctx) -> bool:
+    """A transcoder job whose conversion type no task of its direction offers
+    (A-021, a hand-edited job): without it the transcoder ran in pure AUTO
+    mode, BOTH directions, with a delete behind an HHMM that named one.
+    Refused, never defaulted (#319(e))."""
+    origin, dest = wf.get('origin_format'), wf.get('dest_format')
+    if not origin or not dest or _direction(origin, dest) not in _TRANSCODER_DIRECTIONS:
+        return False
+    conv = wf.get('conversion_type') or ''
+    if conv in _TRANSCODER_CONVERSION_FLAGS and conv in _task_conversions(origin, dest):
+        return False
+    menu._print_error(f"This job's conversion type {conv!r} is not one of a "
+                      f"{origin.upper()} → {dest.upper()} task "
+                      f"({', '.join(sorted(_task_conversions(origin, dest))) or 'none'}). "
+                      f"Nothing was started; make the job again from the menu.")
+    return True
+
+
+def _gate_child_argv_parse(menu, wf, ctx) -> bool:
+    """The job's whole command line, parsed by the child's own parser before
+    any HHMM (A-070): a value the [a] screen took as free text, or anything
+    else the child's argparse refuses, used to reach the child, which exited
+    2 after the token with "This is a WRAPPER bug". A manifest's rows are
+    built per row later; a job the builder cannot describe yet is left to
+    the child, as before."""
+    origin, dest = wf.get('origin_format'), wf.get('dest_format')
+    mode = wf.get('mode')
+    if not origin or not dest or mode == 99 or wf.get('input_dir') is None:
+        return False
+    module = _child_module(origin, dest)
+    try:
+        output_dir = ((wf.get('mode_config') or {}).get('output_dir') or None
+                      if mode == 2 else None)
+        cmd = menu.build_child_cmd(str(SCRIPT_DIR / f"{module}.py"), origin, dest,
+                                   wf['input_dir'], output_dir, mode, wf.get('workers'),
+                                   wf, wf.get('advanced_options') or {}, manifest=False,
+                                   quiet=True)
+    except Exception:
+        return False
+    why = _child_parse_error(module, cmd[2:])
+    if why:
+        menu._print_error(f"{module}.py refuses the command line of this job: {why}. "
+                          f"Nothing was started; change that option on the review "
+                          f"([a] all options, [x] expert flags).")
         return True
     return False
 
@@ -4935,9 +5501,9 @@ def _gate_direct_derivatives(menu, wf, ctx) -> bool:
     # either (rc6, D15: mode 0 + [x] --output-icc reached the recompressor).
     _shaping_pre = (_has_derivative_options(_adv_pre)
                     or (origin == 'jxl' and dest == 'jxl'
-                        and _flags_shape_derivative(wf.get('expert_flags'), origin, dest)))
-    _delete_pre = bool(_adv_pre.get('delete_source')
-                       or _flags_request_delete(wf.get('expert_flags'), origin, dest))
+                        and _flags_shape_derivative(wf.get('expert_flags'), origin, dest))
+                    or _script_derivative(origin, dest))           # A-100
+    _delete_pre = _job_deletes(wf)                                  # #9: the script's too
     _conv_pre = wf.get('conversion_type', '')
     # A derivative typed in the expert flags (rc6, D15: an --output-icc or a
     # --resize-long next to [D] reached the child, which refused it after the
@@ -5063,12 +5629,17 @@ def _gate_manifest_derivatives(menu, wf, ctx) -> bool:
     advanced = ctx['advanced']
     row_effs = ctx['row_effs']
     resolved_entries = ctx['resolved_entries']
-    _flags_derived = (origin == 'jxl' and dest == 'jxl'
-                      and _flags_shape_derivative(wf.get('expert_flags'), origin, dest))
+    _flags_derived = ((origin == 'jxl' and dest == 'jxl'
+                       and _flags_shape_derivative(wf.get('expert_flags'), origin, dest))
+                      or _script_derivative(origin, dest))         # A-100
     _derived_rows = [i + 1 for i, (_w, _a) in enumerate(row_effs)
                      if _has_derivative_options(_a) or _flags_derived]
     _rename_rows = [i + 1 for i, (_w, _a) in enumerate(row_effs) if _a.get('rename_from')]
-    _flags_delete = _flags_request_delete(wf.get('expert_flags'), origin, dest)
+    # A delete no row can drop: the expert flags', or the script's own
+    # DELETE_SOURCE (#9, A-062).
+    _script_delete = _script_deletes(origin, dest)[0]
+    _flags_delete = (_flags_request_delete(wf.get('expert_flags'), origin, dest)
+                     or _script_delete)
     _manifest_delete = bool(advanced.get('delete_source') or _flags_delete)
     if _manifest_delete and _flags_derivative_refused(wf):
         # rc6, D15: a derivative typed in the expert flags makes every row one.
@@ -5096,11 +5667,15 @@ def _gate_manifest_derivatives(menu, wf, ctx) -> bool:
                        if _has_derivative_options(_a) or _w.get('icc_profile')
                        or _lossy_decode_never_deletes(_w)]
         if _never_rows:
+            _where = ("DELETE_SOURCE = True at the top of the script"
+                      if _script_delete and not _flags_request_delete(
+                          wf.get('expert_flags'), origin, dest)
+                      else "--delete-source in the expert flags")
             menu._print_error(
-                "--delete-source in the expert flags reaches every row, and row(s) "
+                f"{_where} reaches every row, and row(s) "
                 f"{', '.join(map(str, _never_rows[:10]))} never delete their source (a "
                 "lossy decode or a derivative). Use 'Delete originals' ([D]) instead — "
-                "the wizard leaves it out of those rows — or remove the flag.")
+                "the wizard leaves it out of those rows — or remove it.")
             return True
     if origin == 'jxl' and dest == 'jxl' and (_derived_rows or _rename_rows):
         if _derived_rows and _manifest_delete:
@@ -5142,6 +5717,34 @@ def _gate_manifest_derivatives(menu, wf, ctx) -> bool:
                               "manifest without it.")
             return True
     return False
+
+
+def _gate_manifest_mode2_onto_source(menu, wf, ctx) -> bool:
+    """A JXL -> JXL mode-2 row whose Destination IS its Source folder (A-076):
+    the recompressor refuses it at its start (exit 2: mode 2 writes flat by
+    name, so subfolder files would land among the originals), which stopped
+    the whole manifest with a "WRAPPER bug" message. Refused before the
+    first row."""
+    if (ctx['origin'], ctx['dest']) != ('jxl', 'jxl'):
+        return False
+    bad = []
+    for i, (src, dst, mode) in enumerate(ctx['resolved_entries'], 1):
+        try:
+            if (mode == 2 and dst and Path(src).is_dir() and _same_folder(src, dst)):
+                bad.append((i, src))
+        except OSError:
+            continue
+    if not bad:
+        return False
+    menu._print_error(
+        "Mode 2 writes every file of the tree flat into its Destination, and in "
+        f"manifest row(s) {', '.join(str(i) for i, _s in bad[:10])} the Destination is "
+        "the Source folder itself: the recompressor refuses that. Give those rows "
+        "another Destination, or mode 0 (this folder) / 8 (with subfolders) for an "
+        "in-place run.")
+    for i, src in bad[:5]:
+        print(f"  row {i}: {src}")
+    return True
 
 
 def _gate_manifest_lossless_recovery(menu, wf, ctx) -> bool:
@@ -5240,6 +5843,8 @@ def _gate_preset_unattended(menu, wf, ctx) -> bool:
     _adv_delete = bool((session.get('last_advanced_options') or {}).get('delete_source'))
     _flag_delete = _flags_request_delete(session.get('last_expert_flags'),
                                          ctx['origin'], ctx['dest'])
+    # The script's own DELETE_SOURCE (#9, A-062) asks the HHMM like [D].
+    _script_delete = _script_deletes(ctx['origin'], ctx['dest'])[0]
     # The run's own in-place test (the review of rc6, M1): a mode-2 preset
     # whose output folder, inside its input folder, holds JXLs replaces them.
     _in_place_recompress = _jxl_run_replaces_in_place(
@@ -5247,11 +5852,13 @@ def _gate_preset_unattended(menu, wf, ctx) -> bool:
         (session.get('last_mode_config') or {}).get('output_dir'),
         _mode_config_with_marker(session.get('last_mode_config'), _menu_marker(menu)),
         session.get('last_expert_flags'))
-    if _flag_delete or _adv_delete or _in_place_recompress:
+    if _flag_delete or _adv_delete or _in_place_recompress or _script_delete:
+        _which = ('--delete-source in expert flags' if _flag_delete
+                  else 'delete_source is on' if _adv_delete
+                  else f"DELETE_SOURCE = True in {_child_module(ctx['origin'], ctx['dest'])}.py")
         why = ("replaces the source JXLs in place"
-               if _in_place_recompress and not (_flag_delete or _adv_delete)
-               else "deletes source files "
-                    f"({'--delete-source in expert flags' if _flag_delete else 'delete_source is on'})")
+               if _in_place_recompress and not (_flag_delete or _adv_delete or _script_delete)
+               else f"deletes source files ({_which})")
         menu._print_error(
             f"This preset {why}. "
             "That confirmation cannot be given unattended - run it from "
@@ -5268,11 +5875,15 @@ def _gate_preset_unattended(menu, wf, ctx) -> bool:
 _GATE_RULES: Tuple[Tuple[str, frozenset, Callable], ...] = (
     ("ambiguous_delete_flags", frozenset({"common"}), _gate_ambiguous_delete_flags),
     ("expert_flags_parse", frozenset({"common"}), _gate_expert_flags_parse),
+    ("conversion_known", frozenset({"common"}), _gate_conversion_known),
+    ("child_argv_parse", frozenset({"common"}), _gate_child_argv_parse),
     ("registry_rules", frozenset({"common"}), _gate_registry_rules),
     ("guard_with_delete", frozenset({"common"}), _gate_guard_with_delete),
     ("mode_in_expert_flags", frozenset({"common"}), _gate_mode_in_expert_flags),
     ("direct_derivatives", frozenset({"direct"}), _gate_direct_derivatives),
     ("manifest_derivatives", frozenset({"manifest"}), _gate_manifest_derivatives),
+    ("manifest_mode2_onto_source", frozenset({"manifest"}),
+     _gate_manifest_mode2_onto_source),
     ("manifest_lossless_recovery", frozenset({"manifest"}),
      _gate_manifest_lossless_recovery),
     ("manifest_mode7_subfolder", frozenset({"manifest"}), _gate_manifest_mode7_subfolder),
@@ -5513,7 +6124,7 @@ class InteractiveMenu:
                 ui.warn(f"'{o.label}' is changed in the review (its own row) or the mode step.")
                 continue
             before = _opt_value(o, ctx)
-            new = self._ask_option_value(o, before)
+            new = self._ask_option_value(o, before, module=ctx.module)
             if new is _KEEP:
                 continue
             if o.danger and new is not None and new is not False and not ui.confirm(
@@ -5526,8 +6137,12 @@ class InteractiveMenu:
                 _slot_set(workflow, o.legacy_key, before)
                 ui.warn(f"Not changed: {problem}.")
 
-    def _ask_option_value(self, o: "Opt", current):
-        """The new value of one entry (None = unset), or _KEEP."""
+    def _ask_option_value(self, o: "Opt", current, module: Optional[str] = None):
+        """The new value of one entry (None = unset), or _KEEP. A typed value
+        goes through the review's own checks (the film-scan and 8-bit
+        distances) and, with `module`, the child's parser (A-070: '0,5'
+        reached the child, which exited 2 after the HHMM with "WRAPPER
+        bug")."""
         ui = self.ui
         qid = f"opt.{o.id}"
         ui.line(f"{o.label} ({o.flag}): {o.help}")
@@ -5553,6 +6168,18 @@ class InteractiveMenu:
             except ValueError:
                 ui.warn(f"{text!r} is not a number.")
                 return _KEEP
+        _review_check = {"scan_distance": _valid_scan_distance,
+                         "eight_bit_distance": _valid_eight_bit_distance}.get(o.id)
+        if _review_check is not None:
+            checked = _review_check(text)
+            if checked is None:
+                ui.warn(f"Not a distance: {text!r} — not changed.")
+                return _KEEP
+            text = checked
+        why = _child_rejects_value(module, o.flag, text) if module else None
+        if why:
+            ui.warn(f"Not changed: {module}.py rejects {o.flag} {text!r}: {why}.")
+            return _KEEP
         return text
 
     def restamp_flow(self, status) -> None:
@@ -5579,14 +6206,13 @@ class InteractiveMenu:
         # The last folder used, else no default: Enter on the whole user
         # profile would scan (and here rewrite records under) all of it.
         default_dir = cfg.last_input_dir or ""
-        folder = _strip_surrounding_quotes(
-            ui.ask_text("restamp.folder", "TIFF folder (the renamed one, or above it)",
-                        default_dir))
+        folder = self._ask_folder(
+            lambda: ui.ask_text("restamp.folder", "TIFF folder (the renamed one, or above it)",
+                                default_dir))
+        if folder is None:
+            return
         if not folder:
             ui.line("No folder given — nothing done.")
-            return
-        if not Path(folder).is_dir():
-            self._print_error(f"Not a folder: {folder}")
             return
         last_mode = cfg.last_output_mode if cfg.last_origin_format == 'tiff' else None
         mode = ui.choose("restamp.mode", "Mode the masters were written with",
@@ -5667,11 +6293,10 @@ class InteractiveMenu:
             return
         ui.line(f"File: {path}")
         ui.line("A change applies to the next run of that script. Jobs started from "
-                "this wizard send their own workers, effort, JPEG quality, export "
-                "marker and TIFF -> JXL distance (Settings -> wrapper defaults, or the "
-                "job's review): for those, the script's value counts when the script "
-                "is run directly. Deletion, confirmations, guards and verification "
-                "stay per-run choices.")
+                "this wizard send their own workers and export marker; the effort, "
+                "the JPEG quality and the TIFF -> JXL distance are the script's unless "
+                "chosen in Settings -> wrapper defaults or the job's review. Deletion, "
+                "confirmations, guards and verification stay per-run choices.")
         while True:
             key = ui.choose("settings.script", "Which script's settings",
                             [(str(i + 1), label.replace("<->", "↔").replace("->", "→"))
@@ -5826,20 +6451,19 @@ class InteractiveMenu:
             print("copy of the folder first. Why: v2.0.0-v2.0.3 wrote XMP markers that")
             print("can break djxl --reconstruct_jpeg; files before v2.19.2 kept their")
             print("EXIF where IrfanView does not look.")
-        folder = _strip_surrounding_quotes(self.ui.ask_line(
-            "jbrd.folder", "Folder to scan",
-            f"Folder to scan [{default_dir}]: " if default_dir else "Folder to scan: ",
-            default=default_dir or None))
-        if not folder:
-            self.ui.line("No folder given — nothing done.")
-            return
         # Checked before the next question (rc7): a folder that does not exist
         # was refused only after "Audit only?"; a single .jxl, which
         # --repair-jbrd accepts, was refused as "Folder not found".
-        _p = Path(folder)
-        if not (_p.is_dir() or (_p.is_file() and _p.suffix.lower() == ".jxl")):
-            self._print_error(f"Not a folder or a .jxl file: {folder}" if _p.exists()
-                              else f"Folder not found: {folder}")
+        folder = self._ask_folder(
+            lambda: self.ui.ask_line(
+                "jbrd.folder", "Folder to scan",
+                f"Folder to scan [{default_dir}]: " if default_dir else "Folder to scan: ",
+                default=default_dir or None),
+            kind="dir_or_jxl")
+        if folder is None:
+            return
+        if not folder:
+            self.ui.line("No folder given — nothing done.")
             return
         audit = self.ui.ask_yes("jbrd.audit", "Audit only (dry run, nothing written)?",
                                 "Audit only (dry run, nothing written)? [Y/n]: ", True)
@@ -5887,10 +6511,13 @@ class InteractiveMenu:
             print("each file keeps its modified date. jbrd files are never touched.")
             print("It also moves the EXIF where IrfanView reads it, in files written")
             print("by v2.17.0 to v2.19.0.")
-        folder = _strip_surrounding_quotes(ui.ask_line(
+        # Checked before the next question (A-126), as menus 5 and 7 do.
+        folder = self._ask_folder(lambda: ui.ask_line(
             "thumbs.folder", "Folder",
             f"Folder [{default_dir}]: " if default_dir else "Folder: ",
             default=default_dir or None))
+        if folder is None:
+            return
         if not folder:
             ui.line("No folder given — nothing done.")
             return
@@ -5901,12 +6528,11 @@ class InteractiveMenu:
             [("1", "automatic (recommended): lossless files; every file when jxl-thumb "
                    "is installed"),
              ("2", "every file"), ("3", "remove them")], "1"), "auto")
+        # P-24: a dry run by default, like menus 5 and 7 (it edits files in
+        # place).
         dry = ui.ask_yes("thumbs.dry", "Dry run first (only list what would change)?",
-                         "Dry run first (only list what would change)? [y/N]: ", False)
+                         "Dry run first (only list what would change)? [Y/n]: ", True)
 
-        if not Path(folder).is_dir():
-            self._print_error(f"Folder not found: {folder}")
-            return
         cmd = [sys.executable, str(script), folder, '--mode', '8' if recursive else '0',
                '--refresh-explorer-thumbnails', '--explorer-thumbnail', policy]
         if dry:
@@ -5915,6 +6541,38 @@ class InteractiveMenu:
         if rc != 0:
             self._print_error("Some files could not be updated — see the log above.")
 
+    def reset_settings_flow(self) -> bool:
+        """Menu 9 -> 3: erase the settings file and start from the defaults.
+        True when it was reset. A-078 (P-26): the question says what goes —
+        the presets and every task's memory too, not only "settings" — and the
+        file is copied to <config>.bak first (nothing is erased when the copy
+        fails)."""
+        config = self.config
+        _n_presets = len(config.config.presets or {})
+        _bak = config.config_path.with_name(config.config_path.name + ".bak")
+        _what = (f"This erases all saved settings, {_n_presets} preset(s) and the "
+                 f"memory of the last jobs. A copy of the file is kept as {_bak}.")
+        self.ui.markup(f"[red]{_rich_safe(_what)}[/red]", f"\n{_what}")
+        confirm = self.ui.ask_yes(
+            "settings.reset", "[red]This will erase all saved settings. Continue?[/red]",
+            "\nErase all settings? [y/N]: ", False)
+        if not confirm:
+            return False
+        try:
+            if config.config_path.exists():
+                shutil.copy2(str(config.config_path), str(_bak))
+                config.config_path.unlink()
+                if RICH_AVAILABLE and console:
+                    console.print("[green]✓ Settings erased![/green]")
+                else:
+                    print("✓ Settings erased!")
+            config.config = ToolConfig()
+            config.save_config()
+        except Exception as e:
+            self._print_error(f"Error erasing: {e}")
+            return False
+        return True
+
     def edit_settings(self) -> None:
         current = self.config.config
         # Snapshot BEFORE any prompt: `current` IS self.config.config, so a
@@ -5922,21 +6580,34 @@ class InteractiveMenu:
         # Used below to propagate only the values the user actually changed.
         was_workers, was_quality = current.default_workers, current.default_quality
         was_effort = current.default_effort
-        was_distance = _sane_distance(current.default_distance)
+        was_distance = current.default_distance
         was_staging = current.staging_dir
+        # Decision #26 (A-052): None = the script's own value, shown as such;
+        # a value is stored only when the user CHANGES what is shown.
+        _q_script = _child_default('jxl_jpeg_transcoder', 'quality')
+        _e_script = _child_default('jxl_tiff_encoder', 'effort')
+        _d_script = _child_default('jxl_tiff_encoder', 'distance')
+        _q_now = current.default_quality if current.default_quality is not None else _q_script
+        _e_now = current.default_effort if current.default_effort is not None else _e_script
+        _d_now = _sane_distance(current.default_distance if current.default_distance is not None
+                                else _d_script)
         # Asked only where the tip means something: no thumbnail handler on
         # this PC, or the tip already hidden (so it can be turned back on).
         # Always asked on Windows (since v2.23.0): a reminder must be easy to
         # turn off, and back on.
         ask_tip = os.name == "nt"
 
-        def _effective(default_value, last_value) -> str:
+        def _effective(default_value, last_value, scripts: bool = False) -> str:
             """Flag a default that the saved session is currently overriding —
             otherwise editing it here looks like it did nothing, because the
-            wizard and 'Repeat last workflow' both read the last_* value."""
+            wizard and 'Repeat last workflow' both read the last_* value.
+            `scripts`: the value is the script's own setting (#26)."""
+            mark = " (the script's)" if scripts else ""
             if last_value is None or last_value == default_value:
-                return f"{default_value:g}" if isinstance(default_value, float) else f"{default_value}"
-            shown = f"{default_value:g}" if isinstance(default_value, float) else f"{default_value}"
+                return (f"{default_value:g}" if isinstance(default_value, float)
+                        else f"{default_value}") + mark
+            shown = (f"{default_value:g}" if isinstance(default_value, float)
+                     else f"{default_value}") + mark
             was = f"{last_value:g}" if isinstance(last_value, float) else f"{last_value}"
             return f"{shown}  (last run used {was} — editing this adopts the new value)"
 
@@ -5949,15 +6620,19 @@ class InteractiveMenu:
 
         # Rich shows the whole block first; the plain screen shows each
         # current value right above its question.
-        _shown_distance = _effective(_sane_distance(current.default_distance),
-                                     current.last_distance)
+        _shown_distance = _effective(_d_now, current.last_distance,
+                                     current.default_distance is None)
+        _shown_quality = _effective(_q_now, current.last_quality,
+                                    current.default_quality is None)
+        _shown_effort = _effective(_e_now, current.last_effort,
+                                   current.default_effort is None)
         if ui.is_rich:
             _yn = lambda v: "yes" if v else "no"
             ui.table("Wizard defaults", ["Setting", "Now"], [
                 ("Staging folder", current.staging_dir or "system default"),
                 ("Workers", _effective(current.default_workers, current.last_workers)),
-                ("JPEG quality", _effective(current.default_quality, current.last_quality)),
-                ("Effort", _effective(current.default_effort, current.last_effort)),
+                ("JPEG quality", _shown_quality),
+                ("Effort", _shown_effort),
                 ("Distance for TIFF → JXL", _shown_distance),
                 ("Export marker", current.export_marker),
                 ("Recommend jxl-thumb", _yn(current.show_thumbnail_tip)),
@@ -5968,32 +6643,41 @@ class InteractiveMenu:
             ui.markup(None, "\n--- Edit Settings ---")
 
         ui.markup(None, f"Current staging: {current.staging_dir or 'system default'}")
-        new_staging = ui.ask_line(
-            "settings.staging", "Staging folder (Enter = keep, 'none' = system default)",
-            "New staging (empty=keep, 'none'=system default): ",
-            default=current.staging_dir or "")
+        # One folder question (A-054): quotes of "Copy as path" out, %VAR% and
+        # ~ expanded, checked before it is saved (a bad one keeps the old).
+        _staging_raw = {}
+
+        def _ask_staging():
+            _staging_raw['v'] = ui.ask_line(
+                "settings.staging", "Staging folder (Enter = keep, 'none' = system default)",
+                "New staging (empty=keep, 'none'=system default): ",
+                default=current.staging_dir or "")
+            return "" if _staging_raw['v'].strip().lower() == 'none' else _staging_raw['v']
+        new_staging = self._ask_folder(_ask_staging, kind="creatable")
+        if _staging_raw.get('v', '').strip().lower() == 'none':
+            new_staging = 'none'
 
         ui.markup(None, f"Current workers: {_effective(current.default_workers, current.last_workers)}")
         new_workers = _int_answer(ui.ask_line(
             "settings.workers", "Workers", "New workers: ",
             default=str(current.default_workers)), current.default_workers)
 
-        ui.markup(None, f"Current quality: {_effective(current.default_quality, current.last_quality)}")
+        ui.markup(None, f"Current quality: {_shown_quality}")
         new_quality = _int_answer(ui.ask_line(
             "settings.quality", "JPEG quality (1-100)", "New JPEG quality (1-100): ",
-            default=str(current.default_quality)), current.default_quality)
+            default=str(_q_now)), None)
 
-        ui.markup(None, f"Current effort: {_effective(current.default_effort, current.last_effort)}")
+        ui.markup(None, f"Current effort: {_shown_effort}")
         new_effort = _int_answer(ui.ask_line(
             "settings.effort", "Effort (1-10)", "New effort (1-10): ",
-            default=str(current.default_effort)), current.default_effort)
+            default=str(_e_now)), None)
 
         ui.markup(None, f"Current distance (TIFF->JXL): {_shown_distance}")
         # No default in the plain prompt: Enter there is "keep current".
         new_distance = ui.ask_line(
             "settings.distance", "Distance for TIFF → JXL (0 = lossless, 0.05 = finest lossy, 0.1 = near-lossless)",
             "New distance (0=lossless, 0.05=finest lossy, 0.1=near-lossless): ",
-            default=(f"{_sane_distance(current.default_distance):g}" if ui.is_rich else None))
+            default=(f"{_d_now:g}" if ui.is_rich else None))
 
         # No "Confirm before delete?" since rc6 (Fable's second sweep): it was
         # asked and saved (ToolConfig.confirm_delete, kept for old configs) and
@@ -6001,8 +6685,10 @@ class InteractiveMenu:
         # here promised otherwise.
 
         ui.markup(None, f"Current marker: {current.export_marker}")
-        new_marker = ui.ask_line("settings.marker", "Export marker", "New export marker: ",
-                                 default=current.export_marker)
+        # A folder NAME: only the quotes of a paste come out (A-054).
+        new_marker = _strip_surrounding_quotes(
+            ui.ask_line("settings.marker", "Export marker", "New export marker: ",
+                        default=current.export_marker) or "")
         new_tip = (ui.ask_yes("settings.thumbnail_tip",
                               "Recommend jxl-thumb (Explorer thumbnails) at start?",
                               "Recommend jxl-thumb (Explorer thumbnails) at start? (y/n): ",
@@ -6013,28 +6699,31 @@ class InteractiveMenu:
             "Check once a day whether a new release is out? (y/n): ",
             current.check_for_updates)
 
-        if new_staging.lower() == 'none':
+        if new_staging == 'none':
             self.config.config.staging_dir = None
         elif new_staging:
             self.config.config.staging_dir = new_staging
 
         self.config.config.export_marker = new_marker or ToolConfig.export_marker
         self.config.config.default_workers = max(1, min(new_workers, 32))
-        self.config.config.default_quality = max(1, min(new_quality, 100))
-        self.config.config.default_effort = max(1, min(new_effort, 10))
+        # Decision #26: stored only when the answer differs from what was
+        # shown (Enter, or the same number: the script's stays the script's).
+        if new_quality is not None and new_quality != _q_now:
+            self.config.config.default_quality = max(1, min(new_quality, 100))
+        if new_effort is not None and new_effort != _e_now:
+            self.config.config.default_effort = max(1, min(new_effort, 10))
         # Empty = keep current (the non-rich branch offers no default). A typed
         # value that does not parse is reported instead of silently ignored:
         # the whole point of this setting is that the number shown in Step 2 is
         # the number the user asked for.
         typed_distance = (new_distance or "").strip()
         if typed_distance:
-            current_distance = _sane_distance(current.default_distance)
             try:
-                self.config.config.default_distance = _sane_distance(
-                    float(typed_distance), fallback=current_distance)
+                _typed_d = _sane_distance(float(typed_distance), fallback=_d_now)
+                if _typed_d != _d_now:
+                    self.config.config.default_distance = _typed_d
             except ValueError:
-                self._print_error(f"Invalid distance {typed_distance!r} — keeping {current_distance:g}")
-                self.config.config.default_distance = current_distance
+                self._print_error(f"Invalid distance {typed_distance!r} — keeping {_d_now:g}")
         self.config.config.show_thumbnail_tip = bool(new_tip)
         self.config.config.check_for_updates = bool(new_update_check)
 
@@ -6060,7 +6749,7 @@ class InteractiveMenu:
         # last job's only when that job archived TIFFs, and only that task's
         # memory forgets its own. A JXL -> JXL job at d=1 was repeated at the
         # new TIFF default (rc6, Fable's second sweep D8).
-        _distance_changed = _sane_distance(cfg.default_distance) != was_distance
+        _distance_changed = cfg.default_distance != was_distance
         if _distance_changed and _task_of(cfg.last_origin_format, cfg.last_dest_format,
                                           cfg.last_conversion_type) == 'archive_tiff':
             cfg.last_distance = _sane_distance(cfg.default_distance)
@@ -6140,6 +6829,9 @@ class InteractiveMenu:
             'input_dir': None, 'origin_format': None, 'dest_format': None,
             'conversion_type': None, 'mode': None,
             'workers': _cfg.last_workers or c.default_workers,
+            # Decision #26 (A-052): the task's last value, else the one chosen
+            # in Settings, else None = the script's own setting
+            # (_workflow_or_child reads it where the run needs it).
             'quality': c.last_quality or c.default_quality,
             'effort': c.last_effort or c.default_effort,
             'staging': last_staging, 'icc_profile': None,
@@ -6154,8 +6846,10 @@ class InteractiveMenu:
         }
         wf['_from'] = {
             'workers': 'last job' if _cfg.last_workers else 'settings',
-            'effort': 'last job' if c.last_effort else 'settings',
-            'quality': 'last job' if c.last_quality else 'settings',
+            'effort': ('last job' if c.last_effort else
+                       'settings' if c.default_effort is not None else 'script'),
+            'quality': ('last job' if c.last_quality else
+                        'settings' if c.default_quality is not None else 'script'),
             'staging': 'last job' if _cfg.last_staging is not None else 'settings',
             'use_ram': 'last job' if c.last_use_ram is not None else 'script',
             'compression': 'last job' if c.last_compression else 'script',
@@ -6242,7 +6936,12 @@ class InteractiveMenu:
         tid = workflow.get('_task')
         frm = workflow.setdefault('_from', {})
         if tid == 'archive_tiff':
-            preferred = _sane_distance(self.config.config.default_distance)
+            # The distance chosen in Settings, else the encoder's own
+            # CJXL_DISTANCE (decision #26, A-052) — never the wizard's 0.1.
+            _child_d = _child_default('jxl_tiff_encoder', 'distance')
+            _set_d = self.config.config.default_distance
+            preferred = _sane_distance(_set_d if _set_d is not None else _child_d,
+                                       fallback=_sane_distance(_child_d))
             _w = _label_width(_DISTANCE_CHOICES)
             opts = [(str(i), _choice_label(v, name, note, _w)) + _size_cells(v)
                     for i, (v, name, note) in enumerate(_DISTANCE_CHOICES, 1)]
@@ -6562,11 +7261,15 @@ class InteractiveMenu:
                              _eight_bit_distance))
         # A JXL -> TIFF/JPEG/PNG decode encodes no JXL: the effort is unused.
         if not (origin == 'jxl' and dest in ('tiff', 'jpeg', 'png')):
-            def _effort():
+            # None = the script's CJXL_EFFORT (decision #26): shown as the
+            # value the run gets.
+            _eff = _workflow_or_child(workflow, 'effort', _child_module(origin, dest))
+
+            def _effort(_eff=_eff):
                 workflow['effort'] = int(self._ask_number("review.effort", "Effort (1-10, higher = smaller)",
-                                                          workflow['effort'], 1, 10, int))
+                                                          _eff, 1, 10, int))
                 you('effort')
-            rows.append(("effort", "Effort", str(workflow['effort']), _effort))
+            rows.append(("effort", "Effort", str(_eff), _effort))
 
         if conv == 'jxl_recompress':
             for key, label, text in (
@@ -6721,10 +7424,15 @@ class InteractiveMenu:
                      _existing))
 
         if delete_on:
-            rows.append(("delete", "Delete the sources",
-                         "YES — chosen with [D] in the mode step"
-                         if (workflow.get('delete_source') or adv.get('delete_source'))
-                         else "YES — --delete-source in the expert flags", None))
+            if workflow.get('delete_source') or adv.get('delete_source'):
+                _why_delete = "YES — chosen with [D] in the mode step"
+            elif _flags_request_delete(workflow.get('expert_flags'), origin, dest):
+                _why_delete = "YES — --delete-source in the expert flags"
+            else:
+                # #9, A-062: DELETE_SOURCE = True at the top of the script.
+                _why_delete = (f"YES — DELETE_SOURCE in {_child_module(origin, dest)}.py "
+                               f"(set in the script)")
+            rows.append(("delete", "Delete the sources", _why_delete, None))
         else:
             def _guard():
                 ui.line("Overwrite guard: an output records the full path of the file that made "
@@ -6740,9 +7448,30 @@ class InteractiveMenu:
                 else:
                     adv['overwrite_guard'] = False
                 you('overwrite_guard')
-            rows.append(("delete", "Delete the sources", "no — to delete, go back [b] and pick [D]", None))
+            # A-049: a JXL -> JXL run in place replaces its sources — the
+            # function that decides it says so here, never "no".
+            if _jxl_run_replaces_in_place(
+                    origin, dest, workflow.get('mode'), workflow.get('input_dir'),
+                    (workflow.get('mode_config') or {}).get('output_dir'),
+                    _mode_config_with_marker(workflow.get('mode_config'), _menu_marker(self)),
+                    workflow.get('expert_flags')):
+                rows.append(("delete", "Delete the sources",
+                             "REPLACES each source JXL in place (originals NOT kept)", None))
+            else:
+                rows.append(("delete", "Delete the sources",
+                             "no — to delete, go back [b] and pick [D]", None))
             rows.append(("overwrite_guard", "Overwrite guard",
                          "on" if workflow.get('overwrite_guard', True) else "off", _guard))
+        if (conv == 'jxl_recompress'
+                and _child_bool_setting('jxl_recompressor', 'VERIFY_ROUNDTRIP', True)
+                and (delete_on or _jxl_run_replaces_in_place(
+                    origin, dest, workflow.get('mode'), workflow.get('input_dir'),
+                    (workflow.get('mode_config') or {}).get('output_dir'),
+                    _mode_config_with_marker(workflow.get('mode_config'), _menu_marker(self)),
+                    workflow.get('expert_flags')))):
+            # R3-S6: the recompressor's own setting, not a choice here.
+            rows.append(("verify", "Pixel check before delete/replace",
+                         "on (set in the script)", None))
         if origin == 'tiff' and dest == 'jxl':
             def _d50():
                 v = ui.choose("review.d50", "D50 patch", [("auto", "auto"), ("on", "on"), ("off", "off")],
@@ -6763,6 +7492,21 @@ class InteractiveMenu:
         if workflow.get('auto_mode_used'):
             info.append("Auto Mode: Yes")
         _adv = workflow.get('advanced_options') or {}
+        _o_fmt, _d_fmt = workflow.get('origin_format'), workflow.get('dest_format')
+        if (workflow.get('mode') != 99 and not _job_deletes(workflow)
+                and _jxl_run_replaces_in_place(
+                    _o_fmt, _d_fmt, workflow.get('mode'), workflow.get('input_dir'),
+                    (workflow.get('mode_config') or {}).get('output_dir'),
+                    _mode_config_with_marker(workflow.get('mode_config'), _menu_marker(self)),
+                    workflow.get('expert_flags'))):
+            # A-049: said by the function that decides it.
+            info.append("REPLACES each source JXL in place (originals NOT kept)")
+        _script_src, _script_skipped = _script_deletes(_o_fmt, _d_fmt)
+        if _script_src and not _adv.get('delete_source'):
+            info.append(f"DELETE SOURCE: ON — set in the script "
+                        f"({_child_module(_o_fmt, _d_fmt)}.py DELETE_SOURCE)")
+            if _script_skipped:
+                info.append("Also deletes ALREADY-CONVERTED originals (!) — set in the script")
         if _adv.get('delete_source'):
             if workflow.get('mode') == 99:
                 info.append("DELETE SOURCE: ON (!)")
@@ -6775,8 +7519,12 @@ class InteractiveMenu:
                 if (_prev is not None and _prev >= 0 and _n_now >= 0 and _prev != _n_now):
                     _cnt += f" (the [D] panel counted {_prev} before the mode settings were known)"
                 info.append(f"DELETE SOURCE: ON (!) — {_cnt}")
-            info.append("Verify round-trip: ON" if _adv.get('verify_roundtrip')
-                        else "Verify round-trip: off (structural check only)")
+            if (workflow.get('conversion_type') == 'jxl_recompress'
+                    and _child_bool_setting('jxl_recompressor', 'VERIFY_ROUNDTRIP', True)):
+                info.append("Pixel check before delete/replace: on (set in the script)")
+            else:
+                info.append("Verify round-trip: ON" if _adv.get('verify_roundtrip')
+                            else "Verify round-trip: off (structural check only)")
             if _adv.get('delete_skipped'):
                 info.append("Also deletes ALREADY-CONVERTED originals (!)")
             if _adv.get('provenance'):
@@ -6969,7 +7717,11 @@ class InteractiveMenu:
             setattr(config.config, _field, None)
         for _field, _value in (workflow.get('_pending_session_fields') or {}).items():
             setattr(config.config, _field, _value)
-        adv = workflow.get('advanced_options', {}) or {}
+        # An adoption without the scan is never saved (decision #8, A-002):
+        # not in last_*, a preset (v1 or v2) or a task's memory.
+        config.config.last_adopt_scan = None
+        adv = {k: v for k, v in (workflow.get('advanced_options', {}) or {}).items()
+               if k != 'adopt_scan'}
         # The export marker a mode-6/7 (or manifest) job ran with, saved even
         # when it is the wrapper's: the mode step kept it only when it differed,
         # so a preset or "Repeat last job" ran with the marker menu 9 said ON
@@ -6982,7 +7734,12 @@ class InteractiveMenu:
         config.save_last_session(
             input_dir=workflow['input_dir'], output_mode=str(workflow['mode']),
             workers=workflow['workers'], staging=workflow['staging'],
-            effort=workflow['effort'], quality=saved_quality, distance=saved_distance,
+            # The effort the run got (decision #26: None = the script's): a
+            # repeat runs it again; the task's memory forgets it again when it
+            # is the script's own (_script_own_fields).
+            effort=(workflow.get('effort') if origin == 'jxl' and dest in ('tiff', 'jpeg', 'png')
+                    else _workflow_or_child(workflow, 'effort', _child_module(origin, dest))),
+            quality=saved_quality, distance=saved_distance,
             origin_format=origin, dest_format=dest, conversion_type=conv,
             icc_profile=workflow.get('icc_profile'), expert_flags=workflow.get('expert_flags'),
             d50_patch=adv.get('d50_patch'), encode_tag=adv.get('encode_tag'),
@@ -7054,11 +7811,12 @@ class InteractiveMenu:
         exclude ('job.exclude')."""
         ui = self.ui
         default_dir = self.config.config.last_input_dir or os.getcwd()
-        input_dir = ui.ask_text("job.folder", "Folder with the files", default_dir)
-        path = Path(_strip_surrounding_quotes(input_dir or default_dir)).expanduser().resolve()
-        if not path.exists() or not path.is_dir():
-            self._print_error(f"Invalid directory: {path}")
+        folder = self._ask_folder(
+            lambda: ui.ask_text("job.folder", "Folder with the files", default_dir),
+            default=default_dir)
+        if not folder:
             return False
+        path = Path(folder).resolve()
 
         workflow['input_dir'] = str(path)
 
@@ -7071,7 +7829,9 @@ class InteractiveMenu:
         # "recursive modes".
         if (workflow.get('origin_format'), workflow.get('dest_format')) in (
                 ('tiff', 'jxl'), ('jxl', 'tiff')):
-            _excl_default = self.config.config.last_exclude_folders
+            # The last exclusion of THIS task (A-074): an "Archive TIFFs"
+            # exclusion was the Enter of the next "Restore TIFFs".
+            _excl_default = self._task_memory(workflow).last_exclude_folders
             # Enter keeps the displayed default (the last run's exclusion);
             # '-'/'none' mean "no exclusion".
             _excl_raw = ui.ask_text(
@@ -7548,9 +8308,30 @@ class InteractiveMenu:
                                 f"Unknown manifest column {cell.strip()!r} — the "
                                 f"optional columns after Direction are: {accepted}.")
                             return None
+                        if cname in opt_index:
+                            # A-101: the second one was read and the first
+                            # ignored, without a word.
+                            self._print_error(
+                                f"Manifest column {_MANIFEST_OPTION_DISPLAY[cname]} appears "
+                                f"twice in the header — keep one: {manifest_path}")
+                            return None
                         opt_index[cname] = ci
+                    # A-077: a rename needs both halves; a column alone renamed
+                    # to (or from) nothing instead of the run's value.
+                    if ('renamefrom' in opt_index) != ('renameto' in opt_index):
+                        _has = "RenameFrom" if 'renamefrom' in opt_index else "RenameTo"
+                        _lacks = "RenameTo" if 'renamefrom' in opt_index else "RenameFrom"
+                        self._print_error(
+                            f"The manifest has a {_has} column but no {_lacks} column: "
+                            f"a rename needs both — add the {_lacks} column (an empty "
+                            f"cell = no rename on that row): {manifest_path}")
+                        return None
                 else:
                     rows = all_rows
+            # A-101: a cell with text under no header (past the header's
+            # last column, or under an empty header cell) was ignored without
+            # a word — a value the user meant to apply.
+            _headed = set(range(4)) | set(opt_index.values())
             current_direction_pre = f"{origin_format}2{dest_format}"
             for _row_n, row in enumerate(rows, 1):
                 if row and len(row) >= 1:
@@ -7562,6 +8343,14 @@ class InteractiveMenu:
                         # this check, so a '# row,dest,9.5,dir' comment refused
                         # the whole manifest (Direction already worked this way).
                         continue
+                    _stray = [ci for ci, cell in enumerate(row)
+                              if ci not in _headed and cell.strip()]
+                    if _stray:
+                        self._print_error(
+                            f"Manifest row {_row_n} ({source}): a value in column "
+                            f"{_stray[0] + 1} has no column name in the header line — "
+                            f"name the column or empty the cell.")
+                        return None
                     # Empty Destination cell must fall back to Source, not to
                     # "" — Path("") becomes "." (the CWD) downstream.
                     dest = (row[1].strip() or source) if len(row) > 1 else source
@@ -7800,9 +8589,15 @@ class InteractiveMenu:
             _extra = (f" — including the mode {'/'.join(str(m) for m in _other)} "
                       f"row(s), whose originals are deleted just the same"
                       if _other else "")
-            _q = (f"Manifest contains DELETE-mode (8) entries. Deleting is a run-wide "
-                  f"setting, so answering yes deletes the originals of {_scope}{_extra}. "
-                  f"Delete originals after conversion? (IRREVERSIBLE)")
+            # P-23: mode 8 is a layout (next to each source, every
+            # subfolder), not a delete mode — said as the modes are today.
+            _m8 = ("replaces each source JXL in place, every subfolder"
+                   if (workflow['origin_format'], workflow['dest_format']) == ('jxl', 'jxl')
+                   else "writes next to each source, every subfolder")
+            _q = (f"This manifest has mode-8 rows (mode 8 {_m8}; no mode deletes by "
+                  f"itself). Deleting the originals is a choice for the whole run: yes "
+                  f"deletes the originals of {_scope}{_extra}, each once its output is "
+                  f"written and verified. Delete originals after conversion? (IRREVERSIBLE)")
             self.ui.panel(f"[bold red]{_q}[/bold red]", style="red", plain=_q)
             delete = self.ui.ask_yes("manifest.delete", "[bold red]Delete originals?[/bold red]",
                                      "Delete originals? [y/N]: ", False)
@@ -7848,23 +8643,16 @@ class InteractiveMenu:
         export_marker = self.config.config.export_marker
 
         m1_name, m3_name = _dest_folder_names(origin, dest)
-        if origin == 'jxl' and dest == 'jxl':
-            # Same extension in and out: the recompressor has NO "side by side"
-            # — mode 0/8 outputs REPLACE the source file (in-place promotion by
-            # os.replace). The [?] details already say so (see
-            # _show_mode_details_and_select, and its comment about how saying
-            # "stay side by side" hid the most destructive default the wizard
-            # offers) — but the menu itself, where the decision is actually
-            # made, still sold modes 0/8 as "originals kept". Mirror the honest
-            # wording here, at the moment of choice.
-            m0_desc = ("Replaces each source JXL with the recompressed one, in the "
-                       "same folder (originals [bold red]NOT kept[/bold red])")
-            m8_desc = ("Like mode 0, RECURSIVE: every source JXL is REPLACED in "
-                       "place, all subfolders (originals [bold red]NOT kept[/bold red])")
-        else:
-            m0_desc = f"{origin.upper()} and {dest.upper()} side by side in the same folder"
-            m8_desc = ("JXL next to each source file, all subfolders "
-                       "(originals kept — use [D] to delete)")
+        # Same extension in and out: the recompressor has NO "side by side"
+        # — mode 0/8 outputs REPLACE the source file (in-place promotion by
+        # os.replace). The [?] details already say so (see
+        # _show_mode_details_and_select, and its comment about how saying
+        # "stay side by side" hid the most destructive default the wizard
+        # offers) — but the menu itself, where the decision is actually
+        # made, still sold modes 0/8 as "originals kept". Mirror the honest
+        # wording here, at the moment of choice. One text with Auto Mode's
+        # reasoning (_mode_0_8_text, A-079).
+        m0_desc, m8_desc = _mode_0_8_text(origin, dest, rich=True)
         modes = [
             ("0", _mode_title(0), m0_desc),
             ("1", _mode_title(1), f"Creates a [green]'{m1_name}'[/green] subfolder"),
@@ -7986,14 +8774,26 @@ class InteractiveMenu:
         An unreadable stdin counts as declining, like every other gate here: a
         closed pipe raised EOFError out of `input()` and took the run down with
         a traceback instead of quietly keeping the originals.
+
+        A-061: the delete and the "already converted" may come from the expert
+        flags (--delete-source --delete-skipped) or from the script's own
+        settings (DELETE_SOURCE/DELETE_SKIPPED, #9): asked all the same. Those
+        cannot be taken out of the command, so a "no" there refuses the job:
+        returns False (the callers stop). Otherwise None.
         """
         adv = workflow.get('advanced_options') or {}
-        if not (adv.get('delete_source') and adv.get('delete_skipped')):
-            return
+        origin, dest = workflow.get('origin_format'), workflow.get('dest_format')
+        _ns = _child_flags(origin, dest, workflow.get('expert_flags'))
+        _flag_skipped = bool(_ns is not None and getattr(_ns, 'delete_skipped', False))
+        _script_skipped = bool(origin and dest and _script_deletes(origin, dest)[1])
+        _wizard_skipped = bool(adv.get('delete_skipped'))
+        if not (_job_deletes(workflow)
+                and (_wizard_skipped or _flag_skipped or _script_skipped)):
+            return None
         if workflow.get('conversion_type', '') not in self._LOSSY_CONVERSIONS:
-            return
+            return None
         if workflow.get('_lossy_skip_confirmed') or workflow.get('dry_run'):
-            return
+            return None
 
         # W2 (2026-10-08 audit): the transcoder's lossy gate requires the
         # output's provenance marker now (T1); "nothing ties it to the
@@ -8014,11 +8814,22 @@ class InteractiveMenu:
             # A closed pipe (a scheduled run) declines: the originals are kept.
             print()
             go = False
+        workflow['_lossy_skip_confirmed'] = True
         if not go:
+            if _flag_skipped or _script_skipped:
+                # Not the wizard's own option: nothing here can take it out
+                # of the command line the child gets.
+                self._print_error(
+                    "Already-converted originals are deleted by "
+                    + ("--delete-skipped in the expert flags" if _flag_skipped
+                       else "DELETE_SKIPPED in the script's settings")
+                    + ", which the wizard cannot leave out: the job is not run. "
+                    "Remove it there to keep them.")
+                return False
             adv['delete_skipped'] = False
             note = "Already-converted originals will be KEPT."
             self.ui.markup(f"[yellow]{_rich_safe(note)}[/yellow]", note)
-        workflow['_lossy_skip_confirmed'] = True
+        return None
 
     def _count_origin_files(self, workflow: Dict, mode: int) -> int:
         """How many source files this mode would ACTUALLY see, for the delete
@@ -8257,6 +9068,16 @@ class InteractiveMenu:
             self.ui.markup(f"\n[grey70]{_msg}[/grey70]", f"\n{_msg}")
             verify = True
             workflow['verify_roundtrip'] = True
+        elif (workflow.get('conversion_type') == 'jxl_recompress'
+              and _child_bool_setting('jxl_recompressor', 'VERIFY_ROUNDTRIP', True)):
+            # R3-S6: since 2.31.1-dev6 (decision #1) the recompressor decodes
+            # and compares every run that deletes or replaces in place by
+            # itself (VERIFY_ROUNDTRIP on): the question changed nothing. Said
+            # instead; the command line stays what Enter gave (no flag).
+            _msg = ("Each re-encode is decoded and compared with its source before the "
+                    "source is deleted or replaced (VERIFY_ROUNDTRIP in jxl_recompressor.py).")
+            self.ui.markup(f"\n[grey70]{_msg}[/grey70]", f"\n{_msg}")
+            verify = True
         elif (origin == 'tiff' and dest == 'jxl') or workflow.get('conversion_type') == 'jxl_recompress':
             vr_default = bool(self._task_memory(workflow).last_verify_roundtrip)
             explain = ("Decode each JXL and compare it with the source before deleting. "
@@ -8323,9 +9144,12 @@ class InteractiveMenu:
             # at this point in the wizard — hand it a view of the decision.
             _probe = dict(workflow)
             _probe['advanced_options'] = {'delete_source': True, 'delete_skipped': True}
-            self._confirm_lossy_delete_skipped(_probe)
+            _refused = self._confirm_lossy_delete_skipped(_probe) is False
             del_skipped = bool(_probe['advanced_options'].get('delete_skipped'))
-            workflow['_lossy_skip_confirmed'] = True
+            if not _refused:
+                # A "no" the expert flags or the script override (A-061) is
+                # asked again before the run, which then refuses the job.
+                workflow['_lossy_skip_confirmed'] = True
 
         workflow['delete_skipped'] = bool(del_skipped)
         _staged['last_delete_skipped'] = bool(del_skipped)
@@ -8392,7 +9216,9 @@ class InteractiveMenu:
                                         "[cyan]Verify each one before adopting?[/cyan]",
                                         "Verify each one before adopting? [Y/n]: ", True)
                 workflow['adopt_scan'] = bool(_scan)
-                _staged['last_adopt_scan'] = bool(_scan)
+                # Never saved (decision #8, A-002): THIS run only — a repeat
+                # or a preset verifies each adoption.
+                _staged['last_adopt_scan'] = None
                 if not _scan:
                     _w = ("Adopting WITHOUT verification. Every existing output will be "
                           "trusted as belonging to the source that shares its name.")
@@ -8715,9 +9541,12 @@ class InteractiveMenu:
         return True
 
     def _confirm_archive_mode(self) -> bool:
+        # The run being confirmed, set by its caller around the call: the
+        # body says what is deleted, from what to what (decision #27). The
+        # qid stays gate.hhmm; without a run, the old words.
         return self._confirm_hhmm(
             "⚠️  DELETE ORIGINALS MODE",
-            "Original files will be DELETED")
+            _hhmm_delete_text(getattr(self, '_hhmm_workflow', None)))
 
     def _confirm_in_place_replace(self) -> bool:
         return self._confirm_hhmm(
@@ -8888,7 +9717,8 @@ class InteractiveMenu:
         # made above (_row_effective_options), and the cmd builder reads the
         # copies: they are made again after the answer, or a "No" was ignored
         # and every row was sent --delete-skipped (rc6, Fable's second sweep D1).
-        self._confirm_lossy_delete_skipped(workflow)
+        if self._confirm_lossy_delete_skipped(workflow) is False:
+            return False
         _row_effs = [_row_effective_options(workflow, advanced, _o, origin, dest)
                      for _o in _row_opts_all]
 
@@ -8923,15 +9753,24 @@ class InteractiveMenu:
                 script, origin, dest, _s, _d, _m, workers, _wr, _ar,
                 manifest=True, quiet=True) or [])
             for (_s, _d, _m), (_wr, _ar) in zip(resolved_entries, _row_effs))
-        if not dry_run and (_flags_request_delete(workflow.get('expert_flags'), origin, dest)
-                            or _rows_delete
-                            or _any_in_place_recompress):
-            if _any_in_place_recompress and not (
-                    _flags_request_delete(workflow.get('expert_flags'), origin, dest)
-                    or _rows_delete):
+        # A delete no row drops: the expert flags', or the script's own
+        # DELETE_SOURCE (#9, A-062).
+        _forced_delete = (_flags_request_delete(workflow.get('expert_flags'), origin, dest)
+                          or _script_deletes(origin, dest)[0])
+        if not dry_run and (_forced_delete or _rows_delete or _any_in_place_recompress):
+            if _any_in_place_recompress and not (_forced_delete or _rows_delete):
                 _confirmed = self._confirm_in_place_replace()
             else:
-                _confirmed = self._confirm_archive_mode()
+                # A-106: the MASTER_MAX_DISTANCE note before the token, as on
+                # a direct run.
+                _limit_note = _master_limit_note(workflow)
+                if _limit_note:
+                    self.ui.markup(f"[yellow]{_rich_safe(_limit_note)}[/yellow]", _limit_note)
+                self._hhmm_workflow = workflow
+                try:
+                    _confirmed = self._confirm_archive_mode()
+                finally:
+                    self._hhmm_workflow = None
             if not _confirmed:
                 return False
 
@@ -9041,7 +9880,6 @@ class InteractiveMenu:
             aborted = False
             usage_err = None
             killed = False
-            interrupted = False
             if rc == 0:
                 ok_count += 1
                 state = "ok"
@@ -9051,28 +9889,31 @@ class InteractiveMenu:
                 state = "cancelled"
                 self.ui.markup("  [yellow]Cancelled by user[/yellow]", "  Cancelled by user")
             elif rc == 2:
-                # The child gave up on a condition that spans the whole run
-                # (a full output volume, a safety abort) — every remaining
-                # entry would hit the same wall. Stopping here is the point
-                # of exit 2: the children already refuse to grind on, and the
-                # manifest loop relaunching them entry after entry put that
-                # behavior straight back.
+                # The owner's call (A-076, the manifest decision of the 30/11
+                # audit): a row whose child exits 2 — refused at its start
+                # (argparse, a check of its own folders) or stopped by a
+                # safety check — is THAT row's error, like a missing Source
+                # (#724); the rows after it run. The known cases are refused
+                # before the first row now (_manifest_step_output_folder_names
+                # for every direction with an output folder name, the
+                # mode-2 Destination = Source rule of _GATE_RULES).
                 #
-                # argparse also exits 2, and that case is NOT the same: the
-                # child never started, so no file was touched by this entry —
-                # and every remaining entry carries the same flags, so it would
-                # die identically. Stopping is still right; calling it a safety
-                # abort is not (see _CHILD_USAGE_ERROR_RE).
-                #
-                # Contract update: rc == -1 (below) is the SAME fatal class.
-                # It means the wrapper never got a real exit code from the
-                # child — killed by the idle timeout mid-work, never launched,
-                # or deadlocked past the post-run wait — and the remaining
-                # entries are not relaunched either.
+                # rc == -1 (below) still stops everything: the wrapper never
+                # got a real exit code from the child — killed by the idle
+                # timeout mid-work, never launched, or deadlocked past the
+                # post-run wait.
                 error_count += 1
                 usage_err = self._last_child_usage_error
                 state = "rejected" if usage_err else "aborted"
-                aborted = True
+                if usage_err:
+                    self._print_error(
+                        f"Entry REJECTED by {Path(script).name}: {usage_err}. This entry "
+                        f"never started (nothing of it was touched); the other entries run.")
+                else:
+                    self._print_error(
+                        "Entry stopped by a safety check (exit 2, see its log above): "
+                        "this entry's error — the other entries run. Sync mode resumes "
+                        "it once the cause is fixed.")
             elif rc == -1:
                 # -1 is not "some files failed": _stream_child returns it when
                 # the child was KILLED by the idle timeout in the middle of its
@@ -9096,7 +9937,6 @@ class InteractiveMenu:
                 # KeyboardInterrupt and the except above runs instead.)
                 error_count += 1
                 state = "interrupted"
-                interrupted = True
                 aborted = True
             else:
                 error_count += 1
@@ -9110,13 +9950,7 @@ class InteractiveMenu:
 
             if aborted:
                 not_started = total_entries - i
-                if usage_err:
-                    msg = (f"Entry REJECTED by {Path(script).name}: {usage_err}. "
-                           f"This entry never started, and every remaining entry "
-                           f"carries the same flags, so the manifest stops here. "
-                           f"This is a WRAPPER bug — it built a command the script "
-                           f"does not accept — not a problem with your files.")
-                elif killed:
+                if killed:
                     # Not the exit-2 wording: a KILLED child may have died in
                     # the middle of a file (or a delete), so even "nothing was
                     # deleted after the abort" cannot be promised. The manifest
@@ -9130,24 +9964,12 @@ class InteractiveMenu:
                            "followed by more deleting. Check the child log, fix "
                            "the cause and re-run — sync mode resumes where this "
                            "stopped.")
-                elif interrupted:
+                else:
                     # Ctrl+C was caught by the CHILD (exit 130), not by this
-                    # wrapper. Saying "exit 2" here would read as a safety
-                    # abort that never happened.
+                    # wrapper. (Exit 2 no longer stops the manifest: A-076.)
                     msg = ("Entry interrupted (exit 130, Ctrl+C inside the "
                            "child): the manifest stops here instead of "
                            "launching the remaining entries. Re-run it — "
-                           "sync mode resumes where this stopped.")
-                else:
-                    # "Nothing was deleted" was a promise the wrapper could not
-                    # keep: exit 2 is also the disk-full abort, which fires part
-                    # way through a run, and entries that already finished did
-                    # their own deleting. Only what came AFTER the abort is
-                    # certain.
-                    msg = ("Entry aborted (exit 2): stopping the manifest. "
-                           "Nothing was deleted after the abort — but sources "
-                           "deleted by the groups and entries that already "
-                           "completed stay deleted. Fix the cause and re-run — "
                            "sync mode resumes where this stopped.")
                 if not_started:
                     msg += f" {not_started} remaining entry(ies) were NOT started."
@@ -9199,6 +10021,11 @@ class InteractiveMenu:
         # Mode=7 and a Source ABOVE the marker: with an empty subfolder its
         # child converts EVERY subfolder of the marker — mode 6 wearing a
         # mode-7 label.
+        # A-075: the derived subfolder is THIS run's, kept in a run key that
+        # _row_effective_options reads — never written into mode_config,
+        # where a [d] then [r]/[s] saved it into the job and a later row with
+        # another subfolder converted nothing.
+        workflow['_manifest_derived_subfolder'] = None
         if (any(m == 7 for _, _, m in resolved_entries)
                 and not (workflow.get('mode_config') or {}).get('export_subfolder')):
             derived = set()
@@ -9244,7 +10071,7 @@ class InteractiveMenu:
                     return False
             elif len(derived) == 1:
                 _sub = derived.pop()
-                workflow.setdefault('mode_config', {})['export_subfolder'] = _sub
+                workflow['_manifest_derived_subfolder'] = _sub
                 _sub_msg = (f"Mode-7 entries: processing only subfolder {_sub!r} "
                             f"(derived from the manifest's Source paths).")
                 self.ui.markup(f"[grey70]{_rich_safe(_sub_msg)}[/grey70]", _sub_msg)
@@ -9276,6 +10103,29 @@ class InteractiveMenu:
                     _why = _vchild._validate_export_folder_name(
                         _jf or _vchild.EXPORT_JXL_FOLDER, _mk,
                         (_sub or "") if _m == 7 else "")
+                    if _why:
+                        _bad_folder.append((i, _why))
+                if _bad_folder:
+                    for i, _why in _bad_folder[:5]:
+                        self._print_error(f"Manifest row {i}: output folder — {_why}")
+                    return False
+        elif origin == 'jxl' and dest in ('jpeg', 'png'):
+            # A-076: the transcoder checks the same rule on the folder of a
+            # JXL -> JPEG/PNG row (its --export-jpeg-folder, the row's
+            # ExportJxlFolder or the run's) at startup, exit 2 — refused here,
+            # before the first row, instead of on row N mid-run.
+            try:
+                import jxl_jpeg_transcoder as _tchild
+            except ImportError:
+                _tchild = None
+            if _tchild is not None:
+                _bad_folder = []
+                for i, (_s, _d, _m) in enumerate(resolved_entries, 1):
+                    _mk, _sub, _jf = _row_export[i - 1]
+                    if _m not in (6, 7) or not _jf:
+                        continue
+                    _why = _tchild._validate_export_folder_name(
+                        _jf, _mk, (_sub or "") if _m == 7 else "")
                     if _why:
                         _bad_folder.append((i, _why))
                 if _bad_folder:
@@ -10416,7 +11266,12 @@ class InteractiveMenu:
         ctx = _CmdCtx(origin, dest, source, dest_path, mode, workers, workflow,
                       advanced, manifest, self.config.config.export_marker, quiet)
         cmd = [sys.executable, script, source]
-        if dest_path and not _dest_is_source_file(source, dest_path, mode):
+        # A-105: the Destination only where the child honours one (modes 0
+        # and 2) or where it says something (it differs from the Source): a
+        # manifest row of mode 1/3-8 always carried Destination = Source, and
+        # every child logged a WARNING that it ignores the output.
+        if (dest_path and not _dest_is_source_file(source, dest_path, mode)
+                and (mode in (0, 2) or not _same_folder(dest_path, source))):
             cmd.append(dest_path)
         for opt in REGISTRY:
             if opt.kind == "policy" or ctx.direction not in opt.directions:
@@ -10432,7 +11287,8 @@ class InteractiveMenu:
         self._append_overwrite_guard_flag(
             cmd, ctx.advanced,
             deletes=('--delete-source' in cmd
-                     or _flags_request_delete(workflow.get('expert_flags'), origin, dest)))
+                     or _flags_request_delete(workflow.get('expert_flags'), origin, dest)
+                     or _script_deletes(origin, dest)[0]))
         self._policy_format(cmd, ctx)
         _append_expert_flags(cmd, workflow.get('expert_flags'), origin, dest)
         return cmd
@@ -10451,10 +11307,23 @@ class InteractiveMenu:
                                                    at_most_once=ctx.manifest)
 
     def _policy_conversion(self, cmd: List, ctx: "_CmdCtx") -> None:
-        """The transcoder's conversion type (_TRANSCODER_CONVERSION_FLAGS)."""
+        """The transcoder's conversion type (_TRANSCODER_CONVERSION_FLAGS).
+        A transcoder run with a conversion type the table does not know fails
+        CLOSED (A-021): no flag at all ran the transcoder in pure AUTO mode,
+        both directions, behind an HHMM that named one. The gate
+        (_gate_conversion_known) refuses such a job before any child, an
+        empty one included; here a NAMED type the table lacks raises. An
+        empty one builds the plain command, as before, for the wrapper's own
+        plans of a workflow that has none yet (the count, the collision walk)."""
         if ctx.direction not in _TRANSCODER_DIRECTIONS:
             return
-        cmd.extend(_TRANSCODER_CONVERSION_FLAGS.get(ctx.conv_type, ()))
+        flags = _TRANSCODER_CONVERSION_FLAGS.get(ctx.conv_type)
+        if flags is None:
+            if ctx.conv_type:
+                raise ValueError(f"no transcoder conversion for {ctx.conv_type!r} "
+                                 f"({ctx.origin} -> {ctx.dest})")
+            flags = ()
+        cmd.extend(flags)
 
     def _policy_rename(self, cmd: List, ctx: "_CmdCtx") -> None:
         """--rename-from/--rename-to, always as a pair, where the child takes
@@ -10494,7 +11363,11 @@ class InteractiveMenu:
                     _mode_config_with_marker(ctx.mode_config, ctx.config_marker),
                     ctx.workflow.get('expert_flags'))):
             cmd.append('--delete-confirm-off')
-        delete = bool(adv.get('delete_source'))
+        # The script's own DELETE_SOURCE = True deletes like [D] (#9, A-062):
+        # the wizard charged the HHMM for it, so the command says so and
+        # turns the child's own question off. Its DELETE_SKIPPED rides along.
+        _script_src, _script_skipped = _script_deletes(ctx.origin, ctx.dest)
+        delete = bool(adv.get('delete_source')) or _script_src
         if delete and ctx.manifest and ctx.direction in _TRANSCODER_DIRECTIONS:
             if ctx.workflow.get('icc_profile') and not ctx.derivative and not ctx.quiet:
                 _note = ("Colour conversion (--icc-profile) writes a DERIVATIVE: the "
@@ -10513,7 +11386,7 @@ class InteractiveMenu:
         cmd.extend(['--delete-source', '--delete-confirm-off'])
         if ctx.direction in ("tiff2jxl", "jxl2jxl") and adv.get('verify_roundtrip'):
             cmd.append('--verify-roundtrip')
-        if adv.get('delete_skipped'):
+        if adv.get('delete_skipped') or _script_skipped:
             cmd.append('--delete-skipped')
 
     def _policy_format(self, cmd: List, ctx: "_CmdCtx") -> None:
@@ -10825,8 +11698,10 @@ class InteractiveMenu:
         # Lossy + delete_skipped: the one combination with no provenance of any
         # kind. (Only the lossy TRANSCODER directions, `_LOSSY_CONVERSIONS`; the
         # recompressor proves provenance on its skipped path now.) Applied here
-        # so repeats and presets are gated too, not just [D].
-        self._confirm_lossy_delete_skipped(workflow)
+        # so repeats and presets are gated too, not just [D]. A "no" to a
+        # --delete-skipped of the expert flags or the script refuses (A-061).
+        if self._confirm_lossy_delete_skipped(workflow) is False:
+            return False
 
         # Delete gate, at EXECUTION time (was Step 4): the user has already had
         # the chance to pick dry-run, and a simulation never charges the HHMM
@@ -10854,6 +11729,9 @@ class InteractiveMenu:
             (workflow.get('mode_config') or {}).get('output_dir'),
             _mode_config_with_marker(workflow.get('mode_config'), _menu_marker(self)),
             workflow.get('expert_flags'))
+        # The script's own DELETE_SOURCE = True deletes too (#9, A-062): the
+        # same HHMM as [D].
+        _flag_delete = _flag_delete or _script_deletes(origin, dest)[0]
         if not workflow.get('dry_run') and (_flag_delete or _adv_delete
                                             or _in_place_recompress):
             if _in_place_recompress and not (_flag_delete or _adv_delete):
@@ -10862,7 +11740,12 @@ class InteractiveMenu:
                 _limit_note = _master_limit_note(workflow)
                 if _limit_note:
                     self.ui.markup(f"[yellow]{_rich_safe(_limit_note)}[/yellow]", _limit_note)
-                _confirmed = self._confirm_archive_mode()
+                # The task's own words on the HHMM (decision #27).
+                self._hhmm_workflow = workflow
+                try:
+                    _confirmed = self._confirm_archive_mode()
+                finally:
+                    self._hhmm_workflow = None
             if not _confirmed:
                 return False
 
@@ -10892,9 +11775,20 @@ class InteractiveMenu:
         else:
             print(f"\nExecuting: {' '.join(_display_cmd(cmd))}\n")
 
+        # Counted BEFORE the run (a deleting run removes what it converted).
+        _in_scope = (self._count_origin_files(workflow, mode)
+                     if not workflow.get('dry_run') else -1)
         returncode = self._stream_child(cmd)
 
         if returncode == 0:
+            if _in_scope == 0:
+                # A-053: a run that found no file of its origin format in its
+                # scope converted nothing — never "completed successfully".
+                _o = (origin or '').upper()
+                _msg = (f"Nothing to convert: no {_o} file in the scope of mode {mode} "
+                        f"under {input_dir}.")
+                self.ui.markup(f"[yellow]{_rich_safe(_msg)}[/yellow]", _msg)
+                return True
             self._print_success("Dry run finished — nothing was written.\n"
                                 if workflow.get('dry_run')
                                 else "Conversion completed successfully!\n")
@@ -11166,6 +12060,25 @@ class InteractiveMenu:
         # (rc6, D15): it showed the guard's 'off', which such a run never gets.
         _flag_delete_shown = _flags_request_delete(session.get('last_expert_flags'),
                                                    last_origin, last_dest)
+        # The script's own DELETE_SOURCE (#9, A-062).
+        _script_delete_shown = _script_deletes(last_origin, last_dest)
+        # What the panel says beyond "Delete source" (A-002): the already-
+        # converted originals, how outputs are matched, and an adoption
+        # without the scan this replay will NOT repeat (decision #8).
+        _replay_adv = session.get('last_advanced_options') or {}
+        _replay_deletes = bool(_replay_adv.get('delete_source') or _flag_delete_shown
+                               or _script_delete_shown[0])
+        _extra_rows: List[List[str]] = []
+        if _replay_deletes:
+            if (session.get('last_delete_skipped') or _replay_adv.get('delete_skipped')
+                    or _script_delete_shown[1]):
+                _extra_rows.append(["Delete already-converted", "ON"])
+            _pv_shown = session.get('last_provenance') or _replay_adv.get('provenance')
+            if _pv_shown:
+                _extra_rows.append(["Match existing outputs by", str(_pv_shown)])
+        if session.get('last_adopt_scan') is False or _replay_adv.get('adopt_scan') is False:
+            _extra_rows.append(["Adopt scan", "ON — a saved 'without the scan' is never "
+                                              "repeated: each adoption is verified"])
 
         if RICH_AVAILABLE and console:
             settings = [
@@ -11193,11 +12106,14 @@ class InteractiveMenu:
                 settings.append(["Delete source", "ON"])
             elif _flag_delete_shown:                               # rc6, D15
                 settings.append(["Delete source", "ON (expert flags)"])
+            elif _script_delete_shown[0]:                          # #9, A-062
+                settings.append(["Delete source", "ON (set in the script)"])
             elif session.get('last_overwrite_guard') is False:     # #707
                 settings.append(["Overwrite guard", "off"])
+            settings.extend(_extra_rows)                           # A-002
             if session.get('last_expert_flags'):
                 settings.append(["Expert flags", session.get('last_expert_flags')])
-            
+
             t = Table(box=BOX_SIMPLE, show_header=False, pad_edge=False)
             t.add_column("", style="cyan")
             t.add_column("")
@@ -11231,8 +12147,12 @@ class InteractiveMenu:
                 print("  Delete source: ON")
             elif _flag_delete_shown:                               # rc6, D15
                 print("  Delete source: ON (expert flags)")
+            elif _script_delete_shown[0]:                          # #9, A-062
+                print("  Delete source: ON (set in the script)")
             elif session.get('last_overwrite_guard') is False:     # #707
                 print("  Overwrite guard: off")
+            for _label, _value in _extra_rows:                     # A-002
+                print(f"  {_label}: {_value}")
             if session.get('last_expert_flags'):
                 print(f"  Expert flags: {session.get('last_expert_flags')}")
             print()
@@ -11429,6 +12349,10 @@ class InteractiveMenu:
             'no_icc_cleanup': False,
         }
         workflow['advanced_options'] = dict(session.get('last_advanced_options') or fallback_advanced)
+        # Decision #8 (A-002): an adoption WITHOUT the scan is a one-time
+        # answer, never a rule of the saved job — a session or preset saved
+        # before this release may still carry it; the replay verifies.
+        workflow['advanced_options'].pop('adopt_scan', None)
         workflow['extra_options'] = dict(session.get('last_extra_options') or {})
         # Ensure overwrite/sync reflect the choice just made in this dialog,
         # not a stale value from a previous session's last_advanced_options.
@@ -11446,7 +12370,8 @@ class InteractiveMenu:
         if session.get('last_overwrite_guard') is False:
             if (workflow['advanced_options'].get('delete_source')
                     or _flags_request_delete(session.get('last_expert_flags'),
-                                             origin, last_dest)):     # rc6, D15
+                                             origin, last_dest)       # rc6, D15
+                    or _script_deletes(origin, last_dest)[0]):        # #9
                 # No job that deletes ran with the guard off: every script
                 # refuses the pair (exit 2, after the HHMM). A session saved
                 # before #707 can carry an older job's "off": not this job's.
@@ -11456,8 +12381,7 @@ class InteractiveMenu:
                              "job's 'off' does not apply to a run that deletes sources.")
             else:
                 workflow['advanced_options']['overwrite_guard'] = False
-        if session.get('last_adopt_scan') is False:
-            workflow['advanced_options']['adopt_scan'] = False
+        # (last_adopt_scan = False is never replayed: decision #8, above.)
         workflow['expert_flags'] = session.get('last_expert_flags') or ''
         workflow['auto_mode_used'] = False
         # The manifest executor's overlap gate behaves differently when there
@@ -11491,6 +12415,22 @@ class InteractiveMenu:
         # could roll into the next minute and fail spuriously).
 
         return bool(self.execute_workflow(workflow, status))
+
+    def _ask_folder(self, ask: Callable[[], str], kind: str = "dir",
+                    default: str = "") -> Optional[str]:
+        """One folder question (A-054, A-126), the same everywhere: `ask`
+        asks it (each screen keeps its own qid and words), the answer goes
+        through _folder_text (quotes, %VAR%, ~), an empty one is `default`,
+        and _folder_problem checks it BEFORE anything is saved or run. The
+        path, '' when nothing was given, or None when it is refused (said)."""
+        path = _folder_text(ask()) or _folder_text(default)
+        if not path:
+            return ""
+        problem = _folder_problem(path, kind)
+        if problem:
+            self._print_error(problem[0].upper() + problem[1:])
+            return None
+        return path
 
     def _print_success(self, message: str) -> None:
         self.ui.markup(f"[green]✓[/green] {_rich_safe(message)}", f"✓ {message}")
@@ -14014,26 +14954,9 @@ def _main():
                 menu.display_status(status)
 
         elif choice == "_reset":
-            confirm = menu.ui.ask_yes(
-                "settings.reset", "[red]This will erase all saved settings. Continue?[/red]",
-                "\nErase all settings? [y/N]: ", False)
-
-            if confirm:
-                try:
-                    if config.config_path.exists():
-                        config.config_path.unlink()
-                        if RICH_AVAILABLE and console:
-                            console.print("[green]✓ Settings erased![/green]")
-                        else:
-                            print("✓ Settings erased!")
-
-                    config.config = ToolConfig()
-                    config.save_config()
-
-                    status = checker.check_dependencies(force=True)
-                    menu.display_status(status)
-                except Exception as e:
-                    menu._print_error(f"Error erasing: {e}")
+            if menu.reset_settings_flow():
+                status = checker.check_dependencies(force=True)
+                menu.display_status(status)
 
         elif choice == "_move":
             script_config = SCRIPT_DIR / ".jxl_tools_config.json"

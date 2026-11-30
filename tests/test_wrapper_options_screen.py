@@ -181,9 +181,12 @@ def test_each_extra_option_is_on_its_screen_and_reaches_the_child(
         assert opt.flag in argv, argv
     else:
         assert _has_pair(argv, opt.flag, str(expected)), argv
-    # The child accepts it (its own parser, the same one as the run's).
-    child = wp._expert_flags_problem(wf["origin_format"], wf["dest_format"],
-                                     " ".join(argv[3:]).replace("web [x] 5%", "web"))
+    # The child accepts it (its own parser, the same one as the run's). A value
+    # with a space is quoted, as a user types it: since 2.31.1-dev8 (A-027) a
+    # loose word is refused, and the joined staging path came in two words.
+    child = wp._expert_flags_problem(
+        wf["origin_format"], wf["dest_format"],
+        " ".join(f'"{a}"' if " " in a else a for a in argv[3:]))
     assert child is None, child
 
 

@@ -460,6 +460,11 @@ changes first.
 - The wrapper reads a child's setting from the child module
   (`_child_setting`); a shipped default may appear only as the fallback when
   the child cannot be imported. It always passes its own marker to the child.
+  Effort, JPEG quality and the TIFF → JXL distance too (decision #26,
+  2.31.1-dev8): `ToolConfig.default_effort/quality/distance` are None = the
+  script's (`_child_default`/`_workflow_or_child`), written to the file only
+  when chosen; a stored 7 / 95 / 0.1 (the wizard's old Enter values,
+  `_OLD_WRAPPER_DEFAULTS`) reads as not chosen.
 - **The script settings overlay (Phase 4).** Right after its settings block
   (just before `SCRIPT_DIR`, so before `_RUN_DEFAULTS` / the decoder's
   per-run snapshot), each child calls `_apply_settings_overlay(globals(),
@@ -789,8 +794,14 @@ changes first.
   `_manifest_needs_collision_scan` (#715); a mode-2 Destination inside its
   folder Source is in place when the recompressor's plan says so
   (`_folder_row_replaces_files`, #723); a missing Source is that row's error,
-  the others run (#724); a cancelled row of an unattended manifest is no
-  success (#723). "Does this JXL → JXL run replace its sources in place?" has
+  the others run (#724), and so is a row whose child exits 2 (the owner's
+  call, 2.31.1-dev8, #831: only -1 and 130 stop the list; the known exit-2
+  rows are refused before the first one — `_manifest_step_output_folder_names`
+  in every direction with a folder name, `_gate_manifest_mode2_onto_source`);
+  a cancelled row of an unattended manifest is no
+  success (#723). A row's mode-7 subfolder derived from its Sources is the
+  run's (`_manifest_derived_subfolder`, read by `_row_effective_options`),
+  never written into `mode_config` (#830). "Does this JXL → JXL run replace its sources in place?" has
   ONE answer for the direct run, a repeat and a preset:
   `_jxl_run_replaces_in_place` — the wizard's in-place confirmation, the
   unattended refusal and the child's `--delete-confirm-off` (`_policy_delete`,
@@ -1486,7 +1497,11 @@ changes first.
   (`_CONVERSIONS_OF_TWO_TASKS`, #717). A mode-6/7/99 job saves the export
   marker it ran with, even the wrapper's (#720). Menu 9's TIFF distance is
   the last job's only when that job archived TIFFs (#718); its staging folder
-  is the next job's (#719).
+  is the next job's (#719). **An adoption without the scan is never saved**
+  (decision #8, #813): `adopt_scan` False stays in THIS run's options only —
+  not in `last_*`, a preset (v1 or v2) or a task's memory; a session or preset
+  saved before that still carries it, and the replay drops it (and says so on
+  its panel). `--provenance adopt` itself is still saved.
 - **A delete typed in the expert flags is a delete** for every check before
   the HHMM (#725, the owner's call): `_job_deletes(wf)`, `_registry_rule_problem`
   merges it — and every registry option the flags set
@@ -1502,7 +1517,10 @@ changes first.
   the format and the depth from the child's parse of the flags (#756), the
   decoder's `--none` like its decode mode, and a
   manifest whose rows cannot all delete is refused (the wizard cannot take a
-  flag out of a row, as `_policy_delete` does for [D]). A new check of "does
+  flag out of a row, as `_policy_delete` does for [D]). So is
+  `DELETE_SOURCE = True` at the top of the child script (decision #9, #821:
+  `_script_deletes`, read from the child; `_policy_delete` then sends
+  `--delete-source --delete-confirm-off` like [D]). A new check of "does
   this run delete?" uses `_job_deletes`, never `advanced_options` alone.
 - **Pre-run refusals live in `_GATE_RULES`** (`_job_gates(menu, wf, path)`,
   paths `common`/`direct`/`manifest`/`preset`), called by

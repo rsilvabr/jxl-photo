@@ -108,8 +108,10 @@ def test_the_menu_names_each_distance(menu, cfg, capsys):
 
 
 def test_enter_defaults_to_the_historical_recommendation(menu, cfg):
-    """Untouched config = exactly the old behaviour."""
-    assert cfg.config.default_distance == 0.1
+    """Untouched config = exactly the old behaviour. Since 2.31.1-dev8
+    (decision #26) an untouched distance is None, the encoder's own
+    CJXL_DISTANCE — 0.1 in the shipped script."""
+    assert cfg.config.default_distance is None
     workflow = _select_destination(menu, ["", ""])
     assert workflow['distance'] == 0.1
     assert workflow['conversion_type'] == 'jxl_tiff_encoder'
@@ -222,7 +224,8 @@ def test_old_config_without_the_key_still_loads(tmp_path, monkeypatch):
     path.write_text('{"default_workers": 12, "last_distance": 0.05}', encoding="utf-8")
     monkeypatch.setattr(wp.ConfigManager, "_get_config_path", lambda self: path)
     loaded = wp.ConfigManager()
-    assert loaded.config.default_distance == 0.1
+    # None = the encoder's CJXL_DISTANCE (decision #26, 2.31.1-dev8).
+    assert loaded.config.default_distance is None
     assert loaded.config.default_workers == 12
 
 

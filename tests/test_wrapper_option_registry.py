@@ -112,6 +112,11 @@ def test_registry_flags_exist_in_their_children(wp):
     assert not bad, f"the registry names flags a child does not accept: {bad}"
 
 
+# Child choices the wizard deliberately does not offer.
+_WIZARD_OMITS = {k: {"ask"} for k in ("on_downgrade", "on_regeneration",
+                                      "on_unknown", "on_scan")}
+
+
 def test_registry_choices_match_the_children(wp):
     bad = []
     for opt in wp.REGISTRY:
@@ -126,8 +131,12 @@ def test_registry_choices_match_the_children(wp):
             bad.append(f"{opt.id}: {sorted(mine - union)} not accepted")
         # A plain entry offers exactly what each child accepts; a policy
         # entry maps its values (adopt is downgraded, jpg is spelled jpeg).
+        # The recompressor's four policies leave out 'ask' on purpose (A-063,
+        # 2.31.1-dev8: the child cannot ask under the wizard).
+        omitted = _WIZARD_OMITS.get(opt.id, set())
         if opt.kind != "policy":
-            bad += [f"{opt.id}: {sorted(mine)} != {sorted(t)}" for t in theirs if t != mine]
+            bad += [f"{opt.id}: {sorted(mine)} != {sorted(t - omitted)}"
+                    for t in theirs if t - omitted != mine]
     assert not bad, bad
 
 

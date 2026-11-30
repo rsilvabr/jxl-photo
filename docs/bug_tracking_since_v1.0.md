@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #813.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #849.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-103 — the wizard says and sends what the script does](#round-103--the-wizard-says-and-sends-what-the-script-does-2026-11-30) | 2026-11-30 | v2.31.1-dev8 (not published) | #813–#848 (36) |
 | [Round-102 — only a faithful copy proves an archive; a file of another origin is not written over](#round-102--only-a-faithful-copy-proves-an-archive-a-file-of-another-origin-is-not-written-over-2026-11-30) | 2026-11-30 | v2.31.1-dev7 (not published) | #799–#812 (14) |
 | [Round-101 — the file a gate judged, checked again before it acts](#round-101--the-file-a-gate-judged-checked-again-before-it-acts-2026-11-30) | 2026-11-30 | v2.31.1-dev6 (not published) | #788–#798 (11) |
 | [Round-100 — an XMP ExifTool could not parse read as "no tag"](#round-100--an-xmp-exiftool-could-not-parse-read-as-no-tag-2026-11-30) | 2026-11-30 | v2.31.1-dev5 (not published) | #780–#787 (8) |
@@ -120,6 +121,58 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-103 — the wizard says and sends what the script does (2026-11-30)
+
+Round R5 of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-002, A-021, A-027, A-049, A-052,
+A-053, A-054, A-061–A-063, A-068–A-079, A-081, A-099–A-101, A-105, A-106,
+A-121, A-123, A-126; the owner's decisions #8 (the wizard's side), #9, #26,
+#27 and the manifest decision; the points P-20, P-23–P-26; the should-fix S6
+of the R3 review and S2 of the R4 review). All in the wizard
+(`jxl_photo.py`) but #846 (the transcoder's plan). Fixed with
+`tests/test_auditfix_r5_wizard.py` (ScriptedUI, the config in tmp_path,
+hostile folders; the A-051 twin with a real cjxl), which fails on
+v2.31.1-dev7 but for its declared controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 813 | A-002, the owner's decision #8: an adoption without the scan (`--no-adopt-scan`, answered in `[D]` for ONE run) was saved in `last_adopt_scan` and the last job's options, so every "Repeat last job" and preset adopted without proof, with `--delete-skipped`, and the panel said only "Delete source: ON". It is never saved (not in `last_*`, a preset, a task's memory); a session or preset that still carries it is replayed WITH the scan, and the panel says so, with "Delete already-converted: ON" and the provenance check. | jxl_photo.py | Fixed |
+| 814 | A-021: a saved job's conversion type was checked alone: a JPEG → JXL preset holding `jxl_recompress` built no conversion flag and ran the transcoder in its pure auto mode (both directions) with `--delete-source`. `_session_number_error` checks it against the tasks of the saved direction (refused, never defaulted, #319(e)); `_policy_conversion` fails closed, and the gate `conversion_known` refuses such a job before anything. | jxl_photo.py | Fixed |
+| 815 | A-027: a word without `--` in the expert flags became the child's OUTPUT folder (a mode-0 job wrote its masters into `<the wizard's folder>\<word>`, rc 0) or made a mode-2 child exit 2 after the HHMM ("WRAPPER bug"). `_expert_flags_problem` refuses any such word (`_stray_words`: the probe's `output` or a positional extra), and `_child_flags`/`_flags_set_options` read nothing from such flags. | jxl_photo.py | Fixed |
+| 816 | A-049: the review of a JXL → JXL job in place said "Delete the sources: no". The row and the summary say "REPLACES each source JXL in place (originals NOT kept)" when `_jxl_run_replaces_in_place` says so. | jxl_photo.py | Fixed |
+| 817 | A-052, the owner's decision #26: the wizard sent its own 7 / 95 / 0.1 (`ToolConfig.default_*`): `CJXL_EFFORT`, `JPEG_DEFAULT_QUALITY` and `CJXL_DISTANCE` edited in a script or the overlay never reached a wizard job. The three settings are None = the script's (written to the file only when chosen; a stored 7 / 95 / 0.1 reads as not chosen, 0.05 stays); a new job, the review, the quality step and menu 9 → 1 read the child; a task's memory forgets a value equal to the script's (`_script_own_fields`). | jxl_photo.py | Fixed |
+| 818 | A-053: Auto Mode recommended mode 1 for a folder whose only subfolder held the files; mode 1 converted nothing and said "Conversion completed successfully!". Mode 1 is recommended only with files in the folder itself (else mode 3), the preview of modes 0/1 counts the folder's own files, and a run with no file of its kind in scope says "Nothing to convert". | jxl_photo.py | Fixed |
+| 819 | A-054: Settings → 1 saved the staging folder with the quotes of "Copy as path"; every later job exited 2 ("WRAPPER bug"). The staging question goes through `_ask_folder` (quotes out, `%VAR%` and `~` expanded, checked before it is saved); the marker loses a paste's quotes. | jxl_photo.py | Fixed |
+| 820 | A-061: the "Delete already-converted originals anyway?" of a lossy direction was not asked when the delete came from the expert flags. It is asked for a delete of the flags or of the script too; a "no" there refuses the job (the flag cannot be taken out of the command). | jxl_photo.py | Fixed |
+| 821 | A-062, the owner's decision #9: `DELETE_SOURCE = True` at the top of a script was never read by the wizard: the job deleted with no HHMM and the review said it did not. `_job_deletes` includes it (`_script_deletes`); the HHMM, the review ("set in the script"), the replay panel, the unattended preset refusal and the command line (`--delete-source --delete-confirm-off`, its `DELETE_SKIPPED` as `--delete-skipped`) treat it like `[D]`. | jxl_photo.py | Fixed |
+| 822 | A-063: the options screen offered `ask` for the recompressor's four policies; under the wizard the child cannot ask, and every such file was skipped without a word. Not offered; a saved job with `ask` is refused with the reason. | jxl_photo.py | Fixed |
+| 823 | A-068: `--flag="value"` in the expert flags kept the quotes in the value (a marker `"_EXPORT"` matched nothing: 0 files, rc 0) and a space inside them split it in two. `_split_expert_flags` takes the quotes out where a value starts (a token's start, right after an option's `=`) and keeps the spaces inside. | jxl_photo.py | Fixed |
+| 824 | A-069: an empty value given on the command line (`--export-subfolder ""`) changed the run (every subfolder) but not the plan the wizard counted and checked collisions with (`_with_child_marker` set only truthy values). `is not None`, as the children read the flags. | jxl_photo.py | Fixed |
+| 825 | A-070: a free-text value of the options screen (`0,5`) reached the child, which exited 2 after the HHMM. The screen checks a typed value with the review's own checks and the child's parser; a new gate (`child_argv_parse`, path `common`) parses the job's whole command line with the child's parser before the HHMM and refuses with the child's words. | jxl_photo.py | Fixed |
+| 826 | A-071: `--repair-jbrd`, `--refresh-explorer-thumbnails`, `--restamp-moved` and `--clear-icc-cache` typed in the expert flags of a conversion passed every gate, without the menu's dry run, and stayed in the preset. Refused, naming the menu. | jxl_photo.py | Fixed |
+| 827 | A-072 (P-20): a settings file that did not parse as JSON — even a valid one saved with a BOM — was replaced by the defaults at the next save, every preset lost. Read with `utf-8-sig`; one that cannot be read is moved to `<file>.corrupt-<date>-<time>` first, and the warning names it. | jxl_photo.py | Fixed |
+| 828 | A-073 (P-20): two wizard windows: the save of one wiped the preset the other had just saved. Every save reads the file again and applies only this window's changes to the presets and the task memories (`_merge_keyed`). | jxl_photo.py | Fixed |
+| 829 | A-074: the folder exclusion was the last job's of any task: an "Archive TIFFs" exclusion was the Enter of the next "Restore TIFFs". Read from the task's own memory. | jxl_photo.py | Fixed |
+| 830 | A-075: the mode-7 subfolder a manifest derived from its Sources was written into the job's `mode_config`; after `[d]` then `[r]`/`[s]` it was saved, and a later row with another subfolder converted nothing. A run key (`_manifest_derived_subfolder`) read by `_row_effective_options`. | jxl_photo.py | Fixed |
+| 831 | A-076, the owner's manifest decision: a row whose child exited 2 stopped the whole manifest with "This is a WRAPPER bug … same flags". It is that row's error and the rows after it run (only -1 and 130 stop); the two known cases are refused before the first row (the folder-name check for `jxl2jpeg`/`jxl2png` rows too; a `jxl2jxl` mode-2 row whose Destination is its Source, `_gate_manifest_mode2_onto_source`); an unattended manifest with a failed row ends with exit 1. | jxl_photo.py | Fixed |
+| 832 | A-077: a manifest with a `RenameFrom` column and no `RenameTo` column renamed to nothing instead of the run's value. Refused when it is read (and the reverse). | jxl_photo.py | Fixed |
+| 833 | A-078 (P-26): "Reset all settings" asked about "settings" and erased the presets and every task's memory too, with no copy. It says how many presets go and copies the file to `<config>.bak` first (`reset_settings_flow`). | jxl_photo.py | Fixed |
+| 834 | A-079 (P-25): Auto Mode recommended mode 0 "by default" — for JXL → JXL that replaces the sources, with the text "files stay side by side"; a flat folder (no subfolder) fell to "No clear structure". `has_flat_structure` is computed for every folder; JXL → JXL is never recommended an in-place mode, and the text of modes 0/8 is the mode step's own (`_mode_0_8_text`). | jxl_photo.py | Fixed |
+| 835 | A-081: the preview and the generated manifest of modes 4/5 named the shipped folders (`JXL_16bits`, `TIFF_16bits`, `JPEG_recovered`, `JXL_jpeg`, `JXL_small`) whatever the scripts' settings said. Read from the child (`_mode45_names`). | jxl_photo.py | Fixed |
+| 836 | A-099: the wizard's own "Also delete skipped sources" alone counted for the conflicts (`--restamp-then-sync` refused), while the same flag typed alone was inert. Inert too. | jxl_photo.py | Fixed |
+| 837 | A-100: a derivative set at the top of the recompressor (`OUTPUT_ICC`, `RESIZE_MODE`, `SHARPEN`) was unknown to the wizard: an in-place or deleting job charged the HHMM and the child exited 2. Counted as a derivative (`_script_derivative`; the transcoder's decode too). | jxl_photo.py | Fixed |
+| 838 | A-101: a manifest column named twice (the second won), or a value in a column with no header, was ignored without a word. Refused when the manifest is read. | jxl_photo.py | Fixed |
+| 839 | A-105: every manifest row of mode 1/3–8 sent its Destination (= Source) as the output positional, and every child logged a WARNING that it ignores it — one per row in the owner's nightly presets. Sent only in modes 0/2 or when it differs from the Source. | jxl_photo.py | Fixed |
+| 840 | A-106: a TIFF → JXL manifest with `[D]` did not show the `MASTER_MAX_DISTANCE` note before the HHMM, as a direct run does. | jxl_photo.py | Fixed |
+| 841 | A-121: a preset of a newer format (schema > 2) was replayed from its `last_*` copy without a word. Warned. | jxl_photo.py | Fixed |
+| 842 | A-123: Auto Mode's preview of modes 6/7 showed the export folder (or the mode-7 subfolder) as the destination. It shows `<marker>\<the script's export folder>`. | jxl_photo.py | Fixed |
+| 843 | A-126: menus 5/6/7 and the folder of a new job did not expand `~` or `%VAR%`, and menu 6 checked its folder only after three more questions. One `_ask_folder` (with `_folder_text`/`_folder_problem`) for every folder question, checked first. | jxl_photo.py | Fixed |
+| 844 | The owner's decision #27: the HHMM said "Original files will be DELETED" for every task. It names what the task deletes and when (`_hhmm_delete_text`; a transcoder run in pure auto says it runs both directions); the qid `gate.hhmm` is unchanged. | jxl_photo.py | Fixed |
+| 845 | R3-S6: since 2.31.1-dev6 the recompressor checks the pixels of every deleting or in-place run by itself (`VERIFY_ROUNDTRIP`), and `[D]` of a JXL → JXL job still asked whether to verify — an answer that changed nothing. Said instead of asked while the script's setting is on (the command line unchanged); the review shows "Pixel check before delete/replace: on (set in the script)". With the setting off the question is back. | jxl_photo.py | Fixed |
+| 846 | R4-S2: an auto run's JPEG archive whose JPEG is already there as `foto.jpeg` writes to that name (A-051), but the transcoder's plan (`_planned_pairs`) still said `foto.jpg`: the wizard's count showed a file the run skips. The plan names the twin (`_auto_twin_output`; by name and jbrd box when it reads no marker). | jxl_jpeg_transcoder.py | Fixed |
+| 847 | P-23: a manifest with mode-8 rows asked "Manifest contains DELETE-mode (8) entries"; mode 8 is a layout and deletes nothing. The question says what the modes do. | jxl_photo.py | Fixed |
+| 848 | P-24: menu 6 (Explorer thumbnails, which edits files in place) ran for real by default; a dry run is the default, as in menus 5 and 7. | jxl_photo.py | Fixed |
 
 ## Round-102 — only a faithful copy proves an archive; a file of another origin is not written over (2026-11-30)
 

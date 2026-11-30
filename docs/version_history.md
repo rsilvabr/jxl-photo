@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev8](#v2311-dev8) | 2026-11-30 | Development version, not published (tag only). The wizard says and sends what the script does: a word in the expert flags no longer becomes the output folder, a delete set at the top of a script asks the HHMM, an adoption without the scan is never saved with a job, the effort/quality/distance of a new job follow the scripts' settings, a manifest row that stops goes on to the next, the settings file and two open windows keep every preset (#813–#848). |
 | [v2.31.1-dev7](#v2311-dev7) | 2026-11-30 | Development version, not published (tag only). Only a faithful copy proves a source archived, and a file of another origin is not written over: a JPEG archive is never adopted as a TIFF's master, a reduced TIFF (`--depth 8`, `--matrix`, `--basic`) never deletes its master in a later run, an export never comes back over the JXL it came from; the recompressor's check of outputs already there runs in parallel (#799–#812). |
 | [v2.31.1-dev6](#v2311-dev6) | 2026-11-30 | Development version, not published (tag only). Every delete and every swap asks again, right before it acts, whether the file it judged is still that file; a copy out of staging to another drive is read back in every run (`VERIFY_STAGING_COPY`); a deleting or in-place recompression checks its pixels (#788–#798). |
 | [v2.31.1-dev5](#v2311-dev5) | 2026-11-30 | Development version, not published (tag only). A file whose XMP ExifTool cannot parse is "cannot tell" for every reader: never written over, never deleted on its word; a failed ICC test or version probe is no longer remembered (#780–#787). |
@@ -127,6 +128,54 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev8
+
+**Not published: a development version** (2026-11-30), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev8` in
+its `xmpMM:History`. Since v2.31.1-dev7 — the fifth round of fixes of the
+2026-11-30 audit, all in the wizard (`jxl_photo.py`); the scripts convert as
+before:
+
+- What the wizard shows, asks and sends is what the script does: a word
+  without `--` in the expert flags (it became the output folder), a
+  maintenance flag there (menus 5–8) and a value the script refuses are
+  stopped before the HHMM; `--flag="a b"` keeps its spaces; the review says
+  when a JXL → JXL job replaces its sources in place, and the HHMM names
+  what the task deletes.
+- `DELETE_SOURCE = True` at the top of a script is a delete like `[D]`
+  (HHMM, the review's line, an unattended preset refused), and a derivative
+  set there (`OUTPUT_ICC`, `RESIZE_MODE`, `SHARPEN`) is refused in place
+  before the HHMM.
+- An adoption without the scan is for that run only: never saved with the
+  last job, a preset or a task's memory.
+- A new job takes the scripts' effort, JPEG quality and TIFF → JXL distance
+  unless chosen in Settings; a saved job whose conversion does not belong to
+  its direction is refused; `ask` is no longer offered for the
+  recompressor's policies.
+- The settings file: read with a BOM, set aside when it cannot be read, two
+  windows keep each other's presets, "Reset all settings" keeps a `.bak`.
+- Manifests: a row that stops with exit 2 is that row's error and the next
+  rows run; a column named twice, a value under no column or a `RenameFrom`
+  without `RenameTo` refuse the file; Destination = Source is not passed in
+  modes 1/3–8.
+- Auto Mode recommends mode 1 only with files in the folder itself, never an
+  in-place mode for JXL → JXL, and its preview shows the real destination;
+  a run with nothing to convert says so. Every folder question takes a
+  pasted path with quotes, `%VAR%` and `~`. Menu 6 runs a dry run first by
+  default.
+
+For upgrading.md at the release:
+
+- A new wizard job uses the scripts' `CJXL_EFFORT`, `JPEG_DEFAULT_QUALITY`
+  and `CJXL_DISTANCE` (script or overlay) unless a value was chosen in
+  Settings → 1; a settings file that holds exactly 7 / 95 / 0.1 reads as "not
+  chosen". With unedited scripts the numbers are the same.
+- `DELETE_SOURCE = True` edited at the top of a script now asks the HHMM in
+  the wizard, and `--run-preset` refuses such a job unattended.
+- A preset saved with `--no-adopt-scan` runs WITH the scan.
+- A manifest row whose script exits 2 no longer stops the rows after it.
+- Menu 6 (Explorer thumbnails) runs a dry run unless you answer `n`.
 
 ## v2.31.1-dev7
 

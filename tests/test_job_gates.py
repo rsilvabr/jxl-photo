@@ -102,10 +102,14 @@ def test_a_clean_run_passes_every_path():
 
 def test_rule_order_is_the_old_order():
     # guard_with_delete: rc6 (Fable's second sweep D15), after the option rules.
+    # conversion_known and child_argv_parse (A-021, A-070) and
+    # manifest_mode2_onto_source (A-076): 2.31.1-dev8.
     assert [r[0] for r in wp._GATE_RULES] == [
-        "ambiguous_delete_flags", "expert_flags_parse", "registry_rules",
+        "ambiguous_delete_flags", "expert_flags_parse", "conversion_known",
+        "child_argv_parse", "registry_rules",
         "guard_with_delete", "mode_in_expert_flags", "direct_derivatives",
-        "manifest_derivatives", "manifest_lossless_recovery",
+        "manifest_derivatives", "manifest_mode2_onto_source",
+        "manifest_lossless_recovery",
         "manifest_mode7_subfolder", "manifest_output_folder_names",
         "manifest_source_overlaps", "manifest_output_collisions",
         "manifest_output_feeds_source", "manifest_in_place_unattended",

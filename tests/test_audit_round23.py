@@ -342,9 +342,11 @@ def test_transcoder_staging_flag_still_wins(monkeypatch, tmp_path):
 # B5 — a manifest must stop when a child aborts (exit 2)
 # ---------------------------------------------------------------------------
 
-def test_manifest_stops_after_a_child_aborts(menu, tmp_path, monkeypatch):
-    """Exit 2 means "the volume filled, nothing was deleted, retry later".
-    Launching the remaining entries just repeats the failure."""
+def test_manifest_goes_on_after_a_child_exits_2(menu, tmp_path, monkeypatch):
+    """B5 stopped the manifest on exit 2. The owner's manifest decision of the
+    2026-11-30 audit (A-076, 2.31.1-dev8) reversed it: a row whose child exits
+    2 is that row's error and the next rows run (like a missing Source, #724);
+    the manifest still ends with an error. Only -1 and 130 stop the list."""
     launched = []
 
     def _fake_run(cmd):
@@ -363,7 +365,7 @@ def test_manifest_stops_after_a_child_aborts(menu, tmp_path, monkeypatch):
         "workers": 2, "advanced_options": {}, "dry_run": False,
     }
     assert menu._execute_manifest_workflow(workflow, {}) is False
-    assert len(launched) == 1, "the manifest kept going after an abort"
+    assert len(launched) == 2, "the manifest stopped after a row's exit 2"
 
 
 def test_manifest_continues_after_a_plain_failure(menu, tmp_path, monkeypatch):

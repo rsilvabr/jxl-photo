@@ -212,7 +212,10 @@ def test_s6_a_default_changed_in_settings_reaches_a_task_with_its_own_memory(men
     _job(menu, {"job.task": "1", "job.folder": str(root), "job.exclude": "-",
                 "mode.pick": "3", "job.quality": "3", "review.action": ["r"]})
     c = menu.config.config
-    assert c.task_memory["archive_tiff"].get("last_effort") == c.last_effort
+    # Decision #26 (2.31.1-dev8): the job ran with the script's own effort,
+    # so the task remembers None, "the script's" (_script_own_fields).
+    assert c.task_memory["archive_tiff"].get("last_effort") is None
+    assert c.last_effort == wp._child_default("jxl_tiff_encoder", "effort")
     new_effort = 9 if c.last_effort != 9 else 8
     # staging, workers, quality, effort, distance, confirm-delete, marker,
     # jxl-thumb tip (Windows), update check
