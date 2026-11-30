@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev13](#v2311-dev13) | 2026-12-01 | Development version, not published (tag only). In modes 6/7 of the transcoder, a JPEG in a renamed `EXPORT_JPEG_FOLDER` is taken for a recovered copy only when its content proves it; another photo of the same name stops the run on the duplicate output (exit 2), as before dev12 (#915). |
 | [v2.31.1-dev12](#v2311-dev12) | 2026-12-01 | Development version, not published (tag only). A relative input works in every mode (modes 6/7 found nothing, a name starting with `#`, `-` or a space failed); a long temp folder no longer fails the decodes; a folder whose name ends in a space or a dot is named; the tools' own folders renamed in the settings file are skipped; the transcoder's `--workers 0` exits 2; the decoder's summary counts the original TIFFs it refused; the wizard refuses a policy 'ask' typed in the expert flags and keeps a value chosen in Settings (#897–#914). |
 | [v2.31.1-dev11](#v2311-dev11) | 2026-12-01 | Development version, not published (tag only). A TIFF that cannot be read is an error (exit 1); the recompressor's output folder inside its input works again from the second run on when the marks prove each file there is a copy of a master; one unreadable file no longer holds every in-place file; a file or folder named "truncated" or "[minor]" is no longer taken for an ExifTool message; temps and staging leftovers are removed only when old enough; a checksums.md5 made by `md5sum` no longer fails a recovery; four recompressor guards leave the settings file (#877–#896). |
 | [v2.31.1-dev10](#v2311-dev10) | 2026-11-30 | Development version, not published (tag only). Exports and lineage: an 8-bit export with a colour conversion is converted from 16 bits; a lossy JPEG → JXL keeps its IPTC fields in the XMP and its encode record; an upright export drops the lying EXIF thumbnail; a caption that starts like a record is kept; a PNG follows its master's depth; a recompression puts other programs' boxes back (#864–#876). |
@@ -132,6 +133,25 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev13
+
+**Not published: a development version** (2026-12-01), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev13` in
+its `xmpMM:History`. Since v2.31.1-dev12 — round R8c of the fixes of the
+2026-11-30 audit, one item:
+
+- Modes 6/7 of the transcoder leave out a JPEG of a renamed
+  `EXPORT_JPEG_FOLDER` whose JXL another file of the run also makes only
+  when its content proves it is a recovered copy: it has the other file's
+  very bytes (asked first: two reads), or its MD5 is that JXL's line in
+  `checksums.md5`. dev12 decided by the name alone, so another photo of that
+  name was left out without being archived (exit 0). Now such a file stays a
+  source and the run stops on the duplicate output (exit 2, both files
+  named), as dev11 did. Only the files that share an output are read: in a
+  folder of recovered copies, every copy and its original on every run
+  (measured on an SSD: 1 000 pairs of 0.5 MB JPEGs, 0.2 s by the name,
+  2.4 s by the bytes), with a progress line every ten seconds.
 
 ## v2.31.1-dev12
 

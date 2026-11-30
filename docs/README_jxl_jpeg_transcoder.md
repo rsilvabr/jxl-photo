@@ -329,11 +329,19 @@ token is not skipped when it is the token the encode direction reads
 (`JPEG_SUFFIX_TO_REPLACE`): with a symmetric setup the JPEG folders are yours.
 In modes 6/7, `EXPORT_JPEG_FOLDER` renamed in the script or the settings file
 is never skipped as a whole folder either (it may be your own JPEG folder,
-when a recovery lands back on the originals): since v2.31.1-dev12 only the
-files in it whose JXL another file of the run also makes are left out — the
-recovered copies, which used to end every auto run from the third on with
-exit 2 ("Duplicate output destination"). A file there with no such twin is
-archived like any other.
+when a recovery lands back on the originals): only the files in it that are
+this tool's recovered copies are left out — those which used to end every
+auto run from the third on with exit 2 ("Duplicate output destination").
+Since v2.31.1-dev13 such a copy is proven by its content, never by its name:
+a file there whose JXL another file of the run also makes is left out only
+when it has the very bytes of that other file, or its MD5 is that JXL's line
+in `checksums.md5` (the archive it was recovered from: an original exported
+again since then). Another photo of the same name stays a source, and the
+run stops on the duplicate output (exit 2) so you can rename one of them; so
+does a file the run cannot read. Only the files that share an output are
+read — in a folder of recovered copies that is every copy and its original,
+on every run (a line every ten seconds says how far it is). A file there
+with no such twin is archived like any other.
 
 ## Output modes
 

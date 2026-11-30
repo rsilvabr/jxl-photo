@@ -450,8 +450,10 @@ def test_a058_export_jpeg_folder_names_unit(monkeypatch):
 
 
 def test_a058_only_the_recovered_twins_are_left_out(tmp_path, monkeypatch):
-    """A file of the setting's folder goes only when another source of the
-    run makes the same JXL; alone, it is the user's own."""
+    """A file of the setting's folder is a candidate only when another source
+    of the run makes the same JXL; alone, it is the user's own. (Since
+    2.31.1-dev13 a candidate goes only when proven by its content:
+    tests/test_auditfix_r8c_recovered_twins.py.)"""
     monkeypatch.setattr(tr, "EXPORT_JPEG_FOLDER", "JPEG_back 写真")
     lib = _lib(tmp_path)
     export = lib / "_EXPORT"
@@ -464,12 +466,11 @@ def test_a058_only_the_recovered_twins_are_left_out(tmp_path, monkeypatch):
              export / "DSC_0004.jpg",                            # directly below the marker
              export / "JPEG_back 写真" / "DSC_0004.jpg",
              lib / "outside" / "DSC_0001 (2).jpg"]               # no marker: no source
-    kept, left = tr._without_recovered_twins(files, lib, "jpeg_back 写真")
-    assert left == 3
-    assert [f for f in files if f not in kept] == [files[1], files[4], files[7]]
+    found = tr._recovered_twin_candidates(files, lib, "jpeg_back 写真")
+    assert found == {files[1]: [files[0]], files[4]: [files[3]], files[7]: [files[6]]}
     # all of them in the setting's folder (the symmetric setup): none goes
     own = [f for f in files if f.parent.name == "JPEG_back 写真" and f.parent.parent == export]
-    assert tr._without_recovered_twins(own, lib, "jpeg_back 写真") == (own, 0)
+    assert tr._recovered_twin_candidates(own, lib, "jpeg_back 写真") == {}
 
 
 def test_a083_convert_output_folder_by_its_setting(monkeypatch):

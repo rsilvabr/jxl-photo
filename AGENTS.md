@@ -186,10 +186,19 @@
   or the overlay as a folder skipped whole: a symmetric setup hid the user's
   own JPEG folders, second review R2, and again in modes 6/7 in R8b's first
   fix of A-058. In modes 6/7 that setting's folder is judged FILE BY FILE
-  (`_recovered_folder_by_setting`, `_without_recovered_twins`, A-058/P-04):
-  only a file there whose JXL another source of the run also makes is left
-  out — the recovered copy that ended every auto run from the third on with
-  exit 2; alone, it is the user's own) and mode 4's `JPEG_SUFFIX_REPLACE_DEC` as a TOKEN
+  (`_recovered_folder_by_setting`, `_drop_recovered_twins`, A-058/P-04):
+  only a file there whose JXL another source of the run also makes AND that
+  is PROVEN a copy by its content is left out (`_is_recovered_copy`, R8c,
+  dev13: the other source's very bytes, asked FIRST — two reads, no
+  checksums.md5 parsed per file, no djxl for a db without self-hash lines —
+  else `_archive_of` on that source's archive, its checksums.md5 line being
+  the file's MD5; only the files that share an output are hashed, which in a
+  folder of recovered copies is every copy and its original, once per run:
+  `_RECOVERED_TWIN_PROOFS`, run state, in `_SERVE_FILE_CACHES`; the wizard's
+  plan asks the same finder, so its first count pays that too) — the
+  recovered copy that ended every auto run from the third on with exit 2. Never by the name alone: another photo of that name stays
+  a source and the duplicate abort exits 2, as dev11 (dev12's name rule left
+  it out, exit 0, never archived); a read that fails is no proof) and mode 4's `JPEG_SUFFIX_REPLACE_DEC` as a TOKEN
   wherever `_replace_suffix_token` puts it — unless it equals
   `JPEG_SUFFIX_TO_REPLACE` (#736). In mode 6 / 7 without a subfolder it
   leaves out JPEG/PNG sources carrying `jxlphoto-derived`

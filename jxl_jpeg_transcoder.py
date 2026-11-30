@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev12"
+TOOLKIT_VERSION = "2.31.1-dev13"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -936,7 +936,8 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE
                       "_planned_outputs", "_JXLINFO_NOTES",     # notes once per JOB (#711)
                       "_ORIGIN_UNREAD", "_EDITED_REPLACED", "_AUTO_OUTPUT_OVERRIDE",
                       "_planned_source_ids",                    # A-017: per run
-                      "_UNOPENABLE_NAMES_SAID")                 # A-098: per run
+                      "_UNOPENABLE_NAMES_SAID",                 # A-098: per run
+                      "_RECOVERED_TWIN_PROOFS")                 # A-058 (R8c): per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 # --auto-repair-jbrd too (the owner's decision #14): a serve process never
 # runs a mode that rebuilds a jbrd archive, by its flag or by its setting
@@ -1603,6 +1604,13 @@ _EDITED_REPLACED = []
 # another JPEG extension (A-051): normcase(jxl) -> that file, the decode's
 # output. Filled by cmd_auto, read by _process_file_group. Run state.
 _AUTO_OUTPUT_OVERRIDE = {}
+# A-058's proof by content (2.31.1-dev13, R8c): (the twin, the other source,
+# the archive's place, each with its size and date, and its checksums.md5's)
+# -> proven (_is_recovered_copy). Run state (main() clears it); the wizard
+# plans without main(), and redraws its count from it.
+_RECOVERED_TWIN_PROOFS = {}
+# Seconds between two progress lines of that proof (_drop_recovered_twins).
+_TWIN_PROOF_TICK_S = 10.0
 
 
 def record_summary(*, ok=0, overwritten=0, skipped=0, errors=0, log_file="",
@@ -2145,8 +2153,9 @@ def _decode_output_folder_names(args=None) -> frozenset:
     archived again; such a folder sits INSIDE each source folder, so it is
     never the user's own). In modes 6/7 EXPORT_JPEG_FOLDER as the script or
     the overlay names it is NOT a name here: it may be the user's own JPEG
-    folder (the symmetric setup again), so its files are judged one by one
-    (_recovered_folder_by_setting, _without_recovered_twins: A-058)."""
+    folder (the symmetric setup again), so its files are judged one by one,
+    by their content (_recovered_folder_by_setting, _drop_recovered_twins:
+    A-058, R8c)."""
     names = set()
     mode = getattr(args, "mode", None) if args is not None else None
     if mode in (1, 3):
@@ -2172,9 +2181,10 @@ def _recovered_folder_by_setting(args, names) -> Optional[str]:
     and, in a symmetric setup, where the user's own JPEGs are (their recovery
     lands back on them): by its name nothing tells the two apart, so it is
     never skipped whole (the rc7 second review's R2: nothing archived, exit
-    0). _without_recovered_twins leaves out only the files in it that map to
-    the JXL of another source of the run, which is what made every auto run
-    from the third on end with exit 2. Not in mode 7 with an input subfolder:
+    0). _drop_recovered_twins leaves out only the files in it that map to
+    the JXL of another source of the run AND are proven copies of it by
+    their content (_is_recovered_copy) — the recovered JPEGs that made every
+    auto run from the third on end with exit 2. Not in mode 7 with an input subfolder:
     only that subfolder's files are sources there, so a recovered JPEG is
     never one unless the two names are the same — the symmetric setup."""
     mode = getattr(args, "mode", None) if args is not None else None
@@ -2191,21 +2201,21 @@ def _recovered_folder_by_setting(args, names) -> Optional[str]:
     return folder if folder and folder not in names else None
 
 
-def _without_recovered_twins(files, input_root, folder_lower):
-    """(`files` without the recovered copies, how many were left out): a
-    file in the first folder below the export marker named `folder_lower`
+def _recovered_twin_candidates(files, input_root, folder_lower) -> dict:
+    """{file: [the files it shares its output with]} for each file in the
+    first folder below the export marker named `folder_lower`
     (_recovered_folder_by_setting) whose output is also the output of a file
     of `files` outside that folder — modes 6/7 drop the first folder below
     the marker, so '<marker>/JPG/a.jpg' and '<marker>/<folder>/a.jpg' both
-    make '<marker>/<JXL folder>/a.jxl', and the second is what a decode of
-    that JXL wrote. A file of that folder with no such twin stays a source,
-    as it always was: the user's own, as far as a run can tell. The key is
-    resolve_output_*'s own: the anchor (_marker_anchor_index), the path below
-    the first folder, the name without its suffix."""
+    make '<marker>/<JXL folder>/a.jxl'. The second MAY be what a decode of
+    that JXL wrote; by its name alone it may also be another photo of the
+    user's (the R8b second review's S1): only _is_recovered_copy tells. The
+    key is resolve_output_*'s own: the anchor (_marker_anchor_index), the
+    path below the first folder, the name without its suffix."""
     marker_lower = (EXPORT_MARKER or "").lower()
     if not marker_lower or not folder_lower:
-        return list(files), 0
-    own, taken = {}, set()
+        return {}
+    own, taken = {}, {}
     for f in files:
         parts = Path(os.path.abspath(f)).parts
         idx = _marker_anchor_index(parts[:-1], input_root, marker_lower)
@@ -2218,24 +2228,112 @@ def _without_recovered_twins(files, input_root, folder_lower):
         if len(below) > 1 and below[0].lower() == folder_lower:
             own[f] = key
         else:
-            taken.add(key)
-    twins = {f for f, key in own.items() if key in taken}
-    return [f for f in files if f not in twins], len(twins)
+            taken.setdefault(key, []).append(f)
+    return {f: taken[key] for f, key in own.items() if key in taken}
+
+
+def _size_and_date(p):
+    """(size, mtime_ns) of `p`, or None when it cannot be read (gone, no
+    permission): part of a cached proof's key."""
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+def _is_recovered_copy(twin: Path, others, input_root: Path, mode) -> bool:
+    """True when `twin` (a file of the settings' EXPORT_JPEG_FOLDER whose
+    output one of `others`, sources of the run in another folder, makes too:
+    _recovered_twin_candidates) is PROVEN a copy of what that source is or
+    was archived as (A-058, the owner's call on the R8b second review's S1,
+    2.31.1-dev13):
+      - the twin has the very bytes of that source (same size, same MD5):
+        the JPEG that becomes that JXL. Asked FIRST (the R8c review): a
+        recovered copy beside its unchanged original — the usual case — is
+        settled by those two reads, with no checksums.md5 parsed per file
+        (4 000 twins: 22 s of it) and no reconstruction for a db without
+        self-hash lines (a djxl per twin: 163 s for 1 000 small JPEGs, in a
+        dry run and in the wizard's count too);
+      - or the lossless archive at that source's place
+        (resolve_output_transcode: where a JPEG's archive lands in modes 6/7,
+        on either route) is the twin's own — _archive_of: a jbrd box, its
+        checksums.md5 line the twin's MD5, the JXL bound to that line by its
+        content. A re-exported original (other bytes now) still has its
+        recovery proven so.
+    Anything else — no archive yet, no line, other bytes, a read that fails
+    or raises — is no proof: the file stays a source, and the duplicate
+    output check aborts the run as it did before 2.31.1-dev12 (exit 2, both
+    files named). Only the files that share an output are read, never the
+    rest of the folder — in a folder of recovered copies that is every copy
+    and its original, once per run; each answer is kept for the run by the
+    files' sizes and dates (_RECOVERED_TWIN_PROOFS)."""
+    tid = _size_and_date(twin)
+    if tid is None:
+        return False
+    for other in others:
+        try:
+            jxl = resolve_output_transcode(Path(other), mode, input_root, False)
+        except (OSError, ValueError):
+            jxl = None
+        oid = _size_and_date(other)
+        key = (os.path.normcase(str(twin)), tid, os.path.normcase(str(other)), oid,
+               None if jxl is None else (os.path.normcase(str(jxl)), _size_and_date(jxl),
+                                         _size_and_date(jxl.parent / CHECKSUMS_FILENAME)))
+        proven = _RECOVERED_TWIN_PROOFS.get(key)
+        if proven is None:
+            # A proof that could not run is not one — and does not stop the
+            # other one from being asked.
+            try:
+                proven = bool(oid is not None and oid[0] == tid[0]
+                              and md5_of_file(twin) == md5_of_file(other))
+            except Exception:
+                proven = False
+            if not proven:
+                try:
+                    proven = bool(jxl is not None and _archive_of(jxl, Path(twin)))
+                except Exception:
+                    proven = False
+            _RECOVERED_TWIN_PROOFS[key] = proven
+        if proven:
+            return True
+    return False
 
 
 def _drop_recovered_twins(files, input_path: Path, args, names, kind: str):
     """`files` (the JPEG or the PNG sources a recursive finder found) without
-    the recovered copies in a folder only the settings name, said in one
-    INFO line (_recovered_folder_by_setting, _without_recovered_twins)."""
+    the PROVEN recovered copies in a folder only the settings name
+    (_recovered_folder_by_setting, _recovered_twin_candidates,
+    _is_recovered_copy), said in one INFO line. A file that shares its output
+    with another source but is not proven a copy of it stays a source, said
+    in one INFO line too: the duplicate output check then names both."""
     own = _recovered_folder_by_setting(args, names)
     if not own:
         return files
-    files, twins = _without_recovered_twins(files, input_path, own)
-    if twins:
-        logger.info(f"Skipped {twins} {kind} file(s) in '{own}' (EXPORT_JPEG_FOLDER): "
-                    f"this tool's recovered copies of files the run takes from "
-                    f"another folder")
-    return files
+    candidates = _recovered_twin_candidates(files, input_path, own)
+    if not candidates:
+        return files
+    mode = getattr(args, "mode", None)
+    # Each candidate and its original are read whole: said while it lasts (a
+    # folder of recovered copies is all candidates; the R8c review).
+    proven, last = set(), time.monotonic()
+    for i, (f, others) in enumerate(candidates.items(), 1):
+        if _is_recovered_copy(f, others, input_path, mode):
+            proven.add(f)
+        if time.monotonic() - last >= _TWIN_PROOF_TICK_S:
+            last = time.monotonic()
+            logger.info(f"  comparing the {kind} files of '{own}' (EXPORT_JPEG_FOLDER) with "
+                        f"the files they share an output with: {i} of {len(candidates)}")
+    if proven:
+        logger.info(f"Skipped {len(proven)} {kind} file(s) in '{own}' (EXPORT_JPEG_FOLDER): "
+                    f"recovered copies, proven by their content, of files the run takes "
+                    f"from another folder")
+    if len(proven) < len(candidates):
+        logger.info(f"{len(candidates) - len(proven)} {kind} file(s) in '{own}' "
+                    f"(EXPORT_JPEG_FOLDER) make the same output as a file of another "
+                    f"folder but are not proven copies of it (no archive line with their "
+                    f"MD5, other bytes): kept as sources")
+    return [f for f in files if f not in proven]
 
 
 def _is_tool_output_path(p: Path, root: Path, names=None) -> bool:
@@ -9918,6 +10016,7 @@ def main():
     _ORIGIN_UNREAD.clear()              # per run (the delete gate, W3)
     _EDITED_REPLACED.clear()            # per run (Q1's recap)
     _UNOPENABLE_NAMES_SAID.clear()      # per run (A-098)
+    _RECOVERED_TWIN_PROOFS.clear()      # per run (A-058's proof, R8c)
     # A run that records nothing reports nothing: never the totals and the
     # failures of the run before it in the same process (a --serve job).
     record_summary()
