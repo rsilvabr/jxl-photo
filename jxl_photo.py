@@ -1981,8 +1981,8 @@ def _mode_0_8_text(origin: str, dest: str, rich: bool = False) -> Tuple[str, str
                 f"Like mode 0, RECURSIVE: every source JXL is REPLACED in place, all "
                 f"subfolders (originals {kept})")
     return (f"{origin.upper()} and {dest.upper()} side by side in the same folder",
-            "JXL next to each source file, all subfolders (originals kept — use [D] "
-            "to delete)")
+            f"{dest.upper()} next to each source file, all subfolders (originals kept — "
+            f"use [D] to delete)")
 
 
 class FolderAnalyzer:
@@ -6338,8 +6338,10 @@ class InteractiveMenu:
         dry = ui.confirm("restamp.dry_run", "Dry run first (shows what would change)?",
                          True)
         rc = self._stream_child(cmd + (["--dry-run"] if dry else []))
-        if dry and rc == 0 and ui.confirm("restamp.run", "Rewrite those records now?",
-                                          False):
+        if dry and rc == 0 and ui.confirm(
+                "restamp.run",
+                "Rewrite the records the dry run listed (answer n if it said 0 would "
+                "be rewritten)?", False):
             self._stream_child(cmd)
 
     def clear_icc_cache_flow(self, status) -> None:
@@ -6379,8 +6381,12 @@ class InteractiveMenu:
         ui.line("A change applies to the next run of that script. Jobs started from "
                 "this wizard send their own workers and export marker; the effort, "
                 "the JPEG quality and the TIFF -> JXL distance are the script's unless "
-                "chosen in Settings -> wrapper defaults or the job's review. Deletion, "
-                "confirmations, guards and verification stay per-run choices.")
+                "chosen in Settings -> wrapper defaults or the job's review. The export "
+                "marker (the wizard's own, never the script's EXPORT_MARKER) is "
+                "per job. Deleting sources counts as a "
+                "delete here even when the script's own DELETE_SOURCE setting asks "
+                "for it, and is confirmed per run; confirmations, guards and "
+                "verification stay per-run choices.")
         while True:
             key = ui.choose("settings.script", "Which script's settings",
                             [(str(i + 1), label.replace("<->", "↔").replace("->", "→"))
@@ -6556,10 +6562,18 @@ class InteractiveMenu:
         if audit:
             cmd.append('--dry-run')
         rc = self._stream_child(cmd)
-        if rc != 0:
-            self._print_error("The audit reported problems (files still broken, an "
-                              "archive that rebuilds another JPEG, or files it could not "
-                              "read) — see the log above.")
+        if rc == 1:
+            self._print_error(
+                "The audit reported problems (files still broken, an archive that "
+                "rebuilds another JPEG, or files it could not read) — see the log above."
+                if audit else
+                "The repair finished with problems (a file it could not repair, an "
+                "archive that rebuilds another JPEG, or a file it could not read) — "
+                "see the log above.")
+        elif rc != 0:
+            self._print_error(f"The {'audit' if audit else 'repair'} did not run to "
+                              f"the end (code {rc}): a safety check or a refused "
+                              f"setting stopped it — see the log above.")
 
     def explorer_thumbnail_flow(self, status) -> None:
         """Menu 6: Explorer thumbnails for JXLs that already exist.
@@ -8186,6 +8200,24 @@ class InteractiveMenu:
         return str(manifest_path)
 
     @staticmethod
+    def _manifest_not_utf8_reason(manifest_path: str) -> str:
+        """Why a manifest did not open as UTF-8 (A-122): a UTF-16 file (Excel's
+        "Unicode Text", BOM FF FE / FE FF) is not "the system ANSI codepage"."""
+        try:
+            with open(manifest_path, 'rb') as f:
+                head = f.read(2)
+        except OSError:
+            head = b""
+        if head in (b"\xff\xfe", b"\xfe\xff"):
+            return ("It is UTF-16 ('Unicode Text' in Excel), which the wrapper does not "
+                    "read. Re-open it and use 'Save As' -> 'CSV UTF-8 (comma "
+                    "delimited)', or re-generate the manifest.")
+        return ("Excel re-saved it in the system ANSI codepage, so the paths cannot be "
+                "decoded reliably - and a wrongly-decoded path is worse than no run at "
+                "all. Re-open it in Excel and use 'Save As' -> 'CSV UTF-8 (comma "
+                "delimited)', or re-generate the manifest.")
+
+    @staticmethod
     def _open_manifest_for_read(manifest_path: str):
         """Open a manifest CSV. Returns a text stream, or None if undecodable.
 
@@ -8257,8 +8289,7 @@ class InteractiveMenu:
         if stream is None:
             self._print_error(
                 f"Manifest is not UTF-8: {manifest_path}\n"
-                f"Excel re-saved it in the system ANSI codepage. Re-open it and use "
-                f"'Save As' -> 'CSV UTF-8 (comma delimited)', or re-generate it.")
+                f"{self._manifest_not_utf8_reason(manifest_path)}")
             return
         with stream as f:
             reader = csv.reader(f)
@@ -8358,10 +8389,7 @@ class InteractiveMenu:
         if stream is None:
             self._print_error(
                 f"Manifest is not UTF-8: {manifest_path}\n"
-                f"Excel re-saved it in the system ANSI codepage, so the paths cannot be "
-                f"decoded reliably — and a wrongly-decoded path is worse than no run at all. "
-                f"Re-open it in Excel and use 'Save As' -> 'CSV UTF-8 (comma delimited)', "
-                f"or re-generate the manifest.")
+                f"{self._manifest_not_utf8_reason(manifest_path)}")
             return None
         with stream as f:
             import csv
@@ -8376,17 +8404,26 @@ class InteractiveMenu:
                     f"The manifest cannot be read as CSV (line {reader.line_num}: {e}): "
                     f"{manifest_path}")
                 return None
+            # A-122: Excel's own first line "sep=," (or "sep=;") names the
+            # separator; it is not an entry and not the header.
+            if (all_rows and re.fullmatch(r"sep=.?", all_rows[0][0].strip(), re.IGNORECASE)
+                    and not any(c.strip() for c in all_rows[0][1:])):
+                all_rows = all_rows[1:]
             first_row = all_rows[0] if all_rows else None
             # Excel saves CSV with ';' between the columns in some languages:
             # the whole header (and every row) is then ONE cell, and each row's
             # Source a path that does not exist (D16's neighbour, Fable's p5).
-            if (first_row is not None and len(first_row) == 1 and ";" in first_row[0]
-                    and _is_manifest_header_row(first_row[0].split(";"))):
-                self._print_error(
-                    f"The manifest separates its columns with ';', not ','. Excel does "
-                    f"that in some languages: re-open it and use 'Save As' -> 'CSV "
-                    f"UTF-8 (comma delimited)', or replace the separators: {manifest_path}")
-                return None
+            # A tab ("Text (Tab delimited)") does the same (A-122).
+            for _sep, _sep_name in ((";", "';'"), ("\t", "a tab")):
+                if (first_row is not None and len(first_row) == 1 and _sep in first_row[0]
+                        and _is_manifest_header_row(first_row[0].split(_sep))):
+                    self._print_error(
+                        f"The manifest separates its columns with {_sep_name}, not ','. "
+                        f"Excel does that in some languages and in its tab-delimited "
+                        f"format: re-open it and use 'Save As' -> 'CSV "
+                        f"UTF-8 (comma delimited)', or replace the separators: "
+                        f"{manifest_path}")
+                    return None
             # Only skip the first row if it really is the header; a manifest
             # whose header line was deleted must not silently lose entry #1.
             rows = []
@@ -8476,7 +8513,7 @@ class InteractiveMenu:
                             self._print_error(f"Mode out of range (0-8) in manifest: {entry_mode} (row: {source})")
                             return None
                     if len(row) > 3 and row[3].strip():
-                        directions.add(row[3].strip())
+                        directions.add(row[3].strip().lower())   # A-122: JXL2JPEG = jxl2jpeg
                     # Validate paths to prevent directory traversal. Check
                     # path PARTS (not a substring match, which false-
                     # positives on legitimate names like "2024..final").
@@ -8857,7 +8894,7 @@ class InteractiveMenu:
     _LOSSY_CONVERSIONS = ('convert_lossy', 'jxl_to_jpeg_force', 'jxl_to_png',
                           'jxl_to_jpeg_auto')
 
-    def _confirm_lossy_delete_skipped(self, workflow: Dict) -> None:
+    def _confirm_lossy_delete_skipped(self, workflow: Dict) -> Optional[bool]:
         """Extra gate for `delete_skipped` on a direction that can prove nothing.
 
         Lives here rather than inside the [D] wizard so that REPEATS and PRESETS
@@ -10557,8 +10594,10 @@ class InteractiveMenu:
         _file_section("FAILURES", failures, "red")
         if truncated:
             lines.append(("    Note: a child capped its failure list; see its own log for the rest.", "yellow"))
-        # Kept out of FAILURES on purpose: these files were never converted, but
-        # the run did not fail — the input is broken, not the process.
+        # Kept out of FAILURES on purpose: these files were never converted
+        # and the input is what is broken, not the process. (The child still
+        # counts an unreadable file in its errors and ends with code 1, so
+        # the table's err column and this section both name it.)
         _file_section("CORRUPT / UNREADABLE", unreadable, "yellow",
                       note="These were NOT converted. The source files are damaged.")
 
@@ -11909,6 +11948,10 @@ class InteractiveMenu:
             else:
                 self._print_error("Aborted by a safety check (see log above — e.g. duplicate output destinations or output/input collisions)")
             return False
+        elif returncode == 1:
+            self._print_error("The run finished, but some files failed (code 1) — "
+                              "the others were processed; see the errors listed above.")
+            return False
         else:
             self._print_error(f"Conversion failed (code {returncode})")
             return False
@@ -12310,8 +12353,9 @@ class InteractiveMenu:
         if unattended:
             dry_choice = bool(answers.get('dry_run'))
         else:
-            dry_choice = self.ui.ask_yes("session.dry_run", "Dry run first (nothing written)?",
-                                         "Dry run first (nothing written)? [y/N]: ", False)
+            dry_choice = self.ui.ask_yes(
+                "session.dry_run", "Run it as a dry run only (nothing written)?",
+                "Run it as a dry run only (nothing written)? [y/N]: ", False)
 
         if unattended:
             # A destructive preset cannot run unattended (_GATE_RULES, path
@@ -13027,8 +13071,20 @@ def _broadcast_environment() -> bool:
 
 def _path_entries(value) -> List[str]:
     """The entries of a PATH value, each as written (only the whitespace
-    around it stripped); empty ones dropped."""
-    return [e.strip() for e in (value or "").split(";") if e.strip()]
+    around it stripped); empty ones dropped. A ';' inside double quotes belongs
+    to the entry (A-103: only cmd and where read it so, and a split inside the
+    quotes made a fix write a PATH with an odd quote)."""
+    out, cur, quoted = [], [], False
+    for ch in (value or ""):
+        if ch == '"':
+            quoted = not quoted
+        if ch == ";" and not quoted:
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur))
+    return [e.strip() for e in out if e.strip()]
 
 
 def _expand_env(text: str) -> str:
@@ -13557,11 +13613,16 @@ def _entry_findings(values, units) -> List[_Finding]:
             except (OSError, ValueError):
                 exists = True
             if not exists:
+                # A-103: an entry with an odd number of quotes cannot be told
+                # from a piece of another one: said, never offered for removal.
+                _odd = e.count('"') % 2 == 1
                 out.append(_Finding(
                     "warning" if scope == "user" else "info", "STALE_ENTRY", "path",
                     f"{e} ({scope} PATH): the folder does not exist (a drive that is not "
-                    f"connected looks the same: then keep it).",
-                    ("remove_entries", scope, [e])))
+                    f"connected looks the same: then keep it)."
+                    + (" It has a quote without its pair, so no fix is suggested: "
+                       "edit it by hand." if _odd else ""),
+                    None if _odd else ("remove_entries", scope, [e])))
     return out
 
 
@@ -13869,6 +13930,10 @@ def _write_path(store, scope, new_value, *, expected_before, expected_type, reas
     """Every PATH write: read again, compare-and-swap against what the
     diagnosis read, back up, write, broadcast, one line in changes.log. The
     system PATH goes through the elevated plan (D7)."""
+    if not isinstance(new_value, str) or not new_value.strip():
+        say(f"The new {scope} PATH would be empty: nothing was written (an empty PATH "
+            f"is never written; remove entries one at a time, or edit it by hand).")
+        return False
     if scope == "system":
         if getattr(store, "elevation_needed", False):
             return _elevated_system_path_edit(store, new_value, expected_before, expected_type,
@@ -13900,6 +13965,13 @@ def _write_path(store, scope, new_value, *, expected_before, expected_type, reas
         store.write(scope, new_value, regtype)
     except (OSError, NotImplementedError) as e:
         _log_change(folder, f"{scope} NOT written ({reason}): {e}")
+        # A-102: the backup of a write that did not happen would be the
+        # newest one, and [z] would offer a no-op instead of the last REAL
+        # change.
+        try:
+            backup.unlink()
+        except OSError:
+            pass
         say(f"Writing the {scope} PATH failed ({e}): nothing was changed.")
         return False
     if not store.broadcast():
@@ -13973,11 +14045,15 @@ def _apply_system_path_plan(store, plan_file, sha256) -> int:
         new_value, before = plan["new_value"], plan["expected_before"]
         btype, reason = plan["expected_type"], str(plan.get("reason") or "")
         if (plan.get("scope") != "system" or not isinstance(new_value, str)
-                or not new_value.strip() or not (before is None or isinstance(before, str))
+                or not (before is None or isinstance(before, str))
                 or not (btype is None or (isinstance(btype, int) and not isinstance(btype, bool)))):
             raise ValueError("not a system PATH plan")
     except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError):
         return done(4, "the plan is not readable: nothing was written")
+    if not new_value.strip():
+        # A-153: said as it is, with the words _write_path uses for the user PATH.
+        return done(4, "the new system PATH would be empty: nothing was written (an "
+                       "empty PATH is never written)")
     try:
         now = store.read("system")
     except OSError as e:
@@ -13996,6 +14072,10 @@ def _apply_system_path_plan(store, plan_file, sha256) -> int:
         store.write("system", new_value, regtype)
     except OSError as e:
         _log_change(folder, f"system NOT written ({reason}): {e}")
+        try:
+            backup.unlink()           # A-102: see _write_path
+        except OSError:
+            pass
         return done(5, f"writing failed ({e})")
     store.broadcast()
     _log_change(folder, f"system written ({reason}); backup {backup.name}")
@@ -14717,11 +14797,37 @@ def _setup_packages(ui, py: Dict, run=None) -> None:
     ui.line("pip finished." if code == 0 else f"pip ended with exit code {code}.")
 
 
+def _path_values_now(store):
+    """(user, system) PATH as the store holds them now; None for a scope it
+    cannot read (a write is then not noticed, and the old report stands)."""
+    out = []
+    for scope in ("user", "system"):
+        try:
+            out.append(store.read(scope))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def _setup_fix_key(f: _Finding):
+    return (f.code, f.unit, f.fix[0] if f.fix else None,
+            repr(f.fix[1:]) if f.fix else "")
+
+
 def _setup_fix_all(ui, store, args, report: _SetupReport, findings, probe=_probe,
-                   opener=None, py=None, pip_run=None) -> None:
-    """[f]: each suggested fix in turn, each with its own question."""
+                   opener=None, py=None, pip_run=None, process_path=None) -> None:
+    """[f]: each suggested fix in turn, each with its own question. After a
+    write that happened (A-080) the diagnosis is made again: the findings not
+    handled yet are the NEW report's, so a later question never works from the
+    PATH as it was before the write (it offered to remove the entry the step
+    before had just put first)."""
     opened = set()
-    for f in findings:
+    handled = set()
+    pending = list(findings)
+    while pending:
+        f = pending.pop(0)
+        handled.add(_setup_fix_key(f))
+        _before_values = _path_values_now(store)
         kind = f.fix[0]
         ui.line(f"{f.severity.upper()} {f.code} ({f.unit}): {f.message}")
         if kind in ("set_folder", "download"):
@@ -14745,6 +14851,19 @@ def _setup_fix_all(ui, store, args, report: _SetupReport, findings, probe=_probe
                 continue
             opened.add("packages")
             _setup_packages(ui, py or {}, pip_run)
+        if kind != "packages" and _path_values_now(store) != _before_values:
+            try:
+                report = _diagnose(store, probe, process_path)
+            except Exception as e:
+                ui.line(f"(The check could not be repeated after that change ({e}): "
+                        f"press [r] in the menu.)")
+                return
+            _kept = [x for x in pending if x.fix and x.fix[0] == "packages"]
+            _fresh = [x for x in report.findings
+                      if x.fix and x.severity in ("error", "warning")
+                      and _setup_fix_key(x) not in handled]
+            ui.line("The PATH changed: the rest of the suggestions are from a new check.")
+            pending = _fresh + _kept
 
 
 def _setup_session(ui, store, args, probe=_probe, python_report=None, pip_run=None,
@@ -14764,7 +14883,8 @@ def _setup_session(ui, store, args, probe=_probe, python_report=None, pip_run=No
         if choice == "0":
             return 0
         if choice == "f":
-            _setup_fix_all(ui, store, args, report, fixable, probe, opener, py, pip_run)
+            _setup_fix_all(ui, store, args, report, fixable, probe, opener, py, pip_run,
+                           process_path)
         elif choice in ("1", "2", "3"):
             _setup_unit_menu(ui, store, report, ("libjxl", "exiftool", "magick")[int(choice) - 1],
                              args, probe, opener)

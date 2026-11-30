@@ -287,14 +287,22 @@ JBRD_JXL = _SIG + b"\x00\x00\x00\x08jbrd" + b"\x00\x00\x00\x0ajxlc\xff\x0a"
 PLAIN_JXL = _SIG + b"\x00\x00\x00\x0ajxlc\xff\x0a"
 
 
+# argparse before 3.12.7 refuses an option after the output positional (a usage
+# error, exit 2: docs/behavior_and_limitations.md) — the argv of these two rows.
+_OPTION_AFTER_POSITIONAL = pytest.mark.skipif(
+    sys.version_info < (3, 12, 7),
+    reason="argparse before 3.12.7 refuses options after the output positional")
+
+
 @pytest.mark.parametrize("extra", [
     ["--mode", "1"],
     ["--mode", "1", "--rename-from", "IMG_A", "--rename-to", "IMG_Z"],
     ["--mode", "3", "--format", "png", "--rename-from", "IMG_A", "--rename-to", "IMG_Z"],
-    ["--mode", "2", "OUT", "--format", "jpeg", "--rename-from", "IMG_A", "--rename-to", "IMG_Z"],
+    pytest.param(["--mode", "2", "OUT", "--format", "jpeg", "--rename-from", "IMG_A",
+                  "--rename-to", "IMG_Z"], marks=_OPTION_AFTER_POSITIONAL),
     # #663: a resize re-encodes the jbrd archive too — renamed, like the rest.
-    ["--mode", "2", "OUT", "--resize-long", "16", "--rename-from", "IMG_A",
-     "--rename-to", "IMG_Z"],
+    pytest.param(["--mode", "2", "OUT", "--resize-long", "16", "--rename-from", "IMG_A",
+                  "--rename-to", "IMG_Z"], marks=_OPTION_AFTER_POSITIONAL),
     ["--mode", "1", "--sharpen", "screen", "--rename-from", "IMG_A", "--rename-to", "IMG_Z"],
     # An auto run with --decode is the lossless recovery: names kept (M28).
     ["--mode", "1", "--decode", "--rename-from", "IMG_A", "--rename-to", "IMG_Z"],

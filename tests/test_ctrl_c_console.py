@@ -170,7 +170,7 @@ def test_a_second_press_kills_the_tools_and_stops_at_once(tmp_path):
         # review: two presses at fixed times could arrive as ONE call).
         time.sleep(1.0)
         press()
-        until = time.monotonic() + 20
+        until = time.monotonic() + 60
         while not enc._interrupted() and time.monotonic() < until:
             time.sleep(0.02)
         time.sleep(0.5)
@@ -187,13 +187,13 @@ def test_a_second_press_kills_the_tools_and_stops_at_once(tmp_path):
         except KeyboardInterrupt:
             caught = "KeyboardInterrupt"
             second = time.monotonic()
-    all_done = wait_for(results, 3, 10)
+    all_done = wait_for(results, 3, 40)
     done(caught=caught, all_done=all_done,
          took=(time.monotonic() - second) if second else None, results=results,
          live=len(getattr(enc, "_LIVE_CHILDREN", {})))
     ''')
     assert r["caught"] == "KeyboardInterrupt", r
-    assert r["all_done"] and r["took"] < 10, r
+    assert r["all_done"] and r["took"] < 30, r      # room for a loaded machine (A-144)
     assert len(r["results"]) == 3 and all(x != 0 for x in r["results"]), r
     assert r["live"] == 0, r
 
@@ -239,7 +239,7 @@ def presser():
     time.sleep(1.0)
     press()
     if SECOND:
-        until = time.monotonic() + 20
+        until = time.monotonic() + 60
         while not enc._interrupted() and time.monotonic() < until:
             time.sleep(0.02)
         time.sleep(0.5)

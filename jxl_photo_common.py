@@ -1655,6 +1655,32 @@ def _long_temp_problem(environ=None):
             f"and TEMP to a shorter folder.")
 
 
+# ImageMagick's own temp file names add up to ~27 characters to the folder it
+# writes in; Windows' 260-character limit then fails ImageMagick (which gets
+# no long-path prefix: '?' is a wildcard there) for a temp folder this long.
+_MAGICK_TEMP_RISK_FROM = 233
+
+
+def _warn_if_temp_path_long(g) -> None:
+    """One WARNING at the start of a run (R8b's F3-3/p5, the owner's call: a
+    warning, never a refusal) when the EFFECTIVE temp folder — TEMP_DIR, else
+    the system's — is 233 to 260 characters long and ImageMagick is on the
+    PATH: its files there can pass Windows' 260-character limit, and each file
+    that needs ImageMagick then fails by itself (a thumbnail, a colour
+    conversion); nothing is lost. 261 or more is _long_temp_problem's."""
+    if os.name != "nt":
+        return
+    folder = str(g.TEMP_DIR) if g.TEMP_DIR else tempfile.gettempdir()
+    units = len(folder.encode("utf-16-le", "surrogatepass")) // 2
+    if not (_MAGICK_TEMP_RISK_FROM <= units < _TEMP_ENV_HANG) or shutil.which("magick") is None:
+        return
+    g.logger.warning(
+        f"The temp folder is {units} characters long ({folder}): ImageMagick cannot open "
+        f"files past Windows' 260-character limit, so a file that needs it (an Explorer "
+        f"thumbnail, a colour conversion) may fail on its own while the rest goes on. "
+        f"Point TEMP_DIR (or the TEMP and TMP variables) to a shorter folder.")
+
+
 def _absolute_io(args) -> None:
     """The input and output positionals of a parsed command line made
     absolute in place, right after parse_args (A-066, A-060, 2.31.1-dev12):
@@ -2342,10 +2368,26 @@ def _changed_since(path, st) -> bool:
     return (now.st_size, now.st_mtime_ns) != (st.st_size, st.st_mtime_ns)
 
 
-def _guard_refusal_hint(g, restamp: bool) -> list:
+# The words a refusal's reason uses when the output NAMES ANOTHER source (the
+# only refusal the "renamed folder / different photo" hint explains).
+_NAMES_ANOTHER_WORDS = ("different source", "names another", "names other",
+                        "naming the same source")
+
+
+def _guard_refusal_hint(g, restamp: bool, reasons=None) -> list:
     """The lines every non-delete provenance refusal ends with: the two likely
     causes, what to do about each, and where the details are. `restamp` names
-    --restamp-moved, which only the encoder has."""
+    --restamp-moved, which only the encoder has. `reasons` (A-148, last, optional):
+    the refusals' own reason texts; when none of them says the output names
+    another source (marks that could not be read, a JPEG archive, no marks), the
+    "renamed folder / turn the guard off" advice would explain the wrong cause
+    and only the pointer to the details is given."""
+    if reasons is not None and not any(
+            w in str(r).lower() for r in reasons for w in _NAMES_ANOTHER_WORDS):
+        return ["  This refusal is not about a renamed or moved folder: see the reason "
+                "on each line above (turning the overwrite guard off would not be the "
+                "answer).",
+                f"  Details: {g.GUARD_DOC_URL}"]
     lines = [
         "  Why: every output records the full PATH of the file that made it. This "
         "output names a different path, so it is either (a) the same photo after "
@@ -6053,7 +6095,8 @@ def _exiftool_source(g, path, tmp_dir, ifd=0, layout=None) -> str:
     if "Nothing to write" in _without_paths(f"{r.stderr or ''}\n{r.stdout or ''}", p, mie):
         return p        # no metadata at all: there is nothing to lose
     raise RuntimeError(f"exiftool could not read the metadata of {os.path.basename(p)} "
-                       f"(a '%' in its path): "
+                       f"or write its copy in the temp folder (a '%' in its path "
+                       f"sends it through that copy): "
                        f"{g._stderr_tail(r.stderr or r.stdout) or f'exit {r.returncode}, no message'}")
 
 
@@ -6967,7 +7010,7 @@ def _end_if_interrupted(g) -> None:
         raise KeyboardInterrupt
 
 
-def _interrupted_exit(g, where="during the planning") -> int:
+def _interrupted_exit(g, where="outside the conversion (planning or the end-of-run steps)") -> int:
     """130, after one log line when a Ctrl+C ended the script outside the
     run's own handling (A-150, 2.31.1-dev12): a press during the planning —
     before the pool, where _ctrl_c_finishes_the_run is not in place or not
@@ -7993,7 +8036,7 @@ def _serve(g, main, argv) -> int:
     except KeyboardInterrupt:
         # A-150: a line in the log, idle or in a job's planning (a job the
         # #702 handler finished said it already).
-        return _interrupted_exit(g, "during the planning" if in_a_job
+        return _interrupted_exit(g, "outside the conversion (planning or the end-of-run steps)" if in_a_job
                                  else "while waiting for the next job")
     except OSError:
         return 2

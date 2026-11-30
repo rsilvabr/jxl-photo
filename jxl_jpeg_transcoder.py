@@ -825,6 +825,7 @@ def _get_exiftool_cmd(*a, **k): return _common._get_exiftool_cmd(_G, *a, **k)
 
 _tool_version = _common._tool_version
 def _warn_if_version_unknown(*a, **k): return _common._warn_if_version_unknown(_G, *a, **k)
+def _warn_if_temp_path_long(*a, **k): return _common._warn_if_temp_path_long(_G, *a, **k)
 
 _tool_at_least = _common._tool_at_least
 _keep_alpha_flags = _common._keep_alpha_flags
@@ -4072,8 +4073,9 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                     continue
                 else:
                     logger.warning(
-                        f" DELETING an already-archived source with NO provenance check "
-                        f"(no checksum stored) | {src_path.name}")
+                        f" no checksum stored for this archived source: the "
+                        f"reconstruction check below decides whether it goes "
+                        f"| {src_path.name}")
             else:
                 try:
                     actual = (_actual if _actual is not None
@@ -4138,8 +4140,9 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                         _delete_stats["kept"] += 1
                         logger.warning(
                             f" KEEP (djxl --reconstruct_jpeg does not reproduce "
-                            f"this JPEG; run --repair-jbrd to fix markers written "
-                            f"by v2.0.0+) | {src_path.name}")
+                            f"this JPEG: this JXL is damaged or is the archive of "
+                            f"another JPEG; --repair-jbrd only fixes markers "
+                            f"written by v2.0.0-v2.0.3) | {src_path.name}")
                         continue
                 else:
                     _delete_stats["kept"] += 1
@@ -5013,6 +5016,7 @@ def cmd_transcode(args, auto_decode: bool = False):
     decode = args.decode or auto_decode
 
     log_file = setup_logger()
+    _warn_if_temp_path_long()               # R8b: only a warning
     _apply_staging_args(args)
     if not args.dry_run and not decode:
         _warn_if_version_unknown("cjxl")     # #694: only a run that encodes
@@ -8086,6 +8090,7 @@ def cmd_convert(args, from_jxl: bool = True):
         DELETE_SOURCE = True
 
     log_file = setup_logger()
+    _warn_if_temp_path_long()               # R8b: only a warning
     _apply_staging_args(args)
     # A dry run runs no subprocess (the contract tests pin): the floor needs
     # `cjxl --version`, so it is resolved only when the run really encodes.
@@ -8643,6 +8648,7 @@ def cmd_auto(args):
         DELETE_SOURCE = True
 
     log_file = setup_logger()
+    _warn_if_temp_path_long()               # R8b: only a warning
     _apply_staging_args(args)
     # A dry run runs no subprocess (see cmd_convert): the clamp floor is
     # probed only on a real run.
@@ -9960,7 +9966,9 @@ def _configure_run(parser, args):
                  or (args.bit_depth or PNG_DEFAULT_BIT_DEPTH) != 16)):
         parser.error("a JXL -> JPEG (or 8-bit PNG) conversion is not a copy of the JXL: "
                      "it never deletes its source — drop --delete-source/"
-                     "--delete-skipped, decode to a 16-bit PNG, or use --force-transcode "
+                     "--delete-skipped, decode to a 16-bit PNG (say --format png: "
+                     "--format jpeg with --bit-depth 16 is still read as a JPEG "
+                     "request here), or use --force-transcode "
                      "for the bit-exact recovery of JPEG archives")
     if _is_derivative() and (cmd == "transcode" or (cmd == "auto" and args.decode)):
         parser.error("a bit-exact JPEG reconstruction cannot be resized/sharpened — "

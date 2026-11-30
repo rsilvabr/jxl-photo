@@ -341,13 +341,23 @@ def test_620_dry_run_previews_the_keep(tmp_path):
 
 
 # ------------------------------------------------------------------- #621
+def _write_12bit(src, rgb):
+    """A 12-bit TIFF; a tifffile/imagecodecs pair that cannot pack 12 bits
+    (imagecodecs.packints_encode: NotImplementedError on an old imagecodecs)
+    skips the test instead of failing it (A-144)."""
+    try:
+        tifffile.imwrite(str(src), rgb, photometric="rgb", bitspersample=12)
+    except NotImplementedError as e:
+        pytest.skip(f"this tifffile/imagecodecs cannot write 12-bit samples: {e}")
+
+
 @needs_tools
 def test_621_twelve_bit_tiff_is_refused_and_kept(tmp_path):
     d = _folder(tmp_path)
     arr = np.tile(np.linspace(0, 4095, 64).astype(np.uint16), (48, 1))
     rgb = np.stack([arr, arr, arr], axis=-1)
     src = d / "rgb12 (2).tif"
-    tifffile.imwrite(str(src), rgb, photometric="rgb", bitspersample=12)
+    _write_12bit(src, rgb)
     rc, out = _enc(tmp_path, d, "--mode", "1", "--distance", "0",
                    "--delete-source", "--delete-confirm-off")
     assert rc == 1, out
@@ -376,8 +386,7 @@ def test_621_twelve_bit_tiff_is_never_taken_as_archived(tmp_path):
     d = _folder(tmp_path)
     arr = np.tile(np.linspace(0, 4095, 64).astype(np.uint16), (48, 1))
     src = d / "rgb12 (2).tif"
-    tifffile.imwrite(str(src), np.stack([arr, arr, arr], axis=-1), photometric="rgb",
-                     bitspersample=12)
+    _write_12bit(src, np.stack([arr, arr, arr], axis=-1))
     held = _held_by_encoder(src)
     assert held and "12" in held and "bit samples" in held, held
     # control: 8- and 16-bit TIFFs are not held

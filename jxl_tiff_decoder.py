@@ -481,6 +481,9 @@ def _check_external_tools(dry_run: bool = False) -> None:
 _tool_version = _common._tool_version
 
 
+def _warn_if_temp_path_long(*a, **k): return _common._warn_if_temp_path_long(_G, *a, **k)
+
+
 def _warn_if_libjxl_too_old(exe: str = "djxl") -> None:
     """libjxl < 0.11 is not supported (see README). Say so once, up front:
     the failures it produces otherwise are cryptic and affect every file.
@@ -2066,7 +2069,8 @@ def _note_minor_metadata(r, tiff_path, paths=()) -> None:
     if r.returncode != 0:
         if "[minor]" in text:
             _minor_metadata_failures.add(name)
-    elif (EXIFTOOL_IGNORE_MINOR and "maker notes" in text.lower()
+    elif (EXIFTOOL_IGNORE_MINOR
+          and re.search(r"maker ?notes?", text, re.IGNORECASE)   # A-118: "MakerNoteUnknown"
           and name not in _minor_metadata_unchecked):
         _minor_metadata_unchecked.add(name)
         logger.warning(f"  METADATA WRITTEN UNCHECKED (-m) | {name} | exiftool could not "
@@ -3284,6 +3288,16 @@ def _not_ours_why(tiff_path: Path) -> str:
                 "folder" + ("" if PROVENANCE_CHECK == "content" else
                             "; if these JXLs MOVED, re-run with --provenance "
                             "content") + f". Renamed folder? See {GUARD_DOC_URL}")
+    try:
+        _unread = bool((_read_source_markers_batch([tiff_path]).get(str(tiff_path))
+                        or {}).get("unread"))
+    except Exception:
+        _unread = True
+    if _unread:
+        # A-147: "cannot tell" is not "no marker": --overwrite is not the way
+        # out (the provenance block refuses an unread TIFF with it too).
+        return ("could not be read, so its jxlphoto-src marker cannot be told — "
+                "it is kept as it is. Re-run once exiftool reads the file again")
     return ("carries no jxlphoto-src marker, so it is not a file this tool "
             "decoded — it looks like the original master. Re-run with "
             "--overwrite to replace it anyway.")
@@ -5850,6 +5864,7 @@ def _configure_run(parser, args, _pre_run_globals):
 
     _check_external_tools(dry_run=args.dry_run)
     _warn_if_libjxl_too_old("djxl")
+    _warn_if_temp_path_long()       # R8b: only a warning
 
     if ADD_JPEG_PREVIEW:
         try:
@@ -6067,6 +6082,9 @@ def main():
     # the one every script shares (jxl_photo_common.py).
     _counter["done"] = 0
     _counter["total"] = len(tasks)
+    # A-147: the delete counts are a run's, like the counter above.
+    for _k in _delete_stats:
+        _delete_stats[_k] = 0
 
     _abort_on_duplicate_outputs([(task["main_jxl"], task["final_tiff"]) for task in tasks])
     if not args.dry_run:
@@ -6196,7 +6214,7 @@ def main():
                 if _strict_guard:
                     logger.error(f"  Details: {GUARD_DOC_URL}")
                 else:
-                    for _l in _guard_refusal_hint(False):
+                    for _l in _guard_refusal_hint(False, [_w for _, _w in _blocked]):
                         logger.error(_l)
                 _bad = {id(_t) for _t, _ in _blocked}
                 tasks = [t for t in tasks if id(t) not in _bad]

@@ -258,6 +258,9 @@ def test_transcoder_provenance_with_delete_source_stays_quiet(tmp_path, monkeypa
 # #16 — transcoder output positional ignored in modes 3-8 says something
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skipif(sys.version_info < (3, 12, 7),
+                    reason="argparse before 3.12.7 refuses options after the output "
+                           "positional (docs/behavior_and_limitations.md)")
 def test_transcoder_output_positional_mode3_dry_run_warns(tmp_path, monkeypatch):
     src = tmp_path / "photo.jpg"
     src.write_bytes(b"\xff\xd8\xff\xd9")
@@ -267,6 +270,9 @@ def test_transcoder_output_positional_mode3_dry_run_warns(tmp_path, monkeypatch)
     assert "output positional is only honored in modes 0 and 2" in out, out
 
 
+@pytest.mark.skipif(sys.version_info < (3, 12, 7),
+                    reason="argparse before 3.12.7 refuses options after the output "
+                           "positional (docs/behavior_and_limitations.md)")
 def test_transcoder_output_positional_mode0_stays_quiet(tmp_path, monkeypatch):
     src = tmp_path / "photo.jpg"
     src.write_bytes(b"\xff\xd8\xff\xd9")

@@ -345,6 +345,7 @@ def _get_cjxl_cmd(*a, **k): return _common._get_cjxl_cmd(_G, *a, **k)
 
 _tool_version = _common._tool_version
 def _warn_if_version_unknown(*a, **k): return _common._warn_if_version_unknown(_G, *a, **k)
+def _warn_if_temp_path_long(*a, **k): return _common._warn_if_temp_path_long(_G, *a, **k)
 
 _tool_at_least = _common._tool_at_least
 _keep_alpha_flags = _common._keep_alpha_flags
@@ -7348,9 +7349,12 @@ def build_parser():
                         choices=["auto", "scans", "exclude", "include"],
                         help="When splitting: auto (default: keep thumbnail pages except "
                              "THUMBNAIL_DROP_SOFTWARE's, e.g. Capture One), scans (keep "
-                             "them for SCANNER_SOFTWARE or an IR page only), exclude or include")
+                             "them for film scans only: SCANNER_SOFTWARE, an IR page, or "
+                             "a TIFF with neither a Software tag nor camera EXIF), "
+                             "exclude or include")
     parser.add_argument("--scan-distance", type=str, default=None, metavar="D",
-                        help="Distance for film scans (SCANNER_SOFTWARE or an IR page): "
+                        help="Distance for film scans (SCANNER_SOFTWARE, an IR page, or "
+                             "a TIFF with neither a Software tag nor camera EXIF): "
                              "0 = lossless (default, SCAN_DISTANCE), 'same' = the run's "
                              "--distance")
     parser.add_argument("--scan-scope", type=str, default=None, choices=["all", "raw"],
@@ -7425,8 +7429,9 @@ def build_parser():
                              "--explorer-thumbnail.")
     parser.add_argument("--explorer-thumbnail", choices=["auto", "on", "off"], default=None,
                         help="A small sRGB JPEG of the image stored in the JXL, shown "
-                             "by jxl-thumb in Windows Explorer: auto = lossless "
-                             "outputs only (default), on = every output, off = none "
+                             "by jxl-thumb in Windows Explorer: auto = every output "
+                             "when jxl-thumb is the registered .jxl handler, lossless "
+                             "outputs only otherwise (default), on = every output, off = none "
                              "(EXPLORER_THUMBNAIL)")
     return parser
 
@@ -7753,6 +7758,7 @@ def _configure_run(parser, args):
     if not args.dry_run:
         _warn_if_libjxl_too_old(_get_cjxl_cmd() or "cjxl")
         _warn_if_version_unknown(_get_cjxl_cmd() or "cjxl")     # #694
+    _warn_if_temp_path_long()       # R8b: only a warning
 
     if args.embed_thumbnail:
         logger.warning("--embed-thumbnail is ignored since v2.12.0; "
@@ -8176,7 +8182,8 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                     "if you are sure it is obsolete." +
                     ("" if PROVENANCE_CHECK == "content" else
                      " If you MOVED the sources, re-run with --provenance content."))
-                for _l in _guard_refusal_hint(True):
+                for _l in _guard_refusal_hint(
+                        True, [_bad_sources[_sp][1] for _sp in provenance_blocked]):
                     logger.error(_l)
             _blocked = set(provenance_blocked)
             all_items = [it for it in all_items if str(it[0]) not in _blocked]

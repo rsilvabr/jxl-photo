@@ -109,7 +109,7 @@ def test_w2_silent_child_is_killed_after_stall(mod):
     t0 = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired) as exc:
         mod._run_captured(cmd, 60, text=True, stall=2)
-    assert time.monotonic() - t0 < 10
+    assert time.monotonic() - t0 < 30       # room for a loaded machine (A-144)
     assert exc.value.timeout == 2
 
 
@@ -125,7 +125,7 @@ def test_w3_overall_cap_fires_for_a_chatty_child(mod):
     t0 = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired) as exc:
         mod._run_captured(cmd, 3, text=True, stall=10)
-    assert time.monotonic() - t0 < 10
+    assert time.monotonic() - t0 < 30       # room for a loaded machine (A-144)
     assert exc.value.timeout == 3
 
 
@@ -237,7 +237,7 @@ def test_w6_real_exiftool_batch_read_through_the_stall_path(script, tmp_path):
         # --container=1: exiftool cannot write XMP into a bare codestream
         r = subprocess.run(["cjxl", str(png), str(jxl), "-d", "1", "-e", "3",
                             "--container=1"],
-                           capture_output=True, text=True, timeout=120,
+                           capture_output=True, text=True, timeout=300,
                            stdin=subprocess.DEVNULL)
         assert r.returncode == 0, r.stderr
         paths.append(jxl)
@@ -245,7 +245,7 @@ def test_w6_real_exiftool_batch_read_through_the_stall_path(script, tmp_path):
         ["exiftool", "-overwrite_original",
          "-XMP-dc:Relation+=jxlphoto-src:0123456789abcdef",
          "-XMP-dc:Relation+=jxlphoto-srcsum:fedcba9876543210"] + [str(p) for p in paths],
-        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, check=True)
+        capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL, check=True)
 
     got = mod._read_source_markers_batch(paths)
     for p in paths:

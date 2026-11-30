@@ -304,8 +304,8 @@ def test_a042_auto_unreadable_box_at_planning_is_an_error(tmp_path, monkeypatch)
     rc = _run_main(monkeypatch, tr, "jxl_jpeg_transcoder.py", folder, "--mode", "1",
                    "--from-jxl", "--workers", "1")
     assert hits
-    recovered = list((folder / "recovered_jpeg").glob("*.jpg")) \
-        if (folder / "recovered_jpeg").exists() else []
+    recovered = list((folder / tr.RECOVERED_JPEG_FOLDER).glob("*.jpg")) \
+        if (folder / tr.RECOVERED_JPEG_FOLDER).exists() else []
     assert not recovered, f"a JPEG was written for an archive it could not read: {recovered}"
     assert not list(folder.rglob("*.jpg")), list(folder.rglob("*.jpg"))
     assert _md5(jxl) == before and _rebuilt_md5(jxl) == jpeg_md5

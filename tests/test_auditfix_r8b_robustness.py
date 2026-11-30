@@ -540,7 +540,7 @@ def test_p37_original_tiffs_among_reads_the_marks(monkeypatch):
 def test_a150_interrupted_exit_says_the_planning():
     g = types.SimpleNamespace(logger=_Log(), _ctrl_c_seen=False)
     assert common._interrupted_exit(g) == 130
-    assert g.logger.lines["warning"] == ["Interrupted (Ctrl+C) during the planning"]
+    assert g.logger.lines["warning"] == ["Interrupted (Ctrl+C) outside the conversion (planning or the end-of-run steps)"]
     # a run the #702 handler finished said it already
     g = types.SimpleNamespace(logger=_Log(), _ctrl_c_seen=True)
     assert common._interrupted_exit(g) == 130 and not g.logger.lines["warning"]

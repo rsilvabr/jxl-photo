@@ -444,6 +444,7 @@ def _get_cjxl_cmd(*a, **k): return _common._get_cjxl_cmd(_G, *a, **k)
 
 _tool_version = _common._tool_version
 def _warn_if_version_unknown(*a, **k): return _common._warn_if_version_unknown(_G, *a, **k)
+def _warn_if_temp_path_long(*a, **k): return _common._warn_if_temp_path_long(_G, *a, **k)
 
 _tool_at_least = _common._tool_at_least
 _keep_alpha_flags = _common._keep_alpha_flags
@@ -900,6 +901,11 @@ _delete_stats = {"deleted": 0, "deleted_archived": 0, "kept": 0}
 # WHAT failed instead of a bare "error" (the reason used to exist only in the
 # per-file log line, and the summary's failures list carried the status word).
 _error_details = {}
+# What the end-of-run list says for a verified re-encode that could not be put
+# in place (the REPLACE FAILED lines above it carry the exact error).
+_REPLACE_FAILED_DETAIL = ("REPLACE FAILED: the verified re-encode could not be put in "
+                          "place and the original is kept (the cause is in the "
+                          "REPLACE FAILED line above)")
 
 # Lower-cased fragments of the errors a run out of memory produces (Windows
 # commit limit, Python, cjxl, exiftool's Perl). Only used for the end-of-run
@@ -910,6 +916,10 @@ _MEMORY_ERROR_SIGNATURES = ("winerror 1455", "memoryerror", "bad_alloc",
                             "jxlencoderprocessoutput failed",
                             "failed to create image frame",
                             "getting pixel data failed")
+
+# A-163: cjxl says "Getting pixel data failed" for any bad input; with one of
+# these words the error is the FILE's (truncated, unreadable), not memory.
+_NOT_MEMORY_WORDS = ("truncated", "input file")
 
 # --output-icc runtime state, reset at the top of main() (the test suite runs
 # several main()s in one process).
@@ -1405,7 +1415,7 @@ def _abort_on_output_over_a_source(items, why=None) -> None:
     logger.error("Aborting: an output path is another file this run takes as a source "
                  "(the output folder is inside the input tree?). Nothing was written. "
                  "Pick an output folder outside the input, or one named "
-                 + ", ".join(sorted(_own_output_folder_names()))
+                 + ", ".join(_own_output_folder_names_shown())
                  + " (the scan leaves those out), or another mode.")
     sys.exit(2)
 
@@ -2606,6 +2616,19 @@ def _own_output_folder_names() -> frozenset:
                                  JXL_SUFFIX_REPLACE, EXPORT_JXL_FOLDER) if n}
 
 
+def _own_output_folder_names_shown() -> list:
+    """The same names as _own_output_folder_names, spelled as the shipped
+    names and the settings spell them (R8a S1: a message listed them lowercased;
+    the match itself stays case-insensitive), sorted, once each."""
+    shown = {}
+    for n in ("recompressed_jxl", "JXL_recompressed", "JXL_small", "16B_JXL_small",
+              CONVERTED_JXL_FOLDER, JXL_FOLDER_NAME, JXL_SUFFIX_REPLACE,
+              EXPORT_JXL_FOLDER):
+        if n:
+            shown.setdefault(str(n).lower(), str(n))
+    return sorted(shown.values(), key=str.lower)
+
+
 def _is_own_output_path(parts_lower) -> bool:
     """True if any directory part is one of this tool's output folder names
     (_own_output_folder_names: the shipped ones and the settings of this run —
@@ -2697,7 +2720,7 @@ def find_jxls_recursive(input_path: Path):
         # names below, and a user seeing only those names would not recognise
         # their folder in the message.
         logger.info(f"Ignored {skipped} JXL(s) inside recompressor output folders "
-                    f"({', '.join(sorted(_own_output_folder_names()))}, "
+                    f"({', '.join(_own_output_folder_names_shown())}, "
                     f"or any folder ending in _{JXL_SUFFIX_REPLACE}) — "
                     f"those are this tool's own outputs")
     if custom_hits:
@@ -4400,10 +4423,14 @@ def process_group(items, workers: int):
                 moved = False
         if not moved:
             results[src_str] = ("error", str(final_path))
+            # F3-3-06: the end-of-run list said only "error" for these.
+            _error_details.setdefault(src_str, _REPLACE_FAILED_DETAIL)
             return
         if not _verify_jxl_integrity(final_path):
             logger.error(f"  Replaced file failed the final integrity check | {final_path.name}")
             results[src_str] = ("error", str(final_path))
+            _error_details.setdefault(src_str, "the replaced file failed the final "
+                                               "integrity check")
             return
         promoted.add(src_str)
         logger.info(f" REPLACED (in place) | {final_path.name}")
@@ -4688,9 +4715,11 @@ def process_group(items, workers: int):
                         continue
                     if not it["in_place"] and it["write"].parent == final_path.parent:
                         # Beside-the-final uuid temp (no staging): same volume, so
-                        # os.replace is atomic and overwrites an existing output —
-                        # _promote_from_staging's shutil.move would NOT (os.rename
-                        # refuses an existing destination on Windows).
+                        # os.replace is atomic and overwrites an existing output.
+                        # (_promote_from_staging, the staging route, renames the
+                        # file into a temp in the destination folder, or on another
+                        # volume copies it and compares the copy, and only then puts
+                        # it over the final name; the staged file goes last.)
                         try:
                             _swap_into_place(it["write"], final_path)
                             moved = True
@@ -4717,6 +4746,7 @@ def process_group(items, workers: int):
                             moved = False
                         if not moved:
                             results[src_str] = ("error", final_str)
+                            _error_details.setdefault(src_str, _REPLACE_FAILED_DETAIL)
                             continue
                         promoted.add(src_str)
                         _note_promoted(src_str, final_path)
@@ -5384,7 +5414,10 @@ def _delete_gate(items, results, promoted, workers=1):
                     _rt_ok, detail = False, (f"the check itself failed "
                                              f"({type(e).__name__}: {e})")
                 if not _rt_ok:
-                    ok, reason = False, f"round-trip verification failed: {detail}"
+                    # R4-S4: a check a Ctrl+C cancelled says what the other
+                    # interrupted sources say.
+                    ok, reason = False, (detail if detail == "interrupted with Ctrl+C"
+                                         else f"round-trip verification failed: {detail}")
             decisions.append((it, status, final_path, ok, reason, True))
     finally:
         if check_pool is not None:
@@ -5803,7 +5836,8 @@ def _refresh_explorer_thumbnails(files, workers: int, dry_run: bool) -> int:
             counts[status] += 1
             done = sum(counts.values())
             left = (time.time() - t0) / done * (len(files) - done)
-            msg = (f"[{done}/{len(files)}] {status.upper()}"
+            msg = (f"[{done}/{len(files)}] "
+                   f"{'WOULD TRY' if dry_run and status == 'written' else status.upper()}"
                    f"{' (' + detail + ')' if detail else ''} | {f.name}"
                    f"{f'  ~{left / 60:.0f} min left' if done % 25 == 0 and left > 60 else ''}")
             (logger.error if status == "error" else logger.info)(msg)
@@ -5819,7 +5853,11 @@ def _refresh_explorer_thumbnails(files, workers: int, dry_run: bool) -> int:
             # waited for every one of them).
             pool.shutdown(wait=False, cancel_futures=True)
             raise
-    logger.info(f"Explorer thumbnails: {counts['written']} written, {counts['removed']} removed, "
+    # A-124: a dry run cannot know which small files the real run skips
+    # ("decodes fast without one"), so it says "would try", not "written".
+    _written = (f"{counts['written']} would be tried (the real run skips a file too "
+                f"small to need one)" if dry_run else f"{counts['written']} written")
+    logger.info(f"Explorer thumbnails: {_written}, {counts['removed']} removed, "
                 f"{counts['current']} already current, {counts['skipped']} skipped, "
                 f"{counts['error']} error(s)")
     if counts["reordered"]:
@@ -6485,6 +6523,7 @@ def main():
     log_file, _floor, _der_what = _configure_run(parser, args)
     if not args.dry_run:
         _warn_if_version_unknown("cjxl")     # #694
+    _warn_if_temp_path_long()               # R8b: only a warning
 
     logger.info(f"Input: {args.input}")
     logger.info(f"Mode: {args.mode} | distance: {CJXL_DISTANCE} | effort: {CJXL_EFFORT} | "
@@ -6941,7 +6980,7 @@ def main():
             if not args.dry_run:
                 items = [it for it in items if id(it) not in refused_ids]
                 provenance_refused = refused
-                for _l in _guard_refusal_hint(False):
+                for _l in _guard_refusal_hint(False, [_r for _, _r in _foreign]):
                     logger.error(_l)
 
     # In-place multi-page documents are replaced all-or-nothing: a page that
@@ -7234,7 +7273,7 @@ def main():
     failures.extend(counts["uncounted"])
 
     done_line = (f"\nDone: {ok} recompressed | {copied} copied | {overwritten} overwrites "
-                 f"| {skipped} skipped | {errors} errors")
+                 f"(incl. copies) | {skipped} skipped | {errors} errors")
     if n_aborted:
         done_line += f" ({n_aborted} not attempted — the run had already aborted)"
     logger.info(done_line)
@@ -7255,7 +7294,9 @@ def main():
                     f"infrared its TIFF carried.")
 
     _n_mem = sum(1 for _src, _detail in failures
-                 if any(s in str(_detail).lower() for s in _MEMORY_ERROR_SIGNATURES))
+                 if any(s in str(_detail).lower() for s in _MEMORY_ERROR_SIGNATURES)
+                 and not any(w in str(_detail).lower()
+                             for w in _NOT_MEMORY_WORDS))
     if _n_mem:
         logger.warning(f"{_n_mem} error(s) look like the system ran out of "
                        f"memory — lower --workers or WORKER_MEMORY_FRACTION, "

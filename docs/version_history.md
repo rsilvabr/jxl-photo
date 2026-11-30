@@ -153,6 +153,13 @@ its `xmpMM:History`. Since v2.31.1-dev12 — round R8c of the fixes of the
   (measured on an SSD: 1 000 pairs of 0.5 MB JPEGs, 0.2 s by the name,
   2.4 s by the bytes), with a progress line every ten seconds.
 
+R9: messages and tests (same version, no conversion changes): the
+encoder's `--help`, a dozen log and wizard texts that named the wrong cause,
+the `setup` (looks again after a write, no backup left by a failed write,
+quotes in PATH entries, an empty value refused in both scopes), a WARNING for
+a temp folder of 233-260 characters when ImageMagick is on the PATH, and
+tests that no longer fail on older Pythons or under load (#916-#931).
+
 ## v2.31.1-dev12
 
 **Not published: a development version** (2026-12-01), tagged in git with

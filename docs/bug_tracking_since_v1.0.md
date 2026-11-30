@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #916.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #932.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-109 — messages, the setup and the tests (no new version)](#round-109--messages-the-setup-and-the-tests-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #916–#931 (16) |
 | [Round-108 — a recovered copy proven by its content](#round-108--a-recovered-copy-proven-by-its-content-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published) | #915 (1) |
 | [Round-107 — paths, the tools' own folders, small exit codes, the wizard](#round-107--paths-the-tools-own-folders-small-exit-codes-the-wizard-2026-12-01) | 2026-12-01 | v2.31.1-dev12 (not published) | #897–#914 (18) |
 | [Round-106 — gates, deletes, overwrites and what photo-backup reads](#round-106--gates-deletes-overwrites-and-what-photo-backup-reads-2026-12-01) | 2026-12-01 | v2.31.1-dev11 (not published) | #877–#896 (20) |
@@ -126,6 +127,33 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-109 — messages, the setup and the tests (no new version) (2026-12-01)
+
+Round R9 of the fixes of the 2026-11-30 full audit: words, the `setup` and the
+tests only; no conversion, gate, write or argv changes and no new version
+(TOOLKIT_VERSION stays 2.31.1-dev13). Pinned by
+`tests/test_auditfix_r9_messages.py` and `tests/test_auditfix_r9_setup.py`
+(hostile folders), which fail on v2.31.1-dev13 but for their named controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 916 | A-114: the encoder's `--help` for `--explorer-thumbnail`, `--scan-distance` and `--thumbnail-mode` was behind the code (`auto` = every output when jxl-thumb is the registered handler; a scan also = no Software tag and no camera EXIF) | encoder | ✅ FIXED |
+| 917 | A-117: three gate texts of the JPEG transcoder named the wrong cause (a `--repair-jbrd` hint for an archive that is another JPEG's, "DELETING ... NO provenance check" before a reconstruction that can keep the file, a 16-bit `--format jpeg` refusal that does not say to name PNG) | transcoder | ✅ FIXED |
+| 918 | A-118: `--exiftool-ignore-minor` did not log "METADATA WRITTEN UNCHECKED" for maker notes spelled `MakerNoteUnknown` | decoder | ✅ FIXED |
+| 919 | A-122: manifest loader and recap texts — Direction compared in lower case, a UTF-16 CSV no longer called "ANSI", Excel's `sep=` line ignored, a tab-separated header refused by name, the recompressor's `Done:` line says `overwrites (incl. copies)` | wizard, recompressor | ✅ FIXED |
+| 920 | A-124: the dry run of menu 6 said `N written` for files the real run skips as too small; it says `would be tried` | recompressor | ✅ FIXED |
+| 921 | A-125: five wizard texts with the wrong cause (menu 7's rc, rc 1 "Conversion failed", "Repeat last job"'s first question, menu 5's second question, the mode-8 line of the table) | wizard | ✅ FIXED |
+| 922 | A-147: a TIFF whose marker could not be read was called "the original master" with "--overwrite" as the way out; the decoder's delete counts now start at 0 in each run | decoder | ✅ FIXED |
+| 923 | A-148: the "renamed folder / turn the guard off" hint was printed for refusals that are not about a renamed folder (marks that could not be read, a JPEG archive) | common, encoder, decoder, recompressor | ✅ FIXED |
+| 924 | A-151: a `REPLACE FAILED` of the recompressor reached the end-of-run list as just `error`; the `%`-path ExifTool message said only "could not read" | recompressor, common | ✅ FIXED |
+| 925 | A-163: a truncated JXL got the "ran out of memory — lower --workers" hint | recompressor | ✅ FIXED |
+| 926 | A-080: `setup` `[f]` went on with the report made before the first write (it could offer to remove the entry the step before had just put first); it now looks again after every write | wizard (setup) | ✅ FIXED |
+| 927 | A-102: a PATH write that failed left its backup as the newest one, so `[z]` pointed at a no-op (the user scope and the elevated plan) | wizard (setup) | ✅ FIXED |
+| 928 | A-103: a `;` inside quotes split a PATH entry, and a fix could write a PATH with an odd quote; the split respects quotes and an entry with an unpaired quote gets no fix | wizard (setup) | ✅ FIXED |
+| 929 | A-153: the system plan said "not readable" for an empty value and the user scope wrote it; both scopes refuse it with the same words | wizard (setup) | ✅ FIXED |
+| 930 | A-144: tests red on Python 3.9–3.12.6 (argparse, 12-bit TIFF) and two load-sensitive clocks (Ctrl+C, batch stall); a literal `recovered_jpeg` in a test | tests | ✅ FIXED |
+| 931 | Review texts: R4-S4 (the recompressor's Ctrl+C reason), R5-S2/S3 (menu 9 → 2 sentence, `-> Optional[bool]`), R8a-S1/D13 (folder names as spelled; a stale comment), R8b (the Ctrl+C line outside the pool; a WARNING for a 233–260 character temp folder with ImageMagick) | all | ✅ FIXED |
 
 ## Round-108 — a recovered copy proven by its content (2026-12-01)
 
