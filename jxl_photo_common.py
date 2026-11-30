@@ -26,7 +26,6 @@ are the scripts' (a function here reaches them as g.np, g.Image, ...).
 import atexit
 import base64
 import contextlib
-import functools
 import hashlib
 import io
 import json
@@ -45,7 +44,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev4"
+TOOLKIT_VERSION = "2.31.1-dev5"
 
 
 class Script:
@@ -2117,13 +2116,21 @@ _VERSION_STDIN = subprocess.DEVNULL
 _VERSION_PROBE_TIMEOUTS = (10, 60)
 
 
-@functools.lru_cache(maxsize=None)
 def _tool_version(exe: str):
     """Return (major, minor, patch) of a cjxl/djxl-like tool, or None if unknown.
     stdin is NUL: a tool that read it would take a line of a --serve process's
     jobs. A probe that fails or times out is tried once more with a longer
-    limit; a version still unknown is None for the whole run, and the scripts
-    that encode say so at their start (_warn_if_version_unknown)."""
+    limit; the scripts that encode say at their start when the version is
+    unknown (_warn_if_version_unknown).
+
+    Only a version FOUND is remembered (for the process; cache_clear()
+    forgets it): an unknown one is probed again at the next call (A-093 — an
+    lru_cache kept the None of one probe that timed out under load for every
+    later job of a --serve process, each JPEG archive without
+    --jpeg_reconstruction_lfs=0, #669)."""
+    found = _tool_version._found.get(exe)
+    if found is not None:
+        return found
     for timeout in _VERSION_PROBE_TIMEOUTS:
         try:
             # In a process group of its own (C4): a probe killed by the first
@@ -2136,8 +2143,16 @@ def _tool_version(exe: str):
             continue
         m = re.search(r"v?(\d+)\.(\d+)\.(\d+)", out)
         if m:
-            return tuple(int(x) for x in m.groups())
+            version = tuple(int(x) for x in m.groups())
+            _tool_version._found[exe] = version
+            return version
     return None
+
+
+# The versions _tool_version found (never an unknown one); cache_clear()
+# keeps the name the lru_cache had (the tests and the serve loop call it).
+_tool_version._found = {}
+_tool_version.cache_clear = _tool_version._found.clear
 
 
 def _warn_if_version_unknown(g, exe: str) -> None:
@@ -3113,6 +3128,9 @@ _STRUCT_WRITE = re.compile(r"-([^=<>+{]*?)\+?=\{")
 # A tag written from a FILE (-TAG<=FILE): ExifTool answers one it cannot open
 # with "Error opening file" and exit status 0 (_unread_source_failed).
 _FILE_SOURCE_LINE = re.compile(r"-[\w:#-]+<=")
+# ExifTool's answer to a -TAG<=FILE whose content it refused (A-044): exit
+# status 0, nothing written (_unread_source_failed).
+_REFUSED_SOURCE_DATA = re.compile(r"Invalid XMP data|Warning: Invalid [^\r\n]* data for", re.I)
 
 
 class _ExiftoolGone(Exception):
@@ -3251,11 +3269,16 @@ def _unread_source_failed(g, lines, r):
     and exit status 0, and the output then lacks all that file held — the
     #550 class (Fable's review, M1: a decoded TIFF without its XMP and its
     jxlphoto-src marker reported OK; the encoder's -XMP<= and -Exif<=
-    preloads got the same answer)."""
+    preloads got the same answer).
+
+    The same for a FILE it opened and refused (A-044, decision #11): "Invalid
+    XMP data for XMP:XMP" (or "Invalid ... data for" another tag), also exit
+    0 with nothing written — a TIFF whose XMP packet was cut short gave a
+    master "OK" without any of it, and the TIFF was deleted."""
     if getattr(r, "returncode", 1) != 0:
         return r
     err = r.stderr if isinstance(r.stderr, str) else (r.stderr or b"").decode("utf-8", "replace")
-    if "Error opening file" not in err or not any(
+    if not ("Error opening file" in err or _REFUSED_SOURCE_DATA.search(err)) or not any(
             _FILE_SOURCE_LINE.match(str(a).strip()) for a in lines):
         return r
     return g._CompletedProcess(r.args, 1, r.stdout, r.stderr)
@@ -5250,9 +5273,117 @@ def _exiftool_source(g, path, tmp_dir, ifd=0) -> str:
                        f"{g._stderr_tail(r.stderr or r.stdout) or f'exit {r.returncode}, no message'}")
 
 
+# What ExifTool says when it could not parse a file's XMP packet or one of
+# its boxes/segments (the owner's decision #11, R2 of the 2026-11-30 audit):
+# it then answers exit 0 with the tags of that part MISSING, which a reader
+# took for "the file has none". Lower case, matched in a message; a
+# "[minor]" message never counts (ExifTool's own word for "harmless").
+# Surveyed on every fixture (R2): no intact photo gives one of these; an
+# EXIF oddity of an intact JPEG ("Invalid PrintIM header", "Bad offset for
+# IFD1 ...") stays out, and so does "JPEG format error" (a JPEG cut in its
+# image data: the metadata before the cut was read, and a damaged export is
+# replaced with a warning under --overwrite, review 261127 S1). "Invalid XMP
+# data" only, never any "invalid xmp": a UTF-16 packet gives "Invalid XMP
+# encoding marker" and is read in full (F3-1/p12's control). The two
+# "Missing ... terminator" are the XMP parser's other ways of giving up
+# (XMP.pm, next to "XMP format error": a packet cut inside a CDATA section or
+# a comment).
+_EXIFTOOL_UNREADABLE = ("xmp format error", "empty xmp", "invalid xmp data", "truncated",
+                        "error reading", "missing cdata terminator",
+                        "missing comment terminator")
+# "Truncated PNG image" (or "... IEND chunk") is "JPEG format error"'s twin:
+# a PNG cut in its IMAGE data, its metadata chunks before the cut read in
+# full. Left out like it (the review of R2): with "truncated" alone a cut PNG
+# export was "unread" and refused, where the 261127 decision replaces a
+# damaged export with a WARNING under --overwrite, as it still did a JPEG.
+_EXIFTOOL_IMAGE_CUT = re.compile(r"truncated png (?:image|iend chunk)")
+
+
+def _exiftool_unreadable(text):
+    """The ExifTool message in `text` (a stderr text, a JSON Warning value or
+    a list of them) that says the XMP or a box/segment of the file could not
+    be parsed (_EXIFTOOL_UNREADABLE), or None. One copy for every reader
+    (decision #11): such an answer is "cannot tell", never "no tag". A
+    "[minor]" message never matches, nor a PNG cut in its image data
+    (_EXIFTOOL_IMAGE_CUT)."""
+    if not text:
+        return None
+    for item in (text if isinstance(text, (list, tuple)) else [text]):
+        for line in str(item).splitlines():
+            low = line.lower()
+            if "[minor]" in low or _EXIFTOOL_IMAGE_CUT.search(low):
+                continue
+            if any(p in low for p in _EXIFTOOL_UNREADABLE):
+                return line.strip()
+    return None
+
+
+# The options that put EVERY warning and error of a file into its JSON entry
+# (_plain_entry reads them back). -Warning alone gives the FIRST warning
+# only: a harmless one of the EXIF ("Invalid PrintIM header", "[minor]
+# Unrecognized MakerNotes" — the Exif box comes before the XMP box) hid the
+# "XMP format error" behind it, and such a file was "answered, no marker"
+# again (the review of R2; measured on ExifTool 13.59). -G4 names the copies
+# of a tag ("Copy1:Warning", ...) and so keeps them all.
+_ALL_WARNINGS_ARGS = ("-G4", "-Warning", "-Error")
+_G4_KEY = re.compile(r"(?:Copy(\d+))?:(.+)", re.S)
+
+
+def _plain_entry(entry):
+    """In place, and returned: one file's JSON entry asked with
+    _ALL_WARNINGS_ARGS under the tag names an entry has without -G4. The
+    first copy of a tag (":Relation", else the lowest "CopyN:Relation") takes
+    the plain name — the one ExifTool gives without -G4; "Warning" and
+    "Error" become the list of ALL the file's messages, in order (absent
+    when there is none). An entry that already has plain names (a test's
+    stand-in, a second call) stays as it is."""
+    if not isinstance(entry, dict):
+        return entry
+    copies = []
+    for key in list(entry):
+        m = _G4_KEY.fullmatch(key) if isinstance(key, str) else None
+        if m:
+            copies.append((int(m.group(1) or 0), m.group(2), entry.pop(key)))
+    said = {}
+    for name in ("Warning", "Error"):
+        if name in entry:
+            value = entry.pop(name)
+            said[name] = list(value) if isinstance(value, (list, tuple)) else [value]
+    for _n, name, value in sorted(copies, key=lambda c: c[0]):
+        if name in ("Warning", "Error"):
+            said.setdefault(name, []).extend(
+                value if isinstance(value, (list, tuple)) else [value])
+        else:
+            entry.setdefault(name, value)
+    for name, values in said.items():
+        values = [v for v in values if v not in (None, "")]
+        if values:
+            entry[name] = values
+    return entry
+
+
+def _batch_entry_unreadable(entry):
+    """Why a batch entry (one file's JSON from a head with _ALL_WARNINGS_ARGS,
+    through _plain_entry) is not an answer: its Error, or a Warning
+    _exiftool_unreadable knows; None for a clean answer."""
+    if not isinstance(entry, dict):
+        return None
+    err = entry.get("Error")
+    if err:
+        return " | ".join(str(e) for e in err) if isinstance(err, (list, tuple)) else str(err)
+    return _exiftool_unreadable(entry.get("Warning"))
+
+
 _SOURCE_TAG_ARGS = ["-j", "-s", "-s", "-XMP-xmp:CreatorTool", "-XMP-dc:Relation",
                     "-IFD0:ResolutionUnit#", "-IFD0:XResolution#", "-IFD0:YResolution#",
-                    "-XMP-exif:PixelXDimension", "-XMP-exif:PixelYDimension"]
+                    "-XMP-exif:PixelXDimension", "-XMP-exif:PixelYDimension",
+                    # R2 (A-012): ExifTool prints a file's warnings on stderr
+                    # only when it found NONE of the tags asked; with the EXIF
+                    # resolution there, an XMP it could not parse said
+                    # nothing. Asked, the warnings are in the JSON (measured)
+                    # — all of them with -G4 (_ALL_WARNINGS_ARGS; -Error is
+                    # left out: a non-zero exit already raises).
+                    "-G4", "-Warning"]
 # Files changed less than this long ago are never answered from the cache: a
 # same-size rewrite inside a coarse clock tick (2 s on FAT) keeps the key.
 _SOURCE_TAGS_SETTLED = 5.0
@@ -5262,7 +5393,9 @@ def _source_tags(g, jxl_path) -> dict:
     """exiftool's JSON entry of one file for _SOURCE_TAG_ARGS (the XMP
     CreatorTool and Relation the colour and provenance code reads, the EXIF
     resolution a JPEG derivative carries over, the XMP pixel dimensions a
-    resized one rewrites). Raises on failure.
+    resized one rewrites). Raises on failure: no answer, a non-zero exit, or
+    a message that the XMP or a box could not be parsed (A-012,
+    _exiftool_unreadable) — and then nothing is cached.
 
     One process answers all of them, and the entry is kept for the run in
     the script's _SOURCE_TAGS_CACHE (when it has one) while the file keeps its
@@ -5284,9 +5417,18 @@ def _source_tags(g, jxl_path) -> dict:
             if hit is not None:
                 return hit
     r = g._run_exiftool_argfile(_SOURCE_TAG_ARGS + [str(p)], timeout=g.EXIFTOOL_TIMEOUT)
-    if not r.stdout:
-        raise RuntimeError(f"exiftool could not read {p.name} (rc={r.returncode})")
-    entry = json.loads(r.stdout)[0]
+    if not r.stdout or r.returncode != 0:
+        raise RuntimeError(f"exiftool could not read {p.name} (rc={r.returncode})"
+                           + (f": {g._stderr_tail(r.stderr)}" if r.stderr else ""))
+    # A-012 (decision #11): an XMP ExifTool could not parse answers exit 0
+    # with the tags missing — "cannot tell", never "no token". The warning is
+    # in the entry (-Warning) or on stderr (the file's own name taken out of
+    # ExifTool's " - <path>" first).
+    entry = _plain_entry(json.loads(r.stdout)[0])
+    _why = (_exiftool_unreadable(entry.pop("Warning", None))
+            or _exiftool_unreadable(str(r.stderr or "").replace(str(p), "")))
+    if _why:
+        raise RuntimeError(f"exiftool could not read the metadata of {p.name}: {_why}")
     if key is not None:
         if len(cache) >= 512:
             cache.clear()
@@ -5359,7 +5501,7 @@ def _origin_read_args(path):
     """The exiftool command _read_origin_inputs runs (and a prefetch may run
     for it)."""
     return ["-j", "-XMP-dc:Relation", "-XMP-dc:Description", "-EXIF:Software",
-            "-XMP-xmpMM:HistoryParameters", str(path)]
+            "-XMP-xmpMM:HistoryParameters", "-G4", "-Warning", str(path)]
 
 
 def _origin_unread(g, path):
@@ -5383,7 +5525,8 @@ def _origin_unread_of(g, path) -> bool:
 def _read_origin_inputs(g, path):
     """(dc:Relation tokens, has_record) of an INPUT file, for
     _origin_for_output. tokens is None when exiftool could not read the file
-    (no answer, or no entry for it): the caller then writes no origin
+    (no answer, no entry for it, or an XMP it could not parse): the caller
+    then writes no origin
     (unknown is never guessed) and a run that deletes keeps it
     (_origin_unread)."""
     try:
@@ -5393,8 +5536,13 @@ def _read_origin_inputs(g, path):
         data = json.loads(r.stdout)
         if not data:
             return _origin_unread(g, path)
-        entry = data[0]
+        entry = _plain_entry(data[0])
     except Exception:
+        return _origin_unread(g, path)
+    # An XMP ExifTool could not parse (R2, A-090): "cannot tell", never a
+    # clean input. -G4 -Warning is asked (every warning, _plain_entry): on
+    # stderr they come only when none of the tags asked was found.
+    if _batch_entry_unreadable(entry):
         return _origin_unread(g, path)
     rel = entry.get("Relation")
     values = [] if rel is None else (rel if isinstance(rel, list) else [rel])
@@ -5428,9 +5576,21 @@ def _exiftool_batch(g, paths, head, label, on_data, on_no_output=None, on_error=
     A JXL container is read from a metadata stub (#676, _batch_on_stubs):
     exiftool reads the whole JXL to answer any question (50 MB for a 48 MB
     master, -fast or not), so a run with nothing to do read the library in
-    full (86 GB for one year of masters) before its first file."""
+    full (86 GB for one year of masters) before its first file.
+
+    Every head also asks -G4 -Warning -Error (_batch_head; decision #11):
+    with a list of tags ExifTool puts the warning that it could not parse a
+    file's XMP into the JSON only when asked — and only the file's FIRST
+    warning without -G4 — and the entry otherwise came back with the tag
+    missing: "answered, no marker". Before on_data, each entry gets its plain
+    tag names back (_plain_entry), each one that is not an answer
+    (_batch_entry_unreadable) is reduced to its SourceFile and an Error
+    naming why, and the Warning is taken out of every entry: each reader
+    then writes ITS "cannot tell" for an Error entry, and none reads Warning
+    or Error as data."""
     if not paths:
         return
+    head = _batch_head(head)
     _prog = g._batch_read_state(label, len(paths)) if progress else None
     for i in range(0, len(paths), batch):
         chunk = paths[i:i + batch]
@@ -5447,6 +5607,7 @@ def _exiftool_batch(g, paths, head, label, on_data, on_no_output=None, on_error=
                         on_no_output(chunk, r)
                     continue
                 data = json.loads(r.stdout)
+            _mark_unreadable_entries(data)
             on_data(chunk, r, data)
         except Exception as e:
             if on_error is not None:
@@ -5454,6 +5615,37 @@ def _exiftool_batch(g, paths, head, label, on_data, on_no_output=None, on_error=
         finally:
             if on_done is not None:
                 on_done(chunk)
+
+
+# Asked by every planning-time batch (_batch_head): see _exiftool_batch.
+_BATCH_UNREADABLE_TAGS = _ALL_WARNINGS_ARGS
+
+
+def _batch_head(head) -> tuple:
+    """`head` with -G4, -Warning and -Error added (once)."""
+    head = tuple(head)
+    low = {str(a).lower() for a in head}
+    return head + tuple(t for t in _BATCH_UNREADABLE_TAGS if t.lower() not in low)
+
+
+def _mark_unreadable_entries(data) -> None:
+    """In place, for _exiftool_batch: every entry gets its plain tag names
+    (_plain_entry); one that is not an answer (_batch_entry_unreadable)
+    becomes {SourceFile, Error: why}; the Warning key leaves every entry (no
+    reader reads it as data)."""
+    if not isinstance(data, list):
+        return
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        why = _batch_entry_unreadable(_plain_entry(entry))
+        entry.pop("Warning", None)
+        if why:
+            src = entry.get("SourceFile")
+            entry.clear()
+            if src is not None:
+                entry["SourceFile"] = src
+            entry["Error"] = why
 
 
 def _batch_exiftool(g, head, names):
@@ -5494,7 +5686,10 @@ def _batch_on_stubs(g, head, chunk):
     file that cannot have one (not a well-formed container) is read itself in
     the same call. Anything less than a clean answer for every stub — a
     non-zero exit, an Error entry, a missing entry, a stall — returns None:
-    the readers' "cannot tell" stays about the files, never about a stub."""
+    the readers' "cannot tell" stays about the files, never about a stub. A
+    stub's warning that its XMP or a box could not be parsed is not a clean
+    answer either (R2; measured on every fixture JXL: a stub warns exactly
+    when its file does)."""
     stub_dir = None
     try:
         names, stub_of = [], {}
@@ -5524,10 +5719,13 @@ def _batch_on_stubs(g, head, chunk):
             return None
         seen = set()
         for entry in data:
-            source = entry.get("SourceFile") if isinstance(entry, dict) else None
+            source = _plain_entry(entry).get("SourceFile") if isinstance(entry, dict) else None
             key = os.path.normcase(str(Path(source))) if source else None
             if key in stub_of:
-                if entry.get("Error"):
+                # An Error, or a warning that the XMP or a box could not be
+                # parsed (R2): not a clean answer — the chunk is read from
+                # its files, so "cannot tell" is about the file, never a stub.
+                if _batch_entry_unreadable(entry):
                     return None
                 entry["SourceFile"] = stub_of[key]
                 seen.add(key)
@@ -5554,7 +5752,9 @@ def _read_source_markers_batch(g, outputs: list) -> dict:
     'unread': True — "cannot tell" is not "no marker" (X-A of the 2026-11-03
     audit): an overwrite guard that took a failed batch for a legacy,
     markerless archive let the overwrite through. Unread = the batch failed
-    or stalled, or exiftool returned no entry (or an Error) for that file.
+    or stalled, or exiftool returned no entry (or an Error) for that file —
+    an Error includes an XMP ExifTool could not parse (A-011: such a master
+    read as "no marker", and every overwrite guard let it be written over).
     """
     markers = {str(o): {"src": None, "srcsum": None} for o in outputs}
     # normcase -> the exact key the caller will look up by.
@@ -5630,8 +5830,8 @@ def _read_derived_markers_batch(g, paths: list) -> dict:
     def on_data(chunk, r, data):
         for entry in data:
             src = entry.get("SourceFile")
-            if src is None:
-                continue
+            if src is None or entry.get("Error"):
+                continue        # not an answer (R2): stays False, "cannot tell"
             key = os.path.normcase(str(Path(src)))
             if key not in index:
                 continue

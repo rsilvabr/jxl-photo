@@ -60,7 +60,10 @@ def test_keep_reason_per_output(tmp_path):
     src = d / "DSC_0001 (2).jxl"
     # An ordinary 8-bit codestream header (8x8, all defaults): since R1 a JXL
     # whose header cannot be read (and no jxlinfo answer) is kept (A-008).
-    src.write_bytes(b"\xff\x0a\x41\x02")
+    # Since R2 its metadata must be readable too (ExifTool calls the 4 bytes
+    # alone a "File format error", and a read that fails keeps the JXL): the
+    # header followed by a little padding reads cleanly.
+    src.write_bytes(b"\xff\x0a\x41\x02" + b"\x00" * 16)
     jpg = d / "DSC_0001 (2).jpg"
     jpg.write_bytes(b"\xff\xd8\xff\xd9")
     assert tra._lossy_decode_keep_reason(src, jpg)

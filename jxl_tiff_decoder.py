@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev4"
+TOOLKIT_VERSION = "2.31.1-dev5"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1113,6 +1113,11 @@ def _xmp_icc_jxls_batch(jxls: list) -> set:
 
     def on_data(chunk, r, data):
         for entry in data:
+            if entry.get("Error"):
+                # No answer (an XMP ExifTool could not parse too, R2): counted
+                # in, like a batch that failed.
+                found.add(os.path.normcase(str(Path(entry.get("SourceFile", "")))))
+                continue
             _rel = entry.get("Relation")
             _toks = [] if _rel is None else (_rel if isinstance(_rel, list) else [_rel])
             if _carried_icc(str(entry.get("CreatorTool") or ""), _toks):
@@ -4039,6 +4044,7 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
     markers: dict = {str(j): {'group': None, 'inherited': False, 'subfiletype': 0, 'grayscale': False, 'depth': None, 'page': None, 'pages': None, 'thumb': False, 'srcsum': None, 'extrasamples': None, 'tifftags': None, 'derived': False} for j in jxls}
     # normcase -> the exact key the caller will look up by.
     index = {os.path.normcase(str(j)): str(j) for j in jxls}
+    answered = set()
 
     def on_no_output(chunk, r):
         # Fail closed for the delete gate: standalone defaults are the
@@ -4076,8 +4082,15 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
             _mpg_marker_failures.update(os.path.normcase(str(j)) for j in chunk)
         for entry in data:
             src = entry.get("SourceFile")
+            # A-087: only a clean entry is an answer — an Error (an XMP
+            # ExifTool could not parse too, R2) or no entry at all leaves the
+            # file standalone for DECODING and in _mpg_marker_failures for the
+            # delete gate (on_done), like a batch that failed.
+            if src is None or entry.get("Error"):
+                continue
+            answered.add(os.path.normcase(str(Path(src))))
             rel = entry.get("Relation")
-            if src is None or rel is None:
+            if rel is None:
                 continue
             # Relation may be a string or a list depending on cardinality.
             # A SCALAR is one value, not a comma-separated list: splitting it
@@ -4160,8 +4173,20 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
                        f"sources this run")
         _mpg_marker_failures.update(os.path.normcase(str(j)) for j in chunk)
 
+    def on_done(chunk):
+        # A-087: a file this chunk got no clean entry for (missing, an Error,
+        # a path that came back as another one) is unread, never standalone.
+        missing = [j for j in chunk if os.path.normcase(str(j)) not in answered
+                   and os.path.normcase(str(j)) not in _mpg_marker_failures]
+        if missing:
+            logger.warning(f"Multipage markers of {len(missing)} file(s) could not be read; "
+                           f"treated as standalone — the delete gate will KEEP their sources "
+                           f"this run")
+            _mpg_marker_failures.update(os.path.normcase(str(j)) for j in missing)
+        answered.clear()
+
     _exiftool_batch(jxls, _RELATION_BATCH_HEAD, "Multipage markers", on_data,
-                    on_no_output=on_no_output, on_error=on_error)
+                    on_no_output=on_no_output, on_error=on_error, on_done=on_done)
     return markers
 
 
@@ -5403,7 +5428,7 @@ def main():
                                    f"could not be read")
                     continue
                 _blocked.append((_t, "its provenance markers could not be read (the "
-                                     "exiftool batch failed or stalled) — re-run once "
+                                     "exiftool batch failed or stalled, or its XMP could not be parsed) — re-run once "
                                      "exiftool reads the folder again"))
                 continue
             _unmarked = not (_info.get("src") or _info.get("srcsum"))

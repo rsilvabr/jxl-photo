@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #780.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #788.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-100 — an XMP ExifTool could not parse read as "no tag"](#round-100--an-xmp-exiftool-could-not-parse-read-as-no-tag-2026-11-30) | 2026-11-30 | v2.31.1-dev5 (not published) | #780–#787 (8) |
 | [Round-99 — a file that could not be read was taken for one without a record](#round-99--a-file-that-could-not-be-read-was-taken-for-one-without-a-record-2026-11-30) | 2026-11-30 | v2.31.1-dev4 (not published) | #770–#779 (10) |
 | [Round-98 — a Ctrl+C reached the tools; an edited export was written over](#round-98--a-ctrlc-reached-the-tools-an-edited-export-was-written-over-2026-11-27) | 2026-11-27 | v2.31.1-dev2 (not published) | #767–#769 (3) |
 | [Round-97 — Python 3.13's thread for a child's input](#round-97--python-313s-thread-for-a-childs-input-2026-11-27) | 2026-11-27 | v2.31.1-dev1 (not published) | #766 (1) |
@@ -117,6 +118,33 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-100 — an XMP ExifTool could not parse read as "no tag" (2026-11-30)
+
+Round R2 of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-011, A-012, A-044, A-047, A-048,
+A-087, A-090, A-093, the owner's decision #11: "one helper; error and
+keep"). ExifTool answers a file whose XMP packet it cannot parse with exit 0
+and the XMP tags missing; with a list of tags, its warning reaches the JSON
+only when `-Warning` is asked, and stderr only when none of the tags asked
+was found. One helper, `_exiftool_unreadable` (common), now names such an
+answer for every reader, and a "cannot tell" is never cached. Rare cases
+all: one damaged byte in a packet, a packet cut short, a temp disk full
+during the ICC test, a version probe that timed out under load. Fixed with
+`tests/test_auditfix_r2_exiftool_unreadable.py` (real codecs and ExifTool,
+hostile folders), which fails on v2.31.1-dev4, plus a case each in
+`tests/test_exiftool_stay_open.py` and `tests/test_planning_stubs.py`.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 780 | A-011: the provenance batch (`_read_source_markers_batch`) asked only `-XMP-dc:Relation`; a master whose XMP ExifTool could not parse came back "answered, no marker", and with `--overwrite` every backend's guard let a run write over what was another photo's only copy. The batch engine (`_exiftool_batch`) now asks `-G4 -Warning -Error` in every head (`-G4`: every warning of the file — `-Warning` alone gives the first, and a harmless EXIF one such as "Invalid PrintIM header" hid the XMP's; `_plain_entry` gives the plain tag names back) and reduces an entry that is not an answer (`_batch_entry_unreadable`: an Error, or a warning `_exiftool_unreadable` knows) to its SourceFile and an Error: the file is `unread`, refused. A stub that warns sends its chunk to the files (#676's rule; measured: a stub warns exactly when its file does). | jxl_photo_common.py, the four backends | Fixed |
+| 781 | A-012: `_source_tags` raised only on an empty answer: the same XMP read as "no token", and a JXL → 16-bit PNG run with `--delete-source` deleted the master the #734/#691 gates keep; a JPEG export came out "OK" without its XMP. It now asks `-G4 -Warning` too (on stderr the warning comes only when no tag asked was found — with the EXIF resolution there, never) and raises on a non-zero exit or such a warning, caching nothing. The recompressor's orientation-marker read no longer swallows the failure. | jxl_photo_common.py, jxl_recompressor.py | Fixed |
+| 782 | A-044: `-XMP<=FILE` with a block ExifTool opens and refuses ("Invalid XMP data for XMP:XMP") answers exit 0 and writes nothing: a TIFF whose XMP packet was cut short gave a master "OK" without any of it, and `--delete-source` deleted the TIFF. `_unread_source_failed` makes that a failed command, like "Error opening file" (#686). A packet the extraction itself cannot parse ("XMP format error", then "Nothing to write") is not "no XMP" either (`extract_xmp_original`). | jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
+| 783 | A-047: the cautious ICC test read any error exit of cjxl, twice, as "cjxl refuses this profile" and cached "skip": a cjxl that could not WRITE its test file (a full temp disk) made every later lossy master of that profile carry sRGB in its codestream. The exit is a verdict now only when the same command on the image without the profile works; else "cannot tell" (nothing cached). The test folder is made in `TEMP_DIR`, and the cache's generation is `t=4`. | jxl_tiff_encoder.py | Fixed |
+| 784 | A-048: the encoder's reads of the TIFF's extracted XMP (`read_existing_relation`, `read_existing_description`, `read_existing_creator_tool`) answered `[]` / `""` when the read failed (a kept-open ExifTool that died mid-batch answers -1): the user's dc:Relation values were cleared, reported OK. They raise now on a non-zero exit or an unparsed XMP; `extract_xmp_original` says "no XMP" only when ExifTool answered that. | jxl_tiff_encoder.py | Fixed |
+| 785 | A-087: the decoder's multipage reader left a file with no entry in the batch's answer (or one that came back under another path) standalone, outside `_mpg_marker_failures`: its page could be decoded and deleted alone, the group left incomplete. Only a clean entry is an answer now; the rest go to the failures and the delete gate keeps their group. | jxl_tiff_decoder.py | Fixed |
+| 786 | A-090: the other readers had A-011's hole — the recompressor's encode record ("no record" → ON_UNKNOWN instead of #690's `skip_unread`), page groups and page counts (complete), the derived label (`None`, "not a derivative"), the decoder's profile preview, the origin read (`_read_origin_inputs`, a clean input). Each now writes its own "cannot tell" for an entry that is not an answer; the recompressor's two group readers also for a file with no entry. | jxl_photo_common.py, jxl_recompressor.py, jxl_tiff_decoder.py | Fixed |
+| 787 | A-093: `_tool_version` was an `lru_cache` that kept a probe's `None`: one probe that timed out under load left every later job of a `--serve` process without the libjxl 0.13 flags (#669, #670). Only a version found is remembered now; an unknown one is probed again at the next call. | jxl_photo_common.py | Fixed |
 
 ## Round-99 — a file that could not be read was taken for one without a record (2026-11-30)
 

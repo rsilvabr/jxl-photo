@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev5](#v2311-dev5) | 2026-11-30 | Development version, not published (tag only). A file whose XMP ExifTool cannot parse is "cannot tell" for every reader: never written over, never deleted on its word; a failed ICC test or version probe is no longer remembered (#780–#787). |
 | [v2.31.1-dev4](#v2311-dev4) | 2026-11-30 | Development version, not published (tag only). A file that could not be read is no longer taken for one without a record: a JPEG archive held by another program for an instant, a float JXL without jxlinfo, a decoded TIFF without a pixel record, a PNG export retouched in ImageMagick are kept or refused (#770–#779). |
 | [v2.31.1-dev3](#v2311-dev3) | 2026-11-28 | Development version, not published (tag only). `--delete-source` keeps a TIFF encoded above distance 0.1 (`MASTER_MAX_DISTANCE`): its JXL is written, but it is not an archive of the TIFF. |
 | [v2.31.1-dev2](#v2311-dev2) | 2026-11-27 | Development version, not published (tag only). A Ctrl+C lets the files in progress finish (the tools no longer receive it); the transcoder's JPEG/PNG exports record their image data and an edited one is not written over; `setup` says what Windows really starts. |
@@ -124,6 +125,39 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev5
+
+**Not published: a development version** (2026-11-30), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev5` in
+its `xmpMM:History`. Since v2.31.1-dev4 — the second round of fixes of the
+2026-11-30 audit; rare cases, each needs a damaged file or an unusual moment:
+
+- A file whose XMP packet ExifTool cannot parse (one damaged byte is enough)
+  is "cannot tell" everywhere, never "no marker": every overwrite guard
+  refuses to write over it, the recompressor leaves it as it is and counts
+  an error, the decoder keeps the JXLs of a page group that holds one, and
+  a 16-bit PNG export with `--delete-source` keeps such a master. A JPEG or
+  PNG export of it is an error instead of a file without its XMP.
+- A TIFF whose XMP packet is cut short is an error of the encoder (its
+  master came out "OK" without the XMP, and `--delete-source` deleted the
+  TIFF); so is a failed read of the TIFF's XMP fields.
+- The cautious ICC test no longer caches "skip" when cjxl could not write
+  its test file (a full temp disk): the profile is tested again at the next
+  file. The cache's test generation is `t=4`, so each profile is tested
+  once more.
+- The decoder's page-group reader keeps a page that got no answer from
+  ExifTool out of any delete.
+- A version probe of cjxl/djxl that failed is tried again at the next call
+  (in `--serve`, at the next job) instead of for the whole process.
+
+For upgrading.md at the release:
+
+- A JXL whose XMP ExifTool cannot parse now stops a run that would write
+  over it, delete it or recompress it (exit 1 for that file); repair or
+  replace the file. Masters made from TIFFs with a damaged XMP packet:
+  see `docs/known_issues.md`.
+- The ICC test cache is refreshed once (generation `t=4`).
 
 ## v2.31.1-dev4
 

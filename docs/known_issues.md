@@ -38,6 +38,57 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A master without the TIFF's XMP when its packet was damaged — before v2.31.1-dev5 (#782, #784)
+
+**What:** a TIFF whose XMP packet ExifTool cannot parse (cut short by a
+crash or another program, one damaged byte) gave a master reported OK
+without any of that XMP — title, keywords, rating, a scanner's own
+namespace — and `--delete-source` deleted the TIFF. More rarely, a read of
+the TIFF's XMP fields that failed for an instant (an ExifTool stopped mid
+read) left out the user's own `dc:Relation` values the same way. The
+pixels, the EXIF and the colour profile were kept.
+**Which files:** masters made that way by any version before v2.31.1-dev5.
+**How to tell:** while the TIFF is still there, ExifTool names its damaged
+packet (in `cmd`):
+
+```
+exiftool -r -ext tif -ext tiff -if "$Warning =~ /XMP format error|Invalid XMP/i" -p "$Directory/$FileName" "D:\Photos"
+```
+
+A failed read left no trace and cannot be found.
+**What to do:** repair the TIFF's XMP in the program that wrote it (or
+accept it as lost), then encode it again with `--overwrite`. When the TIFF
+was deleted, its XMP was already damaged there: the master holds everything
+else.
+
+### A master whose codestream says sRGB after a failed ICC test — before v2.31.1-dev5 (#783)
+
+**What:** with the cautious ICC strategy (the default), the first file of
+each colour profile is tested with a small cjxl/djxl round trip. When cjxl
+could not even write its test file (a full temp disk, an antivirus holding
+it), that was taken for "cjxl refuses this profile" and "skip" was cached
+for good: every later lossy master of that profile was written with sRGB in
+its codestream and the real profile in XMP only. The toolkit's decoder
+takes the XMP profile, so a TIFF decoded from such a master is right; other
+viewers show the master's colours wrong (dull, like an untagged wide-gamut
+file).
+**Which files:** lossy masters of a wide-gamut profile (ProPhoto, Adobe RGB,
+Display P3...) written after such a test by any version before
+v2.31.1-dev5; v2.31.1-dev5 tests every profile once more (cache generation
+`t=4`).
+**How to tell:** jxlinfo shows sRGB primaries for a master whose TIFF is not
+sRGB (in `cmd`; masters of sRGB TIFFs, and of a table-curve profile that
+can never go into a lossy codestream, are listed too and are fine):
+
+```
+for /r "D:\Photos" %f in (*.jxl) do @jxlinfo "%f" | findstr /c:"Primaries: sRGB" >nul && echo %f
+```
+
+**What to do:** if the TIFF still exists, encode it again with
+`--overwrite`: the profile is tested again and goes into the codestream
+when it can. Without the TIFF, decode the master to a TIFF with the
+toolkit's decoder (the colours are right there).
+
 ### A JPEG archive taken for an ordinary JXL for an instant; a truncated copy counted done — before v2.31.1-dev4 (#770, #772, #773, #778)
 
 **What:** a lossless JPEG archive (jbrd) whose box could not be read at the

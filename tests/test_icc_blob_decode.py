@@ -519,8 +519,10 @@ def test_cautious_still_embeds_a_matrix_trc_profile(tmp_path, monkeypatch):
 @real
 def test_cautious_cache_key_bumped_and_old_verdicts_ignored(tmp_path, monkeypatch):
     """The cache key carries the test's generation (:t=3 since rc7, F3: a grey
-    profile is tested on a grey image) so every profile is retested once: an
-    older 'embed' verdict for a table-curve profile must not keep working."""
+    profile is tested on a grey image; :t=4 since 2.31.1-dev5, A-047: cjxl's
+    error exit is a verdict only when the control without the profile works)
+    so every profile is retested once: an older 'embed' verdict for a
+    table-curve profile must not keep working."""
     monkeypatch.setattr(enc, "CJXL_DISTANCE", 1.0)
     monkeypatch.setattr(enc, "CJXL_MODULAR", False)
     stored = {}
@@ -534,9 +536,10 @@ def test_cautious_cache_key_bumped_and_old_verdicts_ignored(tmp_path, monkeypatc
     icc = romm_toe_icc()
     assert enc._cautious_should_embed_icc(icc, tmp_path / "x.tif") is False
     key = next(iter(stored))
-    assert key.endswith(":t=3"), key
+    assert key.endswith(":t=4"), key
 
-    for old_key in (key[: -len(":t=3")], key[: -len(":t=3")] + ":t=2"):
+    base = key[: -len(":t=4")]
+    for old_key in (base, base + ":t=2", base + ":t=3"):
         assert old_key != key
         stored.clear()
         stored[old_key] = {"embed": True}

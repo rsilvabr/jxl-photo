@@ -1013,7 +1013,7 @@ The workaround is to **not embed the ICC profile in the intermediate PNG's `iCCP
 
 | Strategy | Behavior | When to use |
 |---|---|---|
-| `cautious` (default) | Test each unseen ICC with a small 8/16-bit round-trip and cache the result. Avoids false positives from the size heuristic. A grey profile is tested on a grey image (since v2.31.0-rc7: it was tested on a colour one, which cjxl refuses, so every grey profile went to XMP only). | Mixed camera + scanner workflows; recommended default. |
+| `cautious` (default) | Test each unseen ICC with a small 8/16-bit round-trip and cache the result. Avoids false positives from the size heuristic. A grey profile is tested on a grey image (since v2.31.0-rc7: it was tested on a colour one, which cjxl refuses, so every grey profile went to XMP only). A test that cannot run (cjxl or djxl killed, a timeout, and since v2.31.1-dev5 a cjxl that fails on the same image without the profile too — a full temp disk) is no verdict: that file keeps its profile in XMP only and nothing is cached. The test files go to `TEMP_DIR` when it is set. | Mixed camera + scanner workflows; recommended default. |
 | `heuristic` | Skip `iCCP` for profiles ≥ 50 KB **or** with ICC class `scnr` (scanner). Otherwise embed normally. | Mixed camera + scanner workflows when you need a faster rule-based fallback. |
 | `always` | Always embed the ICC in the PNG. | Normal camera images where you want the JXL to display correctly in viewers. |
 | `skip` | Never embed the ICC in the PNG. | Maximum safety for any source; JXL colors may look wrong until decoded. |

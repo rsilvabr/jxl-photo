@@ -149,6 +149,30 @@ def test_a_stub_exiftool_cannot_read_sends_the_chunk_to_the_files(jxls, monkeypa
 
 
 @needs_tools
+def test_a_master_whose_xmp_cannot_be_parsed_reads_the_same_from_stubs(jxls, tmp_path,
+                                                                       monkeypatch):
+    """R2 (A-011, A-090): one byte changed in a master's XMP packet. The
+    stub carries the same packet, so it warns too; such a stub is not a clean
+    answer and the chunk is read from its files. Every reader answers the
+    same either way, and the broken master is "cannot tell" (unread) in the
+    provenance reader — never "no marker"."""
+    broken = tmp_path / HOSTILE / "壊れた XMP [1].jxl"
+    broken.parent.mkdir(parents=True)
+    data = bytearray(jxls[0].read_bytes())
+    s = bytes(data).find(b"<x:xmpmeta")
+    assert s >= 0
+    data[s:s + 10] = b"<x:xmpmet!"
+    broken.write_bytes(bytes(data))
+    files = list(jxls) + [broken]
+    with_stubs = _readers(files)
+    monkeypatch.setattr(common, "_batch_on_stubs", lambda *a, **k: None)
+    from_files = _readers(files)
+    assert with_stubs == from_files
+    assert with_stubs["source markers"][str(broken)].get("unread") is True
+    assert not with_stubs["source markers"][str(jxls[0])].get("unread")
+
+
+@needs_tools
 def test_the_stub_drops_the_thumbnail_and_cuts_the_codestream(jxls, tmp_path):
     master = jxls[0]
     stub = tmp_path / "s.jxl"

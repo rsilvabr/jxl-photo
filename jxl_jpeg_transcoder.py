@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev4"
+TOOLKIT_VERSION = "2.31.1-dev5"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -3897,7 +3897,7 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
             # earlier run deleted that photo it is the only copy.
             if OVERWRITE_GUARD:
                 why = ("its provenance markers could not be read (the exiftool batch "
-                       "failed or stalled) — re-run once exiftool reads the folder "
+                       "failed or stalled, or its XMP could not be parsed) — re-run once exiftool reads the folder "
                        "again")
             else:
                 logger.warning(f"  OVERWRITE (overwrite guard off) | {out.name}: "
@@ -4063,7 +4063,7 @@ def _provenance_filter(pairs, mode, decode_lossless=False,
                     continue
                 if info.get("unread"):
                     why = ("its provenance markers could not be read (the exiftool "
-                           "batch failed or stalled) — re-run once exiftool reads "
+                           "batch failed or stalled, or its XMP could not be parsed) — re-run once exiftool reads "
                            "the folder again")
                 else:
                     why = ("no provenance marker (written by an older version, or "

@@ -62,7 +62,15 @@ REPO = Path(__file__).resolve().parent.parent
 _JXL_SIG = b"\x00\x00\x00\x0cJXL \r\n\x87\n"
 
 
-def _jxl_stub(path: Path, payload: bytes = b"\x00" * 64):
+# A well-formed minimal container after the signature: ftyp + a jxlc holding
+# an 8x8 codestream header. ExifTool answers it cleanly; zeros after the
+# signature are "File format error", which the batch engine reads as "cannot
+# tell" since 2.31.1-dev5 (R2: an Error entry is no answer).
+_VALID_BOXES = (b"\x00\x00\x00\x14ftypjxl \x00\x00\x00\x00jxl "
+                b"\x00\x00\x00\x10jxlc\xff\x0a\x41\x02\x00\x00\x00\x00")
+
+
+def _jxl_stub(path: Path, payload: bytes = _VALID_BOXES):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(_JXL_SIG + payload)
 

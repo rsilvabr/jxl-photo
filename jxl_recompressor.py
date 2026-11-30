@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev4"
+TOOLKIT_VERSION = "2.31.1-dev5"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1698,7 +1698,9 @@ def _read_encode_params_batch(paths: list) -> dict:
     def on_data(chunk, r, data):
         for entry in data:
             src = entry.get("SourceFile")
-            if src is None:
+            # An Error entry — also an XMP ExifTool could not parse (R2,
+            # A-090) — is no answer: the file stays unread (#690).
+            if src is None or entry.get("Error"):
                 continue
             key = os.path.normcase(str(Path(src)))
             if key not in index:
@@ -3684,10 +3686,9 @@ def _orientation_marker_lines(jxl_path: Path) -> list:
     o = _jxl_orientation(jxl_path)
     if o in (None, 1):
         return []
-    try:
-        _creator, tokens = _read_creator_and_relation(jxl_path)
-    except Exception:
-        tokens = []
+    # A read that fails raises (R2, A-012): read as "no token", the marker
+    # was written again next to the one the XMP copy carries.
+    _creator, tokens = _read_creator_and_relation(jxl_path)
     if any(t.startswith(ORIENTATION_PREFIX) for t in tokens):
         return []
     return ["-XMP-dc:Relation+=" + ORIENTATION_PREFIX + str(o)]
@@ -3802,7 +3803,9 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
             # A v2.18.x master keeps its ICC in CreatorTool: the copy moves
             # it to the jxlphoto-iccprofile token and gives CreatorTool back
             # its program name. Cosmetic: when the read fails, the output
-            # keeps the old copy (still read everywhere) — never an error.
+            # keeps the old copy (still read everywhere) — nothing is lost,
+            # so never an error (kept in R2: no gate reads it; the reads that
+            # decide something below raise).
             try:
                 _ct, _toks = _read_creator_and_relation(jxl_path)
                 _extra = _legacy_icc_lines(_ct, _toks)
@@ -4493,12 +4496,18 @@ def _read_mpg_markers(paths: list):
     mpg = {str(p): None for p in paths}
     index = {os.path.normcase(str(p)): str(p) for p in paths}
     complete = True
+    answered = set()
 
     def on_data(chunk, r, data):
         for entry in data:
             src = entry.get("SourceFile")
+            # An Error entry (an XMP ExifTool could not parse too, R2) is no
+            # answer; a file with no entry is not either (on_done).
+            if src is None or entry.get("Error"):
+                continue
+            answered.add(os.path.normcase(str(Path(src))))
             rel = entry.get("Relation")
-            if src is None or rel is None:
+            if rel is None:
                 continue
             values = rel if isinstance(rel, list) else [str(rel)]
             for token in values:
@@ -4513,8 +4522,14 @@ def _read_mpg_markers(paths: list):
         nonlocal complete
         complete = False
 
+    def on_done(chunk):
+        nonlocal complete
+        if any(os.path.normcase(str(p)) not in answered for p in chunk):
+            complete = False
+        answered.clear()
+
     _exiftool_batch(paths, _RELATION_BATCH_HEAD, "Multipage markers", on_data,
-                    on_no_output=unread, on_error=unread, strict=True)
+                    on_no_output=unread, on_error=unread, on_done=on_done, strict=True)
     return mpg, complete
 
 
@@ -4528,15 +4543,17 @@ def _read_mpg_pages_batch(paths: list):
     totals = {str(p): None for p in paths}
     index = {os.path.normcase(str(p)): str(p) for p in paths}
     complete = True
+    answered = set()
 
     def on_data(chunk, r, data):
         for entry in data:
             src = entry.get("SourceFile")
-            rel = entry.get("Relation")
-            if src is None or rel is None:
-                continue
+            if src is None or entry.get("Error"):
+                continue        # no answer (R2): on_done
             key = os.path.normcase(str(Path(src)))
-            if key not in index:
+            answered.add(key)
+            rel = entry.get("Relation")
+            if rel is None or key not in index:
                 continue
             for token in (rel if isinstance(rel, list) else [str(rel)]):
                 token = str(token).strip()
@@ -4551,8 +4568,14 @@ def _read_mpg_pages_batch(paths: list):
         nonlocal complete
         complete = False
 
+    def on_done(chunk):
+        nonlocal complete
+        if any(os.path.normcase(str(p)) not in answered for p in chunk):
+            complete = False
+        answered.clear()
+
     _exiftool_batch(paths, _RELATION_BATCH_HEAD, "Multipage page counts", on_data,
-                    on_no_output=unread, on_error=unread, strict=True)
+                    on_no_output=unread, on_error=unread, on_done=on_done, strict=True)
     return totals, complete
 
 
@@ -4679,7 +4702,7 @@ def _foreign_overwrite_refusals(items):
                     continue
                 refused.append((it, (
                     "the existing output's provenance markers could not be read (the "
-                    "exiftool batch failed or stalled), so nothing proves it is not "
+                    "exiftool batch failed or stalled, or its XMP could not be parsed), so nothing proves it is not "
                     "another photo's archive — re-run once exiftool reads the folder "
                     "again")))
             continue
@@ -4691,7 +4714,7 @@ def _foreign_overwrite_refusals(items):
             if src_info.get("unread"):
                 refused.append((it, (
                     "this source's provenance markers could not be read (the exiftool "
-                    "batch failed or stalled), so nothing proves the existing output "
+                    "batch failed or stalled, or its XMP could not be parsed), so nothing proves the existing output "
                     "is its archive — re-run once exiftool reads the folder again")))
                 continue
             refused.append((it, (
@@ -6222,7 +6245,7 @@ def main():
         if info.get("unread"):
             it["action"] = "skip_unread"
             it["reason"] = ("its encode record could not be read (exiftool failed or "
-                            "stalled on it): left as it is — run again when the disk "
+                            "stalled on it, or could not parse its XMP): left as it is — run again when the disk "
                             "is less busy")
         # Its jbrd box could not be read (A-013): every policy above read it
         # as "not a JPEG archive", and an archive was re-encoded lossy in
@@ -6351,7 +6374,7 @@ def main():
                 refused.append(it)
                 if out_info.get("unread") or src_info.get("unread"):
                     reason = ("the provenance markers could not be read (the exiftool "
-                              "batch failed or stalled) — cannot prove the existing "
+                              "batch failed or stalled, or its XMP could not be parsed) — cannot prove the existing "
                               "output is this photo's archive; refusing to overwrite "
                               "it and delete the source (re-run once exiftool reads "
                               "the folder again)")

@@ -40,11 +40,14 @@
   IFD0, `-IFD0:all#<IFDn:all#`, and the encoder's last copy from such a
   container is `-ifd0:all#`, or page 2 and after took other pages' values —
   rc6's reviews S5 and second S2). The cautious ICC probe (#693): cjxl's own error exit,
-  twice, is the verdict "skip" (cached); a timeout, a killed process or a
-  djxl failure is "cannot tell" — that file keeps its profile in XMP only,
-  nothing cached. A GRAY profile is probed on a grey image (#731: on an RGB
+  twice, is the verdict "skip" (cached) only when the same command on the
+  image WITHOUT the profile works (#783: a cjxl that could not write its test
+  file was cached "skip"); a timeout, a killed process, a failing control or
+  a djxl failure is "cannot tell" — that file keeps its profile in XMP only,
+  nothing cached; its folder is made in `TEMP_DIR`. A GRAY profile is probed
+  on a grey image (#731: on an RGB
   one cjxl refused it and every grey profile was "skip"; the cache key's test
-  generation is `t=3` — bump it whenever the probe's verdicts may change). A
+  generation is `t=4` — bump it whenever the probe's verdicts may change). A
   page with an extra sample and NO `ExtraSamples` tag (VueScan's RGBI) is
   recorded `jxlphoto-extrasamples:0` (#729, TIFF 6.0: unspecified): every
   reader takes "no marker" as alpha. `--provenance adopt` (#732) proves an
@@ -192,7 +195,10 @@
   against every pixel decode (#692), a master whose 16-bit PNG has another
   profile than the one it carries in XMP (#691's PNGs from older versions: a
   faithful decode embeds exactly that profile, measured) and a master that
-  carries `jxlphoto-tifftag` tokens, which no PNG holds (#734). A 16-bit PNG
+  carries `jxlphoto-tifftag` tokens, which no PNG holds (#734) — and one
+  whose marks cannot be read: `_source_tags` raises on a non-zero exit or an
+  XMP ExifTool could not parse (it asks `-G4 -Warning`: on stderr the warning
+  comes only when no tag asked was found), never "no token" (#781). A 16-bit PNG
   export the run did NOT write (skipped) never deletes its master (#747): it
   may have been retouched since — only an export this run writes does.
   Since 2.31.1-dev2 (L2) every JPEG/PNG `decode_to_image` writes carries
@@ -776,6 +782,14 @@ changes first.
 - **"Cannot tell" is not "no marker" (#563).** `_read_source_markers_batch`
   (parity-pinned in the four backends) marks a file whose batch failed,
   stalled or returned no entry with `unread: True`; its src/srcsum stay None.
+  So does an entry whose XMP ExifTool could not parse (#780: it came back
+  "answered, no marker"); every reader names such an answer with ONE helper,
+  `_exiftool_unreadable` (common; a "[minor]" message never counts, nor a
+  PNG or JPEG cut in its image data: "Truncated PNG image", "JPEG format
+  error" — a damaged export is replaced with a warning under `--overwrite`).
+  A reader that asks ExifTool for a file's warnings asks `-G4 -Warning` and
+  reads the entry through `_plain_entry`: `-Warning` alone is the FIRST
+  warning only, and a harmless one of the EXIF hid the XMP's.
   Every overwrite guard refuses an unread output while `OVERWRITE_GUARD` is
   on (warning when off) and the strict guards name the cause; the delete
   gates already fail closed on it. A new consumer of that reader must not
@@ -791,6 +805,14 @@ changes first.
   reader uses it: `tests/test_batch_stall.py` fails on one that loops on
   its own. `python tools/batch_equivalence.py <old rev> <new rev|WORKTREE>`
   runs every reader old against new on the same fake exiftool answers.
+  The engine asks `-G4 -Warning -Error` in every head (`_batch_head`, #780;
+  `-G4` for ALL of a file's warnings, `_plain_entry` gives the plain tag
+  names back) and
+  hands `on_data` an entry that is not an answer (`_batch_entry_unreadable`:
+  an Error, or a warning `_exiftool_unreadable` knows) reduced to its
+  SourceFile and an Error; each reader writes ITS "cannot tell" for it
+  (`unread`, False, `complete=False`, `_mpg_marker_failures`) and none reads
+  Warning or Error as data.
   Since #676 the engine hands exiftool a metadata STUB of each JXL container
   (`_batch_on_stubs`: every box but the Explorer thumbnail, the codestream cut
   to its first bytes, in a `jxlstub_` folder of `TEMP_DIR`, named by index)
@@ -912,7 +934,9 @@ changes first.
   (`_unread_source_failed`, every entry point): ExifTool answers a
   `-TAG<=FILE` that exists but cannot be opened (held by an antivirus) with
   that line and exit status 0 when the command wrote anything else, and the
-  output then lacks all that file held. Not closed: an ExifTool that runs as
+  output then lacks all that file held. So is "Invalid XMP data" (or
+  "Warning: Invalid ... data for") on such a command (#782): the file opened
+  and was refused, nothing written. Not closed: an ExifTool that runs as
   a launcher could start its child before `_put_in_job` (none here; 13.59
   has no child process). `tests/test_exiftool_stay_open.py`.
 - **Serve mode (`--serve`, v2.31.0; encoder, decoder, transcoder).** For a

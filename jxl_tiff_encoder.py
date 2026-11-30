@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev4"
+TOOLKIT_VERSION = "2.31.1-dev5"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1814,6 +1814,9 @@ def _run_exiftool_argfile(*a, **k): return _common._run_exiftool_argfile(_G, *a,
 def _run_exiftool_file(*a, **k): return _common._run_exiftool_file(_G, *a, **k)
 
 
+_exiftool_unreadable = _common._exiftool_unreadable
+
+
 def _exiftool_batch(*a, **k): return _common._exiftool_batch(_G, *a, **k)
 
 
@@ -2158,7 +2161,9 @@ def _cautious_test_icc_depth(icc_bytes: bytes, depth: int, distance=None):
     master of that profile came out without its ICC in the codestream. A cjxl
     that REFUSES the profile (its own error exit, twice) is a verdict, False,
     as before (review M2: read as "cannot tell", such a profile failed the
-    real encode on every run).
+    real encode on every run) — when the same command without the profile
+    works (A-047: a cjxl that could not WRITE its test file was cached
+    "skip"; failing both ways it is None).
 
     distance: the distance THIS file is encoded at (None = CJXL_DISTANCE). A
     film scan under SCAN_DISTANCE is tested at its own distance (#573)."""
@@ -2170,7 +2175,9 @@ def _cautious_test_icc_depth(icc_bytes: bytes, depth: int, distance=None):
     else:
         original_norm = float(img.mean()) / 65535.0
 
-    tmp = Path(tempfile.mkdtemp(prefix="jxl_icc_test_"))
+    # TEMP_DIR, the setting, like every other temp of the run (A-047; the
+    # system's temp folder when it is empty).
+    tmp = Path(tempfile.mkdtemp(prefix="jxl_icc_test_", dir=TEMP_DIR or None))
     try:
         # Build a PNG with the ICC embedded in iCCP, matching the real encoder path.
         png_path = tmp / "test.png"
@@ -2181,17 +2188,20 @@ def _cautious_test_icc_depth(icc_bytes: bytes, depth: int, distance=None):
         # Use effort=1 for the test: the goal is to detect severe darkening, not to
         # match the final quality/size.  The current distance is still used because
         # lossy behaviour varies with distance.
-        cmd = [
-            _get_cjxl_cmd() or "cjxl",
-            str(png_path),
-            str(jxl_path),
-            "-d", str(distance),
-            "--effort", "1",
-            "--container=1",
-        ]
-        if CJXL_MODULAR and distance > 0:
-            cmd.append("--modular=1")
+        def _probe_cmd(src, dst):
+            c = [
+                _get_cjxl_cmd() or "cjxl",
+                str(src),
+                str(dst),
+                "-d", str(distance),
+                "--effort", "1",
+                "--container=1",
+            ]
+            if CJXL_MODULAR and distance > 0:
+                c.append("--modular=1")
+            return c
 
+        cmd = _probe_cmd(png_path, jxl_path)
         r = _run_captured(cmd, CJXL_TIMEOUT)
         if r.returncode != 0 and 0 < r.returncode < 256:
             # cjxl's own error exit (a killed or crashed process ends with a
@@ -2199,6 +2209,18 @@ def _cautious_test_icc_depth(icc_bytes: bytes, depth: int, distance=None):
             # failure does not become the profile's verdict.
             r = _run_captured(cmd, CJXL_TIMEOUT)
             if r.returncode != 0 and 0 < r.returncode < 256:
+                # A-047: cjxl's error exit is the PROFILE's verdict only when
+                # the same command on the same image WITHOUT the profile
+                # works. A cjxl that cannot write its test file (a full temp
+                # disk, an antivirus holding it) fails both ways: "cannot
+                # tell", never a "skip" cached for good.
+                ctrl_png, ctrl_jxl = tmp / "control.png", tmp / "control.jxl"
+                ctrl_png.write_bytes(make_png_bytes(img, icc_bytes=None))
+                rc = _run_captured(_probe_cmd(ctrl_png, ctrl_jxl), CJXL_TIMEOUT)
+                if rc.returncode != 0:
+                    logger.debug(f"Cautious ICC test {depth}-bit: cjxl fails without the "
+                                 f"profile too — cannot tell: {_stderr_tail(rc.stderr)}")
+                    return None
                 logger.debug(f"Cautious ICC test: cjxl refuses this profile at {depth}-bit: "
                              f"{_stderr_tail(r.stderr)}")
                 return False
@@ -2267,9 +2289,11 @@ def _cautious_should_embed_icc(icc_bytes: bytes, tiff_path: Path, distance=None)
     # the lossy-ICC-blob refusal, so a t=1 "embed" verdict for a table-curve
     # profile must be retested instead of trusted; t=3 tests a grey profile on
     # a grey image (rc7, F3), so the "skip" every grey profile was given is
-    # tested again.
+    # tested again; t=4 (2.31.1-dev5, A-047) reads cjxl's error exit as a
+    # verdict only when the control without the profile works, so a "skip"
+    # cached after a cjxl that could not write its test file is tested again.
     cjxl_ver = _tool_version(_get_cjxl_cmd() or "cjxl") or (0, 0, 0)
-    versioned_key = f"{key}:d={distance}:m={1 if CJXL_MODULAR else 0}:v={'.'.join(map(str, cjxl_ver))}:t=3"
+    versioned_key = f"{key}:d={distance}:m={1 if CJXL_MODULAR else 0}:v={'.'.join(map(str, cjxl_ver))}:t=4"
 
     def _cached_verdict():
         cached = _load_icc_cache().get(versioned_key)
@@ -2636,10 +2660,24 @@ def extract_xmp_original(tiff_path, tmp_dir):
     # Correct order: -o output.xmp -b -XMP input.tif
     arg_file = tmp_dir / "xmp_extract.args"
     arg_file.write_text(f"{_ARGFILE_CHARSET}-o\n{xmp_path}\n-b\n-XMP\n{tiff_path}\n", encoding="utf-8")
-    _run_exiftool_file(arg_file, EXIFTOOL_TIMEOUT, text=False)
+    r = _run_exiftool_file(arg_file, EXIFTOOL_TIMEOUT, text=False)
     if xmp_path.exists() and xmp_path.stat().st_size > 0:
         return xmp_path
-    return None
+    # "No XMP" only when ExifTool ANSWERED that (A-048): a TIFF without XMP
+    # is "Nothing to write" (exit 1) after it read the file. Anything else —
+    # a failure, a timeout, a kept-open process gone (-1), a file it could
+    # not open — is "cannot tell": the master would get the XMP field by
+    # field (losing a namespace ExifTool only reads, SilverFast's LSI/) or
+    # none at all, reported OK.
+    _err = r.stderr if isinstance(r.stderr, str) else (r.stderr or b"").decode("utf-8", "replace")
+    # A packet it could not parse ("XMP format error", then "Nothing to
+    # write") is NOT "no XMP" either: the master would be written without it.
+    _why = _exiftool_unreadable(_err.replace(str(tiff_path), ""))
+    if not _why and (r.returncode == 0
+                     or ("Nothing to write" in _err and "Error opening file" not in _err)):
+        return None
+    raise RuntimeError(f"exiftool could not read the XMP of {Path(tiff_path).name} "
+                       f"(rc={r.returncode}): {_why or _stderr_tail(_err) or 'no message'}")
 
 # ---------------------------------------------------------------------------
 # Encoding-parameter record ("gen=N | cjxl d=X e=Y | ..." machine block)
@@ -2735,31 +2773,38 @@ def _read_record_fields(tiff_path, tmp_dir):
             _history_record(entry.get("HistoryParameters")))
 
 
+def _sidecar_read_failed(r, xmp_path, what):
+    """Raise when a read of the extracted XMP failed (A-048): a non-zero exit
+    (a prefetched answer of a process that died is -1) or a message that the
+    XMP could not be parsed (_exiftool_unreadable). Exit 0 with nothing on
+    stdout stays "the XMP has no such tag"."""
+    _err = str(getattr(r, "stderr", "") or "")
+    _why = _exiftool_unreadable(_err.replace(str(xmp_path), ""))
+    if r.returncode != 0 or _why:
+        raise RuntimeError(f"exiftool could not read {what} from the TIFF's XMP "
+                           f"(rc={r.returncode}): {_why or _stderr_tail(_err or r.stdout or 'no output')}")
+
+
 def read_existing_description(xmp_path):
     """Read existing dc:description from XMP file if present.
-    Returns empty string if not found."""
+    Returns empty string if not found. Raises when the read fails (A-048)."""
     if not xmp_path or not xmp_path.exists():
         return ""
-    try:
-        # -s3 (NOT -s): only -s3 prints the bare VALUE. Plain -s prints
-        # "Description                     : value", and returning that line
-        # verbatim seeded the tag name into the new dc:Description (round 43).
-        r = _run_exiftool_argfile(_description_read_args(xmp_path),
-                                  timeout=EXIFTOOL_TIMEOUT)
-        if r.returncode == 0 and r.stdout:
-            stdout = r.stdout.strip()
-            # The value is used UNFILTERED: exiftool's own warnings go to
-            # STDERR (a failed read is refused by the returncode check), so a
-            # stdout prefix filter ("Warning:", "[minor]", "[major]") can only
-            # ever drop a real caption that begins with those words. Nor is it
-            # split at a colon: a caption "Captured: autumn 1958" is a value.
-            if r.stderr:
-                logger.debug(f"Reading description: exiftool stderr: "
-                             f"{_stderr_tail(r.stderr)}")
-            return stdout
-    except Exception as e:
-        logger.debug(f"Failed to read description: {e}")
-    return ""
+    # -s3 (NOT -s): only -s3 prints the bare VALUE. Plain -s prints
+    # "Description                     : value", and returning that line
+    # verbatim seeded the tag name into the new dc:Description (round 43).
+    r = _run_exiftool_argfile(_description_read_args(xmp_path), timeout=EXIFTOOL_TIMEOUT)
+    _sidecar_read_failed(r, xmp_path, "dc:Description")
+    if not r.stdout:
+        return ""
+    # The value is used UNFILTERED: exiftool's own warnings go to STDERR (a
+    # failed read is refused above), so a stdout prefix filter ("Warning:",
+    # "[minor]", "[major]") can only ever drop a real caption that begins
+    # with those words. Nor is it split at a colon: a caption "Captured:
+    # autumn 1958" is a value.
+    if r.stderr:
+        logger.debug(f"Reading description: exiftool stderr: {_stderr_tail(r.stderr)}")
+    return r.stdout.strip()
 
 _INTERNAL_RELATION_PREFIXES = (
     "jxlphoto-src:",
@@ -2792,25 +2837,28 @@ _INTERNAL_RELATION_PREFIXES = (
 def read_existing_relation(xmp_path):
     """Read user dc:Relation items from an XMP file via exiftool JSON output,
     filtering out this tool's own internal round-trip markers (jxlphoto-*).
-    Returns a list of strings (may be empty)."""
+    Returns a list of strings (may be empty). Raises when the read fails
+    (A-048: read as [], the edit command cleared dc:Relation and wrote back
+    only the toolkit's marks — the user's values were gone, reported OK)."""
     if not xmp_path or not Path(xmp_path).exists():
         return []
-    try:
-        r = _run_exiftool_argfile(_relation_read_args(xmp_path), timeout=EXIFTOOL_TIMEOUT)
-        if r.returncode != 0 or not r.stdout:
-            return []
-        data = json.loads(r.stdout)
-        if not data:
-            return []
-        rel = data[0].get("Relation")
-        if rel is None:
-            return []
-        values = rel if isinstance(rel, list) else [str(rel)]
-        return [str(v).strip() for v in values
-                if str(v).strip() and not str(v).strip().startswith(_INTERNAL_RELATION_PREFIXES)]
-    except Exception as e:
-        logger.debug(f"Failed to read dc:Relation: {e}")
+    r = _run_exiftool_argfile(_relation_read_args(xmp_path), timeout=EXIFTOOL_TIMEOUT)
+    _sidecar_read_failed(r, xmp_path, "dc:Relation")
+    if not (r.stdout or "").strip():
         return []
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        raise RuntimeError(f"exiftool could not read dc:Relation from the TIFF's XMP: "
+                           f"output is not JSON ({(r.stdout or '')[:80]!r})")
+    if not data:
+        return []
+    rel = data[0].get("Relation")
+    if rel is None:
+        return []
+    values = rel if isinstance(rel, list) else [str(rel)]
+    return [str(v).strip() for v in values
+            if str(v).strip() and not str(v).strip().startswith(_INTERNAL_RELATION_PREFIXES)]
 
 
 _icc_profile_token = _common._icc_profile_token
@@ -2818,20 +2866,17 @@ _icc_profile_token = _common._icc_profile_token
 
 def read_existing_creator_tool(xmp_path):
     """Read existing CreatorTool from XMP file if present.
-    Returns empty string if not found."""
+    Returns empty string if not found. Raises when the read fails (A-048)."""
     if not xmp_path or not xmp_path.exists():
         return ""
-    try:
-        r = _run_exiftool_argfile(_creator_tool_read_args(xmp_path),
-                                  timeout=EXIFTOOL_TIMEOUT)
-        if r.returncode == 0 and r.stdout:
-            stdout = r.stdout.strip()
-            if " : " in stdout:
-                return stdout.split(" : ", 1)[1].strip()
-            elif ":" in stdout:
-                return stdout.split(":", 1)[1].strip()
-    except Exception as e:
-        logger.debug(f"Failed to read CreatorTool: {e}")
+    r = _run_exiftool_argfile(_creator_tool_read_args(xmp_path), timeout=EXIFTOOL_TIMEOUT)
+    _sidecar_read_failed(r, xmp_path, "CreatorTool")
+    if r.stdout:
+        stdout = r.stdout.strip()
+        if " : " in stdout:
+            return stdout.split(" : ", 1)[1].strip()
+        elif ":" in stdout:
+            return stdout.split(":", 1)[1].strip()
     return ""
 
 def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0):
@@ -4127,7 +4172,7 @@ def _foreign_overwrite_reason(info: dict, src_paths, out_path) -> Optional[str]:
                            f"its provenance markers could not be read")
         else:
             return ("its provenance markers could not be read (the exiftool batch "
-                    "failed or stalled), so nothing proves it is not another photo's "
+                    "failed or stalled, or its XMP could not be parsed), so nothing proves it is not another photo's "
                     "archive — re-run once exiftool reads the folder again")
     _jb = _jbrd_box_state(out_path)
     if _jb:
@@ -7591,7 +7636,7 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                 # were never read; OVERWRITE_GUARD never relaxes this guard.
                 _bad_sources.setdefault(
                     str(t), (j, "its provenance markers could not be read (the "
-                                "exiftool batch failed or stalled) — re-run once "
+                                "exiftool batch failed or stalled, or its XMP could not be parsed) — re-run once "
                                 "exiftool reads the folder again"))
                 continue
             _unmarked = not (info.get("src") or info.get("srcsum"))

@@ -63,6 +63,15 @@ def entry(path, scenario, i):
         e = {"SourceFile": path, "Error": "File not found"}
     if i == 2 and scenario == "no_relation":
         e.pop("Relation")
+    if scenario == "broken_xmp":
+        # R2 (A-011): entry 1's XMP could not be parsed (its tags missing, the
+        # warning in the JSON since the engine asks -Warning); entry 0 has a
+        # harmless "[minor]" one, which must change nothing.
+        if i == 1:
+            e = {"SourceFile": path, "Warning": "XMP format error (no closing tag for x:xmpmet)",
+                 "ImageWidth": 160, "ImageHeight": 120}
+        elif i == 0:
+            e["Warning"] = "[minor] Fixed incorrect URI for xmlns:MicrosoftPhoto"
     return e
 
 
@@ -90,7 +99,8 @@ def make_fake(scenario, calls):
 
 
 SCENARIOS = ["ok", "empty_rc1", "half_json", "error_entry", "rc1_with_json", "raise_timeout",
-             "case_swapped", "unknown_path", "no_relation", "second_chunk_fails"]
+             "case_swapped", "unknown_path", "no_relation", "second_chunk_fails",
+             "broken_xmp"]
 READERS = [
     ("jxl_tiff_encoder", "_read_source_markers_batch"),
     ("jxl_jpeg_transcoder", "_read_derived_markers_batch"),

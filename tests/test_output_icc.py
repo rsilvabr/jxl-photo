@@ -28,7 +28,11 @@ REPO = Path(__file__).resolve().parent.parent
 
 def _jxl_stub(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\x00\x00\x00\x0cJXL \r\n\x87\n" + b"\x00" * 32)
+    # ftyp + a jxlc with an 8x8 header: ExifTool answers it cleanly (zeros
+    # after the signature are "File format error", "cannot tell" since R2).
+    path.write_bytes(b"\x00\x00\x00\x0cJXL \r\n\x87\n"
+                     b"\x00\x00\x00\x14ftypjxl \x00\x00\x00\x00jxl "
+                     b"\x00\x00\x00\x10jxlc\xff\x0a\x41\x02\x00\x00\x00\x00")
 
 
 # ---------------------------------------------------------------------------

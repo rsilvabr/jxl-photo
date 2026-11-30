@@ -524,6 +524,32 @@ def test_a_file_exiftool_cannot_open_is_a_failed_command(pool, tmp_path, monkeyp
     assert bool(pool.started) is stay_open
 
 
+@pytest.mark.parametrize("stay_open", [True, False])
+def test_a_block_exiftool_refuses_is_a_failed_command(pool, tmp_path, monkeypatch, stay_open):
+    """A-044 (R2, decision #11): a -XMP<=FILE whose content ExifTool opens
+    and refuses ("Warning: Invalid XMP data for XMP:XMP") answers exit 0 and
+    writes nothing — a TIFF whose packet was cut short gave a master "OK"
+    without any of its XMP. It is a failed command, like "Error opening
+    file"; a good block is not."""
+    monkeypatch.setattr(enc, "EXIFTOOL_STAY_OPEN", stay_open)
+    # No '%': ExifTool expands it in the names of -o and <= (every backend
+    # refuses such a temp folder, JP-22).
+    d = tmp_path / "吾妻山 [b] plain"
+    d.mkdir()
+    t = _tiff(d / "DSC 0001 (2).tif")
+    good = d / "good 写真.xmp"
+    assert _old_way(["-o", str(good), "-tagsfromfile", str(t), "-XMP"]).returncode == 0
+    cut = d / "cut 写真.xmp"
+    cut.write_bytes(good.read_bytes()[:len(good.read_bytes()) * 2 // 3])
+    r = enc._run_exiftool_argfile(["-overwrite_original", "-IFD0:Artist=写真家",
+                                   f"-XMP<={cut}", str(t)], timeout=60)
+    assert "Invalid XMP data" in r.stderr, r.stderr
+    assert r.returncode != 0
+    ok = enc._run_exiftool_argfile(["-overwrite_original", f"-XMP<={good}", str(t)], timeout=60)
+    assert ok.returncode == 0, ok.stderr
+    assert bool(pool.started) is stay_open
+
+
 def test_a_command_exiftool_refuses_before_running_is_answered_at_once(pool, folder):
     """Fable's review, S2: an option that takes the -echo3 line as its value
     (-o as the last line) left no marker on stdout: the kept-open process
