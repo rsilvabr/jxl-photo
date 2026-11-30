@@ -388,7 +388,15 @@ replaced in place while files from subfolders were flattened into the root,
 mixed with the originals they came from. Use mode 0 (flat) or 8 (recursive)
 for a true in-place run. Mode 0 accepts its own folder as output: it is flat,
 so that simply IS the in-place run. Modes 1/3/4/5/6/7 compute their own
-folders and ignore the output positional.
+folders and ignore the output positional. An output folder INSIDE the input
+tree is scanned too: since 2.31.1-dev7 a run where one file's output would be
+another file this run takes as a source — even one the policy skips
+(`--on-unknown skip`) — stops before writing anything (exit 2, `Output would
+overwrite another source of this run`), like two sources on one output. That
+includes a second run over the same folders once the inner folder holds the
+first run's outputs (they are then sources too): keep an output folder you
+name yourself outside the input tree. The folders the other modes create
+themselves are skipped by name and are not concerned.
 
 **Overwriting a foreign output is refused, in every mode.** A sync/`--overwrite`
 run that would re-encode over an existing output whose
@@ -436,7 +444,11 @@ that does not compare is an error, and its source stays. A plain copy to
 another folder without a delete is not checked; `--verify-roundtrip` checks
 every re-encode of the run. A derivative is never checked (it is not a
 copy). It needs djxl, numpy and imagecodecs: a run that checks exits 2 before
-any file without them.
+any file without them. The check of an output that was already there
+(`--delete-skipped`) runs in the delete gate, in parallel since 2.31.1-dev7
+(the run's worker count, capped by memory): ten 45 MP masters already
+recompressed take 12.4 s instead of 20.3 s with 16 workers. A check that
+raises keeps its own source only; after a Ctrl+C no new check starts.
 
 If the group markers of the run cannot be read (an ExifTool failure),
 NOTHING is deleted and the run ends with exit 1. `--delete-skipped` widens the deletion to sources

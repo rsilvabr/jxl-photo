@@ -56,6 +56,8 @@ story by theme.
 | [v2.31.0-rc2](version_history.md#v2310-rc2) | sRGB derivative: colour converted in Python, image to cjxl in memory | 60 masters, sRGB copies at d=0.7 e7: 133 → 123 s (temp folder on an NVMe drive), 176–196 → 121 s (on a SATA SSD); 16 % less CPU |
 | v2.31.0 | ExifTool kept open; a decoded TIFF written once; one decode for the thumbnail and the page check, then none (the thumbnail from the image in memory); cjxl's threads shared among the encodes; the decoder's preview by a table; the delete gate's checks in parallel; ImageMagick's PNG in memory; `--serve`; `jxl_photo.py encode` (and the other script commands) dispatched before the wizard loads | 4 TIFFs archived one call each with every page checked: 16.9 → 13.2 s; 6 masters decoded: 5.1 → 4.2 s; a deleting run of 6 TIFFs: 11.3 → 9.0 s; 6 masters resized to 2048 px: 4.1 → 3.6 s; 30 JPEGs archived through one `--serve` process instead of a call each: 8.9 → 4.8 s; `jxl_photo.py encode`/`transcode --version`: 413 → 379 ms, 312 → 272 ms; since rc5 (cjxl's threads shared among the encodes, the Explorer thumbnail from the image in memory, the decoder's preview by a table), 37 varied exports with 8 workers: archived 22.3 → 17.6 s, sRGB copies 32.5 → 26.0 s, decoded 13.5 → 11.8 s; since rc6 the plain recompression too, 40 masters: 23.3 → 19.7 s |
 
+| [v2.31.1-dev7](version_history.md#v2311-dev7) | Recompressor: the delete gate's pixel checks of outputs already there (`--delete-skipped`) run in a pool, as the encoder's | 10 masters of 45 MP already recompressed, `--delete-source --delete-skipped`: 20.3 → 12.4 s (16 workers), 19.9 → 16.0 s (2 workers) |
+
 ## The starting design
 
 ### Workers are threads; the codecs do the heavy work
@@ -199,6 +201,18 @@ before them do not already keep, and the gate reads each result where it used
 to run the check: every source is still checked before its own delete, with
 the same checks in the same order. A deleting run of six real TIFFs with 6
 workers, with ExifTool kept open too: 11.3 → 9.0 s.
+
+The recompressor checks the pixels of a deleting run too (since
+v2.31.1-dev6), and for the outputs that were already there
+(`--delete-skipped`: nothing to recompress, only the gate) it did so one file
+at a time, 1.65 s per 45 MP file. Since v2.31.1-dev7 those checks run in the
+same kind of pool: the cheap checks first (one function, so a check is never
+started for a source they keep), each result read where the check used to
+run. Ten 45 MP masters already recompressed, `--delete-source
+--delete-skipped`: 20.3 → 12.4 s with the default 16 workers, 19.9 → 16.0 s
+with 2. It does not fall further because each check decodes two full images
+with djxl, which already uses every core: ten decodes one after another take
+6.0 s, ten at once 4.7 s.
 
 ### More workers are not always faster
 

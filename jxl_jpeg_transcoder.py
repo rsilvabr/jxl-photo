@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev6"
+TOOLKIT_VERSION = "2.31.1-dev7"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -926,7 +926,7 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
                       "_planned_outputs", "_JXLINFO_NOTES",     # notes once per JOB (#711)
-                      "_ORIGIN_UNREAD", "_EDITED_REPLACED",
+                      "_ORIGIN_UNREAD", "_EDITED_REPLACED", "_AUTO_OUTPUT_OVERRIDE",
                       "_planned_source_ids")                    # A-017: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ("repair_jbrd",)
@@ -1481,6 +1481,10 @@ _run_summary = {"ok": 0, "overwritten": 0, "skipped": 0, "errors": 0,
 # The edited exports an --overwrite run replaced (L2, Q1): their paths, said
 # again at the end of the run (_log_edited_replaced). Run state.
 _EDITED_REPLACED = []
+# An auto run's JPEG archives whose recovered JPEG is already there under
+# another JPEG extension (A-051): normcase(jxl) -> that file, the decode's
+# output. Filled by cmd_auto, read by _process_file_group. Run state.
+_AUTO_OUTPUT_OVERRIDE = {}
 
 
 def record_summary(*, ok=0, overwritten=0, skipped=0, errors=0, log_file="",
@@ -1504,7 +1508,7 @@ def emit_summary_json(enabled):
     failed files are named once more at the end of the log
     (_log_failure_recap). The edited exports an --overwrite replaced are
     named again either way (_log_edited_replaced)."""
-    _log_edited_replaced()
+    _log_edited_replaced("exports")
     if not enabled:
         _log_failure_recap(_run_summary["failures"])
         return
@@ -3872,13 +3876,18 @@ def _lineless_archive_refusal(jxl_path: Path, jpeg_path: Path, decode: bool) -> 
     may be that photo's only copy. The archive is its own evidence: djxl
     --reconstruct_jpeg gives back the JPEG it holds. Refused when that ran and
     gave bytes other than jpeg_path's (another photo, or this one edited since:
-    what a recorded line refuses too), and when jpeg_path cannot be hashed
-    (fail closed). None when it gives jpeg_path back, or when it cannot run
-    (djxl < 0.12, a damaged archive): that proves nothing either way.
+    what a recorded line refuses too), when jpeg_path cannot be hashed, and
+    (the owner's decision #10, 2.31.1-dev7) when the reconstruction could not
+    run or failed (djxl < 0.12, a timeout, a damaged archive): nothing then
+    proves the overwrite safe, and the archive may be that photo's only copy.
+    None only when it gives jpeg_path back. A dry run never calls this (it
+    runs no subprocess: _foreign_overwrite_filter says it would check).
     """
     rec = _jxl_reconstruct_md5(jxl_path)
     if rec is None:
-        return None
+        return ("could not rebuild the archive to compare (djxl --reconstruct_jpeg did "
+                "not run or failed, and no checksum is recorded) — nothing proves the "
+                "existing file may be replaced")
     try:
         if md5_of_file(jpeg_path) == rec:
             return None
@@ -3910,7 +3919,7 @@ def _damaged_output_why(out) -> Optional[str]:
 
 
 def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False,
-                              explicit_overwrite=False):
+                              explicit_overwrite=False, lossless_route=False):
     """The half of _provenance_filter that runs when this run does NOT delete
     in a collapsing mode: drop every pair this run is about to OVERWRITE onto
     an existing output that is provably ANOTHER source's.
@@ -3931,8 +3940,16 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
       * a marker-less JPEG/PNG at the output of a lossy JXL decode, unless
         --overwrite was given (#616): every JPEG/PNG this decode writes carries
         jxlphoto-src, so a marker-less one is the camera's own file.
-    No record either way on a LOSSY output (markerless) keeps the old
-    behaviour. A hash that cannot be computed is a refusal (fail closed).
+      * (A-005, A-006, 2.31.1-dev7) an existing .jxl is asked for its jbrd box
+        FIRST: an archive is judged by its checksum line, never a marker; a
+        box that cannot be read is refused. On the lossless route
+        (`lossless_route`: JPEG -> JXL transcode) a .jxl without a jbrd box
+        is never this route's output: refused. On the convert route (JPEG/PNG
+        -> JXL re-encode) a .jxl without the toolkit's marker is replaced only
+        with --overwrite (`explicit_overwrite`), and never when the SOURCE's
+        own jxlphoto-src names that .jxl (the export of a master coming back
+        over it).
+    A hash that cannot be computed is a refusal (fail closed).
 
     would_write(src, out) -> bool is the run's own should_process; without it
     nothing is checked (direct callers that predate this keep their behaviour).
@@ -3956,18 +3973,20 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
     for src, out in targets:
         why = None
         info = marks.get(str(out)) or {"src": None, "srcsum": None}
-        # The jbrd box of an existing .jxl: None = it could not be read.
-        _out_jb = _jbrd_box_state(out) if out.suffix.lower() == ".jxl" else False
-        if info.get("src") or info.get("srcsum"):
-            if not _provenance_ok(info, src, PROVENANCE_CHECK):
-                if OVERWRITE_GUARD:
-                    why = ("it was made from a different source (its provenance "
-                           "marker names another file)")
-                    _marker_refusal = True
-                else:
-                    logger.warning(f"  OVERWRITE (overwrite guard off) | {out.name}: "
-                                   f"its provenance marker names another source path")
-        elif decode_lossless:
+        # The jbrd box of an existing .jxl, asked FIRST (A-006): a lossless
+        # JPEG archive carries its JPEG's XMP as it is — a v2.0.0-2.0.3
+        # archive the markers of its day, an export's archive the export's
+        # own mark — so it is judged by its checksums.md5 line, never by a
+        # marker. None = it could not be read.
+        _out_jxl = out.suffix.lower() == ".jxl"
+        _out_jb = _jbrd_box_state(out) if _out_jxl else False
+        # A JPEG/PNG -> JXL pixel re-encode (the convert route), A-005.
+        _convert_route = (_out_jxl and not decode_lossless and not lossless_route
+                          and src.suffix.lower() not in JXL_EXTS)
+        if decode_lossless:
+            # The JXL -> JPEG recovery: the recorded checksum (or the
+            # reconstruction) judges the existing JPEG, never a marker in it
+            # — the strict filter's rule (A-006).
             stored = read_md5_db(src)
             if stored is not None:
                 try:
@@ -3997,6 +4016,24 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
                     why = f"could not hash the source ({e})"
             else:
                 lineless.append((src, out, out, src, False))
+        elif _out_jxl and lossless_route and src.suffix.lower() not in JXL_EXTS:
+            # A-005: every JXL this route writes holds a jbrd box, so one
+            # without it was never its output (the mirror of #616) — whatever
+            # OVERWRITE_GUARD says. Marks that could not be read are named.
+            why = (("its provenance markers could not be read (the exiftool batch "
+                    "failed or stalled, or its XMP could not be parsed), and it is ")
+                   if info.get("unread") else "") + (
+                   "not a lossless JPEG archive: another program's JXL, a derivative "
+                   "or an older master — the lossless transcode never writes over one")
+        elif info.get("src") or info.get("srcsum"):
+            if not _provenance_ok(info, src, PROVENANCE_CHECK):
+                if OVERWRITE_GUARD:
+                    why = ("it was made from a different source (its provenance "
+                           "marker names another file)")
+                    _marker_refusal = True
+                else:
+                    logger.warning(f"  OVERWRITE (overwrite guard off) | {out.name}: "
+                                   f"its provenance marker names another source path")
         elif info.get("unread"):
             # X-A: a lossy output whose markers were never read is "cannot
             # tell", not "markerless" — it may name another photo, and once an
@@ -4019,6 +4056,31 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
                    "into another folder, or re-run with --overwrite to replace it "
                    "anyway")
             _original_refusals += 1
+        elif _convert_route and not explicit_overwrite:
+            # A-005, the owner's N-5: a JXL without the toolkit's marker was
+            # not written by this route (every one it writes carries
+            # jxlphoto-src): another program's file, a derivative, an older
+            # master. Replaced only with --overwrite typed.
+            why = ("it carries no jxlphoto-src marker, so it is not a JXL this tool "
+                   "converted — another program's file, a derivative or an older "
+                   "master. Convert into another folder, or re-run with --overwrite "
+                   "to replace it anyway")
+        if not why and _convert_route and not decode_lossless:
+            # A-005: the source is an export OF this JXL (its own jxlphoto-src
+            # names the output's path): converting it would replace the master
+            # with a re-encode of its own export. Refused even with
+            # --overwrite. A source whose XMP cannot be read for it in Python
+            # is "cannot tell": refused when the output carries no marker of
+            # this source either.
+            _back = _image_xmp_mentions(
+                src, (SRC_PREFIX + _source_path_id(out)).encode("ascii"))
+            if _back:
+                why = ("this source is an export OF that JXL (its jxlphoto-src names it): "
+                       "converting it would replace the master with a re-encode of its "
+                       "own export — never done, even with --overwrite")
+            elif _back is None and not _provenance_ok(info, src, PROVENANCE_CHECK):
+                why = ("cannot tell whether this source is an export of that JXL (its "
+                       "XMP could not be read) — left as it is")
         if why:
             refused.append((src, out, _damaged_output_why(out) or why))
     if lineless and dry_run:
@@ -4068,7 +4130,7 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
 
 def _provenance_filter(pairs, mode, decode_lossless=False,
                        output_arg=None, source_root=None, would_write=None,
-                       dry_run=False, explicit_overwrite=False):
+                       dry_run=False, explicit_overwrite=False, lossless_route=False):
     """Drop pairs whose output already exists and came from a DIFFERENT source.
 
     The STRICT check (every existing output must prove it came from this
@@ -4086,7 +4148,7 @@ def _provenance_filter(pairs, mode, decode_lossless=False,
     """
     if not (DELETE_SOURCE and _run_collapses_structure(mode, output_arg, source_root)):
         return _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run,
-                                         explicit_overwrite)
+                                         explicit_overwrite, lossless_route)
     existing = sorted({out for _s, out in pairs if out.exists()})
     if not existing:
         return pairs, []
@@ -4653,7 +4715,7 @@ def cmd_transcode(args, auto_decode: bool = False):
         pairs, args.mode, decode_lossless=decode,
         output_arg=args.output, source_root=_prov_src_root(args),
         would_write=lambda s, o: should_process(s, o, smart_mode, reconvert_explicit),
-        dry_run=args.dry_run)
+        dry_run=args.dry_run, lossless_route=not decode)
     if _refused:
         _counter["total"] = len(pairs)
 
@@ -4938,7 +5000,10 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         # Build cjxl command
         cmd = (["cjxl", str(src_path), str(write_path), "--effort", str(effort), "-d", str(distance)]
                + _metadata_boxes_flag())
-        is_jpeg_input = src_path.suffix.lower() in ('.jpg', '.jpeg', '.jfif', '.jpe')
+        # By content, not by name (A-020): a JPEG named .png at d=0 is a jbrd
+        # archive too and needs _jpeg_archive_flags (#669). cjxl reads by
+        # content as well. An unreadable source raises: the file's error.
+        is_jpeg_input = _is_jpeg_file(src_path)
         # --lossless_jpeg=0 only for d>0 (convert = pixel re-encode). At d=0
         # the cjxl default (lossless_jpeg=1) yields a CONTAINER with jbrd —
         # which the integrity gate requires, and which makes a d=0 "convert"
@@ -4960,7 +5025,6 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         # NON-JPEG inputs (PNG...) ALWAYS need it: at d=0 cjxl writes a bare
         # codestream that exiftool cannot inject metadata into — and the
         # integrity gate (container required) would reject our own output.
-        is_jpeg_input = src_path.suffix.lower() in ('.jpg', '.jpeg', '.jfif', '.jpe')
         if not is_jpeg_input or (FORCE_CONTAINER_FOR_LOSSY and distance > 0):
             cmd.append("--container=1")
 
@@ -5933,16 +5997,31 @@ def _jpeg_gain_map(path: Path):
             tail = buf[-keep:]
 
 
+def _is_jpeg_file(path: Path) -> bool:
+    """Is `path` a JPEG by its CONTENT (its SOI marker, FF D8 — the test
+    _image_xmp_find and _coded_image_sum make), whatever its name says
+    (A-020: an Ultra HDR JPEG named .png was re-encoded and deleted, its gain
+    map with it)? Raises OSError when the file cannot be read: "cannot
+    tell", which a delete gate turns into a keep."""
+    with open(path, "rb") as f:
+        return f.read(2) == b"\xff\xd8"
+
+
 def _gain_map_keep_reason(src_path: Path, final_file: Path):
     """Why a JPEG converted to a JXL without a jbrd box (a pixel re-encode:
     --force-convert --from-jpeg above distance 0) must not be deleted, or None
     (#641). cjxl encodes the first image of the JPEG; an HDR gain map after it
     is not in the JXL, so the JPEG is the only copy of it. The lossless
     transcode keeps the whole file and is not judged here (its JXL has the
-    jbrd box). A JPEG that cannot be read for the check is kept too."""
-    if (src_path.suffix.lower() not in JPEG_EXTS or final_file is None
-            or final_file.suffix.lower() != ".jxl"):
+    jbrd box). A JPEG that cannot be read for the check is kept too. A JPEG
+    is told by its content, not its name (A-020, _is_jpeg_file)."""
+    if final_file is None or final_file.suffix.lower() != ".jxl":
         return None
+    try:
+        if not _is_jpeg_file(src_path):
+            return None
+    except OSError:
+        return "KEEP (could not read the source to tell whether it is a JPEG)"
     _jb = _jbrd_box_state(final_file)
     if _jb is None:
         return ("KEEP (the JXL could not be read to tell whether it is a lossless "
@@ -6022,10 +6101,14 @@ def _jpeg_trailer_keep_reason(src_path: Path, final_file: Path):
     """_gain_map_keep_reason's sibling (rc8, L3): a JPEG converted to a JXL
     without a jbrd box (a pixel re-encode) is not deleted when it holds more
     than its first picture (_jpeg_trailer_reason). A JPEG that cannot be read
-    for the check is kept too."""
-    if (src_path.suffix.lower() not in JPEG_EXTS or final_file is None
-            or final_file.suffix.lower() != ".jxl"):
+    for the check is kept too. Told by its content (A-020, _is_jpeg_file)."""
+    if final_file is None or final_file.suffix.lower() != ".jxl":
         return None
+    try:
+        if not _is_jpeg_file(src_path):
+            return None
+    except OSError:
+        return "KEEP (could not read the source to tell whether it is a JPEG)"
     _jb = _jbrd_box_state(final_file)
     if _jb is None:
         return ("KEEP (the JXL could not be read to tell whether it is a lossless "
@@ -6125,6 +6208,16 @@ def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
         if any(t.startswith(TIFFTAG_PREFIX) for t in _relation):
             return ("KEEP (the JXL carries TIFF tags a PNG cannot hold — IPTC, Photoshop "
                     "or scanner data its TIFF had; only the decoder writes them back)")
+        # The owner's decision #5: a page of a split multi-page TIFF (only the
+        # decoder puts the pages back together) or a master whose extra
+        # channel is a scanner's IR (a PNG calls it alpha) is not archived by
+        # a 16-bit PNG. Same read as above (#734); a read that fails kept it.
+        if _split_page_tokens(_relation):
+            return ("KEEP (a page of a multi-page TIFF: only the decoder puts its pages "
+                    "back together — a PNG of one page is not the archive)")
+        if _extrasamples_not_alpha(_relation):
+            return ("KEEP (its extra channel is a scanner's infrared, which a PNG holds "
+                    "as alpha — only the decoder writes it back as it was)")
     return None
 
 
@@ -6493,19 +6586,7 @@ def _log_dry_replaced_exports(dry_pairs) -> None:
         logger.warning(f" DRY | would REPLACE {what} | {o.name}")
 
 
-def _log_edited_replaced() -> None:
-    """Q1 (the owner, 2026-11-27): the edited exports --overwrite replaced,
-    once more at the end of the run — WARNING, never ERROR (each was said
-    when it was replaced), the first _RECAP_MAX names, like the failures'
-    recap (_log_failure_recap)."""
-    names = list(_EDITED_REPLACED)
-    if not names:
-        return
-    logger.warning(f"Edited exports replaced ({len(names)}):")
-    for name in names[:_common._RECAP_MAX]:
-        logger.warning(f"  -> {name}")
-    if len(names) > _common._RECAP_MAX:
-        logger.warning(f"  ... and {len(names) - _common._RECAP_MAX} more (each one above)")
+def _log_edited_replaced(*a, **k): return _common._log_edited_replaced(_G, *a, **k)
 
 
 
@@ -6742,6 +6823,7 @@ def _derivative_metadata_args(jxl_path: Path, label: str, size) -> list:
 
 
 _extrasamples_not_alpha = _common._extrasamples_not_alpha
+_split_page_tokens = _common._split_page_tokens
 
 
 def _master_has_ir_channel(jxl_path: Path) -> bool:
@@ -7851,9 +7933,12 @@ def _delete_converted_sources(results, pairs, moved_finals):
         # be deleted when the reconstruction ACTUALLY reproduces its
         # bytes. With djxl < 0.12 the test cannot run, and an unverifiable
         # output must block deletion (fail closed).
+        # Every JPEG/PNG source, whatever its name says (A-020): a JPEG named
+        # .png makes a jbrd archive at d=0 too, and only the reconstruction
+        # proves it (a PNG never makes one: its jbrd test can only keep).
         _jb_out = (_jbrd_box_state(final_file)
                    if (final_file is not None and final_file.suffix.lower() == '.jxl'
-                       and src_path.suffix.lower() in JPEG_EXTS) else False)
+                       and src_path.suffix.lower() not in JXL_EXTS) else False)
         if _jb_out is None:
             # A-041: cannot tell whether it is a jbrd archive, so neither
             # gate below can be chosen — keep.
@@ -7927,12 +8012,17 @@ def _delete_converted_sources(results, pairs, moved_finals):
 # AUTO MODE (Per-file detection for directories)
 # --------------------------------------------─
 
-def _auto_sources(args, announce=True):
+def _auto_sources(args, announce=True, untouched=None):
     """The JPEGs, PNGs and JXLs an auto run takes, after --from-jxl,
     --from-jpeg and the one-direction rule of a deleting run (#542): moved
     out of cmd_auto, so _planned_sources asks the same finders (refactor
     C1). announce=False skips the walks whose files the rules below drop
-    anyway and only name in a log line: the three lists are the same."""
+    anyway and only name in a log line: the three lists are the same.
+    `untouched` (a list) gets the JXLs the one-direction rule leaves as they
+    are: cmd_auto's collision check must still see them (A-005). Mode 3
+    leaves out the JXLs in this run's own encode output folders
+    (CONVERTED_JXL_FOLDER below the input root) while it encodes too: the
+    archives it just wrote are not decoded again (A-050, the owner's P-05)."""
     _from_jxl = getattr(args, "from_jxl", False)
     _from_jpeg = getattr(args, "from_jpeg", False)
     _walk_jpeg = announce or not _from_jxl
@@ -7973,11 +8063,35 @@ def _auto_sources(args, announce=True):
     # only when that direction was asked for: --from-jxl (what the wrapper's
     # JXL -> JPEG workflow passes) or --decode (which, on a folder, never
     # reaches this function: it is the lossless jbrd recovery).
+    if (args.mode == 3 and jxl_files and CONVERTED_JXL_FOLDER
+            and not (args.decode or getattr(args, "from_jxl", False))):
+        # A-050 (the owner's P-05): mode 3 writes each folder's archives into
+        # <folder>/CONVERTED_JXL_FOLDER; the next run decoded every one of
+        # them back. Only BELOW the input root: pointing a run AT such a
+        # folder still decodes it; --from-jxl / --decode (a decode asked for
+        # by hand) are not filtered.
+        _own = str(CONVERTED_JXL_FOLDER).strip().lower()
+        _kept = []
+        for f in jxl_files:
+            try:
+                _rel = Path(f).relative_to(args.input).parts[:-1]
+            except ValueError:
+                _rel = ()
+            if any(p.lower() == _own for p in _rel):
+                continue
+            _kept.append(f)
+        if len(_kept) != len(jxl_files) and announce:
+            logger.info(f"Mode 3: {len(jxl_files) - len(_kept)} JXL file(s) in this run's own "
+                        f"'{CONVERTED_JXL_FOLDER}' folders are left as they are (the "
+                        f"archives an auto run writes are not decoded back)")
+        jxl_files = _kept
     if (DELETE_SOURCE and jxl_files
             and not (args.decode or getattr(args, "from_jxl", False))):
         logger.warning(f"--delete-source: {len(jxl_files)} JXL file(s) left untouched. "
                        f"A deleting run only decodes JXLs when asked to: "
                        f"--from-jxl (every JXL) or --decode (lossless recovery).")
+        if untouched is not None:
+            untouched.extend(jxl_files)
         jxl_files = []
     return jpeg_files, png_files, jxl_files
 
@@ -8032,7 +8146,8 @@ def cmd_auto(args):
     
     # Collect JPEG files (encode direction), PNG files (convert encode direction)
     # and JXL files (decode/convert direction). Modes 0 and 1 are flat.
-    jpeg_files, png_files, jxl_files = _auto_sources(args)
+    _untouched_jxls = []
+    jpeg_files, png_files, jxl_files = _auto_sources(args, untouched=_untouched_jxls)
     if not args.dry_run and (jpeg_files or png_files):
         _warn_if_version_unknown("cjxl")     # #694: only a run that encodes
 
@@ -8078,6 +8193,30 @@ def cmd_auto(args):
                 "again")
         logger.error(f"ERROR | {f.name} | {_why}")
         _unread_failures.append((str(f), _why))
+
+    # A-050: a JXL this tool converted from a PNG/JPEG source of THIS run (its
+    # jxlphoto-src names that source) is that source's own output, not a JXL
+    # to decode: the next run turned each PNG's JXL into a lossy JPEG nobody
+    # asked for, and the run after aborted on the duplicate. Read in one batch,
+    # only for the JXLs whose stem a source of the run shares. Set aside like
+    # an archive next to its JPEG (_archive_pairs_up_to_date); a JXL whose
+    # marks cannot be read stays where it was (judged as before).
+    _own_outputs = _jxls_made_from_run_sources(jxl_convert_files, jpeg_files + png_files)
+    if _own_outputs:
+        jxl_convert_files = [f for f in jxl_convert_files
+                             if os.path.normcase(str(f)) not in _own_outputs]
+        logger.info(f"{len(_own_outputs)} JXL(s) made from a JPEG/PNG of this run (their "
+                    f"jxlphoto-src names it): its own output, left as it is — not decoded")
+    # A-051: a JPEG archive whose recovered JPEG is already there under
+    # another JPEG extension (foto.jpeg, the decode's name foto.jpg): the
+    # decode names its output after that file, once proven by content
+    # (_archive_of) — never a second copy beside the original.
+    _AUTO_OUTPUT_OVERRIDE.clear()
+    for f in jxl_transcode_files:
+        _o = _planned_output(f, args, lossless=True)
+        _sib = _existing_jpeg_twin(_o)
+        if _sib is not None and _archive_of(f, _sib):
+            _AUTO_OUTPUT_OVERRIDE[os.path.normcase(str(f))] = _sib
 
     if (_is_derivative() or _COLOUR_DERIVATIVE) and jxl_transcode_files:
         # Resize/sharpening needs PIXELS: the bit-exact reconstruction cannot
@@ -8210,8 +8349,11 @@ def cmd_auto(args):
     import os as _os
     inputs_norm = set()
     # The unread JXLs too: another source's output must never land on one.
+    # And the JXLs a deleting run leaves untouched (#542): an export coming
+    # back over its master is the same collision with or without a delete
+    # (A-005: the guard used to lose them with the delete).
     for f in (jpeg_files + png_files + jxl_transcode_files + jxl_convert_files
-              + jxl_unread_files):
+              + jxl_unread_files + _untouched_jxls):
         inputs_norm.add(_os.path.normcase(str(f)))
     collisions = []
     for src, out in all_pairs:
@@ -8321,6 +8463,51 @@ def cmd_auto(args):
         extras={"Not attempted (run aborted)": totals["aborted"], **_delete_extras()})
     return (totals["err"], False)
 
+def _existing_jpeg_twin(out):
+    """The existing file beside `out` (a JPEG output that does not exist)
+    with the same stem and another JPEG extension — foto.jpeg for foto.jpg —
+    or None (A-051). Sorted, so the answer does not depend on the folder's
+    order."""
+    if out is None or Path(out).suffix.lower() not in JPEG_EXTS:
+        return None
+    out = Path(out)
+    try:
+        if out.exists():
+            return None
+    except OSError:
+        return None
+    for ext in sorted(JPEG_EXTS):
+        if ext == out.suffix.lower():
+            continue
+        twin = out.with_suffix(ext)
+        try:
+            if twin.is_file():
+                return twin
+        except OSError:
+            continue
+    return None
+
+
+def _jxls_made_from_run_sources(jxls, sources) -> set:
+    """normcase(jxl) for every JXL of `jxls` whose jxlphoto-src names one of
+    `sources` (the JPEGs/PNGs of this auto run): that source's own output
+    (A-050). One batched read, only of the JXLs whose stem a source shares;
+    a JXL whose marks cannot be read is not in the answer."""
+    stems = {os.path.normcase(Path(s).stem) for s in sources}
+    cands = [Path(j) for j in jxls if os.path.normcase(Path(j).stem) in stems]
+    if not cands:
+        return set()
+    ids = {_source_path_id(s) for s in sources
+           if os.path.normcase(Path(s).stem) in {os.path.normcase(c.stem) for c in cands}}
+    marks = _read_source_markers_batch(cands)
+    found = set()
+    for j in cands:
+        info = marks.get(str(j)) or {}
+        if not info.get("unread") and info.get("src") in ids:
+            found.add(os.path.normcase(str(j)))
+    return found
+
+
 def _archive_pairs_up_to_date(pairs, would_write=None) -> list:
     """(jpeg, jxl) for every JPEG of an auto run whose output is a JXL whose
     own output is that same JPEG, when the JXL is a lossless archive (a jbrd
@@ -8330,7 +8517,9 @@ def _archive_pairs_up_to_date(pairs, would_write=None) -> list:
     line) or a JPEG that cannot be read: not proven, left to the collision
     check. `would_write(src, out)`: only a pair one of whose two directions
     would write is proven (the only kind the collision check flags) — a plain
-    run reads no JPEG for it (the review's S6)."""
+    run reads no JPEG for it (the review's S6). The pair is matched by stem
+    across the JPEG extensions (A-051: foto.jpeg's archive decodes to the name
+    foto.jpg), proven by content like any other (_archive_of)."""
     by_src = {os.path.normcase(str(s)): (Path(s), Path(o)) for s, o in pairs}
     found = []
     for s, o in pairs:
@@ -8338,9 +8527,15 @@ def _archive_pairs_up_to_date(pairs, would_write=None) -> list:
         if s.suffix.lower() not in JPEG_EXTS or o.suffix.lower() not in JXL_EXTS:
             continue
         back = by_src.get(os.path.normcase(str(o)))
-        if back is None or os.path.normcase(str(back[1])) != os.path.normcase(str(s)):
+        if back is None:
             continue
-        if would_write is not None and not (would_write(s, o) or would_write(o, s)):
+        _b = back[1]
+        if os.path.normcase(str(_b)) != os.path.normcase(str(s)) and not (
+                _b.suffix.lower() in JPEG_EXTS
+                and os.path.normcase(str(_b.with_suffix(""))) == os.path.normcase(
+                    str(s.with_suffix("")))):
+            continue
+        if would_write is not None and not (would_write(s, o) or would_write(o, _b)):
             continue
         if _archive_of(o, s):
             found.append((s, o))
@@ -8375,8 +8570,12 @@ def _archives_onto_their_jpeg(pairs) -> list:
     found = []
     for s, o in pairs:
         s, o = Path(s), Path(o)
-        if (s.suffix.lower() in JXL_EXTS and o.suffix.lower() in JPEG_EXTS
-                and o.exists() and _archive_of(s, o)):
+        if s.suffix.lower() not in JXL_EXTS or o.suffix.lower() not in JPEG_EXTS:
+            continue
+        # By stem across the JPEG extensions too (A-051): foto.jpeg is the
+        # JPEG the copy named foto.jpg would stand beside.
+        target = o if o.exists() else _existing_jpeg_twin(o)
+        if target is not None and _archive_of(s, target):
             found.append(s)
     return found
 
@@ -8438,6 +8637,9 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
                 logger.warning("JPEG output does not support 16-bit; switching to PNG")
     for f in files:
         out = _planned_output(f, args, lossless=use_transcode)
+        if out and use_transcode:
+            # A-051: the recovered JPEG already there as foto.jpeg (cmd_auto).
+            out = _AUTO_OUTPUT_OVERRIDE.get(os.path.normcase(str(f)), out)
         if out:
             pairs.append((f, out))
 
@@ -8471,7 +8673,8 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
             s.suffix.lower() == '.jxl' for s, _o in pairs)),
         output_arg=args.output, source_root=_prov_src_root(args),
         would_write=lambda s, o: should_process(s, o, args.sync, args.overwrite),
-        dry_run=args.dry_run, explicit_overwrite=args.overwrite)
+        dry_run=args.dry_run, explicit_overwrite=args.overwrite,
+        lossless_route=use_transcode)
     if _is_derivative() or (not use_transcode and direction == "from_jxl"
                             and _COLOUR_DERIVATIVE):
         # A resized, sharpened or colour-converted output is a derivative

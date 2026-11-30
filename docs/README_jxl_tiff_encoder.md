@@ -562,6 +562,14 @@ Options:
                   of the same name measured 25.8 dB and used to be adopted). An
                   archive written at a high distance may fall below 35 dB: it is
                   refused (the TIFF stays) -- --no-adopt-scan adopts it.
+                  Since 2.31.1-dev7 the delete gate compares an output adopted in
+                  the same run at ADOPT_MIN_PSNR too (a lossless one pixel-
+                  identical), with or without --no-adopt-scan -- never at the
+                  20 dB of an output the run wrote: a TIFF whose adopted output
+                  is below 35 dB is kept. A lossless JPEG archive (jbrd, the
+                  transcoder's) is never adopted, stamped or taken as proof of a
+                  TIFF -- with or without the scan, and neither is a file whose
+                  box cannot be read; --restamp-moved never writes into one.
                   A MISMATCHING marker is still refused: adopt relaxes "I cannot
                   tell", never "I can tell it is wrong". This script is the only one
                   with adopt -- the decoder and the transcoder have no way to prove

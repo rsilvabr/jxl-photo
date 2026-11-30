@@ -123,6 +123,10 @@ def _reset_run_state(monkeypatch):
     # A stub JXL has no codestream header and no jxlinfo answer: the R1
     # "cannot tell what it holds" gate (A-009) is not what this test pins.
     monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
+    # Nor is R4's "a reduced decode never certifies a deletion" (A-003): the
+    # stub TIFF cannot be read for it (its real-codec tests:
+    # test_auditfix_r4_not_a_copy.py).
+    monkeypatch.setattr(dec, "_skipped_tiff_reduced", lambda *a, **k: None)
 
 
 def _main_tool_mocks(monkeypatch, fake_logger, tmp_path, captured):

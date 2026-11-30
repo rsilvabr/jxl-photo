@@ -197,6 +197,9 @@ def test_delete_gate_still_deletes_a_proven_skip(tmp_path, monkeypatch):
     # The stub TIFF has no pixel record, which since R1 (A-004) keeps the JXL
     # in a --delete-skipped run: this stands for a record that still matches.
     monkeypatch.setattr(dec, "_decoded_tiff_edited", lambda p, for_delete=False: None)
+    # The stub TIFF cannot be read for R4's reduced-decode check (A-003): this
+    # stands for a full copy (its real-codec tests: test_auditfix_r4_not_a_copy.py).
+    monkeypatch.setattr(dec, "_skipped_tiff_reduced", lambda *a, **k: None)
     # Round 43 (D-2): the delete gate now proves the skip by a marker MATCH
     # (`_read_source_markers_batch` + `_provenance_ok`), not by the presence
     # check `_decode_output_is_ours` above (which only drives the skip itself).

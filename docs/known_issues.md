@@ -5,10 +5,12 @@ stopped a run, refused a file or printed something wrong. For each one: which
 versions wrote such files, how to tell, and what to do. Everything else that
 was fixed is in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md).
 
-Only two of these could cost the pixels of a master made from a TIFF, and
+Only four of these could cost the pixels of a master made from a TIFF, and
 each took an unusual setup (`--provenance adopt` over archives older than
-v2.0.0, #732; a 16-bit PNG export retouched in place, then a deleting export
-run with `--delete-skipped`, #747). The rest are metadata, a few derived
+v2.0.0, #732, or over a JPEG archive named like the TIFF's output, #799; a
+16-bit PNG export retouched in place, then a deleting export run with
+`--delete-skipped`, #747; a reduced decode to TIFF, then a deleting decode
+run with `--delete-skipped`, #801). The rest are metadata, a few derived
 copies, scans shown wrong by other programs, a Motion Photo's video, and some
 lossless JPEG archives (those of v2.0.0–v2.0.3, those made with libjxl 0.13
 before v2.30.1-rc2, and lineless ones recovered with an older djxl before
@@ -37,6 +39,65 @@ the original JPEG byte for byte, so the toolkit never writes into it) and a
 verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
+
+### A master deleted behind a reduced decode to TIFF — before v2.31.1-dev7 (#801)
+
+**What:** a TIFF decoded at `--depth 8` from a 16-bit master, through
+`--matrix` (with or without `--target-icc`), with `--basic` attaching
+another profile than the master's, or from a lossy master whose scanner
+profile can only be approximated, is not a copy of the master. The run that
+wrote it kept the JXL, but a LATER run with `--delete-source
+--delete-skipped` over the same folders took that TIFF for the archive and
+deleted the JXL. What is left is the reduced TIFF.
+**Which files:** decoded TIFFs of any version before v2.31.1-dev7, when such
+a decode was followed by a `--delete-skipped` run; rare — it took a reduced
+decode and then a deleting run over its output.
+**How to tell:** the 8-bit TIFFs the decoder wrote (in `cmd`):
+
+```
+exiftool -r -ext tif -if "$HistorySoftwareAgent =~ /jxl-photo/ and $BitsPerSample =~ /^8/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(tested: it lists a decode written with `--depth 8`, not the 16-bit decode
+of the same master beside it). A TIFF decoded with
+`--matrix` or `--basic` cannot be told from its file; you know those from
+your own runs. For each one, check whether its JXL is still there.
+**What to do:** if the JXL is gone, that TIFF is what remains: restore the
+master from a backup if you have one. Since v2.31.1-dev7 such a TIFF carries
+`jxlphoto-reduced` and a later `--delete-skipped` keeps the JXL — also behind
+TIFFs written before (recognised by their depth or profile).
+
+### A JPEG archive stamped by the encoder's `--provenance adopt` — before v2.31.1-dev7 (#799)
+
+**What:** `--provenance adopt` (with or without `--no-adopt-scan`), in a
+mode that merges folders, with `--delete-source --delete-skipped`, took a
+lossless JPEG archive (a JXL the transcoder made from a JPEG) lying at a
+TIFF's output name for that TIFF's master: it wrote its record into the
+archive — for a JPEG that carried XMP of its own, `djxl` then no longer
+rebuilds it bit for bit — and deleted the TIFF behind it.
+**Which files:** lossless JPEG archives at the output name of a TIFF in such
+a run; rare — it took a JPEG archive named like the TIFF's output, in the
+TIFF's output folder, and the adopt flag.
+**How to tell:** such an archive carries the encoder's `jxlphoto-src` and no
+history entry written by jxl-photo (the adopt stamp writes none; the JPEG's
+own history, a Lightroom export's say, may be there) (in `cmd`):
+
+```
+exiftool -r -ext jxl -if "$Relation =~ /jxlphoto-src/ and (not $HistorySoftwareAgent or $HistorySoftwareAgent !~ /jxl-photo/)" -p "$Directory/$FileName" "D:\Photos"
+```
+
+then `jxlinfo <file>` on each one listed: an archive says `JPEG bitstream
+reconstruction data available` (a master written before v2.13.0, which had no
+history yet, or adopted from before v2.0.0 is listed too, and says no such
+thing). Tested on three archives stamped that way — from a JPEG without XMP,
+from one with XMP of its own and from one with another program's history —
+all listed; a normal master and a lossy JPEG → JXL beside them are not.
+**What to do:** if you still have the TIFF or the JPEG, keep it. The audit
+`py jxl_jpeg_transcoder.py "D:\Photos" --repair-jbrd --dry-run` says whether
+such an archive still rebuilds its JPEG (`OK`: it does — the one tested
+above made from a JPEG without XMP still did) or can be repaired (`WOULD
+REPAIR`: the two made from a JPEG with XMP); the archive's picture itself is
+whole (`djxl` decodes it), only the JPEG's exact bytes are at stake.
 
 ### A JPEG archive repaired by `--repair-jbrd` but left with its old checksum line — before v2.31.1-dev6 (#795)
 

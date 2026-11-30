@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev6"
+TOOLKIT_VERSION = "2.31.1-dev7"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -166,6 +166,12 @@ _planned_outputs = {}
 # (normcased absolute paths, rc8): their outputs carry no jxlphoto-origin, so
 # the delete gate keeps them (_origin_unread_of). Cleared per run.
 _ORIGIN_UNREAD = set()
+
+# The existing outputs --provenance adopt stamped THIS run (normcased paths,
+# the owner's decision #8): the delete gate compares their pixels at
+# ADOPT_MIN_PSNR, never at the 20 dB floor of an output this run wrote, with
+# or without --no-adopt-scan (_gate_check_args). Cleared per run.
+_ADOPTED_OUTPUTS = set()
 
 
 def _record_planned_outputs(*a, **k): return _common._record_planned_outputs(_G, *a, **k)
@@ -1778,7 +1784,8 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # facts about the tools a serve process keeps on purpose; this script's
 # options a serve process refuses (maintenance modes).
 _SERVE_LOG = None
-_SERVE_FILE_CACHES = ("_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD")
+_SERVE_FILE_CACHES = ("_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
+                      "_ADOPTED_OUTPUTS")
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ("restamp_moved", "restamp_then_sync", "clear_icc_cache")
 # Per thread: while --verify-roundtrip checks every page (_VERIFY_EACH_PAGE),
@@ -2833,6 +2840,9 @@ _INTERNAL_RELATION_PREFIXES = (
     # The decoder's record of the pixels it wrote into a TIFF (its
     # PIXSUM_PREFIX): it describes THAT TIFF, never a master encoded from it.
     "jxlphoto-pixsum:",
+    # The decoder's "this TIFF is a reduced decode" (A-003): it describes THAT
+    # TIFF, never a master encoded from it.
+    "jxlphoto-reduced:",
     DERIVED_XMP_PREFIX,
     ORIGIN_PREFIX,
     # The ICC this encode writes fresh from the TIFF's own profile: a copy
@@ -4006,6 +4016,16 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
     an atomic same-folder os.replace. Keeping the mtime matters: derivative
     runs (--sync) re-derive every master that looks newer."""
     jxl_path = Path(jxl_path)
+    # A-001, the last defence (the adopt stamp and --restamp-moved both come
+    # here): XMP written into a jbrd container stops djxl from rebuilding the
+    # JPEG it holds. A box that cannot be read is "cannot tell": refused too.
+    _jb = _jbrd_box_state(jxl_path)
+    if _jb:
+        return ("it is a lossless JPEG archive (jbrd): no record is ever written into "
+                "one (it would no longer rebuild its JPEG)")
+    if _jb is None:
+        return ("it could not be read to tell whether it is a lossless JPEG archive "
+                "(jbrd) — left untouched")
     tmp = jxl_path.parent / f"{uuid.uuid4().hex}_{jxl_path.name}.tmp"
     try:
         st = jxl_path.stat()
@@ -4326,6 +4346,12 @@ def _skipped_archive_proof(pairs: list) -> dict:
     proof = {}
     for src, dst in pairs:
         info = marks.get(str(dst)) or {"src": None, "srcsum": None}
+        # A-001 (the decoder's #745 rule): a lossless JPEG archive (jbrd), or
+        # a file whose box cannot be read, never proves a TIFF archived — its
+        # pixels are a JPEG's, whatever its XMP says.
+        if _jbrd_box_state(Path(dst)) is not False:
+            proof[(os.path.normcase(str(src)), os.path.normcase(str(dst)))] = False
+            continue
         proof[(os.path.normcase(str(src)), os.path.normcase(str(dst)))] = \
             _provenance_proves_archive(info, Path(src), PROVENANCE_CHECK)
     return proof
@@ -4468,7 +4494,10 @@ def _capture_identity_mismatch(tiff_path: Path, jxl_path: Path):
 def _jxl_is_lossless(jxl_path: Path):
     """jxlinfo's own word for an archive: True ("lossless"), False ("lossy"),
     None when it cannot tell (no jxlinfo, an error) — the adopt scan then
-    compares as before, at this run's distance."""
+    compares as before, at this run's distance. A lossless JPEG archive
+    ("JPEG bitstream reconstruction data") is None too: jxlinfo calls it
+    "(possibly) lossless", but it is lossless of a JPEG, never of a TIFF
+    (A-001)."""
     exe = shutil.which("jxlinfo")
     if not exe:
         return None
@@ -4477,6 +4506,8 @@ def _jxl_is_lossless(jxl_path: Path):
     except Exception:
         return None
     if r.returncode != 0:
+        return None
+    if "JPEG bitstream reconstruction data" in (r.stdout or ""):
         return None
     for line in (r.stdout or "").splitlines():
         if line.startswith("JPEG XL image"):
@@ -6020,6 +6051,29 @@ def _gate_page_settled(r) -> bool:
     return DELETE_SKIPPED and r[1] == "skipped"
 
 
+def _gate_check_args(tiff_key, final, status):
+    """(distance, keyword arguments) of the gate's pixel check of one page.
+
+    An output --provenance adopt stamped this run (_ADOPTED_OUTPUTS, the
+    owner's decision #8) and SKIPPED here is compared like the adopt scan
+    compares it — by the archive's own kind (_jxl_is_lossless: lossless =
+    pixel-identical, lossy or unknown = this run's distance) against
+    ADOPT_MIN_PSNR — with or without --no-adopt-scan, never at the 20 dB of an
+    output this run wrote. Any other page: this run's distance, the default
+    floor, no keyword (the call every test double knows)."""
+    if (status == "skipped"
+            and os.path.normcase(str(final)) in _ADOPTED_OUTPUTS):
+        lossless = _jxl_is_lossless(Path(final))
+        if lossless:
+            d = 0.0
+        elif lossless is False:
+            d = _distance_for(tiff_key) or 1.0
+        else:
+            d = _distance_for(tiff_key)
+        return d, {"min_psnr": ADOPT_MIN_PSNR}
+    return _distance_for(tiff_key), {}
+
+
 def _delete_sources(results, tasks, moved_finals, use_staging, workers=1):
     """The delete gate of process_group, moved here unchanged (refactor plan
     261113, A2): each source TIFF of these results is deleted only when every
@@ -6046,14 +6100,15 @@ def _delete_sources(results, tasks, moved_finals, use_staging, workers=1):
     if VERIFY_ROUNDTRIP:
         # A source MASTER_MAX_DISTANCE keeps is checked only on the pages this
         # run wrote, and only when _limit_check_fresh_pages says so.
-        todo = [(tk, r[0][1], r[2]) for tk, trs in results_by_tiff.items()
+        todo = [(tk, r[0][1], r[2], r[1]) for tk, trs in results_by_tiff.items()
                 if _check_worth_starting(tk, trs, skip_proof, over_limit) for r in trs
                 if os.path.normcase(tk) not in over_limit or r[1] in ("ok", "overwrite")]
         if todo:
             check_pool = ThreadPoolExecutor(max_workers=max(1, min(int(workers or 1), len(todo))))
-            for tk, page, final in todo:
+            for tk, page, final, status in todo:
+                _d_chk, _kw = _gate_check_args(tk, final, status)
                 checks[(tk, page, final)] = check_pool.submit(
-                    _verify_roundtrip_page, Path(tk), page, Path(final), _distance_for(tk))
+                    _verify_roundtrip_page, Path(tk), page, Path(final), _d_chk, **_kw)
     verify_errors = {}
     try:
         _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, checks,
@@ -6489,8 +6544,9 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                     if _check is not None:
                         ok_v, detail = _future_result(_check)
                     else:
+                        _d_chk, _kw = _gate_check_args(tiff_key, r[2], r[1])
                         ok_v, detail = _verify_roundtrip_page(
-                            Path(tiff_key), _page, Path(r[2]), _distance_for(tiff_key))
+                            Path(tiff_key), _page, Path(r[2]), _d_chk, **_kw)
                 except Exception as e:
                     # A check that raised (a MemoryError in its comparison)
                     # keeps THIS source, and the gate goes on judging the
@@ -7290,6 +7346,7 @@ def _configure_run(parser, args):
         _discarded_real_page_sources.clear()
         _unarchived_content_sources.clear()
         _ORIGIN_UNREAD.clear()
+        _ADOPTED_OUTPUTS.clear()
         _discarded_thumb_sources.clear()
         _discard_warned["count"] = 0
         _discard_warned["suppressed"] = 0
@@ -7655,6 +7712,21 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
             # is still refused: adopt relaxes "I cannot tell", never "I can
             # tell it is wrong".
             if PROVENANCE_CHECK == "adopt" and _unmarked:
+                # A-001: a lossless JPEG archive (jbrd) is the transcoder's
+                # bit-exact copy of a JPEG, never a master of this TIFF: adopting
+                # it wrote XMP into the container (the JPEG no longer rebuilt)
+                # and its 8-bit pixels certified the deletion of the TIFF. Read
+                # in Python, also on a dry run; a box that cannot be read is
+                # "cannot tell". Both branches below (scan and --no-adopt-scan).
+                _jb_adopt = _jbrd_box_state(j)
+                if _jb_adopt is not False:
+                    _bad_sources.setdefault(
+                        str(t), (j, "it is a lossless JPEG archive (jbrd) written by the "
+                                    "JPEG transcoder — never adopted as a master of this TIFF"
+                                 if _jb_adopt else
+                                 "it could not be read to tell whether it is a lossless JPEG "
+                                 "archive (jbrd) — not adopted; run again"))
+                    continue
                 # A dry run neither scans nor stamps. The scan decodes every
                 # unmarked output (hours on a real library) and the stamp
                 # WRITES to the file — both are things a simulation must not
@@ -8217,6 +8289,8 @@ def main():
                     _j, _provenance_marker_args(_t, srcsum=_t_sum), _source_path_id(_t))
                 if _why is None:
                     _stamped += 1
+                    # Decision #8: the gate compares it at ADOPT_MIN_PSNR.
+                    _ADOPTED_OUTPUTS.add(os.path.normcase(str(_j)))
                 else:
                     # A WARNING with its reason (the targeted review's O3: a
                     # DEBUG line only, "stamped 0 of N" said nothing more; the

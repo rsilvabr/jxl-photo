@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #799.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #813.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-102 — only a faithful copy proves an archive; a file of another origin is not written over](#round-102--only-a-faithful-copy-proves-an-archive-a-file-of-another-origin-is-not-written-over-2026-11-30) | 2026-11-30 | v2.31.1-dev7 (not published) | #799–#812 (14) |
 | [Round-101 — the file a gate judged, checked again before it acts](#round-101--the-file-a-gate-judged-checked-again-before-it-acts-2026-11-30) | 2026-11-30 | v2.31.1-dev6 (not published) | #788–#798 (11) |
 | [Round-100 — an XMP ExifTool could not parse read as "no tag"](#round-100--an-xmp-exiftool-could-not-parse-read-as-no-tag-2026-11-30) | 2026-11-30 | v2.31.1-dev5 (not published) | #780–#787 (8) |
 | [Round-99 — a file that could not be read was taken for one without a record](#round-99--a-file-that-could-not-be-read-was-taken-for-one-without-a-record-2026-11-30) | 2026-11-30 | v2.31.1-dev4 (not published) | #770–#779 (10) |
@@ -119,6 +120,41 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-102 — only a faithful copy proves an archive; a file of another origin is not written over (2026-11-30)
+
+Round R4 of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-001, A-003, A-005, A-006, A-010,
+A-020, A-050, A-051, A-059, the owner's decisions #5, #6, #8 and #10, and the
+should-fix S2 of the R3 review). Rare cases all: an expert flag over an
+unusual library (`--provenance adopt` over a JPEG archive), a reduced decode
+followed later by `--delete-skipped`, an export put back beside the JXL it
+came from, a JPEG with the wrong extension, an output folder inside the
+input. Fixed with `tests/test_auditfix_r4_not_a_copy.py` and
+`tests/test_auditfix_r4_gate_pool.py` (real codecs and ExifTool, hostile
+folders), which fail on v2.31.1-dev6 but for their declared controls; the
+first also pins A-142 (T19 of F5-5: `_lossy_skip_unproven`, which had no
+test — the mutation dies against it). Three older mocked tests of the
+decoder's gate stub the new reduced-decode check as they stub the pixel
+record (their TIFFs are not real files); one gain-map test gives its "PNG
+source" PNG bytes (a source is now read, not named).
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 799 | A-001: `--provenance adopt` (with the scan and with `--no-adopt-scan`) took a lossless JPEG archive (jbrd) at the output's name for the TIFF's master: the stamp wrote XMP into the container (djxl no longer rebuilt the JPEG) and the gate deleted the 16-bit TIFF behind an 8-bit copy made from a JPEG. A jbrd output, or one whose box cannot be read, is refused by both adopt branches (also on a dry run), `_rewrite_master_relation` refuses to write into one (the restamp's last defence too), `_skipped_archive_proof` never takes one as proof (the decoder's #745 rule), and `_jxl_is_lossless` is None for one ("JPEG bitstream reconstruction data"). | jxl_tiff_encoder.py | Fixed |
+| 800 | The owner's decision #8: an output adopted in the same run was compared by the delete gate like any skipped output — at 20 dB for a lossy one. The outputs this run stamped (`_ADOPTED_OUTPUTS`, run state, in `_SERVE_FILE_CACHES`) are compared as the adopt scan compares them (`_gate_check_args`: lossless = pixel-identical, else this run's distance) at `ADOPT_MIN_PSNR`, with or without `--no-adopt-scan`. | jxl_tiff_encoder.py | Fixed |
+| 801 | A-003: a TIFF decoded at `--depth 8`, through `--matrix` (and `--target-icc`), with `--basic` replacing the master's profile, or converted from a lossy ICC blob of an A2B-only profile carried the same `src`/`srcsum`/`pixsum` as a faithful decode; the run that wrote it kept the JXL, but a later `--delete-skipped` deleted the master behind it. The decoder writes `jxlphoto-reduced:<what>` (depth8, matrix, basic, a2b, target-icc) with the other XMP edits (`copy_metadata(reduced=)`, a new last parameter; `_mark_reduced`); the `--delete-skipped` gate and its dry-run preview keep the JXL behind such a TIFF, and behind one written before the token whose page is shallower than the JXL's `jxlphoto-depth`, whose profile is A2B-only over a lossy ICC blob (read from the codestream header in Python: `_header_lossy_icc_blob`, common), or whose embedded profile is not (or is missing where) the one the JXL carries in XMP (`_skipped_tiff_reduced`); a read that fails keeps it. The encoder never carries the token into a master. | jxl_tiff_decoder.py, jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
+| 802 | The owner's decision #6: the strict "original master" refusal existed only in the collapsing modes; elsewhere `--overwrite --delete-source` replaced an original TIFF (no `jxlphoto-src` of its own) by the decode and deleted the JXL. In a run that deletes, such a TIFF — or one whose marks cannot be read — is `"refused"` in every mode, even with `--overwrite`, never `"skipped"`; without a delete `--overwrite` is as documented. | jxl_tiff_decoder.py | Fixed |
+| 803 | A-059: `--overwrite` replaced a decode retouched since without a word (the transcoder says it for its exports since dev2). The decoder says `replaced an edited TIFF: <name>` per file and `Edited TIFFs replaced (N):` at the end (WARNING, never ERROR); a TIFF without a pixel record says nothing; a record that cannot be checked is said once. The recap is one helper in common (`_log_edited_replaced(g, what)`, the transcoder's moved there). | jxl_tiff_decoder.py, jxl_photo_common.py, jxl_jpeg_transcoder.py | Fixed |
+| 804 | A-005: a JXL without the toolkit's mark (another program's, a derivative, an older master) was replaced by the JPEG or PNG exported from it (`--force-transcode`, `--force-convert`, auto with `--sync`/`--overwrite`), and the gate deleted the export. In `_foreign_overwrite_filter` (`lossless_route=`, a new last parameter of it and of `_provenance_filter`): the lossless route never writes over a `.jxl` without a jbrd box; the convert route replaces one without `jxlphoto-src` only with `--overwrite` typed, and never when the source's own `jxlphoto-src` names it (`_image_xmp_mentions`); cmd_auto's collision abort sees the JXLs a deleting run leaves untouched (`_auto_sources(untouched=)`, a new last parameter). | jxl_jpeg_transcoder.py | Fixed |
+| 805 | A-006: the overwrite guard judged an existing `.jxl` by its XMP marker before asking whether it is a jbrd archive: a v2.0.0–2.0.3 archive (markers of its day) was written over by its JPEG edited since; an export's archive was refused as "another source" with `--overwrite`. The jbrd box is asked first (an archive by its checksum line or reconstruction, a box that cannot be read refused); the JXL → JPEG recovery is judged by its checksum before any marker, as in the strict filter. | jxl_jpeg_transcoder.py | Fixed |
+| 806 | The owner's decision #10: `_lineless_archive_refusal` refused only on positive evidence, so a lineless archive whose reconstruction could not run (djxl < 0.12, a timeout, a damaged archive) was written over. That is a refusal now ("could not rebuild the archive to compare"); a dry run runs none and refuses none. | jxl_jpeg_transcoder.py | Fixed |
+| 807 | A-020: the keep reasons for a JPEG source (HDR gain map, Motion Photo / data after the picture), the reconstruction gate and `encode_to_jxl`'s `is_jpeg_input` were decided by the file's extension: an Ultra HDR JPEG named `.png` was re-encoded lossy and deleted, its gain map with it, and at d=0 it missed `_jpeg_archive_flags`. The content decides (`_is_jpeg_file`, FF D8); a source that cannot be read is kept. | jxl_jpeg_transcoder.py | Fixed |
+| 808 | The owner's decision #5: a JXL → 16-bit PNG with `--delete-source` deleted a master that is one page of a split multi-page TIFF, or one whose extra channel is a scanner's infrared (a PNG calls it alpha). `_lossy_decode_keep_reason` keeps both (`_split_page_tokens`, common; `jxlphoto-extrasamples:0`), from the read #734 already makes; a read that fails keeps it. | jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
+| 809 | A-050: auto mode run again over its own output decoded the JXL it had just made of a PNG into a lossy JPEG nobody asked for (and aborted from the third run on); in mode 3 it decoded every archive it had just written. A JXL whose `jxlphoto-src` names a JPEG/PNG of the run is set aside (`_jxls_made_from_run_sources`, one batch, only the JXLs whose stem a source shares); mode 3 leaves out the JXLs in its own `CONVERTED_JXL_FOLDER` folders below the input root while it encodes (the owner's P-05); a decode asked for by hand is unchanged. | jxl_jpeg_transcoder.py | Fixed |
+| 810 | A-051: auto mode over `photo.jpeg` wrote `photo.jpg` (the recovery's name) on the second run and aborted on the duplicate from the third. The archive pair is matched by stem across the JPEG extensions, proven by content (`_archive_of`); the recovery takes the name of the JPEG already there (`_existing_jpeg_twin`, `_AUTO_OUTPUT_OVERRIDE`, run state). | jxl_jpeg_transcoder.py | Fixed |
+| 811 | A-010: the recompressor in mode 2 with the output folder inside the input tree overwrote a source of the same run that the policy skipped (`--on-unknown skip`) with the re-encode of another source of the same name. An item that writes, not in place, whose destination is another source of the run aborts the run before any write (`_abort_on_output_over_a_source`, exit 2, naming both). | jxl_recompressor.py | Fixed |
+| 812 | R3-S2: since R3 the recompressor's gate checked the pixels of every output already there (`--delete-skipped`) one at a time — 1.65 s per 45 MP file. The cheap gates of pass 1 are one function (`_gate_cheap_checks`), and the checks of the items they pass run in a pool of the run's memory-capped worker count, read in order where pass 1 called them (`_delete_gate(workers=)`, a new last parameter). See the measurement in `docs/performance_details.md`. | jxl_recompressor.py | Fixed |
 
 ## Round-101 — the file a gate judged, checked again before it acts (2026-11-30)
 

@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev7](#v2311-dev7) | 2026-11-30 | Development version, not published (tag only). Only a faithful copy proves a source archived, and a file of another origin is not written over: a JPEG archive is never adopted as a TIFF's master, a reduced TIFF (`--depth 8`, `--matrix`, `--basic`) never deletes its master in a later run, an export never comes back over the JXL it came from; the recompressor's check of outputs already there runs in parallel (#799–#812). |
 | [v2.31.1-dev6](#v2311-dev6) | 2026-11-30 | Development version, not published (tag only). Every delete and every swap asks again, right before it acts, whether the file it judged is still that file; a copy out of staging to another drive is read back in every run (`VERIFY_STAGING_COPY`); a deleting or in-place recompression checks its pixels (#788–#798). |
 | [v2.31.1-dev5](#v2311-dev5) | 2026-11-30 | Development version, not published (tag only). A file whose XMP ExifTool cannot parse is "cannot tell" for every reader: never written over, never deleted on its word; a failed ICC test or version probe is no longer remembered (#780–#787). |
 | [v2.31.1-dev4](#v2311-dev4) | 2026-11-30 | Development version, not published (tag only). A file that could not be read is no longer taken for one without a record: a JPEG archive held by another program for an instant, a float JXL without jxlinfo, a decoded TIFF without a pixel record, a PNG export retouched in ImageMagick are kept or refused (#770–#779). |
@@ -126,6 +127,54 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev7
+
+**Not published: a development version** (2026-11-30), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev7` in
+its `xmpMM:History`. Since v2.31.1-dev6 — the fourth round of fixes of the
+2026-11-30 audit; rare cases, each needs an unusual combination of options
+or files:
+
+- The encoder's `--provenance adopt` never takes a lossless JPEG archive for
+  a TIFF's master, never writes into one, and an output it adopts is
+  compared at `ADOPT_MIN_PSNR` (35 dB) by the delete gate too, with or
+  without `--no-adopt-scan`.
+- A TIFF the decoder writes that is not a full copy of its JXL (`--depth 8`,
+  `--matrix`, `--basic`, an approximated scanner profile) says so
+  (`jxlphoto-reduced`), and a later `--delete-skipped` keeps the JXL — also
+  behind such TIFFs written by earlier versions. A run that deletes never
+  replaces an original TIFF, even with `--overwrite`; replacing a decode
+  edited since is said per file and at the end of the run.
+- The transcoder never writes an export back over the JXL it came from, or
+  over another program's JXL without `--overwrite`; a JPEG archive is judged
+  by its checksum line before any marker; one without a line is refused when
+  it cannot be rebuilt to compare; a JPEG named `.png` keeps its gain map;
+  a 16-bit PNG never deletes a page of a multi-page TIFF or a scan with
+  infrared; auto mode run again over its own output writes nothing new.
+- The recompressor stops (exit 2) before writing when an output would land
+  on another source of the same run.
+- The recompressor's check of the outputs already there (`--delete-skipped`)
+  runs in parallel.
+
+For upgrading.md at the release:
+
+- A JPEG/PNG → JXL re-encode (`--force-convert`, auto's PNGs) no longer
+  writes over a JXL that carries no `jxlphoto-src` unless `--overwrite` is
+  typed (`--sync` alone refuses it), and never over the JXL its source was
+  exported from.
+- The decoder's `--overwrite --delete-source` no longer replaces a TIFF
+  without its own marker (an original master): it is refused and the JXL
+  kept.
+- An output adopted by `--provenance adopt` (also with `--no-adopt-scan`) is
+  compared at 35 dB before its TIFF is deleted.
+- An auto-mode transcoder run with `--delete-source` aborts (exit 2) when a
+  JPEG/PNG would write over a JXL it leaves untouched, as it does without
+  the delete.
+- The recompressor with an output folder inside the input tree (mode 2, a
+  folder named on the command line): a second run stops with exit 2 once
+  that folder holds the first run's outputs, where it used to skip them.
+  Keep such an output folder outside the input.
 
 ## v2.31.1-dev6
 

@@ -109,6 +109,8 @@ def _dec_run(tmp_path, monkeypatch, *, delete_skipped, integrity=True,
     # stands for a TIFF whose pixel record still matches (its own real-codec
     # tests: test_audit_261008_leftovers.py, test_auditfix_r1_*).
     monkeypatch.setattr(dec, "_decoded_tiff_edited", lambda p, for_delete=False: None)
+    # Nor can it be read for R4's reduced-decode check (A-003): a full copy.
+    monkeypatch.setattr(dec, "_skipped_tiff_reduced", lambda *a, **k: None)
     monkeypatch.setattr(dec, "_decode_output_is_ours", lambda p, *_a, **_k: ours)
     # Round 43 (D-2): the skipped path's delete gate certifies the existing TIFF
     # by its provenance marker MATCHING these sources, not by mere marker

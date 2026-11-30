@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev6"
+TOOLKIT_VERSION = "2.31.1-dev7"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -297,6 +297,7 @@ def _ctrl_c_finishes_the_run(*a, **k): return _common._ctrl_c_finishes_the_run(_
 def _end_if_interrupted(*a, **k): return _common._end_if_interrupted(_G, *a, **k)
 def _interrupted(*a, **k): return _common._interrupted(_G, *a, **k)
 _as_completed = _common._as_completed
+_future_result = _common._future_result
 
 
 def _abort_if_disk_full(*a, **k): return _common._abort_if_disk_full(_G, *a, **k)
@@ -1345,6 +1346,36 @@ def _sweep_swap_leftovers(finals) -> None:
 
 
 def _abort_on_duplicate_outputs(*a, **k): return _common._abort_on_duplicate_outputs(_G, *a, **k)
+
+
+def _abort_on_output_over_a_source(items) -> None:
+    """A-010: exit 2, before anything is written, when an item that writes
+    (not in place) has as its destination ANOTHER source of this same run —
+    one the policy may have told to skip (--on-unknown skip). Mode 2 with the
+    output folder inside the input tree took `16B_JXL\\from_lightroom\\x.jxl`
+    as a source (SKIP (policy)) and overwrote it with the re-encode of
+    `16B_JXL\\x.jxl` in the same run. Every source counts, whatever its action;
+    the duplicate abort only ever saw the writing items."""
+    sources = {}
+    for it in items:
+        sources.setdefault(os.path.normcase(str(it["src"])), it["src"])
+    hits = []
+    for it in items:
+        if not _action_writes(it.get("action")) or it.get("in_place"):
+            continue
+        key = os.path.normcase(str(it["final"]))
+        if key in sources and key != os.path.normcase(str(it["src"])):
+            hits.append((it["src"], sources[key]))
+    if not hits:
+        return
+    for src, other in hits[:10]:
+        logger.error(f"Output would overwrite another source of this run: {src} -> {other}")
+    if len(hits) > 10:
+        logger.error(f"... and {len(hits) - 10} more")
+    logger.error("Aborting: an output path is another file this run takes as a source "
+                 "(the output folder is inside the input tree?). Nothing was written. "
+                 "Pick an output folder outside the input, or another mode.")
+    sys.exit(2)
 
 def setup_logger(*a, **k): return _common.setup_logger(_G, *a, **k)
 
@@ -4840,9 +4871,110 @@ def _hold_incomplete_in_place_groups(items):
                 f"the whole group untouched")
 
 
-def _delete_gate(items, results, promoted):
+def _gate_cheap_checks(it, status, final_path, processed_this_run, prov):
+    """The cheap gates of pass 1 of _delete_gate for one settled item, in
+    their order and with their words: (ok, reason, rt_needed). rt_needed is
+    True when only the round-trip check is left (a skipped convert whose
+    provenance is proven, with _verify_wanted()). ONE copy, read by pass 1
+    and by the filter of the check pool (_gate_check_worth_starting).
+    `prov`: the (output, source) markers read for a skipped convert."""
+    src = it["src"]
+    src_str = str(src)
+    _replaced = (_changed_since_promoted(src_str, final_path)
+                 if processed_this_run else None)
+    if _source_changed_since_read(src):
+        return False, ("source changed since this run read it (re-exported or rewritten "
+                       "during the run?) — its current version was never archived"), False
+    if not final_path.exists():
+        return False, "output missing", False
+    if _replaced:
+        return False, _replaced, False                       # #618
+    if not (((it["action"] == "copy" or status == "copied")
+             and _is_bare_codestream(final_path))
+            or _verify_jxl_integrity(final_path)):
+        # A verbatim copy of another program's bare codestream: the box walk
+        # cannot read one (and would log a refusal), and the MD5 against its
+        # source below is the proof (rc8, S2).
+        return False, "output failed integrity check", False
+    if not _flush_to_disk(final_path):
+        return False, "output could not be flushed to disk", False   # #617
+    if _origin_unread_of(src):
+        # rc8 (Fable's W3): the re-encode got no jxlphoto-origin, and only
+        # this file can give it one; a page kept so keeps its group.
+        return False, ("its marks could not be read: its re-encode carries no "
+                       "jxlphoto-origin, which only this file can give it"), False
+    if it["action"] == "copy" or status == "copied":
+        # A verbatim copy is provable byte-for-byte — the strongest gate there
+        # is, so it is required, not optional. Status "copied" covers the
+        # KEEP_SMALLER fallback too: action stays "convert", but the output is
+        # a byte-copy of the source and must pass the same check. The MD5 is
+        # also required when the output PREDATES this run (status "skipped",
+        # admitted by --delete-skipped with an action of "copy"). Fail closed:
+        # no proof, no delete.
+        try:
+            if md5_of_file(src) != md5_of_file(final_path):
+                return False, "copy MD5 mismatch", False
+        except OSError as e:
+            return False, f"copy MD5 could not be checked: {e}", False
+        return True, "", False
+    if status == "skipped":
+        # The source is deleted on the strength of a PRE-EXISTING output this
+        # run never wrote. For a skipped CONVERT that proof is the provenance
+        # marker pair the recompressor copies verbatim from the source: without
+        # it a valid, newer same-named output from an unrelated photo would
+        # certify the deletion. A skipped COPY never reaches here.
+        out_info, src_info = prov
+        if out_info is None:
+            return False, "existing output's provenance marker could not be read", False
+        if not _markers_match(out_info, src_info, PROVENANCE_CHECK):
+            return False, "existing output carries no matching provenance marker", False
+        if not _markers_prove_archive(out_info, src_info, PROVENANCE_CHECK):
+            return False, ("existing output was made from an EARLIER version of this "
+                           "master (its jxlphoto-srcsum differs) — re-run with "
+                           "--overwrite"), False
+        return True, "", _verify_wanted()
+    return True, "", False
+
+
+def _gate_check_worth_starting(cheap) -> bool:
+    """Would pass 1 reach the round-trip check of this item? Only when every
+    cheap gate before it passed (_gate_cheap_checks' answer): a check is
+    never started for a source those gates already keep."""
+    ok, _reason, rt_needed = cheap
+    return bool(ok and rt_needed)
+
+
+def _gate_check_workers(workers, n, max_pixels) -> int:
+    """How many round-trip checks the gate runs at once: the run's worker
+    count, already capped by memory (_memory_capped_pipeline budgets each
+    worker at least a side step, _SIDE_STEP_BYTES_PER_PIXEL, which holds the
+    two decoded images a check compares), and no more checks than fit in the
+    memory budget at that side-step size, nor more than there are checks."""
+    cap = max(1, int(workers or 1))
+    if WORKER_MEMORY_FRACTION > 0:
+        avail, _budget = _available_memory_bytes()
+        if avail is not None:
+            pixels = max_pixels if max_pixels > 0 else _UNKNOWN_IMAGE_PIXELS
+            fit = int(avail * WORKER_MEMORY_FRACTION // (pixels * _SIDE_STEP_BYTES_PER_PIXEL))
+            cap = min(cap, max(1, fit))
+    return max(1, min(cap, int(n)))
+
+
+def _gate_roundtrip_task(src, final_path, src_d):
+    """One round-trip check of the gate's pool. A Ctrl+C pressed before it
+    starts means it never decodes (#702: nothing is deleted after a press)."""
+    if _interrupted():
+        return False, "interrupted with Ctrl+C"
+    return _verify_roundtrip_jxl(src, final_path, src_d, CJXL_DISTANCE)
+
+
+def _delete_gate(items, results, promoted, workers=1):
     """Delete sources after everything else succeeded. Fail-CLOSED on every
     check: an unverifiable output blocks the deletion, never waves it through.
+
+    `workers` (the run's memory-capped worker count) sizes the pool of the
+    round-trip checks of outputs that already existed (R3-S2): read in order
+    where pass 1 called them, as the encoder's _delete_sources does.
 
     In-place items are excluded — their source was already replaced (or kept)
     inside process_group; there is nothing left to delete.
@@ -4915,93 +5047,76 @@ def _delete_gate(items, results, promoted):
     # failed, policy skip, refused, aborted): those are exactly the siblings
     # the group veto below has to see. Leaving them out made a group whose
     # IR page FAILED look like a one-page group, and page 0 was deleted alone.
-    decisions = []  # (it, status, final_path, ok, reason, settled)
-    for it in deletables:
-        src = it["src"]
-        src_str = str(src)
+    #
+    # R3-S2: the cheap gates of every settled item run first, ONCE
+    # (_gate_cheap_checks), and the round-trip checks of the items they pass
+    # start up front in a pool of the run's memory-capped worker count
+    # (_gate_check_workers) — the encoder's design (_delete_sources). The loop
+    # below reads each result where it used to call the check: same order,
+    # same reasons. A source's own check ends before its own delete (pass 3).
+    def _place(it):
+        src_str = str(it["src"])
         status, final_str = results.get(src_str, ("error", str(it["final"])))
-        final_path = Path(final_str)
         processed_this_run = src_str in promoted
         settled = processed_this_run or (DELETE_SKIPPED and status == "skipped")
-        if not settled:
-            # Never deleted, never counted as a KEEP (its own failure or skip
-            # is already reported) — but it still vetoes its group.
-            decisions.append((it, status, final_path, False,
-                              "not converted in this run", False))
+        return status, Path(final_str), processed_this_run, settled
+
+    cheap = {}
+    for it in deletables:
+        status, final_path, processed_this_run, settled = _place(it)
+        if not settled or _interrupted():
             continue
-        ok, reason = True, ""
-        if _interrupted():
-            # A Ctrl+C keeps every source (#702), so none of the checks below
-            # — a round-trip decode each — is worth starting (the review of
-            # rc8's fixes: the gate ran inside the handler, and one press no
-            # longer stopped it before the decodes).
-            decisions.append((it, status, final_path, False,
-                              "interrupted with Ctrl+C", True))
-            continue
-        _replaced = (_changed_since_promoted(src_str, final_path)
-                     if processed_this_run else None)
-        if _source_changed_since_read(src):
-            ok, reason = False, "source changed since this run read it (re-exported or rewritten during the run?) — its current version was never archived"
-        elif not final_path.exists():
-            ok, reason = False, "output missing"
-        elif _replaced:
-            ok, reason = False, _replaced                   # #618
-        elif not (((it["action"] == "copy" or status == "copied")
-                   and _is_bare_codestream(final_path))
-                  or _verify_jxl_integrity(final_path)):
-            # A verbatim copy of another program's bare codestream: the box
-            # walk cannot read one (and would log a refusal), and the MD5
-            # against its source below is the proof (rc8, S2).
-            ok, reason = False, "output failed integrity check"
-        elif not _flush_to_disk(final_path):
-            ok, reason = False, "output could not be flushed to disk"   # #617
-        elif _origin_unread_of(src):
-            # rc8 (Fable's W3): the re-encode got no jxlphoto-origin, and only
-            # this file can give it one; a page kept so keeps its group.
-            ok, reason = False, ("its marks could not be read: its re-encode carries no "
-                                 "jxlphoto-origin, which only this file can give it")
-        elif it["action"] == "copy" or status == "copied":
-            # A verbatim copy is provable byte-for-byte — the strongest gate
-            # there is, so it is required, not optional. Status "copied" covers
-            # the KEEP_SMALLER fallback too: action stays "convert", but the
-            # output is a byte-copy of the source and must pass the same check.
-            # The MD5 is also required when the output PREDATES this run
-            # (status "skipped", admitted by --delete-skipped with an action
-            # of "copy"): without it that source was deleted on the strength
-            # of an integrity check alone, with nothing proving the
-            # pre-existing output is a verbatim copy of it. Fail closed: no
-            # proof, no delete.
-            try:
-                if md5_of_file(src) != md5_of_file(final_path):
-                    ok, reason = False, "copy MD5 mismatch"
-            except OSError as e:
-                ok, reason = False, f"copy MD5 could not be checked: {e}"
-        elif status == "skipped":
-            # The source is deleted on the strength of a PRE-EXISTING output
-            # this run never wrote. For a skipped CONVERT that proof is the
-            # provenance marker pair the recompressor copies verbatim from the
-            # source: without it a valid, newer same-named output from an
-            # unrelated photo would certify the deletion. The modes that
-            # collapse folder structure already refuse this at the plan stage,
-            # but modes 1/3 write beside the source and had no check at all.
-            # A skipped COPY never reaches here (the MD5 branch above owns it).
-            out_info, src_info = _prov_info.get(id(it), (None, None))
-            if out_info is None:
-                ok, reason = False, ("existing output's provenance marker could "
-                                     "not be read")
-            elif not _markers_match(out_info, src_info, PROVENANCE_CHECK):
-                ok, reason = False, ("existing output carries no matching "
-                                     "provenance marker")
-            elif not _markers_prove_archive(out_info, src_info, PROVENANCE_CHECK):
-                ok, reason = False, ("existing output was made from an EARLIER "
-                                     "version of this master (its jxlphoto-srcsum "
-                                     "differs) — re-run with --overwrite")
-            elif _verify_wanted():
-                _rt_ok, detail = _verify_roundtrip_jxl(src, final_path, it["src_d"],
-                                                       CJXL_DISTANCE)
+        cheap[id(it)] = _gate_cheap_checks(it, status, final_path, processed_this_run,
+                                           _prov_info.get(id(it), (None, None)))
+    checks, check_pool = {}, None
+    todo = [it for it in deletables
+            if id(it) in cheap and _gate_check_worth_starting(cheap[id(it)])]
+    if todo:
+        check_pool = ThreadPoolExecutor(max_workers=_gate_check_workers(
+            workers, len(todo), max(int(it.get("pixels") or 0) for it in todo)))
+        for it in todo:
+            checks[id(it)] = check_pool.submit(
+                _gate_roundtrip_task, it["src"], _place(it)[1], it["src_d"])
+    decisions = []  # (it, status, final_path, ok, reason, settled)
+    try:
+        for it in deletables:
+            status, final_path, processed_this_run, settled = _place(it)
+            if not settled:
+                # Never deleted, never counted as a KEEP (its own failure or skip
+                # is already reported) — but it still vetoes its group.
+                decisions.append((it, status, final_path, False,
+                                  "not converted in this run", False))
+                continue
+            if _interrupted():
+                # A Ctrl+C keeps every source (#702), so none of the checks
+                # — a round-trip decode each — is worth waiting for (the review
+                # of rc8's fixes: one press must stop the gate before them).
+                decisions.append((it, status, final_path, False,
+                                  "interrupted with Ctrl+C", True))
+                continue
+            ok, reason, rt_needed = cheap.get(id(it)) or _gate_cheap_checks(
+                it, status, final_path, processed_this_run,
+                _prov_info.get(id(it), (None, None)))
+            if ok and rt_needed:
+                try:
+                    _fut = checks.get(id(it))
+                    if _fut is not None:
+                        _rt_ok, detail = _future_result(_fut)
+                    else:
+                        _rt_ok, detail = _gate_roundtrip_task(it["src"], final_path,
+                                                              it["src_d"])
+                except Exception as e:
+                    # A check that raised (a MemoryError in its comparison)
+                    # keeps THIS source, and the gate goes on judging the
+                    # others (the encoder's rule, Fable's review S3).
+                    _rt_ok, detail = False, (f"the check itself failed "
+                                             f"({type(e).__name__}: {e})")
                 if not _rt_ok:
                     ok, reason = False, f"round-trip verification failed: {detail}"
-        decisions.append((it, status, final_path, ok, reason, True))
+            decisions.append((it, status, final_path, ok, reason, True))
+    finally:
+        if check_pool is not None:
+            check_pool.shutdown(wait=True, cancel_futures=True)
 
     # Pass 2: a group is only as deletable as its weakest page. The veto is
     # keyed by source path: `decisions` and the group lists hold references
@@ -6394,6 +6509,7 @@ def main():
     # a collision whether or not this run happens to write it.
     _planned_outputs.clear()        # run-scoped (#615)
     _promoted_identity.clear()      # run-scoped (#618)
+    _abort_on_output_over_a_source(items)
     _abort_on_duplicate_outputs(
         [(it["src"], it["final"]) for it in items
          if _action_writes(it["action"])])
@@ -6750,6 +6866,9 @@ def main():
     results, promoted = {}, set()
     gate_errors = []
     interrupted = False
+    # The gate's check pool (R3-S2): the run's worker count once the memory
+    # cap has spoken; 1 when nothing ran.
+    _gate_workers = 1
     # #702: the first Ctrl+C stops the queue (no file starts after it) and lets
     # the files in progress finish; a second one raises. The delete gate runs
     # inside the same handler, as in the other three scripts (rc8, Fable's
@@ -6771,6 +6890,7 @@ def main():
                                 cjxl_pixels=_largest_encode_pixels(_to_encode))
                         finally:
                             _VERIFY_IN_RUN = None
+                    _gate_workers = workers
                     # The semaphore only matters when some workers must wait for a slot.
                     _set_cjxl_slots(_slots if _slots is not None and _slots < workers
                                     else None)
@@ -6788,7 +6908,8 @@ def main():
 
             # EVERY planned item, not just the ones that ran: policy-skipped and
             # refused pages must still veto the deletion of their multi-page siblings.
-            gate_errors = _delete_gate(items + provenance_refused, results, promoted) or []
+            gate_errors = _delete_gate(items + provenance_refused, results, promoted,
+                                       workers=_gate_workers) or []
     except KeyboardInterrupt:
         interrupted = True
         logger.error("Interrupted (Ctrl+C) in the delete gate — no group was left half "

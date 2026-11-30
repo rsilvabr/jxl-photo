@@ -130,11 +130,13 @@ strips any record the source carries.
 | `jxlphoto-icc:inherited` | the page had no ICC of its own and used page 0's | encoder | decoder, recompressor derivatives |
 | `jxlphoto-pixsum:<pages>:<md5>` / `jxlphoto-pixsum:c1:<md5>` | `<pages>:<md5>` on a TIFF the decoder wrote (a hash of its pixels); `c1:<md5>` on a JPEG/PNG the transcoder exported from a JXL (a hash of its coded image data, since 2.31.1-dev2) — so a file edited later is never overwritten. Reveals nothing (a hash) | decoder (on the TIFF), transcoder (on the JPEG/PNG) | the next decode / export; removed by the encoder and by a lossy JPEG/PNG → JXL. It can still ride inside a JXL, unread: a lossless JPEG archive (jbrd) keeps the JPEG's own XMP byte for byte, token included, and the recompressor's re-encode of such an archive (`--jbrd-policy convert`) carries that XMP into a normal JXL. No reader takes it from a JXL: the decoder and the transcoder drop an inherited one and write their own |
 | `jxlphoto-derived:<recipe>` | this file is a **derivative**, and how it was made: target profile (or `keep`), `@long<px>`/`@short<px>`/`@pct<n>` (`+up` when upscaling was allowed), `+<sharpen>`, and in the recompressor `/d<d>e<e>` (`s` when cjxl streamed), in the transcoder's JPEG `/q<quality>` (since v2.25.0). Examples: `sRGB@long2048+screen/d3e9`, `sRGB@long2048+screen/q70` | recompressor, transcoder (derivatives only) | decoder |
+| `jxlphoto-reduced:<what>` | on a TIFF the decoder wrote that is **not a full copy** of its JXL (since 2.31.1-dev7), one token per reason: `depth8` (`--depth 8` of a deeper master), `matrix` (`--matrix`), `basic` (`--basic` replaced the profile the master carries), `a2b` (a scanner profile without a B2A table stored as a lossy ICC blob: the colours are an approximation), `target-icc` (converted to another profile). The TIFF keeps its `src`/`srcsum` (it is still the decoder's output), but a later `--delete-skipped` never deletes the JXL on its strength. Reveals nothing beyond the option used | decoder (on the TIFF) | the next decode; the encoder (never in a master made from that TIFF) |
 
 The decoder removes the tokens that describe the JXL (page structure, depth,
 the derivative recipe, the private tags it writes back), so a TIFF it writes
-reads like an ordinary TIFF, plus its own `src`/`srcsum`/`pixsum` and the
-carried `origin` and `orientation`.
+reads like an ordinary TIFF, plus its own `src`/`srcsum`/`pixsum` (and
+`reduced` when the decode is not a full copy) and the carried `origin` and
+`orientation`.
 
 ## IPTC copied into the XMP
 

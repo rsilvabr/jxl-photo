@@ -119,7 +119,7 @@ The JXL's codestream carries the JPEG's orientation, so `djxl` already turns the
 
 ## A JPEG with an HDR gain map, converted lossy to JXL
 
-Phones write HDR photos as a standard JPEG followed by a second, smaller image, the gain map, which an HDR screen uses to show the highlights brighter (Android's Ultra HDR, ISO 21496-1, Apple's HDR gain map). `cjxl` encodes the first image of the file, so a pixel re-encode (`--force-convert --from-jpeg` at a distance above 0) gives a JXL with the standard picture only. The run says so per file (`HDR gain map not carried`), and **`--delete-source` and `--delete-skipped` keep such a JPEG** (`KEEP (the JPEG carries an HDR gain map …)`): it is the only copy of the gain map. There is no flag to release it. The XMP that announces a gain map (`hdrgm:Version`, the container directory) is removed from the lossy JXL and from every JPEG/PNG decoded from one, since the file does not hold it (v2.28.0).
+Phones write HDR photos as a standard JPEG followed by a second, smaller image, the gain map, which an HDR screen uses to show the highlights brighter (Android's Ultra HDR, ISO 21496-1, Apple's HDR gain map). `cjxl` encodes the first image of the file, so a pixel re-encode (`--force-convert --from-jpeg` at a distance above 0) gives a JXL with the standard picture only. The run says so per file (`HDR gain map not carried`), and **`--delete-source` and `--delete-skipped` keep such a JPEG** (`KEEP (the JPEG carries an HDR gain map …)`): it is the only copy of the gain map. There is no flag to release it. The file's content decides, not its name (since v2.31.1-dev7): a JPEG named `.png` is judged as a JPEG, and a source that cannot be read is kept. The XMP that announces a gain map (`hdrgm:Version`, the container directory) is removed from the lossy JXL and from every JPEG/PNG decoded from one, since the file does not hold it (v2.28.0).
 
 The lossless transcode (the default for JPEGs, `--force-transcode`) keeps the whole file — the JPEG comes back bit for bit, gain map included — and deletes as usual. A camera's MPO (Nikon, Panasonic, Sony: preview images after the picture) has no gain map and is not held back. A JPEG or PNG decoded from such an archive is the standard picture.
 
@@ -128,6 +128,14 @@ The JXL format has a place for a gain map (the `jhgm` box), but `cjxl` and `djxl
 ## A float, deeper-than-16-bit or animated JXL is not deleted by a decode
 
 A decode to TIFF (16-bit integers, first frame) or to a 16-bit PNG is not a full copy of a JXL that holds floating-point or deeper-than-16-bit samples, and the TIFF decode is not one of an animation either (the PNG keeps the frames). `--delete-source` keeps such a JXL (`KEPT`). The toolkit's own masters are never any of these; this concerns JXLs from other programs. It asks `jxlinfo` and also reads the JXL's header in Python (since v2.31.1-dev4): without `jxlinfo` the header decides, and when neither can tell, the JXL is kept.
+
+## A reduced decode never deletes its master, in a later run either
+
+A TIFF decoded at `--depth 8` from a 16-bit master, through `--matrix` (with or without `--target-icc`), with `--basic` attaching another profile than the master's, or converted from a lossy ICC blob of a scanner profile (an approximation) is not a copy of the master: the run that writes it keeps the JXL, and since v2.31.1-dev7 the TIFF says so (`jxlphoto-reduced:<what>` in its XMP), so a later `--delete-source --delete-skipped` keeps the JXL too (`KEPT … is a reduced decode`). TIFFs written before that are recognised by their content: a page shallower than the JXL's recorded depth (an 8-bit page when the JXL records none), a scanner profile over a lossy ICC blob, an embedded profile other than the one the JXL carries (or none). Decode again without the option, with `--overwrite`, to delete the JXL.
+
+## A JXL → 16-bit PNG keeps a page of a multi-page TIFF and a scan with infrared
+
+A 16-bit PNG holds one page and calls a fourth channel alpha. Since v2.31.1-dev7 `--force-convert --decode --format png --bit-depth 16 --delete-source` keeps a master that is one page of a split multi-page TIFF (`jxlphoto-mpg`, or `jxlphoto-pages` above 1) and a master whose extra channel is a scanner's infrared (`jxlphoto-extrasamples:0`): only the decoder puts those back as they were.
 
 ## A move out of staging that fails is an error
 

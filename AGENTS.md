@@ -55,7 +55,13 @@
   the run's distance): lossless = pixel-identical, lossy = `ADOPT_MIN_PSNR`
   (35 dB, a safety setting, never in the overlay — not the delete gate's
   20 dB), and a `DateTimeOriginal`/`SubSecTimeOriginal`/`ImageUniqueID` both
-  files carry that differs refuses it first (`_capture_identity_mismatch`). A
+  files carry that differs refuses it first (`_capture_identity_mismatch`);
+  a jbrd output (or a box that cannot be read) is never adopted, stamped
+  (`_rewrite_master_relation` refuses it, the restamp too) nor proof of a
+  TIFF (`_skipped_archive_proof`), and `_jxl_is_lossless` is None for one
+  (#799); the gate compares an output adopted THIS run at `ADOPT_MIN_PSNR`,
+  with or without `--no-adopt-scan` (`_ADOPTED_OUTPUTS`, `_gate_check_args`,
+  the owner's decision #8). A
   #701 rename that fails tries `<stem> (n)_jxlphoto-error.jxl`, never over a
   file, then deletes the failed JXL (`_set_failed_output_aside`, #741).
   `MASTER_MAX_DISTANCE` (2.31.1-dev3, the owner's call): above it a JXL is
@@ -81,7 +87,16 @@
   `--exclude-folders` (same semantics as the encoder's). Smart sync never
   overwrites a TIFF that lacks its own `jxlphoto-src` marker (an original
   master): that is status `"refused"` — NOT `"skipped"`, because a skip
-  admits the source to `--delete-skipped`. An existing TIFF is judged when
+  admits the source to `--delete-skipped`; in a run that DELETES that holds
+  with `--overwrite` too (the owner's decision #6, #802), and a marker that
+  cannot be read is a refusal; `--overwrite` over a decode edited since is
+  said per file and in `Edited TIFFs replaced (N):` (#803, never ERROR). A
+  reduced decode (`--depth 8`, `--matrix`, `--basic`, an A2B approximation,
+  `--target-icc`) writes `jxlphoto-reduced:<what>` (`REDUCED_PREFIX`,
+  `_mark_reduced`, `copy_metadata(reduced=)`), and `--delete-skipped` keeps
+  the JXL behind such a TIFF — also one written before the token, by its
+  depth, A2B profile or embedded profile (`_skipped_tiff_reduced`, #801).
+  An existing TIFF is judged when
   its group's decode starts; the fresh decode replaces it (locally or out of
   staging) only if it is still the file judged (`_output_changed_since_judged`,
   #560 — an edit saved meanwhile), else `"refused"`. A TIFF vouches for a
@@ -104,7 +119,14 @@
   recovery deletes one
 - `jxl_jpeg_transcoder.py` — JPEG↔JXL lossless + JXL→JPEG/PNG lossy.
   Never writes XMP provenance markers into a jbrd container (they break
-  `djxl --reconstruct_jpeg`); the encode delete gate proves bit-exact
+  `djxl --reconstruct_jpeg`; nor does the encoder's adopt stamp or
+  `--restamp-moved`, #799); its overwrite guard asks an existing `.jxl`'s
+  jbrd box BEFORE any marker (`_foreign_overwrite_filter`, #805: an archive
+  by its checksum line, a box that cannot be read refused), the lossless
+  route never writes over a `.jxl` without a jbrd box, and the convert route
+  replaces a `.jxl` without `jxlphoto-src` only with `--overwrite` typed and
+  never when the source's own `jxlphoto-src` names it (`lossless_route=`,
+  `_image_xmp_mentions`, #804); the encode delete gate proves bit-exact
   recovery with a real reconstruction before unlinking a JPEG; the lossless
   encode accepts only a JXL WITH a jbrd box — without one it is an error for
   the file (#654: cjxl reads by content, and a PNG named `.jpg` came out as a
@@ -181,9 +203,10 @@
   adopted only by a real reconstruction hashed before and after
   (`_adopt_reconstructed_archive`; never in a dry run, which runs no
   subprocess), and an overwrite across such a lineless archive is refused
-  when the reconstruction gives other bytes (`_lineless_archive_refusal`,
-  #557 — positive evidence only: a reconstruction that cannot run proves
-  nothing). On the decode direction `--resize-*/--sharpen`
+  when the reconstruction gives other bytes, and also when it cannot run or
+  fails (`_lineless_archive_refusal`, #557; the owner's decision #10, #806:
+  nothing then proves the overwrite safe; a dry run runs none and refuses
+  none). On the decode direction `--resize-*/--sharpen`
   write DERIVATIVES (`jxlphoto-derived:<recipe>`) — never deleting, refused
   with the bit-exact recovery, `jxlphoto-src`/`srcsum` stripped from the
   copied metadata (a 2048 px JPEG must never prove the master is archived),
@@ -235,7 +258,13 @@
   re-encodes (copy/skip/ask), guards repeat lossy generations via
   `--on-regeneration` (gen ≥ 2 + lossy request — encoder outputs are born at
   gen=1, so the guard must not fire on a file's first recompression), copies
-  jbrd JXLs verbatim by default, keep-smaller net; same delete gates.
+  jbrd JXLs verbatim by default, keep-smaller net; same delete gates —
+  the round-trip checks of the outputs that were already there
+  (`--delete-skipped`) run in a pool, read in order (`_delete_gate`, as
+  `_delete_sources`: `_gate_cheap_checks` is the one copy of pass 1's cheap
+  gates, `_gate_check_worth_starting`, `_gate_check_workers`, #812). A
+  source of the run is never another item's output (`_abort_on_output_over_a_source`,
+  exit 2, #811).
   `--delete-skipped` without `--delete-source` is inert (warning only), like
   the other scripts. An encode record the planning batch could not read is
   "cannot tell", never "no record": the file is left as it is and counted as
@@ -1278,8 +1307,12 @@ changes first.
   copies like an MPO's (`_tail_is_jpeg_previews`, the owner's call) —, and
   `_copy_metadata` drops the GCamera Motion Photo XMP. `_jpeg_gain_map` reads the JPEG's APP1/APP2 segments
   itself (no exiftool run; the whole file only behind an MPF index) and
-  raises OSError = "cannot tell" = keep. A camera's MPO (previews) is not a
-  gain map; a `jbrd` output holds the whole file and is not judged. Any new
+  raises OSError = "cannot tell" = keep. Whether the source IS a JPEG is
+  read from its content, never its name (`_is_jpeg_file`, FF D8; #807: an
+  Ultra HDR JPEG named `.png`; also `encode_to_jxl`'s `is_jpeg_input` and the
+  reconstruction gate); a source that cannot be read is kept. A camera's MPO
+  (previews) is not a gain map; a `jbrd` output holds the whole file and is
+  not judged. Any new
   delete path for a pixel re-encode of a JPEG needs the same gate. Not
   carried into the JXL: the `jhgm` box exists, cjxl/djxl 0.12 cannot write
   or apply it. The XMP that announces a gain map (`XMP-hdrgm`,

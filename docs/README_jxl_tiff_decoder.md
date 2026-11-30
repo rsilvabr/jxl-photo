@@ -369,7 +369,9 @@ another folder (or, if the JXLs were MOVED, use `--provenance content`).
 - `--dry-run` previews them (`would REFUSE`).
 - To decode such a folder, write somewhere else (`--mode 1`, `--mode 3`, an
   output folder), or pass `--overwrite` (without `--sync`) if replacing those
-  TIFFs is really what you want.
+  TIFFs is really what you want — never together with `--delete-source`
+  (since 2.31.1-dev7): a run that deletes refuses an original master even with
+  `--overwrite` (`KEEP (refusing to overwrite …)`), and its JXL stays.
 - TIFFs written in **None** mode (`--none`) carry no XMP, hence no marker:
   re-decoding over them also needs `--overwrite` (the failure is in the safe
   direction). The same holds for TIFFs decoded by versions before v2.0.0.
@@ -387,7 +389,10 @@ WARNING | [1/1] KEEP (refusing to overwrite photo.tif: this TIFF was EDITED afte
 ```
 
 - It is a refusal, like an original master: the JXL is not decoded and not
-  deleted. `--overwrite` replaces the TIFF if that is what you want.
+  deleted. `--overwrite` replaces the TIFF if that is what you want — and
+  says so (since 2.31.1-dev7): `replaced an edited TIFF: photo.tif` per file
+  and `Edited TIFFs replaced (N):` at the end of the run (warnings, never
+  errors). A TIFF without a pixel record is replaced without a word.
 - Only the pixels count. A metadata-only edit (keywords, rating) is not an
   edit here; a re-decode replaces it.
 - The comparison reads the whole TIFF, so it runs only where a TIFF is about
@@ -557,7 +562,13 @@ Options:
   --mode 0-8          Output folder mode (default: 0)
   --workers N         Parallel threads (tested up to 32 on a Ryzen 9 5950X)
   --overwrite         Always overwrite existing TIFFs — including an
-                      original master the default sync refuses to touch
+                      original master the default sync refuses to touch.
+                      Not in a run that deletes (since 2.31.1-dev7): with
+                      --delete-source a TIFF without its own jxlphoto-src marker
+                      (an original master, or one whose marks cannot be read) is
+                      refused, never replaced, and its JXL kept. A decode edited
+                      since this tool wrote it is replaced with a WARNING per
+                      file and "Edited TIFFs replaced (N):" at the end
   --sync              Reconvert only JXLs newer than their TIFF, and never
                       over a TIFF this tool did not decode
                       (wins over --overwrite if both are given)
@@ -662,8 +673,16 @@ Options:
                      The TIFF's pixels must still match the pixel record the
                      decode wrote (`jxlphoto-pixsum`): an edited TIFF, or one
                      decoded before v2.8.1 that carries no record (since
-                     v2.31.1-dev4), KEEPS the sources. This script has no
-                     --verify-roundtrip (the encoder does)
+                     v2.31.1-dev4), KEEPS the sources. A REDUCED decode an
+                     earlier run wrote keeps them too (since 2.31.1-dev7): a TIFF
+                     carrying `jxlphoto-reduced` (--depth 8, --matrix, --basic,
+                     an A2B approximation, --target-icc), and, for TIFFs written
+                     before that token, a page shallower than the JXL's recorded
+                     depth (an 8-bit page when the JXL records none: only
+                     --depth 8 writes one), a scanner profile without a B2A table over a lossy
+                     ICC blob, or an embedded profile other than the one the JXL
+                     carries. This script has no --verify-roundtrip (the encoder
+                     does)
   --delete-confirm-off  Skip the interactive delete confirmation (for wrappers/
                      automation that already asked the user)
   --export-subfolder NAME

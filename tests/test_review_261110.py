@@ -523,11 +523,11 @@ def test_618_recompressor_keeps_a_source_whose_output_was_replaced_after_promoti
     theirs = (base / "other" / "DSC_0001.jxl").read_bytes()
     real_gate = rec._delete_gate
 
-    def other_run_replaces_it(items, results, promoted):
+    def other_run_replaces_it(items, results, promoted, **k):   # R4: workers=
         tmp = final.with_name("their.tmp")
         tmp.write_bytes(theirs)
         os.replace(tmp, final)                              # a valid JXL of another photo
-        return real_gate(items, results, promoted)
+        return real_gate(items, results, promoted, **k)
 
     monkeypatch.setattr(rec, "_delete_gate", other_run_replaces_it)
     _main(rec, monkeypatch, ["jxl_recompressor.py", src.parent, final.parent, "--mode", "2",

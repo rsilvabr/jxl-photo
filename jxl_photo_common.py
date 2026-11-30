@@ -44,7 +44,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev6"
+TOOLKIT_VERSION = "2.31.1-dev7"
 
 
 class Script:
@@ -630,6 +630,28 @@ def _header_image_info(jxl_path):
     could not be read — a header cut short, a value libjxl itself would
     refuse, not a JPEG XL. Never a guess: the delete gates read None as
     "cannot tell" (#4 of the owner's audit decisions, A-008/A-009)."""
+    info = _header_fields(jxl_path)
+    if info is None:
+        return None
+    return {k: v for k, v in info.items() if k not in ("xyb", "icc")}
+
+
+def _header_lossy_icc_blob(jxl_path):
+    """Is this JXL a LOSSY file (xyb_encoded) whose colour encoding is an ICC
+    blob — the kind djxl hands back in linear sRGB and the decoder converts
+    (A-003)? True / False, or None when the header cannot be read that far
+    ("cannot tell"). Read in Python (_header_fields)."""
+    info = _header_fields(jxl_path)
+    if info is None or info.get("xyb") is None or info.get("icc") is None:
+        return None
+    return bool(info["xyb"] and info["icc"])
+
+
+def _header_fields(jxl_path):
+    """_header_image_info's dict plus "xyb" (xyb_encoded: a lossy file) and
+    "icc" (the colour encoding is an ICC blob), each None when the header
+    cannot be read that far; None when the fields of _header_image_info
+    cannot be read."""
     data = _codestream_head(jxl_path, 1024)
     if not data or data[:2] != b"\xff\x0a":
         return None
@@ -676,7 +698,8 @@ def _header_image_info(jxl_path):
         size_header()
         info = {"bits": 8, "float": False, "extra": [], "animation": False,
                 "preview": False}
-        if take(1):                                  # all_default
+        if take(1):                                  # all_default: XYB, sRGB
+            info["xyb"], info["icc"] = True, False
             return info
         if take(1):                                  # extra_fields
             take(3)                                  # orientation - 1
@@ -721,9 +744,18 @@ def _header_image_info(jxl_path):
             elif kind == 5:
                 u32(("val", 1), ("bits", 2, 0), ("bits", 4, 3), ("bits", 8, 19))
             info["extra"].append(_HEADER_EXTRA_NAMES[kind])
-        return info
     except ValueError:
         return None
+    # xyb_encoded, then the ColourEncoding's all_default and want_icc (A-003:
+    # a lossy file carrying an ICC blob). Read apart: a field these two keys
+    # cannot read leaves them None ("cannot tell") and the rest stands.
+    try:
+        xyb = bool(take(1))
+        icc = False if take(1) else bool(take(1))
+        info["xyb"], info["icc"] = xyb, icc
+    except ValueError:
+        info["xyb"] = info["icc"] = None
+    return info
 
 
 def _reduced_by_header(info, frames_kept: bool):
@@ -2865,6 +2897,22 @@ def _log_failure_recap(g, failures) -> None:
         g.logger.warning(f"  ... and {len(failures) - _RECAP_MAX} more (each one above)")
 
 
+def _log_edited_replaced(g, what: str) -> None:
+    """The edited outputs an --overwrite run replaced (the script's
+    _EDITED_REPLACED: the transcoder's exports since 2.31.1-dev2, Q1; the
+    decoder's TIFFs since dev7, A-059), once more at the end of the run as
+    "Edited <what> replaced (N):" — WARNING, never ERROR (each was said when
+    it was replaced), the first _RECAP_MAX names, like _log_failure_recap."""
+    names = list(g._EDITED_REPLACED)
+    if not names:
+        return
+    g.logger.warning(f"Edited {what} replaced ({len(names)}):")
+    for name in names[:_RECAP_MAX]:
+        g.logger.warning(f"  -> {name}")
+    if len(names) > _RECAP_MAX:
+        g.logger.warning(f"  ... and {len(names) - _RECAP_MAX} more (each one above)")
+
+
 # === JXL finders of the decoder and the recompressor ===
 
 
@@ -4396,6 +4444,27 @@ def _convert_matrix_shaper(pixels, width: int, height: int, channels: int, trans
 
 
 _EXTRASAMPLES_TOKEN = "jxlphoto-extrasamples:"
+_MPG_TOKEN = "jxlphoto-mpg:"
+_PAGES_TOKEN = "jxlphoto-pages:"
+
+
+def _split_page_tokens(tokens) -> bool:
+    """Do these dc:Relation tokens say the JXL is one page of a split
+    multi-page TIFF — a jxlphoto-mpg group id, or jxlphoto-pages above 1?
+    The decision #5 of the owner's audit: a 16-bit PNG of one page is not the
+    TIFF's archive (only the decoder puts the pages back together). An
+    unreadable count is not "one page" (True). Pure."""
+    for token in tokens or []:
+        token = str(token).strip()
+        if token.startswith(_MPG_TOKEN):
+            return True
+        if token.startswith(_PAGES_TOKEN):
+            try:
+                if int(token[len(_PAGES_TOKEN):]) > 1:
+                    return True
+            except ValueError:
+                return True
+    return False
 
 
 def _extrasamples_not_alpha(tokens) -> bool:

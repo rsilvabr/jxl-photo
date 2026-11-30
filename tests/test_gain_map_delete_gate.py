@@ -212,7 +212,11 @@ def test_641_a_jpeg_that_cannot_be_read_is_kept(tmp_path, monkeypatch):
 def test_641_only_a_jpeg_source_and_a_jxl_output_are_judged(tmp_path):
     m = _tr()
     jpg = _ultra_hdr(_folder(tmp_path) / "DSC_0001 (2).jpg")
-    assert m._gain_map_keep_reason(jpg.with_suffix(".png"), jpg.with_suffix(".jxl")) is None
+    # A PNG by its content (since R4, A-020, the source is read, not named: a
+    # source that cannot be read is "cannot tell" and kept).
+    png = jpg.with_suffix(".png")
+    png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    assert m._gain_map_keep_reason(png, jpg.with_suffix(".jxl")) is None
     assert m._gain_map_keep_reason(jpg.with_suffix(".jxl"), jpg) is None
     assert m._gain_map_keep_reason(jpg, None) is None
 

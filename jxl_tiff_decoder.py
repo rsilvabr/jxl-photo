@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev6"
+TOOLKIT_VERSION = "2.31.1-dev7"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -375,7 +375,12 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_JXLINFO_NOTES",     # its notes once per JOB, as a call (#711)
-                      "_written_outputs")   # A-015: per run
+                      "_written_outputs",   # A-015: per run
+                      "_EDITED_REPLACED")   # A-059: per run
+# The decoded TIFFs an --overwrite run replaced although they had been edited
+# since this decoder wrote them (A-059): their paths, said again at the end of
+# the run (_log_edited_replaced). Run state, cleared per run.
+_EDITED_REPLACED = []
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ()
 
@@ -672,6 +677,17 @@ PIXSUM_PREFIX = "jxlphoto-pixsum:"
 # not overwrite that edit, nor let --delete-skipped delete the JXL on its
 # strength (D5 of the 2026-10-08 audit). TIFFs decoded before it existed carry
 # none and are treated as before.
+
+REDUCED_PREFIX = "jxlphoto-reduced:"
+# "jxlphoto-reduced:<what>" in the dc:Relation of a TIFF this decoder wrote
+# that is NOT a full copy of its JXL (A-003, 2.31.1-dev7), one token per
+# reason: depth8 (--depth 8 from a deeper source), matrix (--matrix), basic
+# (--basic replaced the profile recorded in XMP), a2b (a lossy ICC blob of an
+# A2B-only profile: the colours are an approximation), target-icc (converted
+# to another profile). The TIFF keeps its jxlphoto-src/srcsum (it is still
+# this decoder's output: the sync is unchanged), but a later --delete-skipped
+# never deletes the JXL on its strength. The encoder drops it from a master.
+REDUCED_CODES = ("depth8", "matrix", "basic", "a2b", "target-icc")
 
 DEPTH_FLAG = "jxlphoto-depth:"
 # Must match the encoder's DEPTH_XMP_PREFIX. Carries the original BitsPerSample
@@ -1043,6 +1059,9 @@ SUMMARY_MAX_FAILURES = 200
 def _log_failure_recap(*a, **k): return _common._log_failure_recap(_G, *a, **k)
 
 
+def _log_edited_replaced(*a, **k): return _common._log_edited_replaced(_G, *a, **k)
+
+
 def emit_summary_json(enabled, *, ok, overwritten, skipped, errors, log_file,
                       extras=None, failures=None, dry_run=False):
     """Print one JSON line the wrapper can aggregate. No-op without the flag.
@@ -1051,8 +1070,10 @@ def emit_summary_json(enabled, *, ok, overwritten, skipped, errors, log_file,
     script-specific stats without knowing what they mean. `failures` is a list
     of (file, reason) pairs. `dry_run` marks counts as "would have". Without
     the flag the failed files are named once more at the end of the log
-    (_log_failure_recap).
+    (_log_failure_recap). The edited TIFFs an --overwrite replaced are named
+    again either way (_log_edited_replaced, A-059).
     """
+    _log_edited_replaced("TIFFs")
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1377,6 +1398,7 @@ _djxl_icc_args = _common._djxl_icc_args
 
 
 _icc_a2b_only = _common._icc_a2b_only
+_header_lossy_icc_blob = _common._header_lossy_icc_blob
 
 
 _decoded_in_original_space = _common._decoded_in_original_space
@@ -1993,7 +2015,7 @@ def _note_minor_metadata(r, tiff_path) -> None:
 
 
 def copy_metadata(jxl_path, tiff_path, tmp_dir,
-                  provenance_sources=None, pixel_sum=None):
+                  provenance_sources=None, pixel_sum=None, reduced=None):
     """Copy metadata from JXL to TIFF using exiftool.
 
     provenance_sources: every JXL of the group, in page order. Recorded on
@@ -2003,6 +2025,10 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
     pixel_sum: _pixel_sum of the pages written, recorded beside the
     provenance marker (PIXSUM_PREFIX) so a later run can tell this decode
     from the same TIFF retouched since — see _decoded_tiff_edited.
+
+    reduced: the REDUCED_CODES of a decode that is not a full copy of the
+    JXL, each written as a REDUCED_PREFIX token with the provenance marker
+    (A-003): a later --delete-skipped keeps the JXL behind such a TIFF.
 
     Returns False when the metadata COPY failed. exiftool answers a corrupt
     tag or a failed write with a non-zero exit code, not an exception, so
@@ -2118,6 +2144,7 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                             # NEW TIFF (the pixel sum is re-written fresh).
                             or t.startswith(EXTRASAMPLES_PREFIX)
                             or t.startswith(PIXSUM_PREFIX)
+                            or t.startswith(REDUCED_PREFIX)
                             # Written back as real tags on the page.
                             or t.startswith(TIFFTAG_PREFIX)
                             or t.startswith(SCAN_PREFIX)
@@ -2165,6 +2192,9 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                 edit += _provenance_marker_args(list(provenance_sources))
                 if pixel_sum:
                     edit.append("-XMP-dc:Relation+=" + PIXSUM_PREFIX + pixel_sum)
+                # A-003: a reduced decode says what it is (one token per
+                # reason), in the same edits as the marker it qualifies.
+                edit += [f"-XMP-dc:Relation+={REDUCED_PREFIX}{c}" for c in (reduced or ())]
             # Which toolkit version wrote this TIFF (write-only; see
             # _history_args). With the other XMP edits — no extra command.
             edit += _history_args("converted", jxl_path, tiff_path, codec="djxl")
@@ -2666,6 +2696,7 @@ def decode_jxl_to_numpy(jxl_path, tmp_dir, target_icc_path=None, target_depth=No
                 # is still the best available, but it is NOT a faithful copy
                 # of the master — the delete gate keeps the JXL.
                 _unfaithful_decodes.add(os.path.normcase(str(jxl_path)))
+                _mark_reduced(jxl_path, "a2b")
                 logger.warning(
                     f" >ICC blob in a lossy file whose profile has no B2A table "
                     f"(an input/scanner profile): the colours of this decode are "
@@ -2780,7 +2811,7 @@ def decode_jxl_to_numpy(jxl_path, tmp_dir, target_icc_path=None, target_depth=No
             # ICC blob the TIFF ends up in another colour space than the
             # master's — not a copy of it.
             _mark_degraded(jxl_path, "--basic replaced the colour profile "
-                                     "recorded in XMP with djxl's")
+                                     "recorded in XMP with djxl's", "basic")
 
         return pixels, djxl_icc, reason, mode
 
@@ -2920,6 +2951,93 @@ def _decoded_tiff_edited(tiff_path: Path, for_delete: bool = False):
     if now != recorded:
         return ("was EDITED after this tool decoded it (its pixels no longer "
                 "match the decode)")
+    return None
+
+
+def _read_relation_tokens(tiff_path: Path) -> list:
+    """The dc:Relation values of a file, stripped. Raises when the read
+    itself fails (the caller fails closed)."""
+    r = _run_exiftool_argfile(["-j", "-XMP-dc:Relation", str(tiff_path)],
+                              timeout=EXIFTOOL_TIMEOUT)
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError(f"exiftool rc={r.returncode}: "
+                           f"{_stderr_tail(r.stderr or 'no output')}")
+    data = json.loads(r.stdout)
+    rel = data[0].get("Relation") if data else None
+    values = rel if isinstance(rel, list) else ([] if rel is None else [rel])
+    return [str(v).strip() for v in values]
+
+
+def _skipped_tiff_reduced(final_tiff: Path, entries):
+    """Why an existing TIFF (a skipped group's, ours by its marker) is NOT a
+    full copy of its JXLs, or None (A-003): a --delete-skipped run must never
+    delete a master on the strength of a reduced decode an EARLIER run wrote.
+
+      (i)   it carries a jxlphoto-reduced token (this decoder since
+            2.31.1-dev7);
+      (ii)  a full page is shallower than the jxlphoto-depth of its JXL
+            (--depth 8 of a 16-bit master), or below 16 bits where its JXL
+            records no depth (only --depth 8 writes that: "cannot tell" is
+            not "8 bits", the review of R4);
+      (iii) its profile is A2B-only and its first JXL is lossy with an ICC
+            blob: the decode converted from djxl's linear sRGB, an
+            approximation of the master (_icc_a2b_only, R1 of 2026-10-08);
+      (iv)  its first JXL carries a profile in XMP and the TIFF's first page
+            embeds another one, or none (--basic, --matrix --target-icc); a
+            page that inherits page 0's profile is not judged by it.
+    (ii)-(iv) cover the TIFFs written before the token existed. A read that
+    fails is "cannot tell": a reason too (keep)."""
+    try:
+        tokens = _read_relation_tokens(final_tiff)
+    except Exception as e:
+        return f"its marks could not be read to tell whether it is a reduced decode ({e})"
+    reduced = sorted(t[len(REDUCED_PREFIX):] for t in tokens if t.startswith(REDUCED_PREFIX))
+    if reduced:
+        return f"is a reduced decode ({', '.join(reduced)}), not a copy of the master"
+    full = [e for e in entries if not e[2] and not (int(e[4] or 0) & 1)]
+    try:
+        with tifffile.TiffFile(str(final_tiff)) as tif:
+            pages = [p for p in tif.pages
+                     if not (int(getattr(p, "subfiletype", 0) or 0) & 1)]
+            bits = [int(p.bitspersample) for p in pages]
+            tiff_icc = None
+            if tif.pages:
+                _tag = tif.pages[0].tags.get(34675)
+                tiff_icc = bytes(_tag.value) if _tag is not None else None
+    except Exception as e:
+        return f"could not be read to tell whether it is a reduced decode ({e})"
+    for e, b in zip(full, bits):
+        if e[6] and b < int(e[6]):
+            return (f"has a {b}-bit page where its JXL {Path(e[0]).name} records "
+                    f"{e[6]} bits (--depth 8?), so it is not a copy of the master")
+        if not e[6] and b < 16:
+            # No jxlphoto-depth (a master written before that mark, another
+            # program's JXL): this decoder writes 16 bits for one unless
+            # --depth 8 was typed, and the run that does calls it a reduced
+            # decode ("unrecorded bit depth", fail closed) — so does this one.
+            return (f"has a {b}-bit page where its JXL {Path(e[0]).name} records no bit "
+                    f"depth (--depth 8?): it cannot be told a copy of the master")
+    main = Path(entries[0][0]) if entries else None
+    if main is not None and tiff_icc and _icc_a2b_only(tiff_icc):
+        blob = _header_lossy_icc_blob(main)
+        if blob is None:
+            return ("its profile has no B2A table and the JXL's header could not be read "
+                    "to tell whether the decode was an approximation")
+        if blob:
+            return ("its JXL stores a scanner profile (no B2A table) as a lossy ICC blob: "
+                    "the TIFF's colours are an approximation, not a copy of the master")
+    if main is not None and not (entries and entries[0][3]):
+        # (A page that inherits page 0's profile is written without one.)
+        try:
+            carried = extract_icc_from_xmp(main)
+        except Exception as e:
+            return f"the JXL's profile could not be read to compare with the TIFF's ({e})"
+        if carried and not tiff_icc:
+            return ("has no colour profile where its JXL carries one (--basic?), so it is "
+                    "not a copy of the master")
+        if carried and bytes(carried) != tiff_icc:
+            return ("its colour profile is not the one its JXL carries (--basic or "
+                    "--matrix --target-icc?), so it is not a copy of the master")
     return None
 
 
@@ -3123,6 +3241,32 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                            if _short_tiff else "JXL newer than TIFF")
                         + f", reconverting | {main_jxl.name}")
 
+    # --overwrite (OVERWRITE True) over an existing TIFF.
+    _replaces_edited = _replaces_unchecked = None
+    if already_exists and OVERWRITE is True:
+        if DELETE_SOURCE and not _decode_output_is_ours(final_path):
+            # The owner's decision #6: in a run that deletes, a TIFF without
+            # its own jxlphoto-src marker (an original master, or one whose
+            # marks could not be read) is never replaced, even with
+            # --overwrite — the JXL would then be deleted behind a decode of
+            # itself, and the master would exist nowhere. "refused", never
+            # "skipped" (a skip admits the source to --delete-skipped).
+            n, total = next_count()
+            logger.warning(f"[{n}/{total}] KEEP (refusing to overwrite "
+                           f"{final_path.name}: this TIFF carries no jxlphoto-src marker "
+                           f"of its own, so it looks like the original master — a run "
+                           f"that deletes never replaces it, even with --overwrite) | "
+                           f"{main_jxl.name}")
+            return str(main_jxl), "refused", str(final_path)
+        # A-059 (the transcoder's rule for its exports, Q1): replacing a
+        # decode retouched since is said, never refused — --overwrite asked
+        # for it. No pixel record: nothing to say.
+        _was = _decoded_tiff_edited(final_path)
+        if _was and "EDITED" in _was:
+            _replaces_edited = _was
+        elif _was:
+            _replaces_unchecked = _was
+
     overwritten = already_exists
     # What was just judged safe to replace; the swap replaces only that (#560).
     try:
@@ -3192,7 +3336,7 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     _mark_degraded(jxl_path, (
                         f"--depth 8 from a {original_depth}-bit source"
                         if original_depth else
-                        "--depth 8 from a source of unrecorded bit depth"))
+                        "--depth 8 from a source of unrecorded bit depth"), "depth8")
                 pixels, icc_data, page_reason, page_strategy = decode_jxl_to_numpy(
                     jxl_path, tmp_dir, target_icc_path, target_depth=target_depth
                 )
@@ -3328,7 +3472,9 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 # Full metadata copy (order: preview already added above)
                 if copy_metadata(main_jxl, write_path, tmp_dir,
                                  provenance_sources=[e[0] for e in page_entries],
-                                 pixel_sum=_pixsum) is False:
+                                 pixel_sum=_pixsum,
+                                 reduced=_group_reduced_codes(
+                                     page_entries, strategy, target_icc_path)) is False:
                     meta_ok = False
                 cleanup_xmp_icc(write_path)
             else:
@@ -3426,6 +3572,16 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 os.replace(str(write_path), str(final_path))
                 _note_written(final_path)
 
+            # With staging, said when the new TIFF is in staging: the final
+            # one is replaced when its folder leaves staging (as the
+            # transcoder says it for an export).
+            if _replaces_edited:
+                logger.warning(f"replaced an edited TIFF: {final_path.name} (its pixels were "
+                               f"changed after it was decoded)")
+                _EDITED_REPLACED.append(str(final_path))
+            elif _replaces_unchecked:
+                logger.warning(f"replaced a TIFF whose pixel record could not be checked: "
+                               f"{final_path.name} ({_replaces_unchecked})")
             n, total = next_count()
             status = "overwrite" if overwritten else "ok"
             thumb_count = sum(1 for _, _, is_thumb, _, _, _, _ in page_entries if is_thumb)
@@ -3775,6 +3931,19 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                     f" KEPT {len(task['entries'])} source(s) | "
                     f"{task['main_jxl'].name} | the existing "
                     f"{final_tiff.name} {_edited}, so it cannot prove the "
+                    f"sources are archived")
+                continue
+            # A-003: a reduced decode an EARLIER run wrote (--depth 8,
+            # --matrix, --basic, an A2B approximation) is ours by its marker
+            # and untouched, but it is not a copy of the master.
+            _reduced = _skipped_tiff_reduced(final_tiff, task["entries"])
+            if _reduced:
+                _delete_stats["kept"] += (len(task["entries"])
+                                          + len(task.get("ignored_thumbs", [])))
+                logger.warning(
+                    f" KEPT {len(task['entries'])} source(s) | "
+                    f"{task['main_jxl'].name} | the existing "
+                    f"{final_tiff.name} {_reduced}, so it cannot prove the "
                     f"sources are archived")
                 continue
         # Pages of this group were not in the run. Every check above passes
@@ -4299,6 +4468,12 @@ _unfaithful_decodes: set = set()
 # gate keeps the JXL (the toolkit's rule: a derivative never deletes).
 _degraded_decodes: dict = {}
 
+# JXL (normcased) -> the REDUCED_CODES its decode this run earned (A-003):
+# written into the TIFF as jxlphoto-reduced tokens by copy_metadata, so a
+# LATER run's --delete-skipped knows the TIFF is not a copy of the master.
+# Cleared with the sets above.
+_reduced_codes: dict = {}
+
 # JXL (normcased) -> the ExtraSamples tuple its jxlphoto-extrasamples marker
 # recorded (see EXTRASAMPLES_PREFIX). Kept beside the page entries, like
 # srcsum_by_path, so the entry tuple does not widen at every unpack site.
@@ -4384,8 +4559,30 @@ def _extrasamples_kwarg(jxl_path):
     return _extrasamples_by_jxl.get(os.path.normcase(str(jxl_path))) or 'UNASSALPHA'
 
 
-def _mark_degraded(jxl_path, why: str) -> None:
+def _mark_degraded(jxl_path, why: str, code: str = None) -> None:
     _degraded_decodes.setdefault(os.path.normcase(str(jxl_path)), why)
+    if code:
+        _mark_reduced(jxl_path, code)
+
+
+def _mark_reduced(jxl_path, code: str) -> None:
+    """Record why this run's decode of `jxl_path` is not a full copy (one of
+    REDUCED_CODES), for the jxlphoto-reduced tokens of its TIFF (A-003)."""
+    _reduced_codes.setdefault(os.path.normcase(str(jxl_path)), set()).add(code)
+
+
+def _group_reduced_codes(page_entries, strategy, target_icc_path) -> list:
+    """The jxlphoto-reduced codes of the TIFF of this group, sorted: those
+    this run recorded for its JXLs (_mark_reduced), plus matrix / target-icc
+    for a --matrix decode (A-003)."""
+    codes = set()
+    for e in page_entries:
+        codes |= _reduced_codes.get(os.path.normcase(str(e[0])), set())
+    if strategy == "matrix":
+        codes.add("matrix")
+        if target_icc_path:
+            codes.add("target-icc")
+    return sorted(codes)
 
 # Groups this run REFUSED to merge: they carry MORE members than the split
 # recorded and nothing could tell which ones belong (see _split_group_by_srcsum).
@@ -4534,6 +4731,7 @@ def collect_multipage_groups(jxls: list) -> dict:
     _mpg_marker_failures.clear()
     _unfaithful_decodes.clear()
     _degraded_decodes.clear()
+    _reduced_codes.clear()
     _extrasamples_by_jxl.clear()
     _tifftags_by_jxl.clear()
     _pending_incomplete: list = []
@@ -5313,6 +5511,7 @@ def main():
 
     _minor_metadata_failures.clear()        # per run
     _minor_metadata_unchecked.clear()
+    _EDITED_REPLACED.clear()                # per run (A-059's recap)
     _utf8_console()      # before argparse prints anything (#661)
     parser = build_parser()
     args = parser.parse_args()
@@ -5748,9 +5947,10 @@ def main():
                                             "earlier version of this source",
                                             len(t["entries"])))
                     elif _provenance_ok(_info, _srcs, PROVENANCE_CHECK):
-                        _edited = _decoded_tiff_edited(t["final_tiff"], for_delete=True)
+                        _edited = (_decoded_tiff_edited(t["final_tiff"], for_delete=True)
+                                   or _skipped_tiff_reduced(t["final_tiff"], t["entries"]))
                         if _edited:
-                            # The gate's D5 check, previewed.
+                            # The gate's D5 and A-003 checks, previewed.
                             _would_keep.append((t["main_jxl"],
                                                 f"existing TIFF {_edited}",
                                                 len(t["entries"])))

@@ -478,11 +478,24 @@ Options:
                      JPEG that is not the one this JXL recorded. A lossless
                      archive with NO recorded checksum is its own record:
                      djxl --reconstruct_jpeg must give that JPEG back, or it is
-                     refused too (a dry run does not reconstruct; it says how
-                     many a real run will check). The overwrite is the loss when
-                     an earlier run already deleted that other source. The
-                     refusal is an error (exit 1); a lossy output with no record
-                     either way is overwritten as before. A JPEG edited in
+                     refused too — also when the reconstruction cannot run or
+                     fails (since 2.31.1-dev7; a dry run does not reconstruct;
+                     it says how many a real run will check). The overwrite is
+                     the loss when an earlier run already deleted that other
+                     source. The refusal is an error (exit 1). Since
+                     2.31.1-dev7 an existing .jxl is asked for its jbrd box
+                     FIRST: an archive is judged by its checksum line, never by
+                     a marker its JPEG's XMP may carry; a box that cannot be read
+                     is refused. The lossless transcode never writes over a .jxl
+                     WITHOUT a jbrd box (another program's JXL, a derivative, an
+                     older master). A JPEG/PNG -> JXL re-encode (--force-convert,
+                     auto's PNGs) replaces a .jxl without the toolkit's marker
+                     only with --overwrite typed (--sync alone refuses it), and
+                     never — even with --overwrite — when the SOURCE's own
+                     jxlphoto-src names that .jxl (an export of a master coming
+                     back over it). In auto mode the JXLs a deleting run leaves
+                     untouched still count for the "output would overwrite
+                     another input" abort (exit 2). A JPEG edited in
                      place since it was archived reads as "another source": delete
                      the old .jxl first to re-archive it.
                      There is NO `adopt` here (the encoder has one): an output
@@ -650,7 +663,21 @@ floating-point or deeper-than-16-bit samples or extra channels, which no
 too; when neither can tell — no `jxlinfo` and a header that cannot be read —
 the JXL is kept, since v2.31.1-dev4), and a master that carries TIFF tags (`jxlphoto-tifftag`:
 an IPTC block, Photoshop resources, a scanner's private tags), which a PNG
-cannot hold (since v2.31.0-rc7): those JXLs are kept.
+cannot hold (since v2.31.0-rc7): those JXLs are kept. So are, since
+2.31.1-dev7, a master that is one page of a split multi-page TIFF
+(`jxlphoto-mpg`, or `jxlphoto-pages` above 1) and a master whose extra
+channel is a scanner's infrared (`jxlphoto-extrasamples:0`, which a PNG
+calls alpha): only the decoder puts those back as they were. The keep
+reasons of a JPEG source (an HDR gain map, a Motion Photo, data after the
+picture) read the file's content, not its name: a JPEG named `.png` is
+judged as a JPEG, and a source that cannot be read is kept.
+
+In auto mode (since 2.31.1-dev7) a JXL this tool converted from a PNG/JPEG
+of the same run (its `jxlphoto-src` names that file) is left as it is, not
+decoded back into a JPEG; mode 3 does not decode the archives in its own
+`converted_jxl` folders (`CONVERTED_JXL_FOLDER`, below the input folder, while
+the run encodes too); and `photo.jpeg` next to its archive is up to date both
+ways — the recovery is never written again as `photo.jpg`.
 
 ### A JXL made from a rotated JPEG
 
