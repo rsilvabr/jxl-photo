@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev11"
+TOOLKIT_VERSION = "2.31.1-dev12"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -516,18 +516,22 @@ def _same_folder(a, b) -> bool:
 _MAX_DISTANCE = 25.0
 
 
-def _sane_distance(value: Any, fallback: float = 0.1) -> float:
+def _sane_distance(value: Any, fallback: Optional[float] = None) -> float:
     """Clamp any stored/typed distance into cjxl's valid 0.0-25.0 range (libjxl 0.11 and 0.12).
 
     The config file is plain JSON the user can hand-edit, and _load_config does
     no type checking — a distance that came back as "0,05" or None would other-
     wise reach an f-string format spec or the cjxl command line. Anything
-    uninterpretable falls back instead of aborting the menu."""
+    uninterpretable falls back instead of aborting the menu: to `fallback`,
+    else to the encoder's own CJXL_DISTANCE, read when needed (A-156: the
+    default was a literal 0.1, the setting's shipped value)."""
     try:
         result = float(value)
     except (TypeError, ValueError):
-        return fallback
-    if result != result:  # NaN: float('nan') fails every comparison below
+        result = None
+    if result is None or result != result:  # NaN fails every comparison below
+        if fallback is None:
+            fallback = float(_child_default('jxl_tiff_encoder', 'distance'))
         return fallback
     return max(0.0, min(result, _MAX_DISTANCE))
 
@@ -1256,6 +1260,14 @@ class ToolConfig:
     default_effort: Optional[int] = None
     # Preferred cjxl distance for TIFF -> JXL (the Enter of the quality step).
     default_distance: Optional[float] = None
+    # The names among the three above that the user CHOSE in Settings (menu 9
+    # -> 1), so a chosen value equal to the wrapper's old Enter value (0.1, 7,
+    # 95) is not read back as "not chosen" (the review of R5, S4; decision
+    # #26). Written only when not empty (save_config). An older copy sharing
+    # the file ignores the key, and when IT saves the file the key is gone:
+    # such a value is then read as before — not chosen (a degradation
+    # accepted: the user chooses it again).
+    chosen_defaults: List[str] = field(default_factory=list)
     confirm_delete: bool = True
     export_marker: str = "_EXPORT"
     # The menu's line about JXL thumbnails in Explorer (_jxl_thumbnail_tip).
@@ -1418,14 +1430,24 @@ class ConfigManager:
     def _forget_old_wrapper_defaults(self) -> None:
         """Decision #26 (A-052): a stored effort/quality/distance equal to the
         wrapper's old Enter value is read as "not chosen" (None = the
-        script's setting)."""
+        script's setting) — unless the user chose it in Settings: its name is
+        in `chosen_defaults` (the review of R5, S4)."""
+        chosen = self.config.chosen_defaults
+        if not isinstance(chosen, list):
+            chosen = []
+        self.config.chosen_defaults = [n for n in chosen
+                                       if isinstance(n, str) and n in self._OLD_WRAPPER_DEFAULTS]
         for name, old in self._OLD_WRAPPER_DEFAULTS.items():
             value = getattr(self.config, name, None)
             try:
-                if value is not None and float(value) == float(old):
+                if (value is not None and float(value) == float(old)
+                        and name not in self.config.chosen_defaults):
                     setattr(self.config, name, None)
             except (TypeError, ValueError):
                 setattr(self.config, name, None)
+        # A name whose value is gone is no choice any more.
+        self.config.chosen_defaults = [n for n in self.config.chosen_defaults
+                                       if getattr(self.config, n, None) is not None]
 
     def _sanitise_presets(self) -> None:
         """Drop presets that are not a name -> settings mapping.
@@ -1519,6 +1541,14 @@ class ConfigManager:
             for name in self._OLD_WRAPPER_DEFAULTS:
                 if data.get(name) is None:
                     data.pop(name, None)
+            # The review of R5, S4: only the names still holding a value, and
+            # the key only when there is one (an older copy never sees it).
+            chosen = [n for n in (data.get('chosen_defaults') or [])
+                      if n in self._OLD_WRAPPER_DEFAULTS and data.get(n) is not None]
+            if chosen:
+                data['chosen_defaults'] = chosen
+            else:
+                data.pop('chosen_defaults', None)
             self._write_config(data)
             self._remember_saved_state()
 
@@ -3379,11 +3409,15 @@ def _master_limit_note(workflow) -> Optional[str]:
             f"Its JXL is written and the TIFF stays.")
 
 
-def _mode_title(mode, marker: str = "_EXPORT") -> str:
+def _mode_title(mode, marker: Optional[str] = None) -> str:
     """The one name of each mode, on every screen (the mode table, the review,
     Auto Mode, the [D] layouts, the detailed view): there were five lists of
     names, and mode 6 was "Marker _EXPORT (full)", "Marker export (full)",
-    "Export (full)" and "below the export marker" depending on the screen."""
+    "Export (full)" and "below the export marker" depending on the screen.
+    `marker` None = the wizard's own default marker (ToolConfig.export_marker,
+    read at the call — A-156: the default was a literal copy of it)."""
+    if marker is None:
+        marker = ToolConfig.export_marker
     try:
         mode = int(mode)
     except (TypeError, ValueError):
@@ -3458,6 +3492,11 @@ _RECOMPRESS_CHOICES = [
     (3.0, "about quality 68", "web and social media"),
     (5.0, "about quality 46", "screens only"),
 ]
+# The distance of "Re-encode JPEGs to smaller JXL (lossy)" when Enter is
+# pressed: the wizard's own Enter value: the transcoder has no distance
+# setting of its own (its --distance default is argparse's). One constant,
+# read by the quality question and the review (the review of R5, S5).
+_LOSSY_JPEG_DISTANCE = 0.5
 # Typical file sizes shown next to the distances (MB at 45 / 24 / 12 MP):
 # medians of 20 Z7+Z8, 10 Zf and 10 D700 photos (Capture One exports,
 # ProPhoto, cropped ones scaled to the full sensor), cjxl 0.12.0 effort 7,
@@ -4230,11 +4269,16 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
     # the wizard's pipe): it became a silent 'skip'. The options screen no
     # longer offers it; a job saved with it (an older version, a hand edit)
     # is refused rather than skipping every such file without a word.
+    # The same 'ask' TYPED in the expert flags too (the review of R5, S1,
+    # 2.31.1-dev12): the child got it and skipped those files without a word.
     if _direction(origin, dest) == "jxl2jxl":
         _adv0 = workflow.get('advanced_options') or {}
-        _asks = [f"--{k.replace('_', '-')}" for k in
-                 ('on_downgrade', 'on_regeneration', 'on_unknown', 'on_scan')
+        _asks = [f"--{k.replace('_', '-')}" for k in _ASK_POLICY_DESTS
                  if _adv0.get(k) == 'ask']
+        _typed_asks = [f for f in _flags_ask_policies(workflow.get('expert_flags'),
+                                                      origin, dest)
+                       if f not in _asks]
+        _asks += [f"{f} (typed in the expert flags)" for f in _typed_asks]
         if _asks:
             return (f"{', '.join(_asks)} 'ask' cannot be answered in a run of the wizard "
                     f"(the script would skip those files without asking): pick copy, "
@@ -4283,6 +4327,46 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
         if missing:
             return f"'{o.label}' ({o.flag}) needs: {', '.join(missing)}"
     return None
+
+
+# The recompressor's four policies whose 'ask' no run of the wizard can
+# answer (A-063): their argparse dests.
+_ASK_POLICY_DESTS = ('on_downgrade', 'on_regeneration', 'on_unknown', 'on_scan')
+
+
+def _flags_ask_policies(flags: Optional[str], origin: Optional[str],
+                        dest: Optional[str]) -> List[str]:
+    """The policy options ('--on-downgrade', ...) that the expert flags set to
+    'ask' (the review of R5, S1): the child's OWN parse, as _flags_set_options
+    — never the wizard's reading of the spelling ('--on-downgrade=ask', the
+    flag given twice: the last one wins). The four dests start at None on the
+    probe's parser, so only a TYPED 'ask' comes back (the script's own value
+    is not the flags': the wizard sends its own). Flags holding a word that is
+    no option give nothing: _expert_flags_problem refuses them first."""
+    tokens = _split_expert_flags(flags or '')
+    if not tokens or not origin or not dest:
+        return []
+    try:
+        parser = importlib.import_module(_child_module(origin, dest)).build_parser()
+        parser.set_defaults(mode=_MODE_NOT_GIVEN,
+                            **{d: None for d in _ASK_POLICY_DESTS})
+    except Exception:
+        return []
+    try:
+        with redirect_stderr(io.StringIO()):
+            ns, _x = parser.parse_known_args([_PROBE_INPUT] + tokens)
+    except SystemExit:
+        return []
+    if _stray_words(ns, _x):
+        return []
+    found = []
+    for d in _ASK_POLICY_DESTS:
+        if getattr(ns, d, None) != 'ask':
+            continue
+        spelled = next((o for o, a in parser._option_string_actions.items()
+                        if a.dest == d and o.startswith('--')), f"--{d.replace('_', '-')}")
+        found.append(spelled)
+    return found
 
 
 def _flags_set_options(flags: Optional[str], origin: Optional[str],
@@ -6708,10 +6792,20 @@ class InteractiveMenu:
         self.config.config.default_workers = max(1, min(new_workers, 32))
         # Decision #26: stored only when the answer differs from what was
         # shown (Enter, or the same number: the script's stays the script's).
+        # A stored value is a CHOICE (chosen_defaults, the review of R5, S4):
+        # the next load must not take 0.1/7/95 for the wrapper's old Enter.
+        _chosen = current.chosen_defaults if isinstance(current.chosen_defaults, list) else []
+
+        def _choose(name):
+            if name not in _chosen:
+                _chosen.append(name)
+            current.chosen_defaults = _chosen
         if new_quality is not None and new_quality != _q_now:
             self.config.config.default_quality = max(1, min(new_quality, 100))
+            _choose('default_quality')
         if new_effort is not None and new_effort != _e_now:
             self.config.config.default_effort = max(1, min(new_effort, 10))
+            _choose('default_effort')
         # Empty = keep current (the non-rich branch offers no default). A typed
         # value that does not parse is reported instead of silently ignored:
         # the whole point of this setting is that the number shown in Step 2 is
@@ -6722,6 +6816,7 @@ class InteractiveMenu:
                 _typed_d = _sane_distance(float(typed_distance), fallback=_d_now)
                 if _typed_d != _d_now:
                     self.config.config.default_distance = _typed_d
+                    _choose('default_distance')
             except ValueError:
                 self._print_error(f"Invalid distance {typed_distance!r} — keeping {_d_now:g}")
         self.config.config.show_thumbnail_tip = bool(new_tip)
@@ -7019,7 +7114,7 @@ class InteractiveMenu:
         elif tid == 'reencode_jpeg':
             workflow['distance'] = self._ask_number(
                 "job.distance", _DISTANCE_PROMPT,
-                workflow.get('distance', 0.5), 0.0, _MAX_DISTANCE)
+                workflow.get('distance', _LOSSY_JPEG_DISTANCE), 0.0, _MAX_DISTANCE)
             frm['distance'] = 'you'
         elif tid == 'export_jpeg':
             workflow['quality'] = int(self._ask_number(
@@ -7050,7 +7145,7 @@ class InteractiveMenu:
             # with [D]). The review offers it again from scratch.
             _drop_derivative_options(adv)
         elif conv == 'convert_lossy':
-            workflow.setdefault('distance', 0.5)
+            workflow.setdefault('distance', _LOSSY_JPEG_DISTANCE)
         if (origin == 'jxl' and dest == 'jpeg'
                 and conv in ('jxl_to_jpeg_auto', 'jxl_to_jpeg_force')):
             workflow['quality'] = _workflow_or_child(workflow, 'quality', 'jxl_jpeg_transcoder')

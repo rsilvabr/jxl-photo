@@ -179,10 +179,17 @@
   copy would land on its JPEG is left as it is (`_archives_onto_their_jpeg`).
   The encode direction (JPEG/PNG → JXL) skips the decode-output folders where
   THIS run writes them (`_decode_output_folder_names`: the shipped names
-  always; a renamed `RECOVERED_JPEG_FOLDER` or non-default `--output-name` in
-  modes 1/3 only; the run's `--export-jpeg-folder` in modes 6/7 only — NEVER a
-  settings name for every mode: a symmetric setup hid the user's own JPEG
-  folders, second review R2) and mode 4's `JPEG_SUFFIX_REPLACE_DEC` as a TOKEN
+  always; a renamed `RECOVERED_JPEG_FOLDER`, the effective
+  `CONVERT_OUTPUT_FOLDER` and `--output-name` in modes 1/3 only (A-083); the
+  run's `--export-jpeg-folder` in modes 6/7 only — NEVER a
+  settings name for every mode, and never `EXPORT_JPEG_FOLDER` of the script
+  or the overlay as a folder skipped whole: a symmetric setup hid the user's
+  own JPEG folders, second review R2, and again in modes 6/7 in R8b's first
+  fix of A-058. In modes 6/7 that setting's folder is judged FILE BY FILE
+  (`_recovered_folder_by_setting`, `_without_recovered_twins`, A-058/P-04):
+  only a file there whose JXL another source of the run also makes is left
+  out — the recovered copy that ended every auto run from the third on with
+  exit 2; alone, it is the user's own) and mode 4's `JPEG_SUFFIX_REPLACE_DEC` as a TOKEN
   wherever `_replace_suffix_token` puts it — unless it equals
   `JPEG_SUFFIX_TO_REPLACE` (#736). In mode 6 / 7 without a subfolder it
   leaves out JPEG/PNG sources carrying `jxlphoto-derived`
@@ -491,7 +498,10 @@ changes first.
   2.31.1-dev8): `ToolConfig.default_effort/quality/distance` are None = the
   script's (`_child_default`/`_workflow_or_child`), written to the file only
   when chosen; a stored 7 / 95 / 0.1 (the wizard's old Enter values,
-  `_OLD_WRAPPER_DEFAULTS`) reads as not chosen.
+  `_OLD_WRAPPER_DEFAULTS`) reads as not chosen — unless its name is in
+  `ToolConfig.chosen_defaults` (R5-S4, 2.31.1-dev12: menu 9 → 1 adds the name
+  of a value it stores; the key is written only when not empty, and a name
+  whose value is None goes).
 - **The script settings overlay (Phase 4).** Right after its settings block
   (just before `SCRIPT_DIR`, so before `_RUN_DEFAULTS` / the decoder's
   per-run snapshot), each child calls `_apply_settings_overlay(globals(),
@@ -1373,10 +1383,17 @@ changes first.
   on the output folder: until #660 the decoder and the transcoder passed it
   when an output positional was given (an explicit manifest Destination), and
   their outputs landed in `Lightroom_Export/<folder>/<the library's path>`.
+  Both sides are ABSOLUTE (A-060, 2.31.1-dev12): the function compares an
+  absolute root, every caller passes the parts of the absolute path
+  (`Path(os.path.abspath(p))`), and every `main()` makes the input and output
+  absolute right after the parse (`_absolute_io`, common; abspath, never
+  `resolve()`) — a relative input from inside `_EXPORT` found no marker.
 - Below the export marker, modes 6/7 of the decoder and the recompressor skip
   the OTHER tools' JXL output folders (#565: `_skip_other_tool_output`, names
   from the siblings' settings via `ast` plus the shipped defaults, per-script
-  tables `_OTHER_TOOL_*`; helpers parity-pinned). Never a folder the encoder
+  tables `_OTHER_TOOL_*` — the decoder's names the recompressor's
+  `EXPORT_JXL_FOLDER`, `CONVERTED_JXL_FOLDER` and `JXL_FOLDER_NAME`, A-082;
+  helpers parity-pinned). Never a folder the encoder
   writes masters into (`_MASTER_FOLDER_SOURCES`: `EXPORT_JXL_FOLDER`,
   `CONVERTED_JXL_FOLDER`, `JXL_FOLDER_NAME` — `converted_jxl` is the
   transcoder's name too, M1 of the 261103 review), never mode 7's requested

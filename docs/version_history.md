@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev12](#v2311-dev12) | 2026-12-01 | Development version, not published (tag only). A relative input works in every mode (modes 6/7 found nothing, a name starting with `#`, `-` or a space failed); a long temp folder no longer fails the decodes; a folder whose name ends in a space or a dot is named; the tools' own folders renamed in the settings file are skipped; the transcoder's `--workers 0` exits 2; the decoder's summary counts the original TIFFs it refused; the wizard refuses a policy 'ask' typed in the expert flags and keeps a value chosen in Settings (#897–#914). |
 | [v2.31.1-dev11](#v2311-dev11) | 2026-12-01 | Development version, not published (tag only). A TIFF that cannot be read is an error (exit 1); the recompressor's output folder inside its input works again from the second run on when the marks prove each file there is a copy of a master; one unreadable file no longer holds every in-place file; a file or folder named "truncated" or "[minor]" is no longer taken for an ExifTool message; temps and staging leftovers are removed only when old enough; a checksums.md5 made by `md5sum` no longer fails a recovery; four recompressor guards leave the settings file (#877–#896). |
 | [v2.31.1-dev10](#v2311-dev10) | 2026-11-30 | Development version, not published (tag only). Exports and lineage: an 8-bit export with a colour conversion is converted from 16 bits; a lossy JPEG → JXL keeps its IPTC fields in the XMP and its encode record; an upright export drops the lying EXIF thumbnail; a caption that starts like a record is kept; a PNG follows its master's depth; a recompression puts other programs' boxes back (#864–#876). |
 | [v2.31.1-dev9](#v2311-dev9) | 2026-11-30 | Development version, not published (tag only). The TIFF that comes back is the TIFF that went in: each page keeps its own resolution, EXIF and XMP; the whole IPTC block and numeric private tags travel in the master; a Capture One export comes back with its preview page rebuilt; `--matrix` refuses what it cannot decode; the decoder keeps each page's bit depth by default (#849–#863). |
@@ -131,6 +132,44 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev12
+
+**Not published: a development version** (2026-12-01), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev12` in
+its `xmpMM:History`. Since v2.31.1-dev11 — round R8b of the fixes of the
+2026-11-30 audit: paths, the tools' own folders, small exit codes, the
+wizard. No gate and no overwrite refusal changes:
+
+- The input and output folders are made absolute right after the command
+  line is read. A run started from inside the export folder with a relative
+  input (`"TIFF16 [a]" --mode 6`) finds its files (it found none, exit 0),
+  and a relative input with a file named `#…`, `-…` or ` …` converts. The
+  marks written are the same as with an absolute path.
+- A temp folder of 233–260 characters no longer fails every decode that asks
+  djxl for the colour profile.
+- A folder whose name ends in a space or a dot is named in one WARNING: its
+  files are not seen (Windows cannot open such a name).
+- Modes 6/7 of the transcoder leave out the recovered JPEGs of a renamed
+  `EXPORT_JPEG_FOLDER` (set in the script or the settings file: from the
+  third auto run on, every run ended with exit 2) — file by file, only the
+  ones whose JXL another file of the run also makes, so a setup where that
+  folder is your own JPEG folder still archives it —, and modes
+  1/3 the renamed `CONVERT_OUTPUT_FOLDER`; the decoder's modes 6/7 skip the
+  recompressor's renamed `CONVERTED_JXL_FOLDER` and `JXL_FOLDER_NAME`.
+- The transcoder's `--workers 0` exits 2 with the usage, like the others.
+- The decoder's summary says `Refused (N): original TIFFs without this tool's
+  marker`; the exit code stays 0.
+- A Ctrl+C during the planning leaves a line in the log.
+- The wizard refuses `--on-downgrade ask` (and the other three) typed in the
+  expert flags, and a distance, effort or quality chosen in Settings stays
+  chosen when it equals the wrapper's old default.
+- A grey export's rebuilt thumbnail page no longer warns at every decode (it
+  keeps its values, as before).
+
+For upgrading.md at the release:
+
+- The transcoder's `--workers 0` (or less) exits 2 instead of 1.
 
 ## v2.31.1-dev11
 

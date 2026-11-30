@@ -156,6 +156,49 @@ def test_c1_a_common_name_is_bound_never_copied(script):
     assert not problems, f"{script}:\n  " + "\n  ".join(problems)
 
 
+# A function with the same body in two scripts (A-145, 2.31.1-dev12): it goes
+# to the common module, never into both — or onto this list, with why.
+SAME_BODY_ON_PURPOSE = {
+    # Loads the common module itself: every script keeps it (AGENTS.md).
+    "_import_common": "loads the common module: one in every script",
+    # The transcoder's differs (AGENTS.md, what stays per script).
+    "_cjxl_buffering_flag": "per script on purpose: the transcoder's differs",
+    # Identical copies the audit found (F5-6-04). Not moved in R8b: the round
+    # asks each move to be proven by tools/move_check.py, which proves code
+    # moved into a NEW function of the same file and cannot close a whole
+    # function moved to the common module (it said "the block has a return"
+    # and "no statement calling it" for the pure one); the two that read the
+    # script would also change shape (g.X).
+    "_has_source_near": "A-145: identical in the encoder and the recompressor, not moved (R8b)",
+    "_planned_pairs": "A-145: identical in the decoder and the recompressor, not moved (R8b)",
+    "emit_summary_json": "A-145: identical in the encoder and the recompressor, not moved (R8b)",
+}
+
+
+def test_c1b_no_function_with_the_same_body_in_two_scripts():
+    bodies = {}
+    for script in SCRIPTS:
+        for stmt in _tree(REPO / script).body:
+            if not isinstance(stmt, ast.FunctionDef) or _is_shim(stmt):
+                continue
+            body = stmt.body
+            if (body and isinstance(body[0], ast.Expr)
+                    and isinstance(getattr(body[0], "value", None), ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                body = body[1:]             # the docstring may differ
+            key = (stmt.name, ast.dump(ast.Module(body=body, type_ignores=[])),
+                   ast.dump(stmt.args))
+            bodies.setdefault(key, []).append(script)
+    problems = [f"{name} in {', '.join(scripts)}"
+                for (name, _b, _a), scripts in sorted(bodies.items())
+                if len(scripts) > 1 and name not in SAME_BODY_ON_PURPOSE]
+    assert not problems, ("the same function in two scripts: move it to "
+                          "jxl_photo_common, or list it with why:\n  " + "\n  ".join(problems))
+    # And the list holds no name that is not a copy any more.
+    copies = {name for (name, _b, _a), scripts in bodies.items() if len(scripts) > 1}
+    assert set(SAME_BODY_ON_PURPOSE) <= copies, set(SAME_BODY_ON_PURPOSE) - copies
+
+
 # ---------------------------------------------------------------------------
 # 2 + 3. Every global read there is defined there; the script's own names
 # go through g

@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev11"
+TOOLKIT_VERSION = "2.31.1-dev12"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -418,6 +418,10 @@ _planned_outputs = {}
 # (normcased absolute paths, rc8): their outputs carry no jxlphoto-origin, so
 # the delete gate keeps them (_origin_unread_of). Cleared per run.
 _ORIGIN_UNREAD = set()
+# The names ending in a space or a dot this run's walks already WARNED about
+# (A-098, _warn_unopenable_names): each said once, though an auto run walks
+# the tree for JPEGs, PNGs and JXLs. Cleared per run.
+_UNOPENABLE_NAMES_SAID = set()
 
 
 def _record_planned_outputs(*a, **k): return _common._record_planned_outputs(_G, *a, **k)
@@ -931,7 +935,8 @@ _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
                       "_planned_outputs", "_JXLINFO_NOTES",     # notes once per JOB (#711)
                       "_ORIGIN_UNREAD", "_EDITED_REPLACED", "_AUTO_OUTPUT_OVERRIDE",
-                      "_planned_source_ids")                    # A-017: per run
+                      "_planned_source_ids",                    # A-017: per run
+                      "_UNOPENABLE_NAMES_SAID")                 # A-098: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 # --auto-repair-jbrd too (the owner's decision #14): a serve process never
 # runs a mode that rebuilds a jbrd archive, by its flag or by its setting
@@ -2064,7 +2069,7 @@ def _iter_by_ext(paths, exts, root=None, skip_tool_output=False):
     real_folders = {}
     _scan = _scan_state(root)
     for f in paths:
-        _scan_tick(_scan, len(files))
+        _scan_tick(_scan, len(files), f)
         if f.suffix.lower() not in exts:
             continue
         # A JXL renamed after a failed round-trip check is never a source (#701).
@@ -2132,15 +2137,24 @@ def _decode_output_folder_names(args=None) -> frozenset:
     #710's rule). Never a name for every mode: with a symmetric setup
     (JPEG_SIBLING_FOLDER = "JPEG") the user's own JPEG folders were skipped in
     every run, nothing archived and exit 0 (the rc7 second review's R2). Mode
-    4's folder is the token test of _is_tool_output_path."""
+    4's folder is the token test of _is_tool_output_path.
+
+    In modes 1/3 CONVERT_OUTPUT_FOLDER is the EFFECTIVE one (2.31.1-dev12,
+    A-083: as the script or the settings overlay names it — only a
+    non-default --output-name was read, so a renamed setting's folder was
+    archived again; such a folder sits INSIDE each source folder, so it is
+    never the user's own). In modes 6/7 EXPORT_JPEG_FOLDER as the script or
+    the overlay names it is NOT a name here: it may be the user's own JPEG
+    folder (the symmetric setup again), so its files are judged one by one
+    (_recovered_folder_by_setting, _without_recovered_twins: A-058)."""
     names = set()
     mode = getattr(args, "mode", None) if args is not None else None
     if mode in (1, 3):
         if RECOVERED_JPEG_FOLDER:
             names.add(str(RECOVERED_JPEG_FOLDER).lower())
-        out_name = getattr(args, "output_name", None)
-        if out_name and str(out_name).strip() and out_name != CONVERT_OUTPUT_FOLDER:
-            names.add(str(out_name).strip().lower())
+        for out_name in (getattr(args, "output_name", None), CONVERT_OUTPUT_FOLDER):
+            if out_name and str(out_name).strip():
+                names.add(str(out_name).strip().lower())
     if mode in (6, 7):
         # The run's own flag (the wizard's plan reads these finders without
         # main(), which copies it into EXPORT_JPEG_FOLDER: the review's N3).
@@ -2148,6 +2162,80 @@ def _decode_output_folder_names(args=None) -> frozenset:
         if flag and str(flag).strip():
             names.add(str(flag).strip().lower())
     return _TOOL_DECODE_OUTPUT_FOLDERS | names
+
+
+def _recovered_folder_by_setting(args, names) -> Optional[str]:
+    """EXPORT_JPEG_FOLDER (lowercased) when modes 6/7 take it from the script
+    or the settings overlay and it is not one of `names` already (the shipped
+    names, the run's --export-jpeg-folder), else None (A-058, the owner's
+    P-04, 2.31.1-dev12). Such a folder is where this run's decode writes —
+    and, in a symmetric setup, where the user's own JPEGs are (their recovery
+    lands back on them): by its name nothing tells the two apart, so it is
+    never skipped whole (the rc7 second review's R2: nothing archived, exit
+    0). _without_recovered_twins leaves out only the files in it that map to
+    the JXL of another source of the run, which is what made every auto run
+    from the third on end with exit 2. Not in mode 7 with an input subfolder:
+    only that subfolder's files are sources there, so a recovered JPEG is
+    never one unless the two names are the same — the symmetric setup."""
+    mode = getattr(args, "mode", None) if args is not None else None
+    if mode not in (6, 7):
+        return None
+    flag = getattr(args, "export_jpeg_folder", None)
+    if flag and str(flag).strip():
+        return None
+    if mode == 7:
+        sub = getattr(args, "export_subfolder", None)
+        if (EXPORT_JPEG_SUBFOLDER if sub is None else sub):
+            return None
+    folder = str(EXPORT_JPEG_FOLDER or "").strip().lower()
+    return folder if folder and folder not in names else None
+
+
+def _without_recovered_twins(files, input_root, folder_lower):
+    """(`files` without the recovered copies, how many were left out): a
+    file in the first folder below the export marker named `folder_lower`
+    (_recovered_folder_by_setting) whose output is also the output of a file
+    of `files` outside that folder — modes 6/7 drop the first folder below
+    the marker, so '<marker>/JPG/a.jpg' and '<marker>/<folder>/a.jpg' both
+    make '<marker>/<JXL folder>/a.jxl', and the second is what a decode of
+    that JXL wrote. A file of that folder with no such twin stays a source,
+    as it always was: the user's own, as far as a run can tell. The key is
+    resolve_output_*'s own: the anchor (_marker_anchor_index), the path below
+    the first folder, the name without its suffix."""
+    marker_lower = (EXPORT_MARKER or "").lower()
+    if not marker_lower or not folder_lower:
+        return list(files), 0
+    own, taken = {}, set()
+    for f in files:
+        parts = Path(os.path.abspath(f)).parts
+        idx = _marker_anchor_index(parts[:-1], input_root, marker_lower)
+        if idx is None:
+            continue
+        below = parts[idx + 1:]
+        tail = below[1:] if len(below) > 1 else below
+        key = (os.path.normcase(os.path.join(*parts[:idx + 1])),
+               os.path.normcase(os.path.join(*tail[:-1], Path(tail[-1]).stem)))
+        if len(below) > 1 and below[0].lower() == folder_lower:
+            own[f] = key
+        else:
+            taken.add(key)
+    twins = {f for f, key in own.items() if key in taken}
+    return [f for f in files if f not in twins], len(twins)
+
+
+def _drop_recovered_twins(files, input_path: Path, args, names, kind: str):
+    """`files` (the JPEG or the PNG sources a recursive finder found) without
+    the recovered copies in a folder only the settings name, said in one
+    INFO line (_recovered_folder_by_setting, _without_recovered_twins)."""
+    own = _recovered_folder_by_setting(args, names)
+    if not own:
+        return files
+    files, twins = _without_recovered_twins(files, input_path, own)
+    if twins:
+        logger.info(f"Skipped {twins} {kind} file(s) in '{own}' (EXPORT_JPEG_FOLDER): "
+                    f"this tool's recovered copies of files the run takes from "
+                    f"another folder")
+    return files
 
 
 def _is_tool_output_path(p: Path, root: Path, names=None) -> bool:
@@ -2198,7 +2286,7 @@ def find_jpegs_recursive(input_path: Path, args=None):
     if skipped:
         logger.info(f"Skipped {skipped} JPEG file(s) inside toolkit output folders "
                     f"({', '.join(sorted(names))})")
-    return files
+    return _drop_recovered_twins(files, input_path, args, names, "JPEG")
 
 def find_jxls_flat(input_path: Path):
     files, _ = _iter_by_ext(input_path.glob("*"), JXL_EXTS)
@@ -2211,11 +2299,12 @@ def find_jxls_recursive(input_path: Path):
     return files
 
 def find_pngs_recursive(input_path: Path, args=None):
+    names = _decode_output_folder_names(args)
     files, skipped = _iter_by_ext(input_path.rglob("*"), PNG_EXTS, root=input_path,
-                                  skip_tool_output=_decode_output_folder_names(args))
+                                  skip_tool_output=names)
     if skipped:
         logger.info(f"Skipped {skipped} PNG file(s) inside toolkit output folders")
-    return files
+    return _drop_recovered_twins(files, input_path, args, names, "PNG")
 
 def find_pngs_flat(input_path: Path):
     files, _ = _iter_by_ext(input_path.glob("*"), PNG_EXTS)
@@ -2406,6 +2495,7 @@ def resolve_output_transcode(src_path: Path, mode: int, input_root: Path, decode
     elif mode in (6, 7):
         # Match only path *directory* parts (parts[:-1]); a file whose own
         # name happens to start/end with the marker is not an anchor.
+        src_path = Path(os.path.abspath(src_path))          # A-060
         parts = src_path.parts
         marker_lower = EXPORT_MARKER.lower()
         # Match folders starting or ending with EXPORT_MARKER case-insensitively
@@ -3590,7 +3680,8 @@ def cmd_repair_jbrd(args) -> int:
 
 @_holds_staging
 def process_group_transcode(group_pairs: list, workers: int, decode: bool,
-                            verify: bool, mode: int, reconvert_val: bool, smart: bool, effort: int = 7) -> list:
+                            verify: bool, mode: int, reconvert_val: bool, smart: bool,
+                            effort: Optional[int] = None) -> list:
     """Transcode every pair in parallel.
 
     Called ONCE with every planned pair. It used to be called once per output
@@ -3598,7 +3689,12 @@ def process_group_transcode(group_pairs: list, workers: int, decode: bool,
     could never fill the pool and every folder boundary drained it. The staging
     move stays per-folder and still runs in bulk — it fires when that folder's
     last file lands, so staging holds only the folders still in flight.
+
+    `effort` None = CJXL_EFFORT, read at the call (A-156: the default was a
+    literal 7, which a caller leaving it out would have run with).
     """
+    if effort is None:
+        effort = CJXL_EFFORT
     use_staging = TEMP2_DIR is not None
     staging_dir = Path(TEMP2_DIR) if use_staging else None
     if use_staging:
@@ -5105,6 +5201,7 @@ def resolve_output_convert(src_path: Path, mode: int, output_name: str, suffix: 
         # Export marker modes - only process files INSIDE export marker folder
         # Match only path *directory* parts (parts[:-1]); a file whose own
         # name happens to start/end with the marker is not an anchor.
+        src_path = Path(os.path.abspath(src_path))          # A-060
         parts = src_path.parts
         marker_lower = EXPORT_MARKER.lower()
         # Match folders starting or ending with EXPORT_MARKER case-insensitively
@@ -9459,8 +9556,10 @@ def _configure_run(parser, args):
         sys.exit(1)
 
     if args.workers < 1:
-        print("ERROR: --workers must be >= 1")
-        sys.exit(1)
+        # A usage error, exit 2 with argparse's usage, like every other
+        # out-of-range flag and like the other three scripts (A-138, the
+        # owner's P-35, 2.31.1-dev12: it exited 1).
+        parser.error("--workers must be >= 1")
 
     # A-088: the staging folder or TEMP_DIR inside the input tree — before
     # the staging folder is made below.
@@ -9801,6 +9900,7 @@ def main():
     args = parser.parse_args()
     if args.serve:
         parser.error("--serve runs the serve loop: start the script itself with it")
+    _common._absolute_io(args)      # A-066: never a relative path past here
     # A TMP of 261 characters or more: every program this run would start
     # hangs (#689), so it is refused before the first one.
     _why = _long_temp_problem()
@@ -9817,6 +9917,7 @@ def main():
     _DERIVED_INPUT_LABELS.clear()       # per run (_drop_derivative_pairs)
     _ORIGIN_UNREAD.clear()              # per run (the delete gate, W3)
     _EDITED_REPLACED.clear()            # per run (Q1's recap)
+    _UNOPENABLE_NAMES_SAID.clear()      # per run (A-098)
     # A run that records nothing reports nothing: never the totals and the
     # failures of the run before it in the same process (a --serve job).
     record_summary()
@@ -9907,4 +10008,4 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:       # after the summary of an interrupted run (#702)
-        sys.exit(130)
+        sys.exit(_common._interrupted_exit(_G))     # 130; a line if planning (A-150)

@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #897.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #915.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-107 — paths, the tools' own folders, small exit codes, the wizard](#round-107--paths-the-tools-own-folders-small-exit-codes-the-wizard-2026-12-01) | 2026-12-01 | v2.31.1-dev12 (not published) | #897–#914 (18) |
 | [Round-106 — gates, deletes, overwrites and what photo-backup reads](#round-106--gates-deletes-overwrites-and-what-photo-backup-reads-2026-12-01) | 2026-12-01 | v2.31.1-dev11 (not published) | #877–#896 (20) |
 | [Round-105 — exports and lineage: what the transcoder and the recompressor write](#round-105--exports-and-lineage-what-the-transcoder-and-the-recompressor-write-2026-11-30) | 2026-11-30 | v2.31.1-dev10 (not published) | #864–#876 (13) |
 | [Round-104 — the TIFF that comes back is the TIFF that went in](#round-104--the-tiff-that-comes-back-is-the-tiff-that-went-in-2026-11-30) | 2026-11-30 | v2.31.1-dev9 (not published) | #849–#863 (15) |
@@ -124,6 +125,39 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-107 — paths, the tools' own folders, small exit codes, the wizard (2026-12-01)
+
+Round R8b of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-058, A-060, A-066, A-082, A-083,
+A-096, A-098, A-138, A-145, A-150, A-156; the owner's points P-04, P-35, P-37
+(P-17 checked: no mark changes); the reviews' R5-S1, R5-S4, R5-S5, R6-S5,
+R6-S6 and R8a's S6). All four backends, the common module and the wizard;
+nothing here touches a delete gate or an overwrite refusal. Fixed with
+`tests/test_auditfix_r8b_robustness.py` and `tests/test_auditfix_r8b_wizard.py`
+(real cjxl/djxl/ExifTool, hostile folders), which fail on v2.31.1-dev11 but
+for their declared controls, and a parity test in `tests/test_common_module.py`.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 897 | A-060: modes 6/7 with the input given RELATIVE from inside the export folder (`cd _EXPORT`, `"TIFF16 [a]" --mode 6`) found nothing, "No JXL files found", exit 0: the marker was looked for in the relative path. `_marker_anchor_index` compares both sides absolute and its callers pass the absolute path's parts. | all four, jxl_photo_common.py | Fixed |
+| 898 | A-066: with a relative input, a file whose name starts with `#`, `-` or a space was an error (an ExifTool argfile line read as a comment or an option, cjxl's `Unknown argument`). The input and output are made absolute right after the parse (`_absolute_io`: `os.path.abspath`, never `resolve()`). P-17: no mark changes — the location id was always made from the absolute path. | all four, jxl_photo_common.py | Fixed |
+| 899 | A-096: the value of `--icc_out=<path>` never got the `\\?\` prefix: with a temp folder of 233–260 characters every decode that asked djxl for the profile failed "Could not open … for writing". An absolute value that long is prefixed like a positional (never for ImageMagick). | jxl_photo_common.py | Fixed |
+| 900 | A-098: the files in a folder whose name ends in a space or a dot (made on macOS/SMB) were left out without a word, exit 0. One WARNING per run names such folders (or files); the exit code does not change. | all four, jxl_photo_common.py | Fixed |
+| 901 | A-058 (the owner's P-04): modes 6/7 of the transcoder took the decode's output folder as its own only from `--export-jpeg-folder`, never from `EXPORT_JPEG_FOLDER` set in the script or the settings file: from the third auto run on, the recovered JPEGs and the originals mapped to one JXL and every run ended with exit 2. In modes 6/7 the files of that folder whose JXL another source of the run also makes are left out (`_without_recovered_twins`) — never the folder by its name: in the round's first fix a setup where it is the user's own JPEG folder archived nothing, exit 0 (the rc7 review's R2 again; found by the round's review, never committed). | jxl_jpeg_transcoder.py | Fixed |
+| 902 | A-082: the decoder's modes 6/7 did not skip the recompressor's mode 1 and mode 3/5 folders when `CONVERTED_JXL_FOLDER`/`JXL_FOLDER_NAME` were renamed (only the shipped names). Read from its settings, like the other tools' folders. | jxl_tiff_decoder.py | Fixed |
+| 903 | A-083: a renamed `CONVERT_OUTPUT_FOLDER` was not among the transcoder's decode folders the encode direction skips in modes 1/3 (only a non-default `--output-name` was). | jxl_jpeg_transcoder.py | Fixed |
+| 904 | A-138 (the owner's P-35): the transcoder's `--workers 0` exited 1 with a printed line; the other scripts and every other out-of-range flag exit 2 with the usage. | jxl_jpeg_transcoder.py | Fixed |
+| 905 | P-37 (the owner's call): the decoder's summary did not count the original TIFFs it refused to write over, and its exit code (0, by design) did not show them. One WARNING line in the summary, `Refused (N): original TIFFs without this tool's marker`; the exit code stays 0. | jxl_tiff_decoder.py | Changed |
+| 906 | A-150: a Ctrl+C during the planning (or while a serve process waited for its next job) ended with 130 and no line in the log, which stopped at "Files found: N". One line, `Interrupted (Ctrl+C) during the planning` (or `while waiting for the next job`); the exit code does not change. | all four, jxl_photo_common.py | Fixed |
+| 907 | R5-S1: `--on-downgrade ask` (or the other three policies) typed in the wizard's expert flags reached the recompressor, which had nobody to ask and skipped those files without a word. Refused before the HHMM like the wizard's own 'ask', from the child's parse of the flags (`_flags_ask_policies`). | jxl_photo.py | Fixed |
+| 908 | R5-S4: a distance, effort or quality chosen in Settings (menu 9) equal to the wrapper's old Enter value (0.1, 7, 95) was read as "not chosen" at the next start, and a different script setting replaced it. The choice is kept by name (`chosen_defaults`, written only when not empty). | jxl_photo.py | Fixed |
+| 909 | R5-S5: the lossy JPEG → JXL distance of the wizard was the literal 0.5 in two places. One constant, `_LOSSY_JPEG_DISTANCE` (the same value: the transcoder has no distance setting). | jxl_photo.py | Fixed |
+| 910 | R6-S5: the conversion of a reduced page to sRGB was written twice (the JPEG preview and the rebuilt thumbnail page). One function, `_reduction_to_srgb`; the pages are the same bytes. | jxl_tiff_decoder.py | Fixed |
+| 911 | R6-S6: a grey export with a grey profile said "its conversion to sRGB failed" at every decode of its rebuilt thumbnail page (a grey profile cannot go to sRGB). A grey page keeps its values without trying, as both pages always did; no WARNING. | jxl_tiff_decoder.py | Fixed |
+| 912 | A-145: functions identical in two scripts (`_has_source_near`, `_planned_pairs`, `emit_summary_json`) were nowhere checked. A test fails on a new one; those three stay on its list (the round's proof tool cannot prove a whole function moved to the common module). | tests | Pinned |
+| 913 | A-156: three default values were literal copies of a setting (`process_group_transcode(effort=7)`, `_sane_distance(fallback=0.1)`, `_mode_title(marker="_EXPORT")`): each reads the setting at the call now. No run changes. | jxl_jpeg_transcoder.py, jxl_photo.py | Fixed |
+| 914 | R8a review S6: the temp of the Explorer thumbnail box's rewrite was 37 characters longer than its write path, itself a temp (#754's kind). The same name with another uuid, like the other box rewrites (`_box_temp_path`). | jxl_photo_common.py | Fixed |
 
 ## Round-106 — gates, deletes, overwrites and what photo-backup reads (2026-12-01)
 

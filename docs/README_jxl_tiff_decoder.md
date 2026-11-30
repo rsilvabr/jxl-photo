@@ -196,7 +196,9 @@ JPEG_PREVIEW_SIZE = 256
 # Maximum dimension (width or height) of the JPEG preview.
 # Default: 256 pixels (similar to Capture One's ~160px preview).
 # The preview is automatically converted to sRGB for maximum compatibility
-# with Windows Explorer and other viewers.
+# with Windows Explorer and other viewers: a colour page is converted to
+# sRGB; a grey one keeps its values (so does the rebuilt thumbnail page of a
+# Capture One export, without a warning since 2.31.1-dev12).
 
 PIL_MAX_IMAGE_PIXELS = None
 # PIL's decompression bomb protection limit (prevents DOS attacks with malicious images).
@@ -375,7 +377,10 @@ another folder (or, if the JXLs were MOVED, use `--provenance content`).
   is not that JXL's decode, so it proves nothing about it).
 - Refusals are listed at the end of the run and reported to the wrapper
   (`Refused (existing TIFF is an original master)`); the exit code is
-  unchanged — refusing is the intended, safe outcome.
+  unchanged — refusing is the intended, safe outcome. Since 2.31.1-dev12 the
+  summary also counts the original masters among them, right under the
+  `Done:` line: `WARNING | Refused (2): original TIFFs without this tool's
+  marker — kept as they are, ...`.
 - `--dry-run` previews them (`would REFUSE`).
 - To decode such a folder, write somewhere else (`--mode 1`, `--mode 3`, an
   output folder), or pass `--overwrite` (without `--sync`) if replacing those
@@ -462,7 +467,8 @@ session/_EXPORT/sRGB/photo.jxl     → ignored
 **The other scripts' JXL folders are skipped** below `_EXPORT`: the
 recompressor's derivatives (`16B_JXL_small`, `recompressed_jxl`,
 `JXL_recompressed`, `JXL_small`, any folder ending in `_JXL_small`, and its
-configured `EXPORT_JXL_FOLDER`) and the transcoder's JPEG archives
+configured `EXPORT_JXL_FOLDER`, `CONVERTED_JXL_FOLDER` and `JXL_FOLDER_NAME` —
+the last two since 2.31.1-dev12) and the transcoder's JPEG archives
 (`JXL_jpeg` and its configured folders). They carry the masters' file names,
 so they landed on the same TIFF and the run stopped on the duplicate. The
 names come from those scripts' settings (configured value and shipped

@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev11"
+TOOLKIT_VERSION = "2.31.1-dev12"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -170,6 +170,9 @@ _planned_outputs = {}
 # (normcased absolute paths, rc8): their outputs carry no jxlphoto-origin, so
 # the delete gate keeps them (_origin_unread_of). Cleared per run.
 _ORIGIN_UNREAD = set()
+# The names ending in a space or a dot this run's walks already WARNED about
+# (A-098, _warn_unopenable_names): each said once. Cleared per run.
+_UNOPENABLE_NAMES_SAID = set()
 
 # The existing outputs --provenance adopt stamped THIS run (normcased paths,
 # the owner's decision #8): the delete gate compares their pixels at
@@ -1719,6 +1722,7 @@ def resolve_output(tiff_path: Path, mode: int, input_root: Path) -> Path:
         # EXPORT_MARKER anchor — only TIFFs INSIDE export marker folder
         # Match only path *directory* parts (parts[:-1]); a TIFF whose own
         # filename happens to start/end with the marker is not an anchor.
+        tiff_path = Path(os.path.abspath(tiff_path))        # A-060
         parts = tiff_path.parts
         marker_lower = EXPORT_MARKER.lower()
         # Match folders starting or ending with EXPORT_MARKER case-insensitively
@@ -1738,6 +1742,7 @@ def resolve_output(tiff_path: Path, mode: int, input_root: Path) -> Path:
 
     elif mode == 7:
         # EXPORT_MARKER anchor — only TIFFs inside export marker/[subfolder]
+        tiff_path = Path(os.path.abspath(tiff_path))        # A-060
         parts = tiff_path.parts
         marker_lower = EXPORT_MARKER.lower()
         export_idx = _marker_anchor_index(parts[:-1], input_root, marker_lower)
@@ -1803,7 +1808,8 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # options a serve process refuses (maintenance modes).
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
-                      "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES")
+                      "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES",
+                      "_UNOPENABLE_NAMES_SAID")             # A-098: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ("restamp_moved", "restamp_then_sync", "clear_icc_cache")
 # Per thread: while --verify-roundtrip checks every page (_VERIFY_EACH_PAGE),
@@ -6986,7 +6992,7 @@ def _iter_tiffs(paths, root=None):
     excluded = 0
     _scan = _scan_state(root)
     for f in paths:
-        _scan_tick(_scan, len(files))
+        _scan_tick(_scan, len(files), f)
         if f.suffix.lower() not in TIFF_EXTS:
             continue
         try:
@@ -7143,8 +7149,10 @@ def find_tiffs_mode6(input_path: Path):
     custom_hits, sib_cache = {}, {}
     marker_lower = EXPORT_MARKER.lower()
     for t in all_tiffs:
-        # Match only directory parts; the filename itself is not an anchor
-        parts_str = list(t.parts[:-1])
+        # Match only directory parts; the filename itself is not an anchor.
+        # The absolute path's parts (A-060): a relative input held no marker.
+        t_abs = Path(os.path.abspath(t))
+        parts_str = list(t_abs.parts[:-1])
         # Match folders starting or ending with EXPORT_MARKER case-insensitively
         export_idx = _marker_anchor_index(parts_str, input_path, marker_lower)
         if export_idx is not None:
@@ -7156,7 +7164,7 @@ def find_tiffs_mode6(input_path: Path):
                 skipped_decoder_out += 1
                 _c = _custom_decoder_folder(below, honor_requested_subfolder=False)
                 if _c and not _has_source_near(
-                        t, export_idx + 1 + below.index(_c), ".jxl", sib_cache):
+                        t_abs, export_idx + 1 + below.index(_c), ".jxl", sib_cache):
                     custom_hits[_c] = custom_hits.get(_c, 0) + 1
                 continue
             filtered.append(t)
@@ -7175,8 +7183,10 @@ def find_tiffs_mode7(input_path: Path):
     marker_lower = EXPORT_MARKER.lower()
     subfolder_lower = EXPORT_TIFF_SUBFOLDER.lower()
     for t in all_tiffs:
-        # Match only directory parts; the filename itself is not an anchor
-        parts_str = list(t.parts[:-1])
+        # Match only directory parts; the filename itself is not an anchor.
+        # The absolute path's parts (A-060): a relative input held no marker.
+        t_abs = Path(os.path.abspath(t))
+        parts_str = list(t_abs.parts[:-1])
         export_idx = _marker_anchor_index(parts_str, input_path, marker_lower)
         if export_idx is None:
             continue
@@ -7186,7 +7196,7 @@ def find_tiffs_mode7(input_path: Path):
             skipped_decoder_out += 1
             _c = _custom_decoder_folder(below)
             if _c and not _has_source_near(
-                    t, export_idx + 1 + below.index(_c), ".jxl", sib_cache):
+                    t_abs, export_idx + 1 + below.index(_c), ".jxl", sib_cache):
                 custom_hits[_c] = custom_hits.get(_c, 0) + 1
             continue
         if EXPORT_TIFF_SUBFOLDER:
@@ -7662,6 +7672,7 @@ def _configure_run(parser, args):
         _discarded_real_page_sources.clear()
         _unarchived_content_sources.clear()
         _ORIGIN_UNREAD.clear()
+        _UNOPENABLE_NAMES_SAID.clear()
         _ADOPTED_OUTPUTS.clear()
         _discarded_thumb_sources.clear()
         _discard_warned["count"] = 0
@@ -8187,6 +8198,7 @@ def main():
     args = parser.parse_args()
     if args.serve:
         parser.error("--serve runs the serve loop: start the script itself with it")
+    _common._absolute_io(args)      # A-066: never a relative path past here
     # A TMP of 261 characters or more: every program this run would start
     # hangs (#689), so it is refused before the first one.
     _why = _long_temp_problem()
@@ -8846,4 +8858,4 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:       # after the summary of an interrupted run (#702)
-        sys.exit(130)
+        sys.exit(_common._interrupted_exit(_G))     # 130; a line if planning (A-150)

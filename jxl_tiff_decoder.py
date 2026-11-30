@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev11"
+TOOLKIT_VERSION = "2.31.1-dev12"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -382,11 +382,15 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_written_outputs",   # A-015: per run
                       "_EDITED_REPLACED",   # A-059: per run
                       "_page_ifd_tags", "_page_ifd_unread",   # A-023: per run
-                      "_dropped_pages_by_jxl")                # A-026: per run
+                      "_dropped_pages_by_jxl",                # A-026: per run
+                      "_UNOPENABLE_NAMES_SAID")               # A-098: per run
 # The decoded TIFFs an --overwrite run replaced although they had been edited
 # since this decoder wrote them (A-059): their paths, said again at the end of
 # the run (_log_edited_replaced). Run state, cleared per run.
 _EDITED_REPLACED = []
+# The names ending in a space or a dot this run's walk already WARNED about
+# (A-098, _warn_unopenable_names): each said once. Cleared per run.
+_UNOPENABLE_NAMES_SAID = set()
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ()
 
@@ -2454,6 +2458,28 @@ _PREVIEW_BLOCK_ROWS = 256
 _U16_TO_U8 = np.rint(np.arange(65536) / 257).astype(np.uint8)
 
 
+def _reduction_to_srgb(img, icc_data):
+    """(image, error or None): the reduced copy of the main image `img` (a
+    Pillow image of 8 bits) converted from the main image's profile
+    `icc_data` to sRGB — the numbers a page WITHOUT a profile of its own must
+    hold — for the decoder's JPEG preview page and the rebuilt thumbnail page
+    of a Capture One export (the one copy of the conversion, the second
+    review of R6, S5, 2.31.1-dev12). Without a profile or without ImageCms
+    the image comes back as it is. A GREY image (mode 'L') comes back as it
+    is too, without trying (S6): a grey profile cannot be converted to the
+    sRGB profile ("cannot build transform"), and a grey page keeps the main
+    image's numbers — what both pages always held. Otherwise the conversion,
+    or on its failure the image as it is and the exception."""
+    if not icc_data or not ImageCms or img.mode == 'L':
+        return img, None
+    try:
+        return ImageCms.profileToProfile(
+            img, ImageCms.ImageCmsProfile(io.BytesIO(icc_data)),
+            ImageCms.createProfile('sRGB')), None
+    except Exception as e:
+        return img, e
+
+
 def _jpeg_preview_array(img_data, icc_data):
     """The preview page of a single-page TIFF: (array, (width, height)) — the
     JPEG_PREVIEW_SIZE px sRGB JPEG (quality 90) decoded back, as tifffile
@@ -2537,20 +2563,14 @@ def _jpeg_preview_array(img_data, icc_data):
     preview = pil_img.resize((new_w, new_h), resample)
 
     # Convert preview to sRGB for Windows Explorer compatibility
-    # (similar to Capture One behavior).  Preserve grayscale inputs
-    # as single-channel instead of forcing them to RGB.
-    original_mode = preview.mode
-    if icc_data and ImageCms:
-        try:
-            srgb_profile = ImageCms.createProfile('sRGB')
-            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_data))
-            preview_srgb = ImageCms.profileToProfile(preview, src_profile, srgb_profile)
-            preview = preview_srgb
-            if original_mode == 'L' and preview.mode == 'RGB':
-                preview = preview.convert('L')
-            logger.debug(" >Preview converted to sRGB")
-        except Exception as e:
-            logger.debug(f" >Preview color conversion failed: {e}, using original")
+    # (similar to Capture One behavior). A grey preview keeps its values
+    # (_reduction_to_srgb).
+    _converted, _err = _reduction_to_srgb(preview, icc_data)
+    if _err is not None:
+        logger.debug(f" >Preview color conversion failed: {_err}, using original")
+    elif _converted is not preview:
+        logger.debug(" >Preview converted to sRGB")
+    preview = _converted
 
     # The JPEG WITHOUT an ICC (sRGB assumed by Windows), decoded back: the
     # page tifffile writes with compression='jpeg'. In memory — the same
@@ -2595,7 +2615,9 @@ def _thumbnail_from_main(pixels, width, height, grey, depth, icc_data=None):
     numbers, untagged, came out visibly flat — per-pixel saturation 30 against
     the original thumbnail's 45 and the sRGB conversion's 45). Without a
     profile, without ImageCms or when the conversion fails, the numbers stay
-    the main image's (a WARNING for a failure; never a failed decode)."""
+    the main image's (a WARNING for a failure; never a failed decode). A
+    grey page keeps them too, with no WARNING: a colour page is converted
+    to sRGB, a grey one keeps its values (_reduction_to_srgb, 2.31.1-dev12)."""
     img = pixels
     if img.ndim == 3:
         img = img[:, :, 0] if grey else img[:, :, :3]
@@ -2610,18 +2632,10 @@ def _thumbnail_from_main(pixels, width, height, grey, depth, icc_data=None):
     except AttributeError:
         resample = Image.LANCZOS              # Pillow < 9.1
     small = Image.fromarray(img8).resize((int(width), int(height)), resample)
-    if icc_data and ImageCms:
-        try:
-            _mode = small.mode
-            _srgb = ImageCms.profileToProfile(
-                small, ImageCms.ImageCmsProfile(io.BytesIO(icc_data)),
-                ImageCms.createProfile('sRGB'))
-            if _mode == 'L' and _srgb.mode == 'RGB':
-                _srgb = _srgb.convert('L')
-            small = _srgb
-        except Exception as e:
-            logger.warning(f" >The rebuilt thumbnail page keeps the main image's colour "
-                           f"numbers (its conversion to sRGB failed: {e})")
+    small, _err = _reduction_to_srgb(small, icc_data)
+    if _err is not None:
+        logger.warning(f" >The rebuilt thumbnail page keeps the main image's colour "
+                       f"numbers (its conversion to sRGB failed: {_err})")
     arr = np.array(small)
     if depth == 16:
         arr = arr.astype(np.uint16) * 257
@@ -2752,6 +2766,7 @@ def resolve_output(jxl_path: Path, mode: int, input_root: Path,
         # Mode 6: EXPORT anchor - only JXLs INSIDE export marker folder
         # Match only path *directory* parts (parts[:-1]); a JXL whose own
         # filename happens to start/end with the marker is not an anchor.
+        jxl_path = Path(os.path.abspath(jxl_path))          # A-060
         parts = list(jxl_path.parts)
         marker_lower = EXPORT_MARKER.lower()
         # Match folders starting or ending with EXPORT_MARKER case-insensitively
@@ -2771,6 +2786,7 @@ def resolve_output(jxl_path: Path, mode: int, input_root: Path,
 
     elif mode == 7:
         # Mode 7: EXPORT anchor - only JXLs inside export marker/[subfolder]
+        jxl_path = Path(os.path.abspath(jxl_path))          # A-060
         parts = list(jxl_path.parts)
         marker_lower = EXPORT_MARKER.lower()
         export_idx = _marker_anchor_index(parts[:-1], input_root, marker_lower)
@@ -3271,6 +3287,27 @@ def _not_ours_why(tiff_path: Path) -> str:
     return ("carries no jxlphoto-src marker, so it is not a file this tool "
             "decoded — it looks like the original master. Re-run with "
             "--overwrite to replace it anyway.")
+
+
+def _original_tiffs_among(paths) -> list:
+    """The TIFFs among `paths` (the refused outputs of a run) that carry no
+    jxlphoto-src/srcsum marker: original masters, for the summary's
+    "Refused (N)" line (P-37). One batch read, only when something was
+    refused. A file whose marks could not be read is not counted ("cannot
+    tell" is not "no marker", #563); a decode of another JXL carries one."""
+    paths = [str(p) for p in (paths or []) if p]
+    if not paths:
+        return []
+    try:
+        marks = _read_source_markers_batch([Path(p) for p in paths])
+    except Exception:
+        return []
+    out = []
+    for p in paths:
+        info = marks.get(p) or {}
+        if info and not info.get("unread") and not (info.get("src") or info.get("srcsum")):
+            out.append(p)
+    return out
 
 
 def _fewer_pages_than_group(tiff_path: Path, page_entries) -> bool:
@@ -4388,8 +4425,12 @@ def find_jxls_recursive(path):
 # their names, and resolve to the SAME 16B_TIFF output. (script, setting,
 # shipped default); the shipped default is skipped too, like the encoder's
 # _DECODER_DEFAULT_OUTPUT_FOLDERS.
+# The recompressor's mode 1 and mode 3/5 folders by their SETTINGS too
+# (A-082, 2.31.1-dev12): renamed, they were found as masters.
 _OTHER_TOOL_FOLDER_SOURCES = (
     ("jxl_recompressor.py", "EXPORT_JXL_FOLDER", "16B_JXL_small"),
+    ("jxl_recompressor.py", "CONVERTED_JXL_FOLDER", "recompressed_jxl"),
+    ("jxl_recompressor.py", "JXL_FOLDER_NAME", "JXL_recompressed"),
     ("jxl_jpeg_transcoder.py", "EXPORT_JXL_FOLDER", "JXL_jpeg"),
     ("jxl_jpeg_transcoder.py", "JXL_SIBLING_FOLDER", "JXL_jpeg"),
     ("jxl_jpeg_transcoder.py", "CONVERTED_JXL_FOLDER", "converted_jxl"),
@@ -5916,11 +5957,13 @@ def main():
     _minor_metadata_failures.clear()        # per run
     _minor_metadata_unchecked.clear()
     _EDITED_REPLACED.clear()                # per run (A-059's recap)
+    _UNOPENABLE_NAMES_SAID.clear()          # per run (A-098)
     _utf8_console()      # before argparse prints anything (#661)
     parser = build_parser()
     args = parser.parse_args()
     if args.serve:
         parser.error("--serve runs the serve loop: start the script itself with it")
+    _common._absolute_io(args)      # A-066: never a relative path past here
     # A TMP of 261 characters or more: every program this run would start
     # hangs (#689), so it is refused before the first one.
     _why = _long_temp_problem()
@@ -6505,6 +6548,15 @@ def main():
         logger.info(f"SYNC done: {ok} reconverted | {skipped} up to date | {err} errors")
     else:
         logger.info(f"Done: {ok} OK | {overwritten} overwrites | {skipped} skipped | {err} errors")
+    # P-37 (the owner's call, 2.31.1-dev12): the original TIFFs a run refused
+    # are said in the summary — kept, and not an error of the run: the exit
+    # code stays 0 for them (an original master where the output would go is
+    # what the refusal protects, not a failure).
+    _originals = _original_tiffs_among(refused)
+    if _originals:
+        logger.warning(f"Refused ({len(_originals)}): original TIFFs without this tool's "
+                       f"marker — kept as they are, their JXLs not decoded; not counted as "
+                       f"errors (exit code unchanged)")
 
     if _minor_metadata_failures and not EXIFTOOL_IGNORE_MINOR:
         _minor = sorted(_minor_metadata_failures)
@@ -6583,4 +6635,4 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:       # after the summary of an interrupted run (#702)
-        sys.exit(130)
+        sys.exit(_common._interrupted_exit(_G))     # 130; a line if planning (A-150)

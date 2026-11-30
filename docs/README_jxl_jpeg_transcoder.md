@@ -319,14 +319,21 @@ XMP segment (no ExifTool run), only for a file the run would write or when
 `--delete-source` is on, `--overwrite` is given, or another file lands on the
 same output. The recursive JPEG/PNG search also skips this tool's own output
 folders where the run writes them: `recovered_jpeg`, `JPEG_recovered` and
-`converted` always (as before), a renamed `RECOVERED_JPEG_FOLDER` or a
-non-default `--output-name` in modes 1/3, the run's `--export-jpeg-folder` in
-modes 6/7, and mode 4's `JPEG_SUFFIX_REPLACE_DEC` as a token (`shoot
+`converted` always (as before), a renamed `RECOVERED_JPEG_FOLDER`,
+`CONVERT_OUTPUT_FOLDER` or `--output-name` in modes 1/3, the run's
+`--export-jpeg-folder` in modes 6/7, and mode 4's `JPEG_SUFFIX_REPLACE_DEC` as a token (`shoot
 JPEG_recovered`, `JPEG_recovered_shoot`) — with a renamed folder, every auto
 run used to archive the last run's recovered JPEGs again, one folder deeper.
 A name from the settings never hides folders in the other modes, and mode 4's
 token is not skipped when it is the token the encode direction reads
 (`JPEG_SUFFIX_TO_REPLACE`): with a symmetric setup the JPEG folders are yours.
+In modes 6/7, `EXPORT_JPEG_FOLDER` renamed in the script or the settings file
+is never skipped as a whole folder either (it may be your own JPEG folder,
+when a recovery lands back on the originals): since v2.31.1-dev12 only the
+files in it whose JXL another file of the run also makes are left out — the
+recovered copies, which used to end every auto run from the third on with
+exit 2 ("Duplicate output destination"). A file there with no such twin is
+archived like any other.
 
 ## Output modes
 
@@ -376,7 +383,8 @@ Arguments:
 Options:
   --version          Print the toolkit version and exit
   --mode 0-8         Output folder mode (default: 0 for in-place)
-  --workers N        Parallel threads (tested up to 32 on a Ryzen 9 5950X)
+  --workers N        Parallel threads (tested up to 32 on a Ryzen 9 5950X); 0 or
+                     less is a usage error, exit 2 (it was 1 before v2.31.1-dev12)
   --overwrite        Always overwrite existing files
   --sync             Smart mode: only process if source is newer than destination
                      (wins over --overwrite if both are given)

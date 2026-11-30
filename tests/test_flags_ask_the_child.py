@@ -132,7 +132,8 @@ def test_every_caller_gives_the_direction():
     would silently go back to imitating argparse."""
     import ast
     tree = ast.parse(Path(wp.__file__).read_text(encoding="utf-8"))
-    needs = {"_flags_request_delete": 3, "_flags_set_mode": 3, "_append_expert_flags": 4}
+    needs = {"_flags_request_delete": 3, "_flags_set_mode": 3, "_append_expert_flags": 4,
+             "_flags_ask_policies": 3}
     short = [f"{n.func.id} at line {n.lineno}" for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
              and n.func.id in needs and len(n.args) + len(n.keywords) < needs[n.func.id]]

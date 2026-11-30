@@ -753,7 +753,11 @@ Multi-page TIFFs: split — one JXL per page (thumbnail pages excluded)
   script on a lossy direction is asked about like `[D]`'s, and a "no" there
   refuses the job (it cannot be taken out of the command line). Before the
   HHMM the job's whole command line is also checked by the script's own
-  parser, so a value it refuses stops the job with the script's words.
+  parser, so a value it refuses stops the job with the script's words. A
+  recompressor policy set to `ask` there (`--on-downgrade ask`,
+  `--on-regeneration`, `--on-unknown`, `--on-scan`) is refused like the
+  options screen's (since 2.31.1-dev12): under the wizard nobody can answer,
+  and the script skipped those files without a word.
 - **`[d]`** runs the job as a dry run and comes back to the review; **`[r]`**
   runs it for real. Both save it as the last job. A run that deletes, or a
   JXL → JXL run in place, still asks for the current time (HHMM) first; a
@@ -797,7 +801,10 @@ Persistent defaults saved to `~/.jxl_tools_config.json`.
   the script's setting when nothing was chosen here (before, the wizard sent
   its own 7 / 95 / 0.1). A settings file written by an older version that
   holds exactly 7 / 95 / 0.1 is read as "not chosen"; any other value (0.05,
-  say) stays yours.
+  say) stays yours. A value you choose here stays chosen even when it is 7,
+  95 or 0.1 (since 2.31.1-dev12: the file remembers which ones you chose,
+  `chosen_defaults`; an older copy of the wizard that saves the same file
+  forgets it, and such a value is then read as "not chosen" again).
 - **Staging folder** — a new one (or `none`) is the next job's too.
 - **Export marker** — the folder name anchor for modes 6/7 (default: `_EXPORT`).
   A mode-6/7 job saves the marker it ran with: its preset and "Repeat last

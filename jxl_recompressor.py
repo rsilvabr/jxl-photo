@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev11"
+TOOLKIT_VERSION = "2.31.1-dev12"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -227,6 +227,9 @@ _planned_outputs = {}
 # (normcased absolute paths, rc8): their outputs carry no jxlphoto-origin, so
 # the delete gate keeps them (_origin_unread_of). Cleared per run.
 _ORIGIN_UNREAD = set()
+# The names ending in a space or a dot this run's walks already WARNED about
+# (A-098, _warn_unopenable_names): each said once. Cleared per run.
+_UNOPENABLE_NAMES_SAID = set()
 
 
 def _record_planned_outputs(*a, **k): return _common._record_planned_outputs(_G, *a, **k)
@@ -2526,6 +2529,7 @@ def resolve_output(jxl_path: Path, mode: int, input_root: Path,
         # EXPORT_MARKER anchor — only JXLs INSIDE export marker folder
         # Match only path *directory* parts (parts[:-1]); a JXL whose own
         # filename happens to start/end with the marker is not an anchor.
+        jxl_path = Path(os.path.abspath(jxl_path))          # A-060
         parts = jxl_path.parts
         marker_lower = EXPORT_MARKER.lower()
         export_idx = _marker_anchor_index(parts[:-1], input_root, marker_lower)
@@ -2544,6 +2548,7 @@ def resolve_output(jxl_path: Path, mode: int, input_root: Path,
 
     elif mode == 7:
         # EXPORT_MARKER anchor — only JXLs inside export marker/[subfolder]
+        jxl_path = Path(os.path.abspath(jxl_path))          # A-060
         parts = jxl_path.parts
         marker_lower = EXPORT_MARKER.lower()
         export_idx = _marker_anchor_index(parts[:-1], input_root, marker_lower)
@@ -6465,10 +6470,12 @@ def main():
     for _gname, _gvalue in _RUN_DEFAULTS.items():
         globals()[_gname] = _gvalue
     _ORIGIN_UNREAD.clear()              # per run (the delete gate, W3)
+    _UNOPENABLE_NAMES_SAID.clear()      # per run (A-098)
 
     _utf8_console()      # before argparse prints anything (#661)
     parser = build_parser()
     args = parser.parse_args()
+    _common._absolute_io(args)      # A-066: never a relative path past here
     # A TMP of 261 characters or more: every program this run would start
     # hangs (#689), so it is refused before the first one.
     _why = _long_temp_problem()
@@ -7294,4 +7301,4 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:       # #702
-        sys.exit(130)
+        sys.exit(_common._interrupted_exit(_G))     # 130; a line if planning (A-150)

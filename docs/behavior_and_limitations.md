@@ -162,7 +162,11 @@ Python's command-line parser before 3.12.7 does not take the output folder after
 
 ## Modes 6/7: which `_EXPORT` counts, and what is left out
 
-The anchor is the first folder matching the marker at or below the input folder; only when there is none below it, the closest one above it. A library kept under a folder whose name also matches (`Lightroom_Export`, `C1_Export`) is not anchored there — unless the run is pointed at that very folder, which then counts as the marker: point it at the year or event folder inside. Below the marker, the decoder and the recompressor leave out the other scripts' output folders (by the names in their settings), and these two and the transcoder's decode leave out every derivative (by its `jxlphoto-derived` marker, wherever it sits), unless mode 7 asks for that folder by name.
+The anchor is the first folder matching the marker at or below the input folder; only when there is none below it, the closest one above it. A library kept under a folder whose name also matches (`Lightroom_Export`, `C1_Export`) is not anchored there — unless the run is pointed at that very folder, which then counts as the marker: point it at the year or event folder inside. Below the marker, the decoder and the recompressor leave out the other scripts' output folders (by the names in their settings and the settings file), and these two and the transcoder's decode leave out every derivative (by its `jxlphoto-derived` marker, wherever it sits), unless mode 7 asks for that folder by name. The input may be given relative to the current folder, from inside the export folder too (`cd _EXPORT`, then `"TIFF16" --mode 6`): every script makes it absolute first (since v2.31.1-dev12; before, such a run found nothing and ended with exit 0, and with any mode a file named `#…`, `-…` or ` …` failed). The marks written are the same either way.
+
+## A folder whose name ends in a space or a dot
+
+Windows cannot open a name that ends in a space or a dot (it drops them), so the files in such a folder — made on a Mac, through a network share or by another program — are not seen. Since v2.31.1-dev12 every script names such folders (or files) in one WARNING per run; the exit code does not change. Rename the folder to include its files.
 
 ## The scripts' settings: in the file, or in the overlay
 

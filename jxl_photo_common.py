@@ -45,7 +45,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev11"
+TOOLKIT_VERSION = "2.31.1-dev12"
 
 
 class Script:
@@ -169,6 +169,18 @@ def reorder_jxl_boxes(jxl_path):
 _BOX_TEMP_OF_A_TEMP = re.compile(r"^[0-9a-f]{32}_.+\.tmp$")
 
 
+def _box_temp_path(path: Path) -> Path:
+    """The temp beside `path` that a rewrite of its boxes writes first:
+    '<uuid4>_<name>.tmp', or — when `path` is itself one of the toolkit's
+    temps ('<32 hex>_<name>.tmp') — the same name with another uuid, never 37
+    characters more (the review of R8a; _write_thumbnail_box too since
+    2.31.1-dev12, its S6)."""
+    name = path.name
+    if _BOX_TEMP_OF_A_TEMP.match(name):
+        return path.parent / f"{uuid.uuid4().hex}{name[32:]}"
+    return path.parent / f"{uuid.uuid4().hex}_{name}.tmp"
+
+
 def _write_box_parts(path, parts) -> None:
     """Write `parts` [(type, header, payload)] as the new content of `path`,
     atomically: into a temp of the same folder ('<uuid4>_<name>.tmp', the
@@ -185,11 +197,7 @@ def _write_box_parts(path, parts) -> None:
     name, and where Windows opens no path past 260 characters the outputs
     from 186 characters on would have failed here (#754's kind)."""
     path = Path(path)
-    name = path.name
-    if _BOX_TEMP_OF_A_TEMP.match(name):
-        tmp = path.parent / f"{uuid.uuid4().hex}{name[32:]}"
-    else:
-        tmp = path.parent / f"{uuid.uuid4().hex}_{name}.tmp"
+    tmp = _box_temp_path(path)
     try:
         with open(tmp, "wb") as w:
             for _name, h, p in parts:
@@ -1453,6 +1461,22 @@ def _long_codec_paths(cmd):
     out = [cmd[0]]
     for a in cmd[1:]:
         s = str(a) if isinstance(a, (str, os.PathLike)) else None
+        if s is not None and s.startswith("--") and "=" in s:
+            # The value of an option that names a file (--icc_out=<path>,
+            # --orig_icc_out=<path>): prefixed like a positional when it is
+            # an ABSOLUTE path that long (A-096, 2.31.1-dev12: with a temp
+            # folder of 233-260 characters every decode that asked for the
+            # profile failed "Could not open ... for writing"). A relative
+            # value is never taken for a path here.
+            opt, _eq, val = s.partition("=")
+            if (os.path.isabs(val) and not val.startswith("\\\\?\\")
+                    and len(os.path.abspath(val)) >= _LONG_PATH_THRESHOLD):
+                val = os.path.abspath(val)
+                out.append(opt + "=" + ("\\\\?\\UNC\\" + val[2:] if val.startswith("\\\\")
+                                        else "\\\\?\\" + val))
+                continue
+            out.append(a)
+            continue
         if s is None or s.startswith("-") or s.startswith("\\\\?\\"):
             out.append(a)
             continue
@@ -1629,6 +1653,24 @@ def _long_temp_problem(environ=None):
             f"process with a {name} of {_TEMP_ENV_HANG} characters or more hangs when it "
             f"starts a program, so cjxl, djxl and ExifTool would never finish. Point TMP "
             f"and TEMP to a shorter folder.")
+
+
+def _absolute_io(args) -> None:
+    """The input and output positionals of a parsed command line made
+    absolute in place, right after parse_args (A-066, A-060, 2.31.1-dev12):
+    os.path.abspath, never resolve() — a junction or a subst drive stays as
+    the user wrote it. Given relative, a name starting with '#', '-' or a
+    space reached ExifTool as an argfile line it read as a comment or an
+    option (and cjxl took '-name' for an option), and modes 6/7 found no
+    export marker in a path that did not hold it. No mark changes: the
+    location id is made from the absolute path already (_source_path_id),
+    a split's group id from the resolved one."""
+    for name in ("input", "output"):
+        value = getattr(args, name, None)
+        if value is None:
+            continue
+        absolute = os.path.abspath(str(value))
+        setattr(args, name, Path(absolute) if isinstance(value, Path) else absolute)
 
 
 def _source_path_id(src_path) -> str:
@@ -2654,12 +2696,28 @@ def _marker_anchor_index(dir_parts, root, marker_lower):
     under 'Lightroom_Export' or 'C1_Export' (both match '_EXPORT') anchored
     there instead of on the real '_EXPORT' below (E-H of the 2026-11-03
     audit). A path that is not under `root` keeps the old rule (the first
-    match from the top). None when no folder matches."""
+    match from the top). None when no folder matches.
+
+    Both sides are compared ABSOLUTE (A-060, 2.31.1-dev12): a root given
+    relative from inside the export folder ('TIFF16 [a]', run from _EXPORT)
+    held no marker, and modes 6/7 found nothing ("No JXL files found", exit
+    0). The callers pass the parts of the absolute path
+    (Path(os.path.abspath(p)).parts); the index is into the parts passed.
+    Parts given relative are made absolute for the search, and a marker
+    found above them (outside what was passed) is None for such a caller."""
     dir_parts = list(dir_parts)
+    if dir_parts and not Path(*dir_parts).is_absolute():
+        whole = list(Path(os.path.abspath(os.path.join(*dir_parts))).parts)
+        offset = len(whole) - len(dir_parts)
+        if offset >= 0 and [os.path.normcase(p) for p in whole[offset:]] == [
+                os.path.normcase(p) for p in dir_parts]:
+            idx = _marker_anchor_index(whole, root, marker_lower)
+            return None if idx is None or idx < offset else idx - offset
+        # '.' or '..' among the parts: searched as they are, as before.
     start = 0
     if root is not None:
         try:
-            rp = [os.path.normcase(p) for p in Path(root).parts]
+            rp = [os.path.normcase(p) for p in Path(os.path.abspath(str(root))).parts]
         except TypeError:
             rp = []
         dp = [os.path.normcase(p) for p in dir_parts]
@@ -2728,12 +2786,19 @@ def _struct_escape(value) -> str:
 # === Progress, staging and disk ===
 
 
-def _scan_tick(g, st, found):
+def _scan_tick(g, st, found, path=None):
     """Report that a slow walk is still moving; stay quiet while it is fast.
 
     The clock is read once every _SCAN_CHECK_INTERVAL entries rather than on
     every one: this runs for every file on the volume, not just the matches.
-    """
+
+    `path`, the entry the walk is at: one whose name ends in a space or a dot
+    is noted for _scan_done's WARNING (A-098, 2.31.1-dev12). Windows cannot
+    open such a name (it drops the space or the dot), so the files in such a
+    folder were left out without a word, exit 0. One character looked at per
+    entry."""
+    if path is not None and os.fspath(path)[-1:] in (" ", "."):
+        st.setdefault("odd", []).append(path)
     st["scanned"] += 1
     if st["scanned"] % g._SCAN_CHECK_INTERVAL:
         return
@@ -2751,10 +2816,41 @@ def _scan_tick(g, st, found):
 
 
 def _scan_done(g, st, found):
-    """Close the report, but only if one was ever opened."""
+    """Close the report, but only if one was ever opened; then the WARNING
+    for the names _scan_tick noted (A-098)."""
     if st["announced"]:
         g.logger.info(f"  Scan finished: {found} match(es) from {st['scanned']} "
                     f"entries in {time.monotonic() - st['t0']:.0f}s")
+    if st.get("odd"):
+        _warn_unopenable_names(g, st["odd"])
+
+
+def _warn_unopenable_names(g, paths) -> None:
+    """One WARNING for the folders (or files) whose name ends in a space or a
+    dot (A-098, 2.31.1-dev12): Windows cannot open such a name, so what is in
+    them is not seen, or fails. Once per run for each name: the script's
+    _UNOPENABLE_NAMES_SAID (run state, emptied per run) keeps the ones said,
+    so the transcoder's several walks of one tree say it once. The exit code
+    does not change."""
+    said = _script_get(g, "_UNOPENABLE_NAMES_SAID")
+    new = []
+    for p in paths:
+        key = os.path.normcase(os.fspath(p))
+        if said is not None:
+            if key in said:
+                continue
+            said.add(key)
+        new.append(os.fspath(p))
+    if not new:
+        return
+    g.logger.warning(
+        f"{len(new)} folder(s) or file(s) whose name ends in a space or a dot: Windows "
+        f"cannot open such a name, so the files in them are not seen by this run (or "
+        f"fail). Rename them to include them:")
+    for p in new[:_RECAP_MAX]:
+        g.logger.warning(f"  -> {p}")
+    if len(new) > _RECAP_MAX:
+        g.logger.warning(f"  -> ... and {len(new) - _RECAP_MAX} more")
 
 
 def _batch_read_tick(g, st, done: int) -> None:
@@ -3298,7 +3394,7 @@ def _iter_jxls(g, paths, root=None):
     error_named = 0
     _scan = g._scan_state(root)
     for f in paths:
-        g._scan_tick(_scan, len(files))
+        g._scan_tick(_scan, len(files), f)
         if f.suffix.lower() not in g.JXL_EXTS:
             continue
         if _is_error_output(f):
@@ -3334,8 +3430,9 @@ def find_jxls_mode6(g, input_path):
     marker_lower = g.EXPORT_MARKER.lower()
     skipped_other = 0
     for j in all_jxls:
-        # Match only directory parts; the filename itself is not an anchor
-        parts_str = list(j.parts[:-1])
+        # Match only directory parts; the filename itself is not an anchor.
+        # The absolute path's parts (A-060): a relative input held no marker.
+        parts_str = list(Path(os.path.abspath(j)).parts[:-1])
         export_idx = _marker_anchor_index(parts_str, input_path, marker_lower)
         if export_idx is not None:
             below = [p.lower() for p in parts_str[export_idx + 1:]]
@@ -3355,8 +3452,9 @@ def find_jxls_mode7(g, input_path):
     subfolder_lower = g.EXPORT_JXL_SUBFOLDER.lower()
     skipped_other = 0
     for j in all_jxls:
-        # Match only directory parts; the filename itself is not an anchor
-        parts_str = list(j.parts[:-1])
+        # Match only directory parts; the filename itself is not an anchor.
+        # The absolute path's parts (A-060): a relative input held no marker.
+        parts_str = list(Path(os.path.abspath(j)).parts[:-1])
         export_idx = _marker_anchor_index(parts_str, input_path, marker_lower)
         if export_idx is None:
             continue
@@ -4363,9 +4461,10 @@ def _write_thumbnail_box(jxl_path, jpeg, fingerprint) -> None:
     """Rewrite `jxl_path` with its thumbnail box replaced: `jpeg` (bytes)
     goes in a fresh box right before the codestream, where a reader finds it
     without crossing the image data; None removes it. Every other box keeps
-    its bytes and order. Through a temp file beside it and os.replace."""
+    its bytes and order. Through a temp file beside it and os.replace (of
+    the same length when `jxl_path` is a temp itself: _box_temp_path)."""
     jxl_path = Path(jxl_path)
-    tmp = jxl_path.parent / f"{uuid.uuid4().hex}_{jxl_path.name}.tmp"
+    tmp = _box_temp_path(jxl_path)
     try:
         with open(jxl_path, "rb") as f:
             end = f.seek(0, 2)
@@ -6868,6 +6967,25 @@ def _end_if_interrupted(g) -> None:
         raise KeyboardInterrupt
 
 
+def _interrupted_exit(g, where="during the planning") -> int:
+    """130, after one log line when a Ctrl+C ended the script outside the
+    run's own handling (A-150, 2.31.1-dev12): a press during the planning —
+    before the pool, where _ctrl_c_finishes_the_run is not in place or not
+    armed yet — or while a serve process waits for its next job ended with
+    no line at all, the log stopping at "Files found: 2". A run the handler
+    finished (#702) already said it and printed its summary: nothing more.
+    Only when the script's logger has a handler (setup_logger ran): before
+    it, a line would go to stderr by logging's last resort. Each backend's
+    __main__ and _serve call it; the exit code and the order of the handlers
+    do not change."""
+    if not getattr(g, "_ctrl_c_seen", False) and g.logger.handlers:
+        try:
+            g.logger.warning(f"Interrupted (Ctrl+C) {where}")
+        except Exception:
+            pass
+    return 130
+
+
 def _signal_abort(g, reason):
     """Latch the FIRST reason and announce it once.
 
@@ -7851,12 +7969,15 @@ def _serve(g, main, argv) -> int:
     except OSError:
         return 2
     answered = failed = 0
+    in_a_job = False
     try:
         for raw in jobs:
             raw = raw.strip()
             if not raw:
                 continue
+            in_a_job = True
             result, fatal = _serve_job(g, main, raw, options, log_file)
+            in_a_job = False
             answered += 1
             failed += result["exit"] != 0
             try:
@@ -7870,6 +7991,9 @@ def _serve(g, main, argv) -> int:
         results.flush()
         return 0
     except KeyboardInterrupt:
-        return 130
+        # A-150: a line in the log, idle or in a job's planning (a job the
+        # #702 handler finished said it already).
+        return _interrupted_exit(g, "during the planning" if in_a_job
+                                 else "while waiting for the next job")
     except OSError:
         return 2
