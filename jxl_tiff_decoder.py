@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev8"
+TOOLKIT_VERSION = "2.31.1-dev9"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -376,7 +376,9 @@ _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_JXLINFO_NOTES",     # its notes once per JOB, as a call (#711)
                       "_written_outputs",   # A-015: per run
-                      "_EDITED_REPLACED")   # A-059: per run
+                      "_EDITED_REPLACED",   # A-059: per run
+                      "_page_ifd_tags", "_page_ifd_unread",   # A-023: per run
+                      "_dropped_pages_by_jxl")                # A-026: per run
 # The decoded TIFFs an --overwrite run replaced although they had been edited
 # since this decoder wrote them (A-059): their paths, said again at the end of
 # the run (_log_edited_replaced). Run state, cleared per run.
@@ -418,6 +420,11 @@ _stderr_tail = _common._stderr_tail
 
 
 def _exiftool_source(*a, **k): return _common._exiftool_source(_G, *a, **k)
+
+
+_EXIF_UNSAFE_TIFF_TAGS = _common._EXIF_UNSAFE_TIFF_TAGS
+_matrix_shaper_profile = _common._matrix_shaper_profile
+_lcms_curve_forward = _common._lcms_curve_forward
 
 
 def _xmp_block_args(*a, **k): return _common._xmp_block_args(_G, *a, **k)
@@ -626,14 +633,20 @@ RECONSTRUCT_MULTIPAGE = True
 # marked files are ever merged, so independently-named files are safe either way;
 # this flag exists to fully disable reconstruction if desired (--no-reconstruct-multipage).
 
-DEPTH_POLICY = "preserve_thumbnails"
-# Bit depth policy per page. "force16" always outputs 16-bit. "preserve_thumbnails"
-# keeps real pages at 16-bit but restores 8-bit thumbnails if the original was 8-bit
-# (default). "preserve_original" keeps each page's original bit depth. Pages without
-# a jxlphoto-depth marker fall back to 16-bit.
+DEPTH_POLICY = "preserve_original"
+# Bit depth policy per page. "preserve_original" keeps each page's original bit
+# depth (the default since 2.31.1-dev9, the owner's decision #25: the TIFF that
+# comes back is the TIFF that went in). "force16" always outputs 16-bit.
+# "preserve_thumbnails" keeps real pages at 16-bit but restores 8-bit thumbnails
+# if the original was 8-bit (the default before). Pages without a jxlphoto-depth
+# marker fall back to 16-bit.
 
 MULTIPAGE_MARKER_PREFIX = "jxlphoto-mpg:"
 # Must match the encoder's MULTIPAGE_XMP_MARKER. Stored in XMP-dc:Relation (a bag/list).
+
+DROPPEDPAGE_PREFIX = _common.DROPPEDPAGE_PREFIX
+# A thumbnail page the encoder left out (A-026): rebuilt from the main image,
+# never carried into the TIFF's XMP (see jxl_photo_common.py).
 
 ICC_PROFILE_PREFIX = _common.ICC_PROFILE_PREFIX
 # Must match the encoder's: "jxlphoto-iccprofile:<base64>" in dc:Relation is
@@ -1822,14 +1835,46 @@ def extract_trc_from_icc(icc_bytes):
 
 
 
+def _rec2020_d50_colorants():
+    """The rXYZ/gXYZ/bXYZ columns of a linear Rec.2020 profile as an ICC
+    profile states them: Rec.2020's primaries with its D65 white, adapted to
+    the PCS's D50 with the Bradford matrix (ICC v4 Annex E)."""
+    xy = np.array([[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]])
+    wp65 = np.array([0.3127 / 0.3290, 1.0, (1 - 0.3127 - 0.3290) / 0.3290])
+    xyz = np.array([[x / y, 1.0, (1 - x - y) / y] for x, y in xy]).T
+    m = xyz * np.linalg.solve(xyz, wp65)
+    brad = np.array([[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367],
+                     [0.0389, -0.0685, 1.0296]])
+    wp50 = np.array([0.9642, 1.0, 0.8249])
+    adapt = np.linalg.inv(brad) @ np.diag((brad @ wp50) / (brad @ wp65)) @ brad
+    return adapt @ m
+
+
+def _is_linear_rec2020_profile(icc) -> bool:
+    """True when `icc` is a matrix/shaper RGB profile of linear Rec.2020 —
+    what --matrix asks djxl to decode into (A-033): every tone curve the
+    identity and the colorants Rec.2020's (to 0.002). Anything else, or a
+    profile that does not parse, is False."""
+    ms = _matrix_shaper_profile(icc)
+    if ms is None:
+        return False
+    matrix, curves = ms
+    xs = np.array([0.0, 0.05, 0.25, 0.5, 0.75, 1.0])
+    for kind, p in curves:
+        if not np.allclose(_lcms_curve_forward(kind, p, xs), xs, atol=1e-3):
+            return False
+    return bool(np.allclose(matrix, _rec2020_d50_colorants(), atol=2e-3))
+
+
 def apply_icc_transform(img_array, source_icc, target_icc, tmp_dir):
     """
     Apply ICC transformation: convert from source ICC to target ICC.
     Uses LittleCMS for matrix conversion, manual TRC application as fallback.
+    Raises when it cannot (A-033): the pixels unchanged under the target's
+    profile were an OK with the wrong colours.
     """
     if not target_icc:
-        logger.warning("No target ICC provided, skipping color transform")
-        return img_array
+        raise RuntimeError("--matrix: no target profile to convert to")
 
     try:
         # Extract TRC from target ICC
@@ -1910,10 +1955,9 @@ def apply_icc_transform(img_array, source_icc, target_icc, tmp_dir):
         return result_array
 
     except Exception as e:
-        logger.error(f"ICC transform failed completely: {e}")
         import traceback
         logger.debug(traceback.format_exc())
-        return img_array
+        raise RuntimeError(f"--matrix: the colour transform failed: {e}") from e
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # TIFF OUTPUT
@@ -2147,6 +2191,8 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                             or t.startswith(REDUCED_PREFIX)
                             # Written back as real tags on the page.
                             or t.startswith(TIFFTAG_PREFIX)
+                            # Written back as a rebuilt page (A-026).
+                            or t.startswith(DROPPEDPAGE_PREFIX)
                             or t.startswith(SCAN_PREFIX)
                             # The JXL's copy of the original ICC: the TIFF
                             # has its real ICC tag (kept with --no-icc-cleanup,
@@ -2214,6 +2260,8 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
             cmds = []
             _restored = _restored_tag_names(jxl_path, tiff_path)           # #698
             write = (["-overwrite_original", "-tagsfromfile", _src, "-exif:all#"]
+                     # A-031: exiftool's unsafe tags arrive only by name.
+                     + [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]
                      + _restored_tag_exclusions(_restored)
                      + [a for a in _orient if not a.startswith("-XMP")])
             i_edit = None
@@ -2363,8 +2411,9 @@ def cleanup_xmp_icc(tiff_path):
                 clean = re.sub(r'ICC:[A-Za-z0-9+/=]{64,}', '', clean).strip()
             clean = re.sub(r'\s*\|\s*$', '', clean)   # trailing pipe
             clean = re.sub(r'^\s*\|\s*', '', clean)   # leading pipe (ICC was mid-string)
-            if not clean:
-                clean = "jxl_tiff_decoder"
+            # A-107: nothing but the ICC (a master of v2.18 or older whose
+            # photo had no CreatorTool): the tag goes — CreatorTool names the
+            # program that made the photo, and this decoder did not.
             _run_exiftool_argfile(
                 ["-overwrite_original",
                  f"-XMP-xmp:CreatorTool={_argfile_safe(clean)}", str(tiff_path)], timeout=EXIFTOOL_TIMEOUT
@@ -2506,6 +2555,119 @@ def _preview_page_kwargs(jpeg_arr) -> dict:
         'metadata': None,
         'software': '',
     }
+
+
+def _thumbnail_from_main(pixels, width, height, grey, depth, icc_data=None):
+    """A page of width x height rebuilt from the main image `pixels` (A-026):
+    its colour channels (grey: the first one), to 8 bits with the preview's
+    table (_U16_TO_U8, in blocks of rows), resized with the preview's LANCZOS,
+    then back to 16 bits (x 257) when `depth` is 16. No profile of its own.
+
+    `icc_data`: the main image's profile. The page has no ICC tag, so its
+    numbers must be what a page without one means — sRGB — exactly like the
+    decoder's own preview page (_jpeg_preview_array), which this page stands
+    in for in a Capture One decode. Capture One's own thumbnail page is sRGB
+    too (measured on the real exports, review of R6: the ProPhoto main image's
+    numbers, untagged, came out visibly flat — per-pixel saturation 30 against
+    the original thumbnail's 45 and the sRGB conversion's 45). Without a
+    profile, without ImageCms or when the conversion fails, the numbers stay
+    the main image's (a WARNING for a failure; never a failed decode)."""
+    img = pixels
+    if img.ndim == 3:
+        img = img[:, :, 0] if grey else img[:, :, :3]
+    if img.dtype == np.uint16:
+        img8 = np.empty(img.shape, dtype=np.uint8)
+        for _y in range(0, img.shape[0], _PREVIEW_BLOCK_ROWS):
+            img8[_y:_y + _PREVIEW_BLOCK_ROWS] = _U16_TO_U8[img[_y:_y + _PREVIEW_BLOCK_ROWS]]
+    else:
+        img8 = np.ascontiguousarray(img, dtype=np.uint8)
+    try:
+        resample = Image.Resampling.LANCZOS   # Pillow >= 9.1
+    except AttributeError:
+        resample = Image.LANCZOS              # Pillow < 9.1
+    small = Image.fromarray(img8).resize((int(width), int(height)), resample)
+    if icc_data and ImageCms:
+        try:
+            _mode = small.mode
+            _srgb = ImageCms.profileToProfile(
+                small, ImageCms.ImageCmsProfile(io.BytesIO(icc_data)),
+                ImageCms.createProfile('sRGB'))
+            if _mode == 'L' and _srgb.mode == 'RGB':
+                _srgb = _srgb.convert('L')
+            small = _srgb
+        except Exception as e:
+            logger.warning(f" >The rebuilt thumbnail page keeps the main image's colour "
+                           f"numbers (its conversion to sRGB failed: {e})")
+    arr = np.array(small)
+    if depth == 16:
+        arr = arr.astype(np.uint16) * 257
+    return arr
+
+
+def _rebuild_dropped_pages(page_arrays, page_entries, main_name) -> list:
+    """The page_arrays entries of the thumbnail pages the encoder left out of
+    this group's TIFF (DROPPEDPAGE_PREFIX, A-026, the owner's decision #17):
+    each rebuilt from the main image (the first page that is not a
+    thumbnail) at the size, colour samples and SubfileType its record names,
+    the depth the policy gives a thumbnail of that depth, no profile of its
+    own (written like an archived thumbnail with jxlphoto-icc:inherited) and
+    its colours converted to sRGB from the main image's profile, like the
+    decoder's own preview (_thumbnail_from_main), at
+    its index. It is not the original's page — nothing of it was kept — and
+    nothing compares it. A record the main image cannot serve (no main page,
+    grey against colour, a page larger than the main image) is left out, and one whose index is taken or comes
+    before the main page goes right after it — each with a WARNING, never an
+    error. --thumbnail-handling ignore rebuilds none."""
+    recs = []
+    for e in page_entries:
+        recs += _dropped_pages_by_jxl.get(os.path.normcase(str(e[0])), [])
+    if not recs or str(THUMBNAIL_HANDLING).lower() == "ignore":
+        return []
+    main = next((a for a in page_arrays if not a[2]), None)
+    used = {a[1] for a in page_arrays}
+    out, after = [], 0
+    for idx, w, h, bits, spp, sft in sorted(set(recs)):
+        what = f"the original's thumbnail page {idx} ({w}x{h})"
+        if main is None:
+            logger.warning(f" >{what} is not rebuilt: the group has no main page | {main_name}")
+            continue
+        px = main[0]
+        main_grey = px.ndim == 2 or (px.ndim == 3 and px.shape[2] in (1, 2))
+        grey = spp in (1, 2)
+        if main_grey != grey:
+            logger.warning(f" >{what} is not rebuilt: its {spp} sample(s) do not match the "
+                           f"main image | {main_name}")
+            continue
+        if w * h > px.shape[0] * px.shape[1]:
+            # A record no thumbnail page gives (a damaged or hand-made token):
+            # an image "reduced" to more pixels than the main one — never a
+            # resize of any size the token names (it failed the whole group).
+            logger.warning(f" >{what} is not rebuilt: it is larger than the main image "
+                           f"| {main_name}")
+            continue
+        pos = idx
+        if idx <= main[1] or idx in used:
+            after += 1
+            pos = main[1] + after / 100.0
+            logger.warning(f" >{what} is rebuilt right after the main page (its own place "
+                           f"is not free) | {main_name}")
+        if DJXL_OUTPUT_DEPTH == 8:
+            depth = 8
+        elif DEPTH_POLICY == "force16":
+            depth = 16
+        elif DEPTH_POLICY == "preserve_original":
+            depth = bits
+        else:  # preserve_thumbnails
+            depth = 8 if bits == 8 else 16
+        # The profile that describes the main image's numbers (None for a
+        # page whose profile was inherited, as the preview does).
+        arr = _thumbnail_from_main(px, w, h, grey, depth,
+                                   None if main[4] else main[3])
+        out.append((arr, pos, True, None, True, sft, grey, depth))
+        used.add(pos)
+        logger.info(f" >Rebuilt {what} from the main image ({depth}-bit; the encoder left "
+                    f"it out of the JXL) | {main_name}")
+    return out
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # PATH RESOLUTION (ALL MODES 0-8)
@@ -2758,8 +2920,16 @@ def decode_jxl_to_numpy(jxl_path, tmp_dir, target_icc_path=None, target_depth=No
         # (Use roundtrip/basic/none to preserve it.)
         logger.info(" >Matrix mode note: alpha channels are not preserved (PPM path)")
         decode_rec2020_linear(jxl_path, ppm_path, djxl_icc_path)
-        pixels = read_ppm_to_numpy(ppm_path)
         djxl_icc = djxl_icc_path.read_bytes() if djxl_icc_path.exists() else None
+        # A-033: the transform below starts from linear Rec.2020, so the
+        # profile djxl wrote must say that is what it decoded into. djxl 0.13
+        # ignores --color_space for a lossless master and writes the master's
+        # own profile: pasting the original ICC over those pixels came out
+        # about a stop darker, with an OK. Fail closed: the page is an error.
+        if not djxl_icc or not _is_linear_rec2020_profile(djxl_icc):
+            raise RuntimeError("--matrix: djxl did not decode into the requested "
+                               "linear space")
+        pixels = read_ppm_to_numpy(ppm_path)
 
         if target_icc_path:
             target_icc = load_target_icc(target_icc_path)
@@ -3316,6 +3486,17 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             _page_tt = {}
             page_icc = None
             strategy = "unknown"
+            # (page_idx, is_thumb) -> the page's own IFD tags (A-023).
+            _page_res = {}
+            _page_ifd = {}
+            # A-023 d.: a page whose tags the batch read could not read is
+            # "cannot tell": no TIFF without them, the group is an error.
+            _unread = [e[0] for e in page_entries
+                       if os.path.normcase(str(e[0])) in _page_ifd_unread]
+            if _unread:
+                raise RuntimeError(
+                    f"the page tags of {Path(_unread[0]).name} could not be read "
+                    f"(ExifTool gave no answer for it): no TIFF written, run again")
 
             for jxl_path, page_idx, is_thumb, icc_inherited, subfiletype, grayscale, depth in page_entries:
                 # Decide target depth according to policy and original depth marker.
@@ -3327,7 +3508,7 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     target_depth = 16
                 elif DEPTH_POLICY == "preserve_original":
                     target_depth = original_depth
-                else:  # preserve_thumbnails (default)
+                else:  # preserve_thumbnails
                     target_depth = 8 if (is_thumb and original_depth == 8) else 16
 
                 if target_depth == 8 and (original_depth is None or original_depth > 8):
@@ -3343,6 +3524,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 page_arrays.append((pixels, page_idx, is_thumb, icc_data, icc_inherited, subfiletype, grayscale, target_depth))
                 _page_es[(page_idx, is_thumb)] = _extrasamples_kwarg(jxl_path)
                 _page_tt[(page_idx, is_thumb)] = _tifftag_extratags(jxl_path)
+                _page_res[(page_idx, is_thumb)] = _page_resolution_kwargs(jxl_path)
+                _page_ifd[(page_idx, is_thumb)] = _page_ifd_extratags(jxl_path)
                 # Use ICC/strategy from the first (main/anchor) page for the whole TIFF
                 if not is_thumb and page_icc is None:
                     page_icc = icc_data
@@ -3362,6 +3545,12 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
 
             # Sort by page index just in case
             page_arrays.sort(key=lambda x: x[1])
+            # A-026 (the owner's decision #17): the thumbnail pages the encoder
+            # left out come back rebuilt from the main image, at their place.
+            _rebuilt = _rebuild_dropped_pages(page_arrays, page_entries, main_jxl.name)
+            _rebuilt_pos = {r[1] for r in _rebuilt}
+            if _rebuilt:
+                page_arrays = sorted(page_arrays + _rebuilt, key=lambda x: x[1])
 
             is_multipage = len(page_arrays) > 1
 
@@ -3428,7 +3617,10 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     # Values tifffile refuses on its own parameter (4/MASK, used
                     # by film scanners for the IR page) go in as a raw tag —
                     # see _page_subfiletype_kwargs.
-                    if is_thumb:
+                    if page_idx in _rebuilt_pos and entry_subfiletype not in (0, 1):
+                        # A rebuilt page takes the SubfileType its record names.
+                        kwargs.update(_page_subfiletype_kwargs(entry_subfiletype))
+                    elif is_thumb:
                         kwargs['subfiletype'] = 1
                     elif entry_subfiletype:
                         kwargs.update(_page_subfiletype_kwargs(entry_subfiletype))
@@ -3437,6 +3629,13 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     if _page_tt.get((page_idx, is_thumb)):
                         kwargs['extratags'] = (list(kwargs.get('extratags', ()))
                                                + _page_tt[(page_idx, is_thumb)])
+                    # The page's own resolution, every page (A-023, A-024);
+                    # its other IFD tags of the fixed list on a page after the
+                    # first — the first gets them from copy_metadata.
+                    kwargs.update(_page_res.get((page_idx, is_thumb)) or {})
+                    if i > 0 and _page_ifd.get((page_idx, is_thumb)):
+                        kwargs['extratags'] = (list(kwargs.get('extratags', ()))
+                                               + _page_ifd[(page_idx, is_thumb)])
 
                     _preview = _preview_icc = None
                     if _want_preview and i == 0:
@@ -3486,7 +3685,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 _exif_src = _exiftool_source(main_jxl, tmp_dir)          # '%' names: #550
                 r_exif = _run_exiftool_argfile(
                     ["-overwrite_original", "-tagsfromfile", _exif_src,
-                     "-exif:all#"] + _restored_tag_exclusions(_restored)
+                     "-exif:all#"] + [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]   # A-031
+                    + _restored_tag_exclusions(_restored)
                     + _orientation_reset_args(main_jxl)                   # #623, #684
                     + [str(write_path)], timeout=EXIFTOOL_TIMEOUT
                 )
@@ -3589,6 +3789,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             detail = f"{real_count} page(s)"
             if thumb_count:
                 detail += f", {thumb_count} thumbnail(s)"
+            if _rebuilt:
+                detail += f", {len(_rebuilt)} thumbnail(s) rebuilt"
             logger.info(f"[{n}/{total}] {status.upper()} | {main_jxl.name} ({detail})")
             return str(main_jxl), status, str(final_path)
 
@@ -4326,6 +4528,10 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
             if src is None or entry.get("Error"):
                 continue
             answered.add(os.path.normcase(str(Path(src))))
+            # The page's own IFD tags (A-023), for every file answered —
+            # whatever its Relation says (a JXL of another program has none).
+            _page_ifd_tags[os.path.normcase(str(Path(src)))] = {
+                t: entry[t] for t in _PAGE_IFD_TAGS if entry.get(t) not in (None, "")}
             rel = entry.get("Relation")
             if rel is None:
                 continue
@@ -4344,6 +4550,13 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
                     _tt = _parse_tifftag(token)
                     if _tt:
                         info['tifftags'] = (info['tifftags'] or []) + [_tt]
+                elif token.startswith(DROPPEDPAGE_PREFIX):
+                    # A-026: a thumbnail page the encoder left out, rebuilt
+                    # from the main image (_rebuild_dropped_pages).
+                    _dp = _parse_dropped_page(token)
+                    if _dp:
+                        _dropped_pages_by_jxl.setdefault(
+                            os.path.normcase(str(Path(src))), []).append(_dp)
                 elif token.startswith(EXTRASAMPLES_PREFIX):
                     try:
                         info['extrasamples'] = tuple(
@@ -4422,8 +4635,11 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
             _mpg_marker_failures.update(os.path.normcase(str(j)) for j in missing)
         answered.clear()
 
-    _exiftool_batch(jxls, _RELATION_BATCH_HEAD, "Multipage markers", on_data,
+    _exiftool_batch(jxls, _PAGE_MARKER_BATCH_HEAD, "Multipage markers", on_data,
                     on_no_output=on_no_output, on_error=on_error, on_done=on_done)
+    # A file asked about and given no clean answer: its page tags are unread
+    # (A-023 d.) — never "it has none".
+    _page_ifd_unread.update(k for k in index if k not in _page_ifd_tags)
     return markers
 
 
@@ -4484,27 +4700,176 @@ _extrasamples_by_jxl: dict = {}
 # (TIFFTAG_PREFIX). Same bookkeeping as _extrasamples_by_jxl.
 _tifftags_by_jxl: dict = {}
 
+# A-023/A-024 (the owner's decision #18): the IFD tags of a page that the
+# decoder writes back into THAT page of the TIFF — a fixed list, never more.
+# The encoder gives each page's JXL the page's own IFD in its EXIF (#696/#713);
+# the rest of that EXIF (Make, Model, Software of page 0) is not the page's
+# and is never copied to a page 1+. Read by value ('#') in the planning's
+# batch read (_read_multipage_markers_batch), from the EXIF's IFD0.
+_PAGE_IFD_TAGS = ("XResolution", "YResolution", "ResolutionUnit", "Orientation",
+                  "PageNumber", "WhitePoint", "PrimaryChromaticities",
+                  "XPosition", "YPosition")
+_PAGE_MARKER_BATCH_HEAD = (_RELATION_BATCH_HEAD[:4]
+                           + tuple(f"-IFD0:{t}#" for t in _PAGE_IFD_TAGS)
+                           + _RELATION_BATCH_HEAD[4:])
+# JXL (normcased) -> {tag name: value} of _PAGE_IFD_TAGS its EXIF holds (an
+# empty dict: it holds none). Filled by the batch read for every file it
+# ANSWERED; a file it was asked about and did not answer is in
+# _page_ifd_unread — "cannot tell", and its group is an error (A-023 d.), never
+# a TIFF without its page tags. Cleared with the sets above.
+_page_ifd_tags: dict = {}
+_page_ifd_unread: set = set()
+
+# A-026: JXL (normcased) -> [(index, width, height, bits, samples,
+# SubfileType)] from its DROPPEDPAGE_PREFIX tokens: the thumbnail pages the
+# encoder left out of the TIFF it archived. Cleared with the sets above.
+_dropped_pages_by_jxl: dict = {}
+
+
+def _parse_dropped_page(token: str):
+    """(index, width, height, bits, samples, SubfileType) from one
+    DROPPEDPAGE_PREFIX token, or None when it is malformed (skipped, like a
+    malformed jxlphoto-tifftag token: never a failed decode)."""
+    try:
+        idx, size, bits, spp, sft = token[len(DROPPEDPAGE_PREFIX):].split(":")
+        w, h = (int(v) for v in size.split("x"))
+        rec = (int(idx), w, h, int(bits), int(spp), int(sft))
+    except ValueError:
+        return None
+    if rec[0] < 0 or w <= 0 or h <= 0 or rec[3] not in (8, 16) or rec[4] not in (1, 2, 3, 4):
+        return None
+    return rec
+
 
 _magick_out_path = _common._magick_out_path
 
 
+# Decision #22 (2.31.1-dev9): the numeric types a jxlphoto-tifftag token may
+# carry, with the struct code of one value (a RATIONAL is two LONGs).
+_TIFFTAG_NUMERIC = {3: "H", 4: "I", 5: "I", 8: "h", 9: "i", 10: "i", 11: "f", 12: "d",
+                    16: "Q", 17: "q"}
+
+
 def _parse_tifftag(token: str):
-    """(code, type, bytes) from one TIFFTAG_PREFIX token, or None when it is
-    malformed (skipped: a bad marker must not fail the decode)."""
+    """(code, type, payload) from one TIFFTAG_PREFIX token, or None when it is
+    malformed (skipped: a bad marker must not fail the decode).
+
+    A byte type (1/2/6/7: "<code>:<type>:<hex>") gives its bytes. A numeric
+    type ("<code>:<type>:<hex>:<II|MM>", decision #22) gives its VALUES, read
+    in the byte order the token names, as a tuple (a RATIONAL's numerators and
+    denominators in turn): tifffile writes them in the order of the TIFF it
+    writes. A wrong length, an unknown order or a pointer type is malformed."""
     try:
-        code, dtype, hexdata = token[len(TIFFTAG_PREFIX):].split(":", 2)
-        code, dtype = int(code), int(dtype)
-        if code < 32768 or dtype not in (1, 2, 6, 7):
+        parts = token[len(TIFFTAG_PREFIX):].split(":")
+        code, dtype = int(parts[0]), int(parts[1])
+        if code < 32768:
             return None
-        return code, dtype, bytes.fromhex(hexdata)
-    except ValueError:
+        if dtype in (1, 2, 6, 7) and len(parts) == 3:
+            return code, dtype, bytes.fromhex(parts[2])
+        if dtype in _TIFFTAG_NUMERIC and len(parts) == 4 and parts[3] in ("II", "MM"):
+            raw = bytes.fromhex(parts[2])
+            ch = _TIFFTAG_NUMERIC[dtype]
+            size = struct.calcsize(ch) * (2 if dtype in (5, 10) else 1)
+            if not raw or len(raw) % size:
+                return None
+            n = len(raw) // struct.calcsize(ch)
+            return code, dtype, struct.unpack(("<" if parts[3] == "II" else ">")
+                                              + f"{n}{ch}", raw)
+        return None
+    except (ValueError, IndexError, struct.error):
         return None
 
 
 def _tifftag_extratags(jxl_path) -> list:
-    """tifffile `extratags` restoring the page's private tags."""
-    return [(code, dtype, len(raw), raw, True)
-            for code, dtype, raw in _tifftags_by_jxl.get(os.path.normcase(str(jxl_path)), ())]
+    """tifffile `extratags` restoring the page's private tags: bytes as they
+    were, numeric values with their type and count (a RATIONAL counts its
+    pairs)."""
+    out = []
+    for code, dtype, payload in _tifftags_by_jxl.get(os.path.normcase(str(jxl_path)), ()):
+        if dtype in (16, 17):
+            # LONG8/SLONG8 exist in a BigTIFF only; the decoder writes a
+            # classic TIFF, which ExifTool then refuses to touch ("Bad
+            # format (16)"): the tag is left out, said, never a failed decode.
+            logger.warning(f"  >private tag {code} (type {dtype}, a BigTIFF type) is not "
+                           f"written back into a classic TIFF | {Path(jxl_path).name}")
+            continue
+        if isinstance(payload, (bytes, bytearray)):
+            out.append((code, dtype, len(payload), payload, True))
+        else:
+            count = len(payload) // 2 if dtype in (5, 10) else len(payload)
+            out.append((code, dtype, count, tuple(payload), True))
+    return out
+
+
+def _page_rational(value):
+    """(numerator, denominator) of a RATIONAL that ExifTool printed by number
+    ('#'), or None when it is not one (a value that does not parse leaves the
+    tag out, as before A-023)."""
+    from fractions import Fraction
+    try:
+        f = Fraction(str(value).strip())
+    except (ValueError, ZeroDivisionError):
+        return None
+    if f < 0:
+        return None
+    # The printed decimal itself when it fits two LONGs (38.02513505 stays
+    # 38.02513505), else the closest fraction that does.
+    for limit in (None, 10 ** 9, 10 ** 6, 10 ** 3):
+        g = f if limit is None else f.limit_denominator(limit)
+        if g.numerator <= 0xFFFFFFFF and g.denominator <= 0xFFFFFFFF:
+            return int(g.numerator), int(g.denominator)
+    return None
+
+
+def _page_resolution_kwargs(jxl_path) -> dict:
+    """tifffile's `resolution` / `resolutionunit` for the page this JXL holds
+    (A-023, A-024): its EXIF's own values. A resolution without a unit is
+    INCH — TIFF 6.0's default, which tifffile does not apply (it wrote NONE and
+    2400 dpi became 2400 "per nothing"). No resolution in the JXL: nothing
+    (tifffile's own, as before)."""
+    tags = _page_ifd_tags.get(os.path.normcase(str(jxl_path))) or {}
+    x = _page_rational(tags.get("XResolution")) if "XResolution" in tags else None
+    y = _page_rational(tags.get("YResolution")) if "YResolution" in tags else None
+    if x is None or y is None:
+        return {}
+    try:
+        unit = int(tags.get("ResolutionUnit"))
+    except (TypeError, ValueError):
+        unit = None
+    if unit not in (1, 2, 3):
+        unit = 2
+    return {"resolution": (x, y), "resolutionunit": unit}
+
+
+def _page_ifd_extratags(jxl_path) -> list:
+    """tifffile `extratags` with the other tags of _PAGE_IFD_TAGS for a page
+    after the first (A-023): the first page gets them from copy_metadata's
+    EXIF copy. Each with its TIFF type: Orientation SHORT, PageNumber SHORT×2,
+    WhitePoint RATIONAL×2, PrimaryChromaticities RATIONAL×6, X/YPosition
+    RATIONAL. A value that does not parse is left out."""
+    tags = _page_ifd_tags.get(os.path.normcase(str(jxl_path))) or {}
+    out = []
+    try:
+        o = int(tags["Orientation"])
+        if 1 <= o <= 8:
+            out.append((274, 3, 1, o, True))
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        pn = tuple(int(v) for v in str(tags["PageNumber"]).split())
+        if len(pn) == 2 and all(0 <= v <= 0xFFFF for v in pn):
+            out.append((297, 3, 2, pn, True))
+    except (KeyError, TypeError, ValueError):
+        pass
+    for name, code, count in (("WhitePoint", 318, 2), ("PrimaryChromaticities", 319, 6),
+                              ("XPosition", 286, 1), ("YPosition", 287, 1)):
+        if name not in tags:
+            continue
+        vals = [_page_rational(v) for v in str(tags[name]).split()]
+        if len(vals) != count or any(v is None for v in vals):
+            continue
+        out.append((code, 5, count, tuple(n for pair in vals for n in pair), True))
+    return out
 
 
 def _restored_tag_names(jxl_path, tiff_path) -> list:
@@ -4734,6 +5099,9 @@ def collect_multipage_groups(jxls: list) -> dict:
     _reduced_codes.clear()
     _extrasamples_by_jxl.clear()
     _tifftags_by_jxl.clear()
+    _page_ifd_tags.clear()
+    _page_ifd_unread.clear()
+    _dropped_pages_by_jxl.clear()
     _pending_incomplete: list = []
 
     # Read markers first; they are needed even when reconstruction is disabled
@@ -5173,9 +5541,10 @@ Examples:
                              "(Only marker-tagged split files are ever merged; this fully disables even that.)")
     parser.add_argument("--depth-policy", type=str, default=None,
                         choices=["force16", "preserve_thumbnails", "preserve_original"],
-                        help="Bit depth policy per page: force16 = always 16-bit; "
-                             "preserve_thumbnails = 8-bit only for thumbnails originally 8-bit (default); "
-                             "preserve_original = keep each page's original bit depth. "
+                        help="Bit depth policy per page: preserve_original = keep each "
+                             "page's original bit depth (default: DEPTH_POLICY); "
+                             "force16 = always 16-bit; "
+                             "preserve_thumbnails = 8-bit only for thumbnails originally 8-bit. "
                              "Pages without a depth marker fall back to 16-bit.")
     return parser
 
@@ -5292,6 +5661,11 @@ def _configure_run(parser, args, _pre_run_globals):
         parser.error("--none writes no colour profile and no XMP/IPTC, so the TIFF "
                      "is not a copy of the master: it cannot be combined with "
                      "--delete-source")
+
+    if args.target_icc and not USE_MATRIX_MODE:
+        # P-32 (the owner's call, 2026-11-30): it used to be a warning and the
+        # run decoded without the profile asked for.
+        parser.error("--target-icc applies only with --matrix")
 
     if args.depth:
         DJXL_OUTPUT_DEPTH = args.depth
@@ -5418,8 +5792,6 @@ def _configure_run(parser, args, _pre_run_globals):
                            "(pip install imagecodecs) or pass --no-preview.")
 
     # Warnings that must go to the configured log file
-    if args.target_icc and not USE_MATRIX_MODE:
-        logger.warning("--target-icc only applies in --matrix mode; ignoring target-icc in roundtrip/basic/none modes")
     if args.thumbnail_handling == "generate":
         logger.warning("--thumbnail-handling=generate is not yet implemented; falling back to include behavior")
     return log_file

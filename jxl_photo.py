@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev8"
+TOOLKIT_VERSION = "2.31.1-dev9"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -3243,7 +3243,7 @@ _CHILD_OPTION_DEFAULTS = {
     'jxl_tiff_decoder': {
         'thumbnail_handling': ('THUMBNAIL_HANDLING', 'include'),
         'thumbnail_suffix': ('THUMBNAIL_SUFFIX', '_thumbnail'),
-        'depth_policy': ('DEPTH_POLICY', 'preserve_thumbnails'),
+        'depth_policy': ('DEPTH_POLICY', 'preserve_original'),
         'compression': ('TIFF_COMPRESSION', 'zip'),
         'bit_depth': ('DJXL_OUTPUT_DEPTH', 16),
         'add_preview': ('ADD_JPEG_PREVIEW', True),
@@ -3971,7 +3971,7 @@ REGISTRY: Tuple[Opt, ...] = (
         when=lambda c: not (c.advanced.get('matrix') or c.advanced.get('none'))),
     Opt("target_icc", "--target-icc", _JXL2TIFF, "value", "colour", "expert",
         "Target ICC", "Convert the decode to this profile.",
-        legacy_key="advanced.target_icc"),
+        legacy_key="advanced.target_icc", requires=("matrix",)),
     Opt("no_icc_cleanup", "--no-icc-cleanup", _JXL2TIFF, "flag", "colour", "expert",
         "Keep the carried ICC", "Leave the jxlphoto-iccprofile token in the TIFF.",
         legacy_key="advanced.no_icc_cleanup"),

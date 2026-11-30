@@ -289,15 +289,17 @@ def _strip_reduced(tif: Path):
 
 
 @real
-@pytest.mark.parametrize("flags,codes", [
-    (("--depth", "8"), {"depth8"}),
-    (("--matrix", "--target-icc", "sRGB"), {"matrix", "target-icc"}),
+@pytest.mark.parametrize("flags,codes,enc_flags", [
+    (("--depth", "8"), {"depth8"}, ("--distance", "0")),
+    # A lossy master: since 2.31.1-dev9 (A-033) --matrix refuses a lossless
+    # one, which djxl does not decode into the linear space asked for.
+    (("--matrix", "--target-icc", "sRGB"), {"matrix", "target-icc"}, ("--distance", "1")),
 ], ids=["depth8", "matrix"])
 @pytest.mark.parametrize("token", ["token", "token-removed"])
-def test_a003_a_reduced_tiff_never_deletes_its_master(tmp_path, flags, codes, token):
+def test_a003_a_reduced_tiff_never_deletes_its_master(tmp_path, flags, codes, enc_flags, token):
     pytest.importorskip("PIL.ImageCms")
     root = tmp_path / HOSTILE
-    jxl, tif, back = _decoded_master(root, *flags)
+    jxl, tif, back = _decoded_master(root, *flags, enc_flags=enc_flags)
     assert any(t.startswith("jxlphoto-src:") for t in _relation(tif))     # still ours
     if token == "token":
         got = {t[len(REDUCED):] for t in _relation(tif) if t.startswith(REDUCED)}

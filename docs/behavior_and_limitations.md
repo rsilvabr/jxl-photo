@@ -10,7 +10,7 @@ How the tools behave by default, where other software does not follow along, and
 
 Why every page: plenty of TIFFs are multi-page without looking like it — Capture One and many scanners append an embedded preview, and film scanners add an IR/mask page. Keeping only page 0 (`ignore`, the default of early versions) silently threw those pages away, and a run that deleted its sources made the loss permanent.
 
-Embedded **thumbnail/preview** pages are kept by default since v2.17.0 (`--thumbnail-mode auto`), as `photo_page1_thumbnail.jxl`, except the tiny preview Capture One adds to every export (the programs left out are listed in `THUMBNAIL_DROP_SOFTWARE`). Scanner software can need that page: SilverFast shows "Loading..." instead of the picture for a scan without it. `--thumbnail-mode scans` keeps it only for film scans (a scanner program in `SCANNER_SOFTWARE`, an IR page, or no Software tag and no camera EXIF); `exclude` drops every thumbnail, as before v2.17.0. An archive written without the thumbnails keeps that layout on a sync run; run once with `--overwrite` to add them ([details](README_jxl_tiff_encoder.md#thumbnail-pages---thumbnail-mode)).
+Embedded **thumbnail/preview** pages are kept by default since v2.17.0 (`--thumbnail-mode auto`), as `photo_page1_thumbnail.jxl`, except the tiny preview Capture One adds to every export (the programs left out are listed in `THUMBNAIL_DROP_SOFTWARE`). Scanner software can need that page: SilverFast shows "Loading..." instead of the picture for a scan without it. `--thumbnail-mode scans` keeps it only for film scans (a scanner program in `SCANNER_SOFTWARE`, an IR page, or no Software tag and no camera EXIF); `exclude` drops every thumbnail, as before v2.17.0. An archive written without the thumbnails keeps that layout on a sync run; run once with `--overwrite` to add them ([details](README_jxl_tiff_encoder.md#thumbnail-pages---thumbnail-mode)). Since 2.31.1-dev9 a thumbnail page left out is recorded on the master (`jxlphoto-droppedpage`) and the decoder rebuilds one of the same size and role from the image, so a Capture One export comes back with its two pages (the second not identical to the original preview); masters written before come back with one page less.
 
 ```powershell
 py jxl_tiff_encoder.py "F:\Photos"                             # split, thumbnails kept (not Capture One's)
@@ -105,7 +105,7 @@ A JXL decoded to a JPEG, or to an 8-bit PNG, is not a copy of the master: it has
 
 - **Layered TIFFs.** A TIFF with Photoshop layers (tag 37724) or a private tag too large to carry (Affinity Photo's document) is archived flattened. `--delete-source` and `--delete-skipped` **keep** such a TIFF (`KEEP source`); there is no flag to release it. The Photoshop image resources (tag 34377) never block the delete: a block of 4 KB or less is carried and comes back in the decoded TIFF, a larger one (a preview, print settings, saved paths) is left out — the run says how many, and names a file whose block holds saved paths.
 - **10/12-bit (and 1/2/4-bit) TIFFs are refused.** The values would be archived unscaled, 16 times darker than the original. The file gets an ERROR and stays. A master an earlier version wrote from such a TIFF holds those unscaled values: `--delete-skipped` never takes it as the TIFF's archive (`KEEP source`). 8- and 16-bit TIFFs are unaffected.
-- **IPTC (IIM) is not carried into a JXL.** Keywords, captions and authors that exist only there (older Photoshop, Photo Mechanic, agencies) are not in the master; EXIF and XMP are. The lossless JPEG archive (`jbrd`) keeps everything.
+- **IPTC (IIM) is not carried into a JXL.** Keywords, captions and authors that exist only there (older Photoshop, Photo Mechanic, agencies) are not in the master; EXIF and XMP are. The lossless JPEG archive (`jbrd`) keeps everything. A TIFF's IPTC block is the exception: its fields the XMP lacks are copied into the XMP, and the whole block rides in a `jxlphoto-tifftag` marker that the decoder writes back — whatever its size since 2.31.1-dev9 (before, a block over 4 KB was left out).
 
 ## A JXL made from a rotated JPEG
 
@@ -245,7 +245,7 @@ For reliable EXIF and color, use **XnView MP** or **digiKam**. If an image looks
 
 ## Matrix decode mode is 8-bit internally
 
-The decoder's Matrix mode (`--matrix`, for color-space conversion via LittleCMS) quantizes pixels to 8-bit for the transform and scales the result back to 16-bit. Effective precision is 8 bits in that mode only — use **Roundtrip mode** (the default) for full 16-bit fidelity.
+The decoder's Matrix mode (`--matrix`, for color-space conversion via LittleCMS) quantizes pixels to 8-bit for the transform and scales the result back to 16-bit. Effective precision is 8 bits in that mode only — use **Roundtrip mode** (the default) for full 16-bit fidelity. Since 2.31.1-dev9 it refuses a lossless master (djxl does not decode one into the linear space the mode starts from: an error for the file, no TIFF), and `--target-icc` without `--matrix` stops the run with exit 2.
 
 ## eciRGB v2, scanner profiles and other table-curve ICC profiles
 

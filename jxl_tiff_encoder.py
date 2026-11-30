@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev8"
+TOOLKIT_VERSION = "2.31.1-dev9"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -913,15 +913,23 @@ SCAN_XMP_PREFIX = "jxlphoto-scan:"
 # _scan_reason took for a camera TIFF (its 160x120 thumbnail page): without
 # it the recompressor would take the master for an old lab scan.
 
+DROPPEDPAGE_XMP_PREFIX = _common.DROPPEDPAGE_PREFIX
+# A thumbnail page this encode leaves out (THUMBNAIL_DROP_SOFTWARE, --thumbnail-
+# mode exclude), recorded on the main page's JXL (A-026, decision #17): see
+# the definition in jxl_photo_common.py.
+
 TIFFTAG_XMP_PREFIX = "jxlphoto-tifftag:"
 # A PRIVATE TIFF tag of the page (code >= 32768) that exiftool cannot copy:
 # "jxlphoto-tifftag:<code>:<type>:<hex bytes>", one per tag. SilverFast writes
 # two (35243, 35244: an id and the film name); the decoder writes them back on
-# the same page. Only byte-sized types (BYTE, ASCII, SBYTE, UNDEFINED) — a
-# LONG can be a file offset, meaningless in a new file — and only when every
-# such tag of the page fits PRIVATE_TAG_MAX_BYTES: Affinity Photo stores a
-# 110-byte header beside its 230 MB document, and one without the other is
-# worse than neither.
+# the same page. Byte-sized types (BYTE, ASCII, SBYTE, UNDEFINED) and, since
+# 2.31.1-dev9 (decision #22), the numeric ones with a 4th field, the TIFF's
+# byte order: "jxlphoto-tifftag:<code>:<type>:<hex bytes as stored>:<II|MM>"
+# (a decoder before dev9 accepts only types 1/2/6/7 and skips such a token).
+# Never a pointer (_PRIVATE_TAG_POINTERS, types 13/18). Only when every such
+# tag of the page fits PRIVATE_TAG_MAX_BYTES: Affinity Photo stores a 110-byte
+# header beside its 230 MB document, and one without the other is worse than
+# neither. The IPTC block (33723) is carried whole whatever its size (#21).
 PRIVATE_TAG_MAX_BYTES = 4096
 # Private tags exiftool or this pipeline already carries, or that hold offsets.
 _PRIVATE_TAG_SKIP = frozenset({
@@ -943,8 +951,27 @@ _PRIVATE_TAG_SKIP = frozenset({
     59932,                          # Padding: zeros Windows Photos reserves for
                                     # edits in place (2 KB of nothing, a 4 KB token)
     59933,                          # OffsetSchema (an offset, meaningless in a new file)
+    # The owner's decision #22: a numeric private tag is carried, but never a
+    # POINTER to another place of the file (a sub-IFD): meaningless in a new
+    # file. The ones tifffile reads as an IFD (34665, 34853, 40965, 33424
+    # KodakIFD) and ExifTool's private sub-directories (34954 LeafSubIFD,
+    # 50459 HasselbladExif, 50740 SR2Private when LONG, 65024 KDC_IFD).
+    # Checked against tifffile 2026.6.1 and ExifTool 13.59 (2026-11-30).
+    33424, 34954, 50459, 65024,
 })
+# The pointers among them that the EXIF copy does NOT carry: each one left out
+# gets an INFO line (_private_pointer_tags). The ExifIFD, GPS and Interop
+# pointers are the EXIF itself, copied by ExifTool.
+_PRIVATE_TAG_POINTERS = frozenset({33424, 34954, 50459, 50740, 65024})
 _PRIVATE_TAG_TYPES = frozenset({1, 2, 6, 7})   # BYTE, ASCII, SBYTE, UNDEFINED
+# Decision #22 (2.31.1-dev9): the numeric types are carried too — SHORT, LONG,
+# RATIONAL, SSHORT, SLONG, SRATIONAL, FLOAT, DOUBLE, LONG8, SLONG8 (GeoTIFF's
+# 33550/33922/34735 too, though ExifTool copies those by itself and they came
+# back before). Their token has a 4th field, the byte order of the
+# TIFF the bytes come from (TIFFTAG_XMP_PREFIX). IFD (13) and IFD8 (18) are
+# pointers: never.
+_PRIVATE_NUMERIC_TAG_TYPES = frozenset({3, 4, 5, 8, 9, 10, 11, 12, 16, 17})
+_PRIVATE_POINTER_TYPES = frozenset({13, 18})
 
 _PHOTOSHOP_TAG = 34377
 # The Photoshop image resources of a TIFF ("8BIM" records: a caption digest,
@@ -1337,6 +1364,11 @@ _multipage_ignored_lock = threading.Lock()
 # Pages whose Photoshop image resources were too big to carry
 # (_photoshop_left_out_note): one line in the summary, under the same lock.
 _photoshop_left_out = {"files": 0}
+# A-026: normcased TIFF path -> (the index of the page whose JXL records the
+# thumbnail pages this run leaves out, [(index, "WxH", bits, samples,
+# SubfileType), ...]) — filled by convert_multipage, read by convert_one
+# (_dropped_pages_for). Run state, cleared per run, under the same lock.
+_DROPPED_THUMB_PAGES = {}
 # Thumbnail pages dropped WITHOUT their real page being dropped too — by
 # --multipage-mode split + --thumbnail-mode exclude, and by --multipage-mode
 # skip, which encodes the single real page and silently left its embedded
@@ -1785,7 +1817,7 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # options a serve process refuses (maintenance modes).
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
-                      "_ADOPTED_OUTPUTS")
+                      "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES")
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ("restamp_moved", "restamp_then_sync", "clear_icc_cache")
 # Per thread: while --verify-roundtrip checks every page (_VERIFY_EACH_PAGE),
@@ -1821,6 +1853,10 @@ _stderr_tail = _common._stderr_tail
 
 
 def _exiftool_source(*a, **k): return _common._exiftool_source(_G, *a, **k)
+
+
+_EXIF_UNSAFE_TIFF_TAGS = _common._EXIF_UNSAFE_TIFF_TAGS
+_exif_page_copy_args = _common._exif_page_copy_args
 
 
 def _run_exiftool_argfile(*a, **k): return _common._run_exiftool_argfile(_G, *a, **k)
@@ -2437,19 +2473,26 @@ def _private_tiff_tags(tif, page):
     it.
 
     The IPTC block (_IPTC_TAG) is the one exception, on every count: it is
-    accepted as a LONG too (its token says UNDEFINED, see _IPTC_TAG_TYPES) and
-    it is judged apart from the program's own tags, in both directions. An
-    IIM over PRIVATE_TAG_MAX_BYTES is left out alone (see _iptc_left_out_note)
-    and neither empties the list nor counts as "too large to carry" for the
-    delete gate (#620): its fields are in the XMP. And when ANOTHER tag is too
-    large (Affinity Photo's document), the list still holds the IPTC block,
-    beside the `why` that keeps the TIFF from being deleted.
+    accepted as a LONG too (its token says UNDEFINED, see _IPTC_TAG_TYPES),
+    carried WHOLE whatever its size (the owner's decision #21, A-030: the
+    fields outside IPTC_TO_XMP_FILL were lost above 4 KB) and judged apart
+    from the program's own tags: when ANOTHER tag is too large (Affinity
+    Photo's document), the list still holds the IPTC block, beside the `why`
+    that keeps the TIFF from being deleted. A page without the tag whose
+    IPTC lives only inside a Photoshop block too large to carry gets that
+    stream (resource 0x0404) as its 33723 token.
 
-    The Photoshop image resources (_PHOTOSHOP_TAG) follow the same rule:
-    carried with their own type when they fit, left out alone when they do
-    not (_photoshop_left_out_note), never a veto.
+    The Photoshop image resources (_PHOTOSHOP_TAG) are carried with their own
+    type when they fit PRIVATE_TAG_MAX_BYTES, left out alone when they do not
+    (_photoshop_left_out_note), never a veto.
+
+    Since 2.31.1-dev9 the numeric types (_PRIVATE_NUMERIC_TAG_TYPES, the
+    owner's decision #22) are carried like the byte types, under the same
+    size rule; a pointer never (_PRIVATE_TAG_POINTERS, types 13/18:
+    _private_pointer_tags names them).
     """
     found, iptc, why = [], [], None
+    has_iptc_tag, ps_left_out = False, None
     for tag in page.tags.values():
         code = int(tag.code)
         if code < 32768 or code in _PRIVATE_TAG_SKIP:
@@ -2460,7 +2503,8 @@ def _private_tiff_tags(tif, page):
             continue
         size = int(tag.valuebytecount)
         if code == _IPTC_TAG:
-            if dtype in _IPTC_TAG_TYPES and size <= PRIVATE_TAG_MAX_BYTES:
+            has_iptc_tag = True
+            if dtype in _IPTC_TAG_TYPES:
                 tif.filehandle.seek(tag.valueoffset)
                 iptc.append((code, 7, tif.filehandle.read(size)))
             continue
@@ -2468,40 +2512,70 @@ def _private_tiff_tags(tif, page):
             if dtype in _PRIVATE_TAG_TYPES and size <= PRIVATE_TAG_MAX_BYTES:
                 tif.filehandle.seek(tag.valueoffset)
                 iptc.append((code, dtype, tif.filehandle.read(size)))
+            elif dtype in _PRIVATE_TAG_TYPES:
+                ps_left_out = tag
             continue
-        if dtype not in _PRIVATE_TAG_TYPES or why:
+        if dtype in _PRIVATE_POINTER_TYPES:
+            continue
+        if (dtype not in _PRIVATE_TAG_TYPES
+                and dtype not in _PRIVATE_NUMERIC_TAG_TYPES) or why:
             continue
         if size > PRIVATE_TAG_MAX_BYTES:
             why = f"tag {code} is {size:,} bytes (limit {PRIVATE_TAG_MAX_BYTES:,})"
             continue
         tif.filehandle.seek(tag.valueoffset)
         found.append((code, dtype, tif.filehandle.read(size)))
+    if not has_iptc_tag and ps_left_out is not None:
+        # A-030: the IIM inside a Photoshop block that stays out rides apart.
+        tif.filehandle.seek(ps_left_out.valueoffset)
+        for rid, payload in _irb_resources(
+                tif.filehandle.read(int(ps_left_out.valuebytecount))):
+            if rid == _IRB_IPTC and payload:
+                iptc.append((_IPTC_TAG, 7, payload))
+                break
     if why:
         return iptc, why
     return sorted(found + iptc), None
 
 
+def _private_pointer_tags(page) -> list:
+    """The codes of the page's private tags left out because they point to
+    another place of the file (decision #22, b.): an IFD or IFD8 type, or a
+    code in _PRIVATE_TAG_POINTERS. The caller logs each at INFO — never a
+    veto: the data they point to was never carried either."""
+    out = []
+    for tag in page.tags.values():
+        try:
+            code, dtype = int(tag.code), int(tag.dtype)
+        except (TypeError, ValueError):
+            continue
+        if code < 32768 or code in (34665, 34853, 40965):    # the EXIF itself
+            continue
+        if code == 50740 and dtype not in (4, 13):
+            continue        # DNGPrivateData as bytes: left out, but no pointer
+        if code in _PRIVATE_TAG_POINTERS or dtype in _PRIVATE_POINTER_TYPES:
+            out.append(code)
+    return sorted(out)
+
+
 def _iptc_left_out_note(page):
     """Why the page's IPTC block is NOT carried as a token, or None.
 
-    The block is bigger than PRIVATE_TAG_MAX_BYTES, or stored as a TIFF type
-    that is not a byte stream here (_IPTC_TAG_TYPES): it stays out (the fields
-    still reach the XMP through _fill_xmp_from_iptc) while the page's other
-    private tags are carried as usual. Never silent: the caller logs it.
+    Only a block stored as a TIFF type that is not a byte stream here
+    (_IPTC_TAG_TYPES): it stays out (the fields still reach the XMP through
+    _fill_xmp_from_iptc) while the page's other private tags are carried as
+    usual. Never silent: the caller logs it. Its size never leaves it out
+    since 2.31.1-dev9 (the owner's decision #21, A-030).
     """
     tag = page.tags.get(_IPTC_TAG)
     if tag is None:
         return None
     try:
-        size = int(tag.valuebytecount)
         dtype = int(tag.dtype)
     except (TypeError, ValueError):
         return None
     if dtype not in _IPTC_TAG_TYPES:
         return f"IPTC block is stored as TIFF type {dtype}: kept as XMP fields only"
-    if size > PRIVATE_TAG_MAX_BYTES:
-        return (f"IPTC block is {size:,} bytes (limit {PRIVATE_TAG_MAX_BYTES:,}): "
-                f"kept as XMP fields only")
     return None
 
 
@@ -2562,8 +2636,13 @@ def _photoshop_left_out_note(tif, page):
     if has_paths:
         what.append("saved paths")
     what.append("print and document settings")
+    # A-030: the IPTC inside it is not lost with it — carried apart as the
+    # 33723 token when the page has no IPTC tag of its own (_private_tiff_tags),
+    # and kept in that tag when it has one.
+    iptc = (" — the IPTC block in it is carried apart"
+            if _IRB_IPTC in ids and page.tags.get(_IPTC_TAG) is None else "")
     return (f"Photoshop resource block is {size:,} bytes (limit {PRIVATE_TAG_MAX_BYTES:,}): "
-            f"not kept ({', '.join(what)})", has_paths)
+            f"not kept ({', '.join(what)}){iptc}", has_paths)
 
 
 def _iptc_stream(tif):
@@ -2594,6 +2673,61 @@ def _has_iptc(tif) -> bool:
     except Exception:
         return False
     return bool(_iptc_stream(tif))
+
+
+_png_without_colour_chunks = _common._png_without_colour_chunks
+
+
+def _iccp_refused(r, lossy, png_icc_bytes) -> bool:
+    """A-064: True when a LOSSLESS cjxl failed on the PNG's iCCP chunk (the
+    PNG reader refused the profile: 'libpng warning: iCCP: ...'), so the
+    page is encoded once more without it (convert_one)."""
+    if r.returncode == 0 or lossy or not png_icc_bytes:
+        return False
+    err = r.stderr if isinstance(r.stderr, str) else (r.stderr or b"").decode("utf-8", "replace")
+    return "iccp" in (err or "").lower()
+
+
+def _tiff_exif_layout(tif):
+    """For a TIFF of more than one page, which pages have an ExifIFD pointer
+    (34665) and which a GPS one (34853): {'exif': [...], 'gps': [...]}, for
+    _exif_page_copy_args (A-029). None for a TIFF of one page: its EXIF is
+    copied as before, byte for byte the same master."""
+    pages = tif.pages
+    if len(pages) < 2:
+        return None
+    exif, gps = [], []
+    for i in range(len(pages)):
+        tags = pages[i].tags
+        if 34665 in tags:
+            exif.append(i)
+        if 34853 in tags:
+            gps.append(i)
+    return {"exif": exif, "gps": gps}
+
+
+def _page_own_xmp(tif, page_idx, tmp_dir):
+    """A-032: the XMP packet of page `page_idx` > 0 written to a file in
+    tmp_dir, when that page has its OWN tag 700 and it differs from page 0's;
+    None otherwise (the page takes page 0's XMP, as before: the design of a
+    thumbnail page, which has none). The bytes as stored in the file."""
+    if not page_idx:
+        return None
+    tag = tif.pages[page_idx].tags.get(700)
+    if tag is None:
+        return None
+    tif.filehandle.seek(tag.valueoffset)
+    raw = tif.filehandle.read(int(tag.valuebytecount))
+    if not raw.strip(b"\0 \t\r\n"):
+        return None
+    tag0 = tif.pages[0].tags.get(700)
+    if tag0 is not None:
+        tif.filehandle.seek(tag0.valueoffset)
+        if tif.filehandle.read(int(tag0.valuebytecount)) == raw:
+            return None
+    out = Path(tmp_dir) / "src_page.xmp"        # never the source's name (#550)
+    out.write_bytes(raw)
+    return out
 
 
 def _iptc_only_source(tiff_path, tmp_dir) -> str:
@@ -2834,9 +2968,10 @@ _INTERNAL_RELATION_PREFIXES = (
     "jxlphoto-thumb",
     EXTRASAMPLES_XMP_PREFIX,
     # Re-read from the TIFF itself on every encode (_private_tiff_tags,
-    # _scan_kind).
+    # _scan_kind, convert_multipage's dropped thumbnail pages).
     TIFFTAG_XMP_PREFIX,
     SCAN_XMP_PREFIX,
+    DROPPEDPAGE_XMP_PREFIX,
     # The decoder's record of the pixels it wrote into a TIFF (its
     # PIXSUM_PREFIX): it describes THAT TIFF, never a master encoded from it.
     "jxlphoto-pixsum:",
@@ -2897,7 +3032,7 @@ def read_existing_creator_tool(xmp_path):
             return stdout.split(":", 1)[1].strip()
     return ""
 
-def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0):
+def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0, exif_layout=None):
     """Build exiftool arguments for metadata injection with proper XMP preservation.
 
     Strategy:
@@ -2914,6 +3049,8 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
             write_path.
         distance: the distance this file was encoded at, for the encode record
             (None = CJXL_DISTANCE; a film scan can differ, see SCAN_DISTANCE).
+        exif_layout: for a TIFF of more than one page, which pages have an
+            ExifIFD / a GPS IFD (_tiff_exif_layout, A-029); None for one page.
 
     Returns path to arg file.
     """
@@ -2955,13 +3092,27 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
     # (An earlier version stripped it to "prevent double-rotation", which
     # could not happen here and silently de-rotated scans/camera TIFFs.)
     args_lines.append("-tagsfromfile")
-    _tag_source = (_exiftool_source(tiff_path, tmp_dir)          # '%' names: #550
-                   if not page_idx else _exiftool_source(tiff_path, tmp_dir, ifd=page_idx))
+    if exif_layout:
+        _tag_source = _exiftool_source(tiff_path, tmp_dir, ifd=page_idx, layout=exif_layout)
+    else:
+        _tag_source = (_exiftool_source(tiff_path, tmp_dir)          # '%' names: #550
+                       if not page_idx else _exiftool_source(tiff_path, tmp_dir, ifd=page_idx))
     args_lines.append(_tag_source)
     # The VALUES, not their printed form (#684): `-exif:all` copied
     # MaxApertureValue f/2.83 as f/2.8 and a FocalLength of 6.62 mm as 6.6 mm.
     # (A TIFF never gives -b -Exif a block, so this copy is the master's EXIF.)
-    args_lines.append("-exif:all#")
+    if exif_layout:
+        # A-029: a TIFF of more than one page. `-exif:all#` read every IFD and
+        # gave each master the ExifIFD of the LAST page and IFD0 tags only
+        # other pages have: the groups instead, the page's own when more than
+        # one page has them (_exif_page_copy_args). A '%' path's container
+        # holds that page's EXIF only, so its groups are copied as they are.
+        args_lines += _exif_page_copy_args(
+            exif_layout if _tag_source == str(tiff_path) else None, page_idx)
+    else:
+        args_lines.append("-exif:all#")
+        # A-031: exiftool's unsafe tags arrive only by name.
+        args_lines += [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]
     # #696: IFD0 last, so the FIRST page's tags win. `-exif:all` reads every
     # IFD of a multi-page TIFF, and the later pages' values overwrote page
     # 0's (Artist, PageNumber; a camera TIFF's thumbnail page, SilverFast's
@@ -3150,6 +3301,19 @@ def _page_facts(i: int, page) -> dict:
         facts['extrasamples'] = tuple(int(v) for v in (page.extrasamples or ()))
     except (TypeError, ValueError):
         facts['extrasamples'] = ()
+    # Every page's bit depth, for the record of a thumbnail page left out
+    # (A-026); page 0's 'bits' below keeps its own meaning (_scan_kind).
+    try:
+        _pb = page.bitspersample
+        facts['page_bits'] = int(max(_pb) if isinstance(_pb, (tuple, list)) else _pb)
+    except (TypeError, ValueError):
+        facts['page_bits'] = 0
+    # ... and its compression: a JPEG-compressed page is never recorded
+    # (_record_dropped_pages).
+    try:
+        facts['compression'] = int(page.compression)
+    except (TypeError, ValueError):
+        facts['compression'] = 0
     if i == 0:
         try:
             _sw = page.tags.get(305)
@@ -3537,6 +3701,54 @@ def _analyze_tiff_pages(tiff_path: Path):
                 real_pages.append(i)
     return real_pages, thumb_pages, page_info
 
+def _record_dropped_pages(tiff_path, dropped, pages_to_encode, page_info) -> None:
+    """A-026 (the owner's decision #17): remember the thumbnail pages
+    `dropped` (indices) that this run leaves out of tiff_path, for the JXL of
+    its main page — the first real page encoded. Nothing when no real page is
+    encoded or nothing is dropped.
+
+    Only a page this encoder could have archived (_ENCODABLE_PHOTOMETRICS:
+    grey or RGB) — one left out by the thumbnail policy. A YCbCr JPEG reduced
+    page is never recorded: that is the preview the DECODER appends to every
+    single-page TIFF it writes (_kept_thumbnail_pages), not a page of the
+    original, and the decoder makes it again by itself. Recorded, a TIFF
+    decoded and archived again got a master that named a page its original
+    never had, rebuilt at every decode from then on in place of the preview,
+    even under --no-preview (the review of R6).
+
+    Nor any JPEG-compressed page (_JPEG_COMPRESSIONS): the decoder's preview
+    of a GREY image is a MINISBLACK JPEG page, which the photometric alone
+    takes for an archivable one (the second review of R6: a one-page grey TIFF
+    of a THUMBNAIL_DROP_SOFTWARE program, decoded and archived again, got the
+    record). A program's own JPEG-compressed thumbnail is not recorded
+    either: one page less named, never one page too many."""
+    _facts = page_info or {}
+    dropped = [i for i in dropped
+               if (_facts.get(i) or {}).get('photometric', 2) in _ENCODABLE_PHOTOMETRICS
+               and (_facts.get(i) or {}).get('compression', 0) not in _JPEG_COMPRESSIONS]
+    main = sorted(idx for idx, is_thumb, _s, _n in pages_to_encode if not is_thumb)
+    key = os.path.normcase(str(tiff_path))
+    with _multipage_ignored_lock:
+        if not dropped or not main:
+            _DROPPED_THUMB_PAGES.pop(key, None)
+            return
+        recs = []
+        for i in sorted(dropped):
+            info = page_info.get(i) or {}
+            w, h = info.get('size') or (0, 0)
+            recs.append((int(i), f"{int(w)}x{int(h)}", int(info.get('page_bits') or 0),
+                         int(info.get('samples') or 0), int(info.get('subfiletype') or 0)))
+        _DROPPED_THUMB_PAGES[key] = (main[0], recs)
+
+
+def _dropped_pages_for(tiff_path, page_idx) -> list:
+    """The records _record_dropped_pages kept for this TIFF, when page_idx is
+    the page that carries them; [] otherwise."""
+    with _multipage_ignored_lock:
+        main, recs = _DROPPED_THUMB_PAGES.get(os.path.normcase(str(tiff_path)), (None, []))
+    return list(recs) if main == page_idx else []
+
+
 def _page_output_name(stem: str, page_idx: int, is_thumbnail: bool) -> str:
     """Build output filename for a given page index."""
     if page_idx == 0:
@@ -3572,6 +3784,10 @@ def _thumbnails_kept(thumbnail_mode: str, page_info: dict = None) -> bool:
 # Photometrics convert_one encodes (MINISBLACK, RGB); everything else it
 # rejects with a per-file error.
 _ENCODABLE_PHOTOMETRICS = frozenset({1, 2})
+
+# TIFF Compression values of a JPEG-compressed page (6: old-style, 7: JPEG):
+# what the decoder's own preview page is (_preview_page_kwargs).
+_JPEG_COMPRESSIONS = frozenset({6, 7})
 
 
 def _kept_thumbnail_pages(thumb_pages: list, thumbnail_mode: str,
@@ -4733,6 +4949,21 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 if spp not in (1, 2, 3, 4):
                     _log_rejected_file(str(tiff_path), f"unsupported samples-per-pixel: {spp}")
                     raise ValueError(f"Unsupported channel count: {spp}. Expected 1 (gray), 2 (gray+alpha), 3 (RGB) or 4 (RGBA).")
+                # A-045: the colour model must match the channel count. A grey
+                # page with 2 extra samples was archived as an "RGB" master
+                # with no mark (the channels' roles lost once the TIFF goes),
+                # and an RGB page of 1 or 2 samples is not RGB at all.
+                if photometric == tifffile.PHOTOMETRIC.MINISBLACK and spp in (3, 4):
+                    _log_rejected_file(str(tiff_path),
+                                       f"grayscale with {spp} samples per pixel not supported")
+                    raise ValueError(
+                        f"TIFF photometric MINISBLACK with {spp} samples per pixel (grey + "
+                        f"{spp - 1} extra) is not supported: it would be archived as RGB")
+                if photometric == tifffile.PHOTOMETRIC.RGB and spp in (1, 2):
+                    _log_rejected_file(str(tiff_path),
+                                       f"RGB with {spp} sample(s) per pixel not supported")
+                    raise ValueError(
+                        f"TIFF photometric RGB with {spp} sample(s) per pixel is not supported")
                 icc_original, icc_inherited = get_page_icc(tif, page_idx)
                 # The role of a 2nd/4th channel (EXTRASAMPLES_XMP_PREFIX):
                 # read here, while the page is open; written as a marker below.
@@ -4750,10 +4981,18 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                     _extrasamples = (0,)
                 # Private tags exiftool cannot copy (TIFFTAG_XMP_PREFIX).
                 _private_tags, _private_why = _private_tiff_tags(tif, page)
+                # The TIFF's byte order: the 4th field of a numeric tag's
+                # token (decision #22), whose bytes are as stored.
+                _tag_order = "II" if tif.byteorder == "<" else "MM"
                 if _private_why and not STRIP_METADATA:
                     logger.warning(
                         f"  >{tiff_path.name} (page {page_idx}): its private TIFF "
                         f"tags are not kept — {_private_why}")
+                if not STRIP_METADATA:
+                    for _ptr in _private_pointer_tags(page):
+                        logger.info(f"  >{tiff_path.name} (page {page_idx}): private "
+                                    f"tag {_ptr} points to another place of the file "
+                                    f"(a sub-IFD): not carried")
                 _iptc_note = _iptc_left_out_note(page)
                 if _iptc_note and not STRIP_METADATA:
                     logger.warning(f"  >{tiff_path.name} (page {page_idx}): {_iptc_note}")
@@ -4772,6 +5011,13 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 # of page 0, no exiftool call to find out; every page of a
                 # split gets it (same source, same XMP).
                 _iptc_fill = not STRIP_METADATA and _has_iptc(tif)
+                # A-029: which pages carry an ExifIFD / a GPS IFD (a TIFF of
+                # more than one page only). A-032: a page's OWN XMP packet.
+                _exif_layout = _tiff_exif_layout(tif)
+                if not STRIP_METADATA:
+                    _own_xmp = _page_own_xmp(tif, page_idx, tmp_dir)
+                    if _own_xmp is not None:
+                        xmp_original = _own_xmp
                 img = page.asarray()
                 # Reject float/double and other unsupported integer dtypes before casting.
                 if img.dtype.kind == 'f':
@@ -4917,6 +5163,7 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 cjxl_cmd = [_get_cjxl_cmd() or "cjxl", "-", str(write_path), "-d", str(_dist), "--effort", str(CJXL_EFFORT)] + container_flag + modular_flag + invisible_flag + _cjxl_buffering_flag() + _cjxl_threads_flag()
                 output_dirty = True
                 r = _run_captured(cjxl_cmd, CJXL_TIMEOUT, input=png_input)
+                _png_sent = png_input if _iccp_refused(r, lossy, png_icc_bytes) else None
                 del png_input
             else:
                 png_path = tmp_dir / f"{tiff_path.stem}.png"
@@ -4927,6 +5174,27 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 cjxl_cmd = [_get_cjxl_cmd() or "cjxl", str(png_path), str(write_path), "-d", str(_dist), "--effort", str(CJXL_EFFORT)] + container_flag + modular_flag + invisible_flag + _cjxl_buffering_flag() + _cjxl_threads_flag()
                 output_dirty = True
                 r = _run_captured(cjxl_cmd, CJXL_TIMEOUT)
+                _png_sent = png_path if _iccp_refused(r, lossy, png_icc_bytes) else None
+
+            if _png_sent is not None:
+                # A-064: a lossless encode whose ICC profile the PNG reader
+                # refused (cut, CMYK or Lab in an RGB PNG...) never became a
+                # master; a lossy one already goes without it (the cautious
+                # probe). Once more without the iCCP: the pixels' numbers as
+                # they are, the profile in XMP only (the jxlphoto-iccprofile
+                # token, which every reader takes) — the encoder's "skip" layout.
+                logger.warning(
+                    f"  >{tiff_path.name} (page {page_idx}): cjxl refused the page's ICC "
+                    f"profile ({_stderr_tail(r.stderr)}); encoding again without it — "
+                    f"the profile is kept in XMP only")
+                _retry_png = tmp_dir / "no_iccp.png"
+                _png_without_colour_chunks(_png_sent, _retry_png)
+                del _png_sent
+                r = _run_captured([cjxl_cmd[0], str(_retry_png)] + cjxl_cmd[2:], CJXL_TIMEOUT)
+                try:
+                    _retry_png.unlink()
+                except OSError:
+                    pass
 
             if r.returncode != 0:
                 err = _stderr_tail(r.stderr)
@@ -4951,7 +5219,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 original_depth=original_depth,
                 strip_metadata=STRIP_METADATA,
                 src_path_id=_src_path_id, src_content_id=_src_content_id,
-                xmp_preloaded=_xmp_preloaded, distance=_dist, page_idx=page_idx
+                xmp_preloaded=_xmp_preloaded, distance=_dist, page_idx=page_idx,
+                exif_layout=_exif_layout
             )
             writes.append((Path(inject_args), "exiftool failed: ", 300))
 
@@ -5035,7 +5304,16 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 page_flags.append(f"-XMP-dc:Relation+={SCAN_XMP_PREFIX}no")
             for _code, _dtype, _raw in _private_tags:
                 page_flags.append(f"-XMP-dc:Relation+={TIFFTAG_XMP_PREFIX}"
-                                  f"{_code}:{_dtype}:{_raw.hex()}")
+                                  f"{_code}:{_dtype}:{_raw.hex()}"
+                                  + (f":{_tag_order}" if _dtype in _PRIVATE_NUMERIC_TAG_TYPES
+                                     else ""))
+            # A-026 (the owner's decision #17): a thumbnail page this encode
+            # leaves out is recorded on the TIFF's main page, so the decoder
+            # rebuilds one of that size and role from the main image.
+            if not is_thumbnail:
+                for _d in _dropped_pages_for(tiff_path, page_idx):
+                    page_flags.append(f"-XMP-dc:Relation+={DROPPEDPAGE_XMP_PREFIX}"
+                                      + ":".join(str(v) for v in _d))
             if page_flags and not STRIP_METADATA:
                 writes.append((["-overwrite_original"] + page_flags + [str(write_path)],
                                "exiftool page marker write failed: ", 200))
@@ -5506,6 +5784,8 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
         # used to say so. That is the shape of every Capture One export and of
         # the film scans, so on a real library this was silent on every file.
         _record_dropped_thumbnails(tiff_path, len([i for i in thumb_pages if i != idx]))
+        _record_dropped_pages(tiff_path, [i for i in thumb_pages if i != idx],
+                              pages_to_encode, page_info)
 
     elif mp_mode == "split":
         for idx in real_pages:
@@ -5529,6 +5809,8 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
             # right setting.
             _record_dropped_thumbnails(tiff_path, len(thumb_pages) - len(kept),
                                        archived=archived is False)
+        _record_dropped_pages(tiff_path, [i for i in thumb_pages if i not in kept],
+                              pages_to_encode, page_info)
         if not pages_to_encode:
             if not real_pages and not thumb_pages:
                 raise UnreadableTiff("no readable pages (corrupt or truncated TIFF)")
@@ -7340,6 +7622,7 @@ def _configure_run(parser, args):
         _multipage_ignored["files"] = 0
         _multipage_ignored["pages"] = 0
         _photoshop_left_out["files"] = 0
+        _DROPPED_THUMB_PAGES.clear()
         _thumbnails_dropped["files"] = 0
         _thumbnails_dropped["pages"] = 0
         _thumbnails_dropped["archived"] = 0
@@ -8406,10 +8689,14 @@ def main():
 
     _log_discard_summary()
     if _photoshop_left_out["files"]:
-        logger.info(
+        # A WARNING since 2.31.1-dev9 (the owner's decision #21): what stays
+        # out is said, and that the IPTC block travels apart from it (A-030).
+        logger.warning(
             f"Photoshop resources: {_photoshop_left_out['files']} page(s) have a block over "
-            f"{PRIVATE_TAG_MAX_BYTES:,} bytes (a preview, print settings) that is not kept; "
-            f"pixels, ICC, EXIF, XMP and IPTC are. A file with saved paths is named above.")
+            f"{PRIVATE_TAG_MAX_BYTES:,} bytes (a preview, print and document settings) "
+            f"that is not kept; pixels, ICC, EXIF and XMP are, and an IPTC block (in "
+            f"its tag or inside that block) is carried apart, whole. A file with saved "
+            f"paths is named above.")
     _log_scans_at_scan_distance(_scans_written, done=True)
     _log_eight_bit_at_other_distance(_eight_written, done=True)
     if _thumbs_written and MULTIPAGE_TIFF_MODE.lower() == "split":

@@ -73,7 +73,7 @@
   "--thumbnail-handling",
   "include",
   "--depth-policy",
-  "preserve_thumbnails"
+  "preserve_original"
  ],
  "restore_tiff/6": [
   "<PY>",
@@ -95,7 +95,7 @@
   "--thumbnail-handling",
   "include",
   "--depth-policy",
-  "preserve_thumbnails"
+  "preserve_original"
  ],
  "derive_jxl/1": [
   "<PY>",

@@ -131,8 +131,10 @@ def test_cielab_tiff_is_rejected(tmp_path):
 def test_matrix_delete_source_keeps_the_jxl(tmp_path):
     from PIL import Image
     Image.new("RGBA", (8, 8), (10, 200, 30, 128)).save(tmp_path / "a.png")
+    # Lossy: since 2.31.1-dev9 (A-033) --matrix refuses a lossless JXL, which
+    # djxl does not decode into the linear space asked for.
     r = subprocess.run(["cjxl", str(tmp_path / "a.png"), str(tmp_path / "a.jxl"),
-                        "-d", "0", "-e", "1"], capture_output=True, timeout=120)
+                        "-d", "1", "-e", "1"], capture_output=True, timeout=120)
     assert r.returncode == 0
 
     res = _run("jxl_tiff_decoder.py", tmp_path, "--matrix", "--mode", "1",

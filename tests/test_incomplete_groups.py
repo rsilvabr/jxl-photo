@@ -154,8 +154,12 @@ def test_thumbnail_gap_is_not_incomplete(tmp_path):
     assert r.returncode == 0, r.stdout
     assert "INCOMPLETE" not in r.stdout, r.stdout
     assert not _remaining(tmp_path), "a complete group was not deleted"
+    # Since 2.31.1-dev9 (A-026, the owner's decision #17) the thumbnail page
+    # the encoder left out is recorded and rebuilt from the main image, at
+    # its place: the TIFF has its three pages again, the middle one reduced.
     with tifffile.TiffFile(str(tmp_path / "out" / "scan.tif")) as tif:
-        assert len(tif.pages) == 2
+        assert len(tif.pages) == 3
+        assert int(tif.pages[1].subfiletype) & 1
 
 
 # ── the hole it must catch ──────────────────────────────────────────────────

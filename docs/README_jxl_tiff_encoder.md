@@ -1388,6 +1388,21 @@ Both lists sit at the top of the script; the match is a case-insensitive
 SilverFast shows "Loading..." in its browser instead of the picture for a scan
 that lost its thumbnail page.
 
+**A thumbnail page left out comes back rebuilt (since 2.31.1-dev9).** For
+each thumbnail page a run leaves out (`auto` on a Capture One export,
+`exclude`), the JXL of the TIFF's main page records its place, size, depth,
+colour samples and SubfileType (`jxlphoto-droppedpage`); nothing of the page
+itself is kept. Only a grey or RGB page that is not JPEG-compressed is
+recorded: the JPEG preview the decoder adds to the TIFFs it writes is not a
+page of the original, so a decoded TIFF archived again gets no record for it. The decoder rebuilds a page of that size from the main image,
+at that place, without a profile of its own and in sRGB, as Capture One's own
+preview page is — so a Capture One export comes back with its two pages (the
+second not identical to the original's preview; the decoder's own JPEG
+preview, which only a TIFF of one page gets, is not added to it).
+The JXL count, `jxlphoto-pages` and the `--verify-roundtrip` lines do not
+change. Masters written before have no record: their TIFF comes back with one
+page less, as before.
+
 Two things `auto`/`scans` never do:
 
 - **Add a thumbnail to an archive this run does not rewrite.** The group id
@@ -1493,6 +1508,38 @@ differences and how to read it yourself:
 
 When splitting, each page is encoded with its own effective ICC profile (read from the page's own ICC tag 34675; if absent, page N > 0 inherits IFD0's profile for color interpretation). Pages that inherit the ICC are flagged with `jxlphoto-icc:inherited` in `dc:Relation`, so the decoder can reconstruct them without an ICC tag when the original page also had none.
 
+### Per-page EXIF and XMP (since 2.31.1-dev9)
+
+Each page's JXL gets the metadata of **its own page**:
+
+- **XMP:** a page with its own XMP packet (tag 700) gets that packet; a page
+  without one gets page 0's, as before (a thumbnail page has none). Up to
+  2.31.1-dev8 every page got page 0's.
+- **EXIF:** in a TIFF of more than one page, a page's JXL gets that page's IFD
+  tags only (no tag that only another page has: page 0's `Make` no longer
+  lands on its thumbnail's JXL) and the ExifIFD/GPS: when only one page has
+  them (the usual case, page 0) every page gets those, as before; when several
+  pages have their own, each JXL gets its page's (ExifTool's metadata path,
+  `TIFF-IFD<n>-ExifIFD`). Up to 2.31.1-dev8 every page got the LAST page's
+  ExifIFD. A TIFF of one page is copied exactly as before.
+- **ExifTool's "unsafe" tags** (`InteropIndex`, `InteropVersion`) and
+  `CompressedBitsPerPixel` are copied by name: a copy of all the EXIF leaves
+  them out. The decoder gives them back to the TIFF.
+- In a folder with `%` in its name the same rules hold (the metadata goes
+  through a container file); there the Adobe Camera Raw tags in IFD0 (65000
+  `OwnerName`, ...) no longer overwrite the camera's ExifIFD tags of the same
+  name (the private tag itself rides in a `jxlphoto-tifftag` marker).
+
+A grey page (`MINISBLACK`) of 3 or 4 samples, or an RGB page of 1 or 2, is
+refused (an error for the file, no JXL): it would have been archived as an RGB
+image with nothing saying what its channels were.
+
+A lossless encode (`d=0`) whose ICC profile the PNG reader refuses (a cut
+profile, a CMYK or Lab profile on RGB pixels) is encoded once more without it,
+with a WARNING: the pixels as they are, the profile kept in XMP only (the
+`jxlphoto-iccprofile` marker, which the decoder reads) — what a lossy encode
+already did. Before 2.31.1-dev9 such a TIFF never became a master at `d=0`.
+
 ### Grayscale and SubfileType Preservation
 
 Single-channel pages are encoded as grayscale and flagged with `jxlphoto-grayscale` in `dc:Relation`. The original `SubfileType` value (e.g. `2` for PAGE, `4` for MASK) is also recorded so the decoder can restore the page's role. Inherited RGB ICC is not applied to grayscale pages, which prevents libpng iCCP errors on scanner IR/mask pages.
@@ -1516,28 +1563,34 @@ recompressed. What that takes:
   copy the source's XMP whole;
 - **private TIFF tags** (code 32768 and up) that exiftool cannot copy ride in
   a `jxlphoto-tifftag` marker and are written back on the same page —
-  SilverFast's 35243/35244, for instance. Only byte-sized types, up to 4 KB
+  SilverFast's 35243/35244, for instance. Byte-sized types and, since
+  2.31.1-dev9, the numeric ones (SHORT, LONG, RATIONAL, DOUBLE...: the marker
+  records the TIFF's byte order too; GeoTIFF's tags, which exiftool copies by
+  itself, always came back), up to 4 KB
   each; a page with a larger one (Affinity Photo stores a 230 MB document in
-  one) keeps none of them, and the log says so. The same goes for Photoshop's
+  one) keeps none of them, and the log says so. A tag that points to another
+  place of the file (a sub-IFD) is never carried: an INFO line names it. The same goes for Photoshop's
   layers (tag 37724): the JXL holds the flattened image only. In both cases
   `--delete-source` and `--delete-skipped` **keep** the TIFF (`KEEP source`,
   also previewed by `--dry-run`); there is no flag to release it;
 - **the IPTC block** (tag 33723, v2.27.0): a JXL has no place for it, so the
   fields it holds are copied into the XMP — only the ones the XMP does not
   already have, nothing into the EXIF — and the whole block rides in a
-  `jxlphoto-tifftag:33723` marker (stored as UNDEFINED, its own 4 KB limit that
-  does not affect the page's other private tags). A SilverFast scan whose
-  capture date lived only in the IPTC keeps it as `XMP-photoshop:DateCreated`.
-  The table of fields is in `docs/metadata_written.md`;
-- **the Photoshop image resources** (tag 34377, v2.28.0) follow the IPTC
-  block's rule: 4 KB or less (most scanner programs write a 28-byte caption
-  digest) rides in a `jxlphoto-tifftag:34377` marker and comes back byte for
-  byte; a larger block — a Lightroom or Photoshop TIFF keeps a preview there,
-  with print settings — is left out, and the end of the run says how many
-  (a file whose block holds saved paths is named in a warning). Its size
-  never keeps a TIFF from being deleted. An IPTC block that lives only inside
-  it (Sony's Edit) is copied into the XMP like the IPTC tag's. The zeros
-  Windows Photos reserves for edits in place (tag 59932) are not carried.
+  `jxlphoto-tifftag:33723` marker (stored as UNDEFINED), whatever its size
+  since 2.31.1-dev9 (before, a block over 4 KB was left out and only the
+  fields copied into the XMP survived). A SilverFast scan whose capture date
+  lived only in the IPTC keeps it as `XMP-photoshop:DateCreated`. The table of
+  fields is in `docs/metadata_written.md`;
+- **the Photoshop image resources** (tag 34377, v2.28.0): 4 KB or less (most
+  scanner programs write a 28-byte caption digest) rides in a
+  `jxlphoto-tifftag:34377` marker and comes back byte for byte; a larger
+  block — a Lightroom or Photoshop TIFF keeps a preview there, with print
+  settings — is left out, and a WARNING at the end of the run says how many
+  (a file whose block holds saved paths is named in a warning of its own). Its
+  size never keeps a TIFF from being deleted. An IPTC block that lives only
+  inside it (Sony's Edit) is copied into the XMP like the IPTC tag's and, when
+  the block itself stays out, rides as the `33723` marker. The zeros Windows
+  Photos reserves for edits in place (tag 59932) are not carried.
 
 Other scanner programs were not tested. If yours relies on something else,
 test one file before converting a whole archive.

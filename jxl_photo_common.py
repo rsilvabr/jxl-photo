@@ -44,7 +44,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev8"
+TOOLKIT_VERSION = "2.31.1-dev9"
 
 
 class Script:
@@ -961,6 +961,14 @@ def _cjxl_bytes_per_pixel(distance, effort, buffering=None, modular=False):
 
 ICC_PROFILE_PREFIX = "jxlphoto-iccprofile:"
 
+# A-026 (the owner's decision #17, 2.31.1-dev9): a thumbnail page the encoder
+# left out of the JXL (a Capture One export's preview), recorded on the TIFF's
+# main page as "jxlphoto-droppedpage:<index>:<W>x<H>:<bits>:<samples>:
+# <SubfileType>" so the decoder rebuilds a page of that size and role from the
+# main image (not the original's bytes: nothing of it is kept). Never
+# "jxlphoto-thumb...": that prefix says "this JXL IS a thumbnail page".
+DROPPEDPAGE_PREFIX = "jxlphoto-droppedpage:"
+
 
 def _carried_icc(creator, tokens):
     """The original ICC profile a toolkit JXL carries in XMP, or None: the
@@ -1078,6 +1086,45 @@ def _png_stream(png):
 
 def _png_name(png) -> str:
     return "<in memory>" if isinstance(png, (bytes, bytearray, memoryview)) else Path(png).name
+
+
+def _png_without_colour_chunks(src: Path, dst: Path = None):
+    """Copy a PNG dropping iCCP/sRGB/gAMA/cHRM/cICP: cjxl then reads the
+    pixels as sRGB and keeps their numbers — the encoder's "skip" layout,
+    with the real profile carried in XMP (the jxlphoto-iccprofile token).
+    `src` may be the PNG's bytes; without `dst` the copy is returned as bytes
+    (the derivative PNG held in memory, v2.31.0). With `dst` the copy goes to
+    that file block by block (the encoder's retry without the iCCP, A-064:
+    no second copy of a page in memory)."""
+    import io
+    drop = {b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"cICP"}
+    with _png_stream(src) as fi, (io.BytesIO() if dst is None else open(dst, "wb")) as fo:
+        sig = fi.read(8)
+        if sig != b"\x89PNG\r\n\x1a\n":
+            raise RuntimeError(f"not a PNG: {_png_name(src)}")
+        fo.write(sig)
+        while True:
+            head = fi.read(8)
+            if len(head) < 8:
+                break
+            n = struct.unpack(">I", head[:4])[0]
+            t = head[4:8]
+            if t in drop:
+                fi.seek(n + 4, 1)
+                continue
+            fo.write(head)
+            remaining = n + 4
+            while remaining:
+                block = fi.read(min(remaining, 1 << 20))
+                if not block:
+                    raise RuntimeError(f"truncated PNG: {_png_name(src)}")
+                fo.write(block)
+                remaining -= len(block)
+            if t == b"IEND":
+                break
+        if dst is None:
+            return fo.getvalue()
+    return None
 
 
 def _png_iccp(png_path: Path):
@@ -5375,7 +5422,55 @@ def _output_pipe():
     return msvcrt.open_osfhandle(r, os.O_RDONLY), msvcrt.open_osfhandle(w, os.O_WRONLY)
 
 
-def _exiftool_source(g, path, tmp_dir, ifd=0) -> str:
+# exiftool's "unsafe" EXIF tags: a copy of -exif:all leaves them out and gets
+# them only by name (#637, A-031). One list for every copy that names them —
+# the transcoder's JPEG/PNG copy, the encoder's master, the decoder's TIFF.
+_EXIF_UNSAFE_TAGS = ("InteropIFD:InteropIndex", "InteropIFD:InteropVersion")
+# A TIFF's copies (the encoder's master, the decoder's TIFF) also name
+# CompressedBitsPerPixel (A-031: SilverFast and some cameras write it).
+_EXIF_UNSAFE_TIFF_TAGS = _EXIF_UNSAFE_TAGS + ("ExifIFD:CompressedBitsPerPixel",)
+
+
+def _exif_page_copy_args(layout, page=0) -> list:
+    """The -tagsFromFile lines that copy the EXIF of page `page` of a TIFF of
+    MORE than one page (A-029), in place of `-exif:all#`, which reads every
+    IFD of such a TIFF and gave each master tags of other pages: the ExifIFD
+    (with its InteropIFD), the GPS IFD and the unsafe tags by name
+    (_EXIF_UNSAFE_TIFF_TAGS), each by VALUE ('#', #684). The page's own IFD
+    line (#696/#713) is the caller's.
+
+    `layout`: {'exif': [pages with an ExifIFD pointer], 'gps': [pages with a
+    GPS pointer]}. One page or none with such a pointer: the group as it is
+    (the common case, only page 0 has one: every page gets it, as before).
+    More than one: the page's OWN, addressed by ExifTool's metadata path
+    (family 5, `TIFF-IFD<n>-ExifIFD`, read with `-api SavePath=1`; family 4's
+    copy numbers follow duplicates, not pages — measured 2026-11-30), and a
+    page without one gets none."""
+    page = int(page)
+    lines, per_page = [], False
+    for group, key in (("ExifIFD", "exif"), ("GPS", "gps")):
+        pages = sorted({int(p) for p in (layout or {}).get(key) or ()})
+        if len(pages) > 1:
+            per_page = True
+            if page not in pages:
+                continue
+            path = f"TIFF-IFD{page}-{group}"
+            lines.append(f"-{group}:all#<{path}:all#")
+            if group == "ExifIFD":
+                lines.append(f"-InteropIFD:all#<{path}-InteropIFD:all#")
+                for t in _EXIF_UNSAFE_TIFF_TAGS:
+                    grp, name = t.split(":", 1)
+                    src = path if grp == "ExifIFD" else f"{path}-{grp}"
+                    lines.append(f"-{t}#<{src}:{name}#")
+        else:
+            lines.append(f"-{group}:all#")
+            if group == "ExifIFD":
+                lines.append("-InteropIFD:all#")
+                lines += [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]
+    return (["-api", "SavePath=1"] if per_page else []) + lines
+
+
+def _exiftool_source(g, path, tmp_dir, ifd=0, layout=None) -> str:
     """The path to give exiftool as a -tagsFromFile source.
 
     exiftool format-expands that argument ('%d', '%f', '%e', with modifiers):
@@ -5409,10 +5504,39 @@ def _exiftool_source(g, path, tmp_dir, ifd=0) -> str:
     # TIFF's IFD0 and IFD1 only, and the encoder's last copy from a container
     # is its IFD0: without both, page 2 and after took other pages' values in
     # a '%' folder (rc6's reviews, S5 and second S2; `#` on both sides, #713).
-    r = g._run_exiftool_argfile(["-o", mie, "-all:all", "-exif:all#"]
-                                + (["-ifd0:all#"] if not ifd
-                                   else [f"-IFD0:all#<IFD{int(ifd)}:all#"])
-                                + ["-unsafe", p], timeout=g.EXIFTOOL_TIMEOUT)
+    # `layout` (a TIFF of more than one page, A-029): the container holds no
+    # EXIF but the page's own — _exif_page_copy_args and the page's IFD — so
+    # the caller's group copies find that page only.
+    #
+    # A-034: the IFD copy must not write a name the source's ExifIFD also has
+    # (Adobe Camera Raw's 65000 OwnerName, 65102 WhiteBalance... in IFD0, the
+    # camera's OwnerName in the ExifIFD): the container wrote the IFD0 value
+    # over the camera's. Those names are read first and left out of the IFD
+    # copy (`--IFD<n>:<name>`; the private tag itself travels as a
+    # jxlphoto-tifftag token). A read that fails is "cannot tell": raised.
+    rn = g._run_exiftool_argfile(["-s", "-s", "-a", "-ExifIFD:all", p],
+                                 timeout=g.EXIFTOOL_TIMEOUT)
+    if rn.returncode != 0:
+        raise RuntimeError(f"exiftool could not read the EXIF of {os.path.basename(p)} "
+                           f"(a '%' in its path): "
+                           f"{g._stderr_tail(rn.stderr or rn.stdout) or f'exit {rn.returncode}, no message'}")
+    _names = []
+    for line in (rn.stdout or "").splitlines():
+        name = line.split(":", 1)[0].strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]+", name) and name not in _names:
+            _names.append(name)
+    _ifd_groups = ["IFD0"] + ([f"IFD{int(ifd)}"] if ifd else [])
+    _exclusions = [f"--{grp}:{n}" for n in _names for grp in _ifd_groups]
+    _ifd_line = (["-ifd0:all#"] if not ifd else [f"-IFD0:all#<IFD{int(ifd)}:all#"])
+    if layout:
+        # Not `-all:all --EXIF:all`: an exclusion also drops the plain group
+        # copies after it (measured). The encoder takes the EXIF and the XMP
+        # from the container, nothing else (the IPTC: _iptc_only_source).
+        _cmd = (["-o", mie, "-xmp:all"]
+                + _exif_page_copy_args(layout, ifd) + _ifd_line)
+    else:
+        _cmd = ["-o", mie, "-all:all", "-exif:all#"] + _ifd_line + ["-unsafe"]
+    r = g._run_exiftool_argfile(_cmd + _exclusions + [p], timeout=g.EXIFTOOL_TIMEOUT)
     if os.path.exists(mie):
         return mie
     if "Nothing to write" in (r.stderr or "") + (r.stdout or ""):

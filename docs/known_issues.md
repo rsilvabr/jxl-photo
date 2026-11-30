@@ -40,6 +40,131 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A Capture One export's TIFF back with one page less; `CreatorTool` "jxl_tiff_decoder" — before v2.31.1-dev9 (#863, #859)
+
+**What:** the encoder leaves a Capture One export's small preview page out of
+the JXL, and nothing recorded it: the TIFF decoded from such a master has one
+page less than the original (the image, its profile and its metadata are all
+there). And a master of v2.18 or older whose photo had no `CreatorTool`
+decoded into a TIFF whose `CreatorTool` said `jxl_tiff_decoder`.
+**Which files:** every master of a Capture One export written before
+v2.31.1-dev9 (its preview is not in it, and no version can give the original
+preview back: since v2.31.1-dev9 a new master records it and the decoder
+rebuilds one of the same size from the image); decoded TIFFs of v2.18 masters.
+**How to tell:** the masters of Capture One exports without the record (in
+`cmd`):
+
+```
+exiftool -r -ext jxl -if "$Software =~ /Capture One/ and $XMP-dc:Relation !~ /jxlphoto-droppedpage/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+and the decoded TIFFs with the decoder's name as `CreatorTool`:
+
+```
+exiftool -r -ext tif -if "$XMP-xmp:CreatorTool eq 'jxl_tiff_decoder'" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(both tested: they list a master and a decode of v2.31.1-dev8, not those of
+v2.31.1-dev9; the first also lists a Capture One export that was saved
+without a preview page, from which nothing is missing — the master cannot
+tell the two apart).
+**What to do:** nothing is needed — the preview is rebuilt by any program that
+needs one. If you still have the TIFFs and want the record, encode them again
+with `--overwrite`. The `CreatorTool` can be removed with
+`exiftool -XMP-xmp:CreatorTool= <file>`.
+
+### IPTC fields lost from a block over 4 KB; numeric private TIFF tags not kept — before v2.31.1-dev9 (#861, #862)
+
+**What:** a TIFF's IPTC block (tag 33723) over 4 KB — 300 Japanese keywords
+make 7 KB — was not kept in the master: the fields copied into the XMP
+(caption, keywords, creator, place...) survived, the others (Writer-Editor,
+By-lineTitle, SupplementalCategories...) did not, and the log said the IPTC was
+kept. The same for an IPTC block inside a Photoshop block over 4 KB. Private
+TIFF tags of a numeric type that ExifTool does not copy by itself were not
+kept at all (GeoTIFF's tags are not among them: ExifTool copies those, and
+they always came back).
+**Which files:** masters of TIFFs with such a block or such tags, rare in a
+photo library (agencies' IPTC with many keywords; a program's own numeric
+tags).
+**How to tell:** from the TIFF, while you still have it (in `cmd`) — an IPTC
+block over 4 KB:
+
+```
+exiftool -r -ext tif -if "${IPTC-NAA} =~ /Binary data (\d{5,}|[5-9]\d{3}|4[1-9]\d\d|409[7-9]) bytes/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(tested on such a TIFF; it does not list a decode of the master, which lost
+the block). A numeric private tag has no test of its own: ExifTool shows a
+tag it does not know only with `-u`, by number.
+**What to do:** if you still have the TIFFs, encode them again with
+`--overwrite`. Without the TIFF, the fields that reached the XMP are all that
+is left.
+
+### Masters of a multi-page TIFF with another page's EXIF or XMP — before v2.31.1-dev9 (#851–#854, #857)
+
+**What:** in a TIFF of more than one page, each page's JXL got page 0's XMP
+packet even when the page had its own, the ExifIFD of the LAST page when
+several pages had one (a stack of camera frames), and IFD0 tags only another
+page had (page 0's `Make` on its thumbnail page's JXL). In a folder with `%`
+in its name, Adobe Camera Raw's IFD0 `OwnerName` (tag 65000) replaced the
+camera's ExifIFD `OwnerName`. `InteropIndex`, `InteropVersion` and
+`CompressedBitsPerPixel` never reached a master. A grey TIFF with two extra
+channels was archived as an RGB image with nothing saying so.
+**Which files:** masters of multi-page TIFFs; rare in practice — the usual
+multi-page TIFFs (scans, Capture One exports) have EXIF and XMP on page 0
+only, and the decoded TIFF takes page 0's. The `%`/ACR case takes a TIFF
+saved by Camera Raw in a folder with `%`.
+**How to tell:** the JXLs of a page after the first (in `cmd`):
+
+```
+exiftool -r -ext jxl -if "$XMP-dc:Relation =~ /jxlphoto-page:[1-9]/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+and the masters that carry Camera Raw's tags:
+
+```
+exiftool -r -ext jxl -if "$XMP-dc:Relation =~ /jxlphoto-tifftag:650\d\d:/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(both tested: they list the page-1 and page-2 JXLs of a 3-page TIFF, and the
+master of a TIFF with tag 65000, and nothing else). The missing Interop tags and
+the grey-with-extras layout cannot be told from the master.
+**What to do:** if you still have the TIFFs, encode them again with
+`--overwrite`. Without the TIFF nothing is lost in the pixels; only those
+metadata fields are as described.
+
+### Decoded TIFFs without their later pages' tags; `--matrix` a stop darker — before v2.31.1-dev9 (#849, #850, #855)
+
+**What:** the decoder wrote every page after the first with a resolution of
+1 × 1 "no unit" and without its own `Orientation`, `PageNumber`, `WhitePoint`,
+`PrimaryChromaticities` and `X/YPosition`; a TIFF whose resolution had no
+`ResolutionUnit` (some Epson scans) came back "per nothing" (2400 dpi shown as
+72 by some programs). `--matrix` on a lossless master attached the original
+profile to pixels djxl had not converted: the TIFF came out about a stop
+darker, with an OK.
+**Which files:** multi-page TIFFs the decoder wrote (scans with a preview or an
+IR page, camera TIFFs with a thumbnail page), TIFFs of scans without a
+resolution unit, and every `--matrix` decode of a lossless master.
+**How to tell:** decoded TIFFs whose second page has "no unit" (in `cmd`):
+
+```
+exiftool -r -ext tif -if "$HistorySoftwareAgent =~ /jxl-photo/ and $IFD1:ResolutionUnit eq 'None' and $IFD1:Compression !~ /JPEG/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+and decoded TIFFs whose resolution lost its unit:
+
+```
+exiftool -r -ext tif -if "$HistorySoftwareAgent =~ /jxl-photo/ and $IFD0:ResolutionUnit eq 'None' and $IFD0:XResolution != 1" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(both tested: they list a decode of v2.31.1-dev8 and not the decode of the
+same JXLs by v2.31.1-dev9; the `JPEG` test leaves out the decoder's own
+preview page). A `--matrix` decode cannot be told from its file (it carries
+`jxlphoto-reduced:matrix` since v2.31.1-dev7).
+**What to do:** decode the JXLs again with `--overwrite` (the JXL is the
+master: nothing is lost). A `--matrix` decode of a lossless master is refused
+since v2.31.1-dev9.
+
 ### A master deleted behind a reduced decode to TIFF — before v2.31.1-dev7 (#801)
 
 **What:** a TIFF decoded at `--depth 8` from a 16-bit master, through

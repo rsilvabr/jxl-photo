@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev9](#v2311-dev9) | 2026-11-30 | Development version, not published (tag only). The TIFF that comes back is the TIFF that went in: each page keeps its own resolution, EXIF and XMP; the whole IPTC block and numeric private tags travel in the master; a Capture One export comes back with its preview page rebuilt; `--matrix` refuses what it cannot decode; the decoder keeps each page's bit depth by default (#849–#863). |
 | [v2.31.1-dev8](#v2311-dev8) | 2026-11-30 | Development version, not published (tag only). The wizard says and sends what the script does: a word in the expert flags no longer becomes the output folder, a delete set at the top of a script asks the HHMM, an adoption without the scan is never saved with a job, the effort/quality/distance of a new job follow the scripts' settings, a manifest row that stops goes on to the next, the settings file and two open windows keep every preset (#813–#848). |
 | [v2.31.1-dev7](#v2311-dev7) | 2026-11-30 | Development version, not published (tag only). Only a faithful copy proves a source archived, and a file of another origin is not written over: a JPEG archive is never adopted as a TIFF's master, a reduced TIFF (`--depth 8`, `--matrix`, `--basic`) never deletes its master in a later run, an export never comes back over the JXL it came from; the recompressor's check of outputs already there runs in parallel (#799–#812). |
 | [v2.31.1-dev6](#v2311-dev6) | 2026-11-30 | Development version, not published (tag only). Every delete and every swap asks again, right before it acts, whether the file it judged is still that file; a copy out of staging to another drive is read back in every run (`VERIFY_STAGING_COPY`); a deleting or in-place recompression checks its pixels (#788–#798). |
@@ -128,6 +129,52 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev9
+
+**Not published: a development version** (2026-11-30), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev9` in
+its `xmpMM:History`. Since v2.31.1-dev8 — the sixth round of fixes of the
+2026-11-30 audit, TIFF ↔ JXL fidelity (encoder, decoder, the common module):
+
+- Each page of a multi-page TIFF comes back with its own resolution,
+  orientation, page number and chromaticities; a resolution without a unit
+  comes back in inches. Each page's master gets its own page's EXIF and XMP
+  (a TIFF of one page is archived exactly as before).
+- `InteropIndex`, `InteropVersion` and `CompressedBitsPerPixel` reach the
+  master and come back; in a folder with `%`, Adobe Camera Raw's IFD0 tags no
+  longer overwrite the camera's EXIF tags of the same name.
+- The whole IPTC block travels in the master, whatever its size; numeric
+  private TIFF tags that ExifTool does not copy by itself travel too, with
+  their byte order; a tag that points elsewhere in the file is left out and
+  named.
+- A Capture One export's preview page, which the encoder leaves out, is
+  recorded on the master and rebuilt by the decoder from the image (same size
+  and role, in sRGB without a profile as Capture One's is; not the original's
+  bytes).
+- `--matrix` refuses a master djxl does not decode into the linear space it
+  asks for (a lossless one); `--target-icc` without `--matrix` stops with exit
+  2. A grey TIFF with extra channels is refused instead of archived as RGB; a
+  lossless encode whose ICC profile the PNG reader refuses is encoded again
+  with the profile kept in XMP only.
+- The decoder's `DEPTH_POLICY` default is `preserve_original`: every page
+  comes back at the depth it had.
+
+For upgrading.md at the release:
+
+- The decoder's default depth policy is `preserve_original` (was
+  `preserve_thumbnails`): an 8-bit page that is not a thumbnail now comes back
+  8-bit. A preset that saved `last_depth_policy` keeps its value.
+- `--target-icc` without `--matrix` is a usage error (exit 2); it was ignored
+  with a warning.
+- `--matrix` on a lossless master is an error for the file (no TIFF); it gave
+  a TIFF about a stop darker.
+- A Capture One export archived from now on comes back with its preview page
+  rebuilt (two pages, as the original) and without the decoder's own JPEG
+  preview, which only a TIFF of one page gets; masters written before come
+  back with one page and that preview, as before.
+- The whole IPTC block is kept, whatever its size; the end-of-run line about
+  Photoshop blocks left out is a WARNING now.
 
 ## v2.31.1-dev8
 

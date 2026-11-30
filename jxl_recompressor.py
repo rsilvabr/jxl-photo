@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev8"
+TOOLKIT_VERSION = "2.31.1-dev9"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2978,41 +2978,7 @@ def _icc_has_native_form(icc: bytes, grey: bool) -> bool:
 _png_iccp = _common._png_iccp
 
 
-def _png_without_colour_chunks(src: Path, dst: Path = None):
-    """Copy a PNG dropping iCCP/sRGB/gAMA/cHRM/cICP: cjxl then reads the
-    pixels as sRGB and keeps their numbers — the encoder's "skip" layout,
-    with the real profile carried in XMP (the jxlphoto-iccprofile token).
-    `src` may be the PNG's bytes; without `dst` the copy is returned as bytes
-    (the derivative PNG held in memory, v2.31.0)."""
-    import io
-    drop = {b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"cICP"}
-    with _png_stream(src) as fi, (io.BytesIO() if dst is None else open(dst, "wb")) as fo:
-        sig = fi.read(8)
-        if sig != b"\x89PNG\r\n\x1a\n":
-            raise RuntimeError(f"not a PNG: {_common._png_name(src)}")
-        fo.write(sig)
-        while True:
-            head = fi.read(8)
-            if len(head) < 8:
-                break
-            n = struct.unpack(">I", head[:4])[0]
-            t = head[4:8]
-            if t in drop:
-                fi.seek(n + 4, 1)
-                continue
-            fo.write(head)
-            remaining = n + 4
-            while remaining:
-                block = fi.read(min(remaining, 1 << 20))
-                if not block:
-                    raise RuntimeError(f"truncated PNG: {_common._png_name(src)}")
-                fo.write(block)
-                remaining -= len(block)
-            if t == b"IEND":
-                break
-        if dst is None:
-            return fo.getvalue()
-    return None
+_png_without_colour_chunks = _common._png_without_colour_chunks
 
 
 _png_stream = _common._png_stream

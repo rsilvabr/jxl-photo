@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev8"
+TOOLKIT_VERSION = "2.31.1-dev9"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -961,6 +961,9 @@ _stderr_tail = _common._stderr_tail
 def _exiftool_source(*a, **k): return _common._exiftool_source(_G, *a, **k)
 
 
+_EXIF_UNSAFE_TAGS = _common._EXIF_UNSAFE_TAGS
+
+
 def _run_exiftool_argfile(*a, **k): return _common._run_exiftool_argfile(_G, *a, **k)
 
 
@@ -991,6 +994,9 @@ TIFFTAG_PREFIX = "jxlphoto-tifftag:"
 # source that only a JXL -> TIFF decode writes back (the IPTC and Photoshop
 # blocks, a scanner's private tags), as hex. Never left in a delivered
 # JPEG/PNG (v2.28.0): nothing reads it there.
+DROPPEDPAGE_PREFIX = _common.DROPPEDPAGE_PREFIX
+# A thumbnail page left out of the master (A-026): the same rule as
+# TIFFTAG_PREFIX — only a JXL -> TIFF decode reads it.
 _GAIN_MAP_XMP_REMOVAL = ["-XMP-hdrgm:all=", "-XMP-GContainer:all="]
 # The XMP that announces an HDR gain map (Android's Ultra HDR): removed from
 # every output of the convert path, which never holds the gain map itself.
@@ -1153,8 +1159,9 @@ def _copy_metadata(src_path: Path, dst_path: Path) -> None:
                  # #637: exiftool's "unsafe" tags are copied only when named:
                  # InteropIndex says which DCF colour space the camera used
                  # (R98 sRGB, R03 Adobe RGB). decode_to_image clears them
-                 # again on a colour-converted output.
-                 "-InteropIFD:InteropIndex", "-InteropIFD:InteropVersion",
+                 # again on a colour-converted output. (The list: common's
+                 # _EXIF_UNSAFE_TAGS, A-031.)
+                 ] + [f"-{t}" for t in _EXIF_UNSAFE_TAGS] + [
                  "-xmp:all", "-iptc:all"]
                 # No output of this path holds an HDR gain map (#641): the
                 # XMP that announces one (Ultra HDR's hdrgm:Version and the
@@ -1181,7 +1188,9 @@ def _copy_metadata(src_path: Path, dst_path: Path) -> None:
         # an export) never rides into an output, in either direction.
         _drop = (ICC_PROFILE_PREFIX, ORIENTATION_PREFIX, PIXSUM_PREFIX)
         if src_path.suffix.lower() in JXL_EXTS:
-            _drop += (TIFFTAG_PREFIX,)
+            # A-026: the record of a thumbnail page left out of the master
+            # follows the jxlphoto-tifftag rule (a TIFF decode reads it).
+            _drop += (TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX)
         strip = ["-XMP-dc:Relation-=" + _argfile_safe(t)
                  for t in dict.fromkeys(_toks)
                  if t.startswith(_drop)]
@@ -6836,7 +6845,7 @@ def _derivative_metadata_args(jxl_path: Path, label: str, size) -> list:
     # PIXSUM_PREFIX (L2): the tokens are re-added from the MASTER after the
     # clear; a stale pixel record must not come back.
     drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, ICC_PROFILE_PREFIX,
-            ORIENTATION_PREFIX, TIFFTAG_PREFIX, PIXSUM_PREFIX)
+            ORIENTATION_PREFIX, TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX, PIXSUM_PREFIX)
     if _extrasamples_not_alpha(tokens):
         # D3 (rc6): _output_magick_args left that channel (a scanner's IR) out.
         drop = drop + (_common._EXTRASAMPLES_TOKEN,)

@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #849.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #864.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-104 — the TIFF that comes back is the TIFF that went in](#round-104--the-tiff-that-comes-back-is-the-tiff-that-went-in-2026-11-30) | 2026-11-30 | v2.31.1-dev9 (not published) | #849–#863 (15) |
 | [Round-103 — the wizard says and sends what the script does](#round-103--the-wizard-says-and-sends-what-the-script-does-2026-11-30) | 2026-11-30 | v2.31.1-dev8 (not published) | #813–#848 (36) |
 | [Round-102 — only a faithful copy proves an archive; a file of another origin is not written over](#round-102--only-a-faithful-copy-proves-an-archive-a-file-of-another-origin-is-not-written-over-2026-11-30) | 2026-11-30 | v2.31.1-dev7 (not published) | #799–#812 (14) |
 | [Round-101 — the file a gate judged, checked again before it acts](#round-101--the-file-a-gate-judged-checked-again-before-it-acts-2026-11-30) | 2026-11-30 | v2.31.1-dev6 (not published) | #788–#798 (11) |
@@ -121,6 +122,36 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-104 — the TIFF that comes back is the TIFF that went in (2026-11-30)
+
+Round R6 of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-023, A-024, A-026, A-029–A-034,
+A-045, A-064, A-107; the owner's decisions #17, #18, #21, #22, #25 (the
+decoder's part) and the point P-32). Encoder, decoder and the common module;
+the transcoder only reads the shared list of unsafe tags and drops the new
+record from its exports. Fixed with `tests/test_auditfix_r6_tiff_fidelity.py`
+(real cjxl/djxl/ExifTool, hostile folders, the metadata copies in a folder
+with `%` and in one without), which fails on v2.31.1-dev8 but for its
+declared controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 849 | A-023: a page after the first came back from the decoder without its own IFD tags — resolution 1 × 1 "no unit", no Orientation, PageNumber, WhitePoint, PrimaryChromaticities, X/YPosition — though its JXL carries them (#696). The planning's batch read now asks each page's JXL for that fixed list (the owner's decision #18, by value), each page is written with its resolution and, after the first, the other tags as `extratags`; a page whose tags the read could not read makes the group an error. | jxl_tiff_decoder.py | Fixed |
+| 850 | A-024: a TIFF whose resolution had no ResolutionUnit (some Epson scans) came back "per nothing" (tifffile's NONE). A resolution without a unit is written in inches, TIFF 6.0's default. | jxl_tiff_decoder.py | Fixed |
+| 851 | A-032: every page of a multi-page TIFF got page 0's XMP packet. A page with its own tag 700 (different from page 0's) gets that packet (`_page_own_xmp`). | jxl_tiff_encoder.py | Fixed |
+| 852 | A-029: `-exif:all#` read every IFD of a multi-page TIFF: each master got the ExifIFD of the LAST page and IFD0 tags only other pages had. For a TIFF of more than one page the copy is by group (ExifIFD with its InteropIFD, GPS, the unsafe tags by name) and, when several pages have their own ExifIFD/GPS, each page's through ExifTool's metadata path (`-api SavePath=1`, `TIFF-IFD<n>-ExifIFD`; family 4's copy numbers follow duplicates, not pages: measured), on both routes (`_exif_page_copy_args`, `_exiftool_source(layout=)`). A TIFF of one page is copied as before. | jxl_tiff_encoder.py, jxl_photo_common.py | Fixed |
+| 853 | A-034: in a folder with `%`, the MIE container's final IFD0 copy wrote Adobe Camera Raw's IFD0 `OwnerName` (tag 65000) over the camera's ExifIFD `OwnerName`. `_exiftool_source` reads the source's ExifIFD names first and leaves them out of the IFD copy. | jxl_photo_common.py | Fixed |
+| 854 | A-031: `InteropIndex`, `InteropVersion` and `CompressedBitsPerPixel` (ExifTool's unsafe tags) never reached a master. One list in the common module (`_EXIF_UNSAFE_TAGS`, the transcoder's #637 names, unchanged there); the encoder names them with `CompressedBitsPerPixel` after its EXIF copy and the decoder gives them back in its one TIFF write. | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_photo_common.py | Fixed |
+| 855 | A-033: `--matrix` pasted the original ICC over pixels djxl 0.13 had not converted to linear Rec.2020 (it ignores `--color_space` for a lossless master): about a stop darker, OK. The profile djxl writes must be linear Rec.2020 (`_is_linear_rec2020_profile`) or the page is an error; `apply_icc_transform` raises instead of returning the pixels unconverted. | jxl_tiff_decoder.py | Fixed |
+| 856 | P-32 (the owner's call): `--target-icc` without `--matrix` was a warning and the run decoded without the profile asked for. Now a usage error, exit 2; the wizard's option requires `matrix`. | jxl_tiff_decoder.py, jxl_photo.py | Fixed |
+| 857 | A-045: a MINISBLACK page with 3 or 4 samples was archived as an "RGB" master with no mark. Refused (with an RGB page of 1 or 2 samples): an error for the file, no JXL. | jxl_tiff_encoder.py | Fixed |
+| 858 | A-064: a lossless encode whose ICC profile the PNG reader refused (cut, CMYK or Lab on RGB) never became a master. Encoded once more without the iCCP (`_iccp_refused`), the profile in XMP only, a WARNING; `_png_without_colour_chunks` moved to the common module (the recompressor's copy). | jxl_tiff_encoder.py, jxl_photo_common.py, jxl_recompressor.py | Fixed |
+| 859 | A-107: a master of v2.18 or older whose CreatorTool held only the ICC decoded into a TIFF whose CreatorTool said `jxl_tiff_decoder`. The tag is removed instead. | jxl_tiff_decoder.py | Fixed |
+| 860 | The owner's decision #25 (the decoder's part): `DEPTH_POLICY` defaults to `preserve_original` (every page at the depth it had), and the wizard's fallback with it. | jxl_tiff_decoder.py, jxl_photo.py | Changed |
+| 861 | A-030: an IPTC block over 4 KB (or one living only in a Photoshop block over 4 KB) was not carried, the fields outside `IPTC_TO_XMP_FILL` were lost and the log said the IPTC was kept. The IIM rides whole as the 33723 token whatever its size (the owner's decision #21); the Photoshop block keeps its limit and the end-of-run line is a WARNING that says the IPTC travels apart. | jxl_tiff_encoder.py | Fixed |
+| 862 | The owner's decision #22: private TIFF tags of a numeric type (SHORT … DOUBLE, LONG8) were dropped without a line. Carried as `jxlphoto-tifftag:<code>:<type>:<hex>:<II\|MM>` under the size rule of the byte tags; a pointer (types 13/18, `_PRIVATE_TAG_POINTERS`) never, with an INFO line; the decoder writes the values back in its TIFF's byte order (a LONG8 is left out of a classic TIFF, with a warning). | jxl_tiff_encoder.py, jxl_tiff_decoder.py | Fixed |
+| 863 | A-026: a Capture One export's preview page, which the encoder leaves out, was not recorded: the TIFF came back with one page less (photo-backup's restore too, exit 0). The main page's JXL records each page left out (`jxlphoto-droppedpage`, the owner's decision #17) and the decoder rebuilds it from the main image at its place (`_rebuild_dropped_pages`), converted to sRGB without a profile as Capture One's own is (the review: the main image's ProPhoto numbers untagged came out flat); photo-backup's contract accepted the two answers first (PB-1). | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
 
 ## Round-103 — the wizard says and sends what the script does (2026-11-30)
 

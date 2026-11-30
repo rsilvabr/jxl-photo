@@ -283,9 +283,11 @@ def test_the_iim_block_comes_back_byte_for_byte(tmp_path, byteorder, folder):
 
 @needs_tools
 def test_a_big_iim_is_left_out_alone_and_the_other_private_tags_stay(tmp_path):
-    """7. Over PRIVATE_TAG_MAX_BYTES the IIM is not carried (the log says so,
-    its fields still reach the XMP) and SilverFast's tags are still carried:
-    the limit is the block's own, no longer all-or-nothing for the page."""
+    """7. Over PRIVATE_TAG_MAX_BYTES the IIM is still carried whole since
+    2.31.1-dev9 (the owner's decision #21, A-030: before, it was left out and
+    the fields outside IPTC_TO_XMP_FILL were lost), its fields still reach
+    the XMP, and SilverFast's tags are still carried: the limit is not the
+    block's, and never all-or-nothing for the page."""
     d = _folder(tmp_path)
     src = d / "scan (7) [IR].tif"
     _scan(src)
@@ -295,11 +297,11 @@ def test_a_big_iim_is_left_out_alone_and_the_other_private_tags_stay(tmp_path):
     size = len(_iim(src)[2])
     assert size > enc.PRIVATE_TAG_MAX_BYTES
     log = _encode(tmp_path, d)
-    assert f"IPTC block is {size:,} bytes (limit {enc.PRIVATE_TAG_MAX_BYTES:,}): " \
-           f"kept as XMP fields only" in log, log[-1500:]
+    assert "kept as XMP fields only" not in log, log[-1500:]
     master = d / "jxl" / "scan (7) [IR].jxl"
     rel = _relation(tmp_path, master)
-    assert not any(t.startswith("jxlphoto-tifftag:33723:") for t in rel)
+    assert [t for t in rel if t.startswith("jxlphoto-tifftag:33723:")] == [
+        "jxlphoto-tifftag:33723:7:" + _iim(src)[2].hex()], rel
     assert any(t.startswith("jxlphoto-tifftag:35243:1:" + TAG_ID.hex()) for t in rel), rel
     assert any(t.startswith("jxlphoto-tifftag:35244:1:") for t in rel)
     assert [v.strip() for v in _xmp_values(tmp_path, master, "XMP-dc:Description")] == [

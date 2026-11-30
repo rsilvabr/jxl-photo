@@ -39,7 +39,15 @@
   IFD0 and IFD1 only: it is built with the page's values forced into its
   IFD0, `-IFD0:all#<IFDn:all#`, and the encoder's last copy from such a
   container is `-ifd0:all#`, or page 2 and after took other pages' values —
-  rc6's reviews S5 and second S2). The cautious ICC probe (#693): cjxl's own error exit,
+  rc6's reviews S5 and second S2). Since 2.31.1-dev9 (A-029) a TIFF of MORE
+  than one page is copied by group instead of `-exif:all#`
+  (`_exif_page_copy_args`: ExifIFD + InteropIFD, GPS, the unsafe tags by
+  name), the page's OWN ExifIFD/GPS when several pages have one (ExifTool's
+  family-5 path `TIFF-IFD<n>-ExifIFD` with `-api SavePath=1`; family 4's
+  copy numbers follow duplicates, not pages), and the `%` container the same
+  way (`_exiftool_source(layout=)`, `_tiff_exif_layout`); a TIFF of one page
+  is copied as before, plus the unsafe tags (A-031). A page's own XMP
+  packet (tag 700) is its master's XMP (`_page_own_xmp`, A-032). The cautious ICC probe (#693): cjxl's own error exit,
   twice, is the verdict "skip" (cached) only when the same command on the
   image WITHOUT the profile works (#783: a cjxl that could not write its test
   file was cached "skip"); a timeout, a killed process, a failing control or
@@ -576,7 +584,11 @@ changes first.
   original ICC without checking `--icc_out` == `--orig_icc_out`
   (`_djxl_icc_args`/`_decoded_in_original_space`, parity-pinned in all four
   scripts). The correct decode is a float PFM CONVERTED to the original
-  profile; the decoder fails closed when magick is absent.
+  profile; the decoder fails closed when magick is absent. The decoder's
+  `--matrix` (since 2.31.1-dev9, A-033) requires djxl's `--icc_out` to BE
+  linear Rec.2020 (`_is_linear_rec2020_profile`; djxl 0.13 ignores
+  `--color_space` for a lossless master) or the page is an error, and
+  `apply_icc_transform` raises instead of returning the pixels unconverted.
 - **Full-size decodes stay in memory (round 87, v2.30.2-rc2).** The
   round-trip check before a delete (#673), the recompressor's profile probes
   (#674), the jbrd gate's rebuilt JPEG (#679), a derivative's source (#680)
@@ -770,7 +782,23 @@ changes first.
   (identical wherever the TIFF has a profile). Any failure falls back to the
   decode of the finished file, as before.
 - **A split's group id hashes its page set (#303)**, so a TIFF re-encoded
-  with FEWER pages would leave the old pages under the old id (#551). After a
+  with FEWER pages would leave the old pages under the old id (#551). A
+  thumbnail page the encoder LEAVES OUT (`THUMBNAIL_DROP_SOFTWARE`,
+  `exclude`) is not in that set and gets no JXL: since 2.31.1-dev9 (A-026,
+  decision #17) the main page's JXL carries `jxlphoto-droppedpage:<index>:
+  <W>x<H>:<bits>:<samples>:<SubfileType>` (`_record_dropped_pages` at
+  planning — a grey or RGB page that is not JPEG-compressed only
+  (`_JPEG_COMPRESSIONS`), never the decoder's own JPEG preview — YCbCr for a
+  colour image, MINISBLACK for a grey one —, or a decoded TIFF archived again
+  names a page its original never had; `_INTERNAL_RELATION_PREFIXES`; never a name starting
+  `jxlphoto-thumb`, which marks a thumbnail JXL) and the decoder rebuilds that
+  page from the main image (`_rebuild_dropped_pages`: the preview's resize
+  and its conversion to sRGB — Capture One's own thumbnail page is sRGB
+  without a profile, measured; never the main image's numbers untagged —
+  no ICC, at its index, after the main page when the index is not free, a
+  WARNING and no page when grey/colour differ or the record is larger than
+  the main image; such a TIFF has two pages, so it gets no JPEG preview). The JXL count, `jxlphoto-pages`
+  and the `>Round-trip verified page` lines do not change (photo-backup). After a
   run, `_clean_stale_split_pages` removes a leftover THUMBNAIL page of a TIFF
   the run rewrote completely (same `jxlphoto-src`, a group id the new pages do
   not carry, the TIFF still on disk) and only reports a leftover REAL page —
@@ -1132,7 +1160,11 @@ changes first.
   child's environment).
 - **EXIF is copied by VALUE (#684, v2.31.0):** every `-tagsfromfile ...
   -exif:all` is `-exif:all#`, and `_exiftool_source`'s MIE container has
-  `-exif:all#` after its `-all:all`. A printed value converted back is lossy
+  `-exif:all#` after its `-all:all`; it reads the source's ExifIFD names
+  first and leaves them out of its final IFD copy (`--IFD<n>:<name>`, A-034:
+  Camera Raw's IFD0 OwnerName replaced the camera's ExifIFD one; an
+  exclusion also drops the plain group copies after it, so a multi-page
+  container is `-xmp:all` + the groups, never `-all:all --EXIF:all`). A printed value converted back is lossy
   (MaxApertureValue f/2.83 → f/2.8, FocalLength 6.62 → 6.6 mm); the value is
   exact to ExifTool's rational precision (an APEX rational is rewritten from
   its number: ApertureValue 8.99999999 can come back 9.00000007). A TIFF never
@@ -1193,16 +1225,23 @@ changes first.
   `-wm cg` is global to a call; only when page 0 has tag 33723 — never an
   extra exiftool spawn for a TIFF without IPTC; nothing into the EXIF) and
   (b) carries the block as `jxlphoto-tifftag:33723:7:<hex>` (LONG accepted,
-  written back as UNDEFINED; its own `PRIVATE_TAG_MAX_BYTES` limit, which
-  never empties the page's other private tags and is never a #620 veto, and
-  a program's own oversized tag — Affinity Photo's document — never costs
-  the IPTC block; `_iptc_left_out_note` logs a block left out). The decoder writes it back;
+  written back as UNDEFINED; WHOLE whatever its size since 2.31.1-dev9, the
+  owner's decision #21 / A-030 — never a #620 veto, and a program's own
+  oversized tag — Affinity Photo's document — never costs the IPTC block;
+  an IIM living only in a Photoshop block too large to carry rides as the
+  33723 token; `_iptc_left_out_note` logs only a block of a non-byte type).
+  Since 2.31.1-dev9 the other private tags of a numeric type ride too
+  (decision #22: `jxlphoto-tifftag:<code>:<type>:<hex>:<II|MM>`, the TIFF's
+  byte order; never a pointer, `_PRIVATE_TAG_POINTERS`/types 13-18, an INFO
+  line; the decoder's `_parse_tifftag` reads the values, a LONG8 is left out
+  of its classic TIFF). The decoder writes it back;
   recompressed JXL copies carry the `jxlphoto-tifftag` tokens (they can
   still be decoded to a TIFF); a JPEG/PNG never does (#646: `_copy_metadata`
   on a JXL source, `_derivative_metadata_args`). The Photoshop image
-  resources (tag 34377, #643) follow the IPTC block's rule — carried at 4 KB
-  or less, left out alone when larger (`_photoshop_left_out_note`: one line
-  at the end of the run, a warning only for saved paths), never a #620 veto —
+  resources (tag 34377, #643) are carried at 4 KB or less, left out alone
+  when larger (`_photoshop_left_out_note`: one WARNING line at the end of the
+  run since 2.31.1-dev9, saying the IPTC travels apart; a warning of its own
+  for saved paths), never a #620 veto —
   and an IPTC block that lives only inside them is found by `_iptc_stream`
   (both routes of the fill). `_exiftool_source`'s MIE dump keeps EXIF and XMP text but turns
   non-Latin IPTC text into `?` (measured 2026-11-11): never copy IPTC from

@@ -627,6 +627,39 @@ def multipage_and_recompressor_checks(A1, pool_jxl, scan):
                 np.array_equal(x.asarray(), y.asarray()) for x, y in zip(p0, p1))
             detail = f"full-size pages {len(p0)} -> {len(p1)}"
     check("reconstructed TIFF: every full-size page (RGB + IR) bit-identical", ok, detail)
+    # 2.31.1-dev9 (A-023/A-024, the owner's decision #18): each page comes
+    # back with the fixed list of its IFD tags (a resolution without a unit
+    # in inches).
+    ok, detail = False, f"rc={rc} tiffs={len(rt)}"
+    if rc == 0 and len(rt) == 1:
+        fixed = (274, 282, 283, 286, 287, 296, 297, 318, 319)
+
+        def _val(tag):
+            v = tag.value
+            if int(tag.dtype) in (5, 10):          # RATIONALs, by value
+                v = tuple(v) if isinstance(v, (tuple, list)) else (v,)
+                return tuple(round(v[i] / v[i + 1], 6) for i in range(0, len(v), 2))
+            if isinstance(v, (tuple, list)):
+                return tuple(int(x) for x in v)
+            return int(v)
+
+        diffs = []
+        with tifffile.TiffFile(scan) as t0, tifffile.TiffFile(rt[0]) as t1:
+            n = min(len(t0.pages), len(t1.pages))
+            for i in range(n):
+                a, b = t0.pages[i].tags, t1.pages[i].tags
+                for code in fixed:
+                    if code not in a:
+                        continue
+                    if code not in b or _val(a[code]) != _val(b[code]):
+                        diffs.append((i, code, _val(a[code]),
+                                      _val(b[code]) if code in b else None))
+                if 282 in a and 296 not in a and (296 not in b or int(b[296].value) != 2):
+                    diffs.append((i, 296, "absent", b[296].value if 296 in b else None))
+            detail = f"{n} page(s) compared, differ={diffs[:3]}"
+            ok = n == len(t0.pages) and not diffs
+    check("reconstructed TIFF: each page keeps its IFD tags (resolution, unit, orientation, "
+          "page number, chromaticities, position)", ok, detail)
 
     # v2.17.0: a film scan is never re-encoded lossy unless asked — the
     # default copies every page verbatim.
@@ -1505,6 +1538,28 @@ def varied_checks(varied):
     if n_iim:
         check("varied: every IPTC block (tag 33723) comes back byte for byte (#640)",
               not bad_iim, f"{n_iim} with a block, bad={bad_iim[:4]}")
+    # 2.31.1-dev9 (A-026, the owner's decision #17): a Capture One export's
+    # thumbnail page, which the encoder leaves out, comes back rebuilt — the
+    # same number of pages, the same size and role.
+    n_c1, bad_c1 = 0, []
+    for s in srcs:
+        t = vd / "converted_tiff" / s.name
+        with tifffile.TiffFile(s) as t0:
+            sw = t0.pages[0].tags.get(305)
+            if len(t0.pages) < 2 or sw is None or "Capture One" not in str(sw.value):
+                continue
+            want = [(pg.shape, int(pg.subfiletype or 0)) for pg in t0.pages]
+        n_c1 += 1
+        if not t.exists():
+            bad_c1.append(s.name + " (missing)")
+            continue
+        with tifffile.TiffFile(t) as t1:
+            got = [(pg.shape, int(pg.subfiletype or 0)) for pg in t1.pages]
+        if got != want:
+            bad_c1.append(f"{s.name}: {want} -> {got}")
+    if n_c1:
+        check("varied: a Capture One export comes back with as many pages (thumbnail rebuilt)",
+              not bad_c1, f"{n_c1} with a thumbnail page, bad={bad_c1[:2]}")
 
     # v2.19.0: the ICC copy is ONE jxlphoto-iccprofile token holding the
     # source's profile byte for byte; CreatorTool keeps only the program
