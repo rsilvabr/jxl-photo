@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev11](#v2311-dev11) | 2026-12-01 | Development version, not published (tag only). A TIFF that cannot be read is an error (exit 1); the recompressor's output folder inside its input works again from the second run on when the marks prove each file there is a copy of a master; one unreadable file no longer holds every in-place file; a file or folder named "truncated" or "[minor]" is no longer taken for an ExifTool message; temps and staging leftovers are removed only when old enough; a checksums.md5 made by `md5sum` no longer fails a recovery; four recompressor guards leave the settings file (#877–#896). |
 | [v2.31.1-dev10](#v2311-dev10) | 2026-11-30 | Development version, not published (tag only). Exports and lineage: an 8-bit export with a colour conversion is converted from 16 bits; a lossy JPEG → JXL keeps its IPTC fields in the XMP and its encode record; an upright export drops the lying EXIF thumbnail; a caption that starts like a record is kept; a PNG follows its master's depth; a recompression puts other programs' boxes back (#864–#876). |
 | [v2.31.1-dev9](#v2311-dev9) | 2026-11-30 | Development version, not published (tag only). The TIFF that comes back is the TIFF that went in: each page keeps its own resolution, EXIF and XMP; the whole IPTC block and numeric private tags travel in the master; a Capture One export comes back with its preview page rebuilt; `--matrix` refuses what it cannot decode; the decoder keeps each page's bit depth by default (#849–#863). |
 | [v2.31.1-dev8](#v2311-dev8) | 2026-11-30 | Development version, not published (tag only). The wizard says and sends what the script does: a word in the expert flags no longer becomes the output folder, a delete set at the top of a script asks the HHMM, an adoption without the scan is never saved with a job, the effort/quality/distance of a new job follow the scripts' settings, a manifest row that stops goes on to the next, the settings file and two open windows keep every preset (#813–#848). |
@@ -130,6 +131,67 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev11
+
+**Not published: a development version** (2026-12-01), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev11` in
+its `xmpMM:History`. Since v2.31.1-dev10 — round R8a of the fixes of the
+2026-11-30 audit: gates, deletes, overwrites and what photo-backup reads:
+
+- A TIFF the encoder cannot read (no readable page) is an ERROR: the run
+  counts it and ends with exit 1 (it was a warning and exit 0). Its JXL is
+  still never written; a dry run still ends with 0.
+- `--serve` refuses `--auto-repair-jbrd` and `AUTO_REPAIR_JBRD = True`, and a
+  refusal the transcoder prints ("ERROR: ...") is now the job's `error` and is
+  in the log.
+- The recompressor with an output folder of free name inside its input
+  (`<lib> "<lib>\small copies" --mode 2`) runs again from the second run on:
+  a file there whose marks prove it is the copy of one of the run's masters
+  (same `jxlphoto-src`, the master's encode record plus a later encode, or
+  the same record and `srcsum` for a verbatim copy) is not taken as a source.
+  All or nothing: one file there that the marks do not prove and none is
+  taken out — the run is refused as before (exit 2), now naming that file
+  and the reason.
+- An in-place recompression with one file whose marks cannot be read holds
+  that file and the multi-page groups of its folder that cannot be proven
+  complete — no longer every in-place file of the run; the log names it.
+- A file or folder named "truncated", "error reading", "empty xmp" or
+  "[minor]…" is no longer taken for ExifTool's message about it (a TIFF
+  without XMP so named was an error at every run); "[minor]" counts only at
+  the start of a message. A PNG cut inside a metadata chunk ("Corrupted PNG
+  image") is "cannot tell", never "no mark". A lossless cjxl retries without
+  the ICC profile only when its PNG reader really refused it.
+- A staging folder or `TEMP_DIR` inside the input folder is refused at the
+  start (exit 2). `--clean-staging` removes only names that start with a real
+  uuid4, by their newest date; the leftover temps of an output are removed
+  only once older than `_STAGING_MIN_AGE_SECONDS` (another run's live temp
+  stayed exposed). A move out of staging cut by an unexpected error is undone.
+- A second Ctrl+C that comes while a worker is between two tools starts no
+  tool: the run ends at once.
+- The JPEG recovery passes `--output_format=jpeg` to djxl 0.11 too; a
+  `checksums.md5` made by `md5sum` (the line for a `.jxl` is the MD5 of the
+  `.jxl` itself) is read as no line, with a warning, instead of failing every
+  file; `--resize-*`/`--sharpen` on a JPEG/PNG → JXL run no longer makes every
+  file already archived an error.
+- `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY` and `KEEP_SMALLER` are
+  safety settings: the settings file no longer sets them (the log says it
+  ignored them).
+- The rewrites of a JXL's boxes go through a temp file and a rename: a run
+  killed during one leaves the old file or the new one, never part of one.
+
+For upgrading.md at the release:
+
+- A TIFF with no readable page makes the encoder exit 1 (it was 0 with a
+  warning). photo-backup already takes it as a failed conversion.
+- `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY` and `KEEP_SMALLER` in the
+  settings file are ignored (a warning in the log): set them at the top of
+  `jxl_recompressor.py` or with their flags.
+- A staging folder (`--staging`, `TEMP2_DIR`) or `TEMP_DIR` inside the input
+  folder is refused (exit 2): pick a folder outside it.
+- The recompressor's output folder inside the input (mode 2, a free name)
+  works again from the second run on when the marks prove each file there is
+  a copy (this corrects the dev7 line: it no longer always ends with exit 2).
 
 ## v2.31.1-dev10
 

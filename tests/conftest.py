@@ -269,6 +269,10 @@ def _isolate_run_globals():
             for gname, value in (("_ctrl_c_seen", False), ("_ctrl_c_armed", True)):
                 if hasattr(mod, gname):
                     setattr(mod, gname, value)
+            # A-092 (2.31.1-dev11): a press that stopped at once latches
+            # _STOP_TOOLS; no tool of a later test may be refused for it.
+            if isinstance(getattr(mod, "_STOP_TOOLS", None), set):
+                mod._STOP_TOOLS.clear()
         # The decoder restores its globals at the next main() entry from a delta
         # record; a stale record would replay over the values restored above.
         decoder = sys.modules.get("jxl_tiff_decoder")

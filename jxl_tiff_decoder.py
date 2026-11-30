@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev10"
+TOOLKIT_VERSION = "2.31.1-dev11"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -122,6 +122,10 @@ _abort_reason = None
 _ctrl_c_seen = False        # Ctrl+C pressed during this run (#702)
 _ctrl_c_armed = True        # False while a planning still stops at once
 _LIVE_CHILDREN = {}         # the tools running now, id -> Popen (C4: _kill_live_children)
+# Set by a press that stops at once (_kill_live_children, A-092): no tool
+# starts after it (_run_captured, _run_to_memory, the kept-open ExifTool).
+# Emptied when a run's Ctrl+C handler is entered.
+_STOP_TOOLS = set()
 
 
 # (size, mtime_ns) of every source as this run was about to READ it, keyed by
@@ -417,6 +421,7 @@ def _run_to_memory(*a, **k): return _common._run_to_memory(_G, *a, **k)
 
 
 _stderr_tail = _common._stderr_tail
+_without_paths = _common._without_paths
 
 
 def _exiftool_source(*a, **k): return _common._exiftool_source(_G, *a, **k)
@@ -980,7 +985,11 @@ _OVERLAY_SAFETY_SETTINGS = frozenset({
     "STORE_MD5", "OVERWRITE_GUARD", "VERIFY_ROUNDTRIP", "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
-    "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL"})
+    "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL",
+    # The recompressor's guards against a lossy re-encode (the owner's
+    # decision #15, 2.31.1-dev11): chosen per run or in the script, never by
+    # the overlay.
+    "ON_UNKNOWN", "ON_REGENERATION", "JBRD_POLICY", "KEEP_SMALLER"})
 
 
 def _settings_overlay_path(*a, **k): return _common._settings_overlay_path(_G, *a, **k)
@@ -2041,12 +2050,14 @@ def _relation_tokens(r) -> list:
     return [str(v).strip() for v in (rel if isinstance(rel, list) else [rel])]
 
 
-def _note_minor_metadata(r, tiff_path) -> None:
+def _note_minor_metadata(r, tiff_path, paths=()) -> None:
     """Look at one exiftool write on a decoded TIFF (EXIFTOOL_IGNORE_MINOR):
     a failure exiftool calls "[minor]" is remembered for the end-of-run hint;
     with -m on, a write that went past unparseable maker notes is logged once
-    per file, because that block reached the TIFF unchecked."""
-    text = f"{getattr(r, 'stderr', '') or ''}\n{getattr(r, 'stdout', '') or ''}"
+    per file, because that block reached the TIFF unchecked. Judged without
+    the TIFF's path and `paths` (A-1: a folder named "[minor] scans")."""
+    text = _without_paths(f"{getattr(r, 'stderr', '') or ''}\n{getattr(r, 'stdout', '') or ''}",
+                          tiff_path, *paths)
     name = _minor_name(tiff_path)
     if r.returncode != 0:
         if "[minor]" in text:
@@ -2138,7 +2149,9 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
         if reads[0][:1] == ["-o"]:
             r_block = res[0]
             _said = (r_block.stderr or "") + (r_block.stdout or "")
-            if r_block.returncode != 0 and "Nothing to write" not in _said:
+            # The paths out before the phrase is looked for (A-1).
+            if (r_block.returncode != 0
+                    and "Nothing to write" not in _without_paths(_said, jxl_path, block)):
                 copied = False
                 logger.error(f"  METADATA COPY FAILED (exiftool rc={r_block.returncode}, the "
                              f"XMP block) | {tiff_path.name} | {_stderr_tail(_said)}")
@@ -2304,12 +2317,16 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                      ["-j", "-XMP-dc:Relation", str(tiff_path)]]
             res2 = _exiftool_commands(cmds, EXIFTOOL_TIMEOUT, stop_at_failure=False)
             r_write = res2[i_write]
-            _note_minor_metadata(r_write, tiff_path)
+            # What ExifTool said, without the command's paths (A-1: a folder
+            # named "[minor] scans" was the maker notes' word).
+            _cmd_paths = (jxl_path, block, _src)
+            _note_minor_metadata(r_write, tiff_path, _cmd_paths)
             if i_exif_back is not None and res2[i_exif_back].returncode != 0:
                 logger.warning(f"  >EXIF tags sharing a name with the restored private "
                                f"tags were not copied ({_restored}) | {tiff_path.name} | "
                                f"{_stderr_tail(res2[i_exif_back].stderr)}")
-            _said = f"{r_write.stderr or ''}\n{r_write.stdout or ''}"
+            _said = _without_paths(f"{r_write.stderr or ''}\n{r_write.stdout or ''}",
+                                   tiff_path, *_cmd_paths)
             if r_write.returncode != 0:
                 copied = False
                 logger.error(f"  METADATA COPY FAILED (exiftool rc={r_write.returncode}) | "
@@ -2326,7 +2343,7 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                              f"minor and cannot write past them) | {tiff_path.name} | "
                              f"{_stderr_tail(r_write.stderr)}")
             if direct_block:
-                _note_minor_metadata(res2[i_edit], tiff_path)   # the TIFF's second write
+                _note_minor_metadata(res2[i_edit], tiff_path, _cmd_paths)   # the TIFF's second write
             if i_edit is not None and res2[i_edit].returncode != 0:
                 # The provenance marker is what a LATER run uses to tell this
                 # output from an original master (_provenance_ok, and
@@ -5559,6 +5576,7 @@ Examples:
 
 _work_dir_problem = _common._work_dir_problem
 _percent_temp_problem = _common._percent_temp_problem
+_work_dir_in_input_problem = _common._work_dir_in_input_problem
 _long_temp_problem = _common._long_temp_problem
 
 
@@ -5597,6 +5615,12 @@ def _configure_run(parser, args, _pre_run_globals):
         if _why:
             parser.error(_why)
 
+    # A-088: the staging folder or TEMP_DIR inside the input tree, before
+    # either is made below.
+    _why = _work_dir_in_input_problem(
+        args.input, ("the staging folder", args.staging or TEMP2_DIR), ("TEMP_DIR", TEMP_DIR))
+    if _why:
+        parser.error(_why)
     _check_dir(TEMP_DIR, "TEMP_DIR", dry_run_uses_it=True)
     # A '%' in the temp folder: ExifTool cannot keep its own files there.
     _why = _percent_temp_problem(TEMP_DIR)

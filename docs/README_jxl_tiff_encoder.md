@@ -755,8 +755,10 @@ Options:
                   masters are not counted, so a quiet night skips it
   --clean-staging Before converting, delete staging leftovers from EARLIER runs
                   (failed outputs kept for inspection). Only files this tool
-                  wrote, never subfolders, and nothing touched in the last hour
-                  (a concurrent run may still own it). Sweeps the EFFECTIVE
+                  wrote (a uuid4 name prefix), never subfolders, and nothing
+                  younger than an hour by its newest date — modification or
+                  creation: a copy made now with an old date stays (a
+                  concurrent run may still own it). Sweeps the EFFECTIVE
                   staging dir, so it works with TEMP2_DIR set in the script and
                   no --staging flag. Never runs under --dry-run. Sweeps nothing
                   while another run is using the same staging folder (its
@@ -768,8 +770,8 @@ Options:
 | Code | Meaning |
 |------|---------|
 | `0` | Success (all files converted or legitimately skipped) |
-| `1` | One or more files failed |
-| `2` | Aborted (e.g. duplicate output destinations, invalid arguments, a `MASTER_MAX_DISTANCE` that is not a number from 0 to 25 or `None`) |
+| `1` | One or more files failed, or a TIFF could not be read (no readable page; since 2.31.1-dev11) |
+| `2` | Aborted (e.g. duplicate output destinations, invalid arguments, a `MASTER_MAX_DISTANCE` that is not a number from 0 to 25 or `None`, a staging folder or `TEMP_DIR` inside the input folder) |
 | `3` | User declined the delete-source confirmation |
 | `130` | Interrupted with Ctrl+C: no file started after it, the files in progress finished, the summary printed (a second Ctrl+C stops at once). Since 2.31.1-dev2 the codecs do not receive the Ctrl+C: the files in progress really finish. Ctrl+Break, or closing the window, still stops everything at once. |
 
@@ -1001,7 +1003,8 @@ A file that simply cannot be read is reported apart, because no setting asked fo
 it to be dropped:
 
 ```
-Done: 41 OK | 0 overwrites | 0 skipped | 0 errors
+ERROR | UNREADABLE (not converted) | scan_099.tif | no readable pages (corrupt or truncated TIFF)
+Done: 41 OK | 0 overwrites | 0 skipped | 1 errors
 WARNING | Corrupt: 1 file(s) had no readable pages and were NOT converted:
 WARNING |   -> G:\2026\260512_Recife\_EXPORT\scan_099.tif
 ```
@@ -1009,13 +1012,14 @@ WARNING |   -> G:\2026\260512_Recife\_EXPORT\scan_099.tif
 The test is that the page analyzer found neither a real page nor a thumbnail — a
 healthy TIFF always has at least one page, so there is no guessing involved. The
 classification is the same in **every** multipage mode: a header that opens but
-yields no pages is `corrupt` under `split`/`split_all`/`skip`/`ignore` alike
-(not a per-file error), so the exit code keeps its meaning everywhere.
+yields no pages is `corrupt` under `split`/`split_all`/`skip`/`ignore` alike.
 
-**Corrupt files do not change the exit code.** A damaged input is not a failed
-run: exit `1` still means the conversion failed on a file, so automation reading
-exit codes does not start firing on broken photos. Run a manifest and the same
-files appear under `CORRUPT / UNREADABLE` in the end-of-run block (see
+**A corrupt file is an error (since 2.31.1-dev11).** Each one gets an `ERROR |
+UNREADABLE (not converted)` line, counts in `errors` and the run exits `1`
+(before, a warning and exit `0`: a backup took the run for a success with no
+JXL). No JXL is written for it. A dry run counts it in `errors` and still exits
+`0`. In `--summary-json` it is in `unreadable_files`, not in `failures`; a
+manifest shows it under `CORRUPT / UNREADABLE` in the end-of-run block (see
 [README_jxl_tools.md](README_jxl_tools.md)).
 
 ---
@@ -1132,7 +1136,12 @@ and moved in bulk at the end — eliminates random write contention on HDD colle
 compared with the staged file before it takes its name (`VERIFY_STAGING_COPY`;
 turn it off to skip that read in runs that do not delete — a run that
 deletes always compares). A file that appears at the output name during the
-move is never replaced.
+move is never replaced. The staging folder and `TEMP_DIR` must be outside the
+input folder: a run refuses one inside it (exit 2, since 2.31.1-dev11), since
+what a stopped run leaves there would be taken as a source. A leftover temp of
+an output (`<uuid>_name.tmp`, left by a killed run) is removed by a later run
+that writes that output only once it is older than an hour: a younger one may
+belong to another run in progress.
 
 ### RAM per worker
 

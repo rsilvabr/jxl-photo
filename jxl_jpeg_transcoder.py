@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev10"
+TOOLKIT_VERSION = "2.31.1-dev11"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -379,6 +379,10 @@ _abort_reason = None
 _ctrl_c_seen = False        # Ctrl+C pressed during this run (#702)
 _ctrl_c_armed = True        # False while a planning still stops at once
 _LIVE_CHILDREN = {}         # the tools running now, id -> Popen (C4: _kill_live_children)
+# Set by a press that stops at once (_kill_live_children, A-092): no tool
+# starts after it (_run_captured, _run_to_memory, the kept-open ExifTool).
+# Emptied when a run's Ctrl+C handler is entered.
+_STOP_TOOLS = set()
 
 
 # (size, mtime_ns) of every source as this run was about to READ it, keyed by
@@ -929,7 +933,11 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE
                       "_ORIGIN_UNREAD", "_EDITED_REPLACED", "_AUTO_OUTPUT_OVERRIDE",
                       "_planned_source_ids")                    # A-017: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
-_SERVE_REFUSED = ("repair_jbrd",)
+# --auto-repair-jbrd too (the owner's decision #14): a serve process never
+# runs a mode that rebuilds a jbrd archive, by its flag or by its setting
+# (_SERVE_REFUSED_SETTINGS, read by _serve_refusal as it reads DELETE_SOURCE).
+_SERVE_REFUSED = ("repair_jbrd", "auto_repair_jbrd")
+_SERVE_REFUSED_SETTINGS = ("AUTO_REPAIR_JBRD",)
 
 
 # Captured at import: some tests replace this module's `subprocess` with a stub.
@@ -956,6 +964,7 @@ def _run_to_memory(*a, **k): return _common._run_to_memory(_G, *a, **k)
 
 
 _stderr_tail = _common._stderr_tail
+_without_paths = _common._without_paths
 
 
 def _exiftool_source(*a, **k): return _common._exiftool_source(_G, *a, **k)
@@ -1358,14 +1367,15 @@ def _verify_exif_kept(src_path: Path, out_path: Path) -> None:
         raise RuntimeError(f"METADATA PARTIAL: the JPEG's EXIF ({n_src} tags) did not reach the JXL")
 
 
-def _with_makernote_hint(message: str) -> str:
+def _with_makernote_hint(message: str, paths=()) -> str:
     """`message`, plus how to get such a JPEG into a JXL when the failure is
     the maker notes exiftool cannot parse: once they are in the output it
     refuses every write (#639). The lossless transcode writes no metadata.
     exiftool words it in several ways ("Maker notes could not be parsed",
     "Bad MakerNotes offset for ...", "Overlapping MakerNotes values"): any
-    failure that names the maker notes gets the hint."""
-    if re.search(r"maker ?notes", message, re.IGNORECASE):
+    failure that names the maker notes gets the hint — judged without
+    `paths` (A-1: a folder named "makernotes")."""
+    if re.search(r"maker ?notes", _without_paths(message, *paths), re.IGNORECASE):
         return (message + " | its EXIF carries maker notes exiftool cannot parse; the "
                 "lossy conversion cannot add its markers to it. --force-transcode "
                 "(lossless, bit-exact) keeps the JPEG's EXIF as it is")
@@ -1440,7 +1450,11 @@ _OVERLAY_SAFETY_SETTINGS = frozenset({
     "STORE_MD5", "OVERWRITE_GUARD", "VERIFY_ROUNDTRIP", "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
-    "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL"})
+    "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL",
+    # The recompressor's guards against a lossy re-encode (the owner's
+    # decision #15, 2.31.1-dev11): chosen per run or in the script, never by
+    # the overlay.
+    "ON_UNKNOWN", "ON_REGENERATION", "JBRD_POLICY", "KEEP_SMALLER"})
 
 
 def _settings_overlay_path(*a, **k): return _common._settings_overlay_path(_G, *a, **k)
@@ -1925,6 +1939,26 @@ def read_md5_db(jxl_path: Path) -> Optional[str]:
             if stored_name == target:
                 return stored_hash
     return None
+
+def _line_is_the_jxls_own_md5(jxl_path: Path, stored) -> bool:
+    """A-056 (2.31.1-dev11): True, with one WARNING, when the checksums.md5
+    line for this JXL's name is the MD5 of the .jxl ITSELF — a file made by
+    `md5sum *`, not by jxl-photo (its lines name every file by its own
+    bytes). Asked only after the line failed its comparison; the caller then
+    takes the file as one without a line (never as a proof to delete)."""
+    if not stored:
+        return False
+    try:
+        own = md5_of_file(jxl_path)
+    except OSError:
+        return False
+    if own.lower() != str(stored).strip().lower():
+        return False
+    logger.warning(f" the checksums.md5 line for this name is the MD5 of the .jxl itself: "
+                   f"a file made by md5sum, not by jxl-photo — read as no line | "
+                   f"{jxl_path.name}")
+    return True
+
 
 # The JXL's OWN md5 is stored under the plain output name plus this suffix
 # (e.g. "photo.jxl.jxl-md5"), alongside the "<source md5>  photo.jxl" line.
@@ -2637,12 +2671,15 @@ def decode_one_transcode(jxl_path: Path, write_path: Path, final_path: Path,
             djxl_cmd.insert(1, "--reconstruct_jpeg")
         # The beside-final temp ends in ".tmp" (item 26), and djxl infers the
         # output format from the extension — say which one it is. A no-op
-        # when staging supplies a real extension.
-        if _tool_at_least("djxl", 0, 12):
-            if is_jxl_decode:
-                djxl_cmd.insert(1, "--output_format=jpeg")
-            elif write_path.suffix.lower() not in (".jpg", ".jpeg", ".png"):
-                djxl_cmd.insert(1, "--output_format=png")
+        # when staging supplies a real extension. With every djxl (A-055,
+        # 2.31.1-dev11): 0.11 has --output_format too (only --reconstruct_jpeg
+        # is 0.12's), and without it every recovery with djxl 0.11.2 failed
+        # ("can't decode to the file extension '.tmp'"). The command of 0.12+
+        # is unchanged.
+        if is_jxl_decode:
+            djxl_cmd.insert(1, "--output_format=jpeg")
+        elif write_path.suffix.lower() not in (".jpg", ".jpeg", ".png"):
+            djxl_cmd.insert(1, "--output_format=png")
         output_dirty = True
         r = _run_captured(djxl_cmd, CODEC_TIMEOUT)
         repaired_copy = None
@@ -2721,6 +2758,11 @@ def decode_one_transcode(jxl_path: Path, write_path: Path, final_path: Path,
                 if recovered_md5 == stored_md5:
                     md5_verified = True
                     logger.info(f"[{n}/{total}] OK [MD5 PASS] | {jxl_path.name}")
+                elif _line_is_the_jxls_own_md5(jxl_path, stored_md5):
+                    # A-056: another program's checksums.md5 — no line of
+                    # ours. As without one: OK, nothing proven (the archive
+                    # is kept by the delete gate, #733).
+                    logger.warning(f"[{n}/{total}] OK (no MD5 stored) | {jxl_path.name}")
                 else:
                     # Verification failed: delete the bad output so a re-run is
                     # not skipped by should_process seeing the file exists.
@@ -3399,7 +3441,11 @@ def cmd_repair_jbrd(args) -> int:
                     before = None
             rebuilt_md5 = _jxl_reconstruct_md5(f)
             rebuilds = rebuilt_md5 is not None
-            if rebuilds and rebuilt_md5 != stored:
+            if rebuilds and rebuilt_md5 != stored and _line_is_the_jxls_own_md5(f, stored):
+                # A-056: another program's checksums.md5 (md5sum *): judged
+                # as an archive without a line — it rebuilds, nothing more.
+                stored, self_hash, before = None, None, None
+            if rebuilds and stored is not None and rebuilt_md5 != stored:
                 hint = ("this djxl is older than 0.13, and an archive cjxl 0.13 wrote with "
                         "its defaults rebuilds another JPEG with it (#669, "
                         "docs/known_issues.md): check it with djxl 0.13 or later"
@@ -3797,6 +3843,18 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
             #   decode (JXL -> JPEG): the stored md5 IS the original JPEG's,
             #     so compare it against the recovered JPEG on disk.
             stored = read_md5_db(final_file if not decode else src_path)
+            _actual = None
+            if stored is not None:
+                # A-056: a line that does not match and is the MD5 of the
+                # .jxl itself is another program's (md5sum *): no line.
+                try:
+                    _actual = md5_of_file(src_path if not decode else final_file)
+                except OSError:
+                    _actual = None
+                if (_actual is not None and _actual != stored
+                        and _line_is_the_jxls_own_md5(src_path if decode else final_file,
+                                                      stored)):
+                    stored = None
             if (stored is None and not decode
                     and _adopt_reconstructed_archive(src_path, final_file)):
                 stored = read_md5_db(final_file)      # #556
@@ -3824,7 +3882,8 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                         f"(no checksum stored) | {src_path.name}")
             else:
                 try:
-                    actual = md5_of_file(src_path if not decode else final_file)
+                    actual = (_actual if _actual is not None
+                              else md5_of_file(src_path if not decode else final_file))
                 except OSError as e:
                     _delete_stats["kept"] += 1
                     logger.warning(
@@ -5227,7 +5286,8 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
                     _write_converted_metadata(src_path, write_path, distance, effort)
                     _verify_exif_kept(src_path, write_path)
                 except RuntimeError as _e_retry:
-                    raise RuntimeError(_with_makernote_hint(str(_e_retry))) from None
+                    raise RuntimeError(_with_makernote_hint(
+                        str(_e_retry), (src_path, write_path, final_path))) from None
             _pixel_reencode = is_jpeg_input
 
         # Reorder boxes for IrfanView compatibility — must be the LAST mutation,
@@ -7961,7 +8021,10 @@ def cmd_convert(args, from_jxl: bool = True):
         would_write=lambda s, o: (os.path.normcase(str(o)) in _FORCE_REDERIVE
                                   or should_process(s, o, smart_mode, reconvert_explicit)),
         dry_run=args.dry_run, explicit_overwrite=reconvert_explicit)
-    if _is_derivative() or (direction == "from_jxl" and _COLOUR_DERIVATIVE):
+    # A-057 (2.31.1-dev11): only a decode derives: an encode ignores
+    # --resize-*/--sharpen (said above), and every JPEG/PNG already archived was
+    # refused "not a derivative" on every run.
+    if direction == "from_jxl" and (_is_derivative() or _COLOUR_DERIVATIVE):
         # A resized, sharpened or colour-converted output is a derivative
         # (#691): never overwrite a file that is not one of ours, re-derive
         # when the recipe changed.
@@ -7981,7 +8044,7 @@ def cmd_convert(args, from_jxl: bool = True):
                       for f, out in pairs]
         _n_skip = sum(1 for _f, _o, _go in _dry_pairs if not _go)
         _dlabel = (_current_derived_label(args.icc_profile)
-                   if (_is_derivative() or (direction == "from_jxl" and _COLOUR_DERIVATIVE))
+                   if direction == "from_jxl" and (_is_derivative() or _COLOUR_DERIVATIVE)
                    else None)
         # L2: an existing export edited since this tool wrote it is refused
         # by the real run (unless --overwrite).
@@ -8933,8 +8996,9 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
         would_write=lambda s, o: should_process(s, o, args.sync, args.overwrite),
         dry_run=args.dry_run, explicit_overwrite=args.overwrite,
         lossless_route=use_transcode)
-    if _is_derivative() or (not use_transcode and direction == "from_jxl"
-                            and _COLOUR_DERIVATIVE):
+    # A-057: only the decode group derives (an encode ignores the resize).
+    if direction == "from_jxl" and (_is_derivative()
+                                    or (not use_transcode and _COLOUR_DERIVATIVE)):
         # A resized, sharpened or colour-converted output is a derivative
         # (#691): never overwrite a file that is not one of ours, re-derive
         # when the recipe changed.
@@ -8968,8 +9032,8 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
                       for f, out in pairs]
         _n_skip = sum(1 for _f, _o, _go in _dry_pairs if not _go)
         _dlabel = (_current_derived_label(args.icc_profile)
-                   if (_is_derivative() or (not use_transcode and direction == "from_jxl"
-                                            and _COLOUR_DERIVATIVE))
+                   if direction == "from_jxl" and (_is_derivative()
+                                                   or (not use_transcode and _COLOUR_DERIVATIVE))
                    else None)
         # L2: an existing export edited since this tool wrote it is refused
         # by the real run (unless --overwrite).
@@ -9337,6 +9401,7 @@ _RUN_DEFAULTS = {
 
 _work_dir_problem = _common._work_dir_problem
 _percent_temp_problem = _common._percent_temp_problem
+_work_dir_in_input_problem = _common._work_dir_in_input_problem
 _long_temp_problem = _common._long_temp_problem
 
 
@@ -9396,6 +9461,13 @@ def _configure_run(parser, args):
     if args.workers < 1:
         print("ERROR: --workers must be >= 1")
         sys.exit(1)
+
+    # A-088: the staging folder or TEMP_DIR inside the input tree — before
+    # the staging folder is made below.
+    _why = _work_dir_in_input_problem(
+        args.input, ("the staging folder", args.staging or TEMP2_DIR), ("TEMP_DIR", TEMP_DIR))
+    if _why:
+        parser.error(_why)
 
     # A DRY RUN validates without CREATING: a simulation that leaves a new
     # folder on disk is not a simulation. It never writes into staging, so

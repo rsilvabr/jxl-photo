@@ -622,3 +622,97 @@ def test_a_bom_line_runs_and_a_line_too_deep_is_answered(tmp_path):
     jobs = res[1:-1]
     assert [(j["id"], j["exit"]) for j in jobs] == [("bom", 0), (None, 2), ("after", 0)], jobs
     assert res[-1] == {"end": True, "jobs": 3, "failed": 1}
+
+
+# --------------------------------------------------- R8a (2.31.1-dev11)
+
+def test_serve_refuses_auto_repair_flag(tmp_path):
+    """Decision #14: a serve process never runs --auto-repair-jbrd."""
+    a = _jpeg(tmp_path / HOSTILE / "in" / "1.jpg")
+    out = tmp_path / HOSTILE / "out"
+    out.mkdir()
+    rc, res, err = _serve(tmp_path, "jxl_jpeg_transcoder.py", TRANSCODE + ["--auto-repair-jbrd"],
+                          [_job(1, a, out)])
+    assert rc == 2 and res == [], (res, err[-1500:])
+    assert "--auto-repair-jbrd" in err and not list(out.iterdir())
+
+
+def test_serve_refuses_auto_repair_setting(monkeypatch):
+    """Decision #14: the setting AUTO_REPAIR_JBRD = True too (as DELETE_SOURCE)."""
+    import jxl_photo_common as common
+    monkeypatch.setattr(tr, "AUTO_REPAIR_JBRD", True)
+    why = common._serve_refusal(tr._G, TRANSCODE)
+    assert why == "AUTO_REPAIR_JBRD = True (the script's setting)", why
+    monkeypatch.setattr(tr, "AUTO_REPAIR_JBRD", False)
+    assert common._serve_refusal(tr._G, TRANSCODE) is None
+
+
+def test_serve_printed_refusal_reaches_the_answer_and_the_log(tmp_path):
+    """A-120: a refusal the transcoder PRINTS ("ERROR: ...") is the answer's
+    error and is in the log; the next job runs as usual."""
+    base = tmp_path / HOSTILE
+    not_jpeg = base / "in" / "写真 [1].jxl"
+    not_jpeg.parent.mkdir(parents=True)
+    not_jpeg.write_bytes(b"not a jxl either")
+    good = _jpeg(base / "in" / "DSC_0001 (2).jpg", 3)
+    o1, o2 = base / "o1", base / "o2"
+    o1.mkdir(), o2.mkdir()
+    rc, res, err = _serve(tmp_path, "jxl_jpeg_transcoder.py", TRANSCODE,
+                          [_job(1, not_jpeg, o1), _job(2, good, o2)])
+    assert rc == 0, err[-2000:]
+    j1, j2 = res[1], res[2]
+    assert j1["exit"] != 0 and "requires a JPEG input" in j1["error"], j1
+    assert j2["exit"] == 0, j2
+    log = next((tmp_path / "logs" / "jxl_jpeg_transcoder").glob("*.log")).read_text(
+        encoding="utf-8")
+    assert "serve job 1: it printed: ERROR: --force-transcode requires a JPEG input" in log
+
+
+def test_serve_jbrd_box_unreadable_is_answered(tmp_path):
+    """R1-serve (a control: passes on the base too): a recovery job whose
+    archive cannot be read (held with share 0) answers with its cause; the
+    next job runs."""
+    import ctypes
+    from ctypes import wintypes
+    base = tmp_path / HOSTILE
+    arch = base / "arch"
+    arch.mkdir(parents=True)
+    jxls = []
+    for i in (1, 2):
+        jpg = _jpeg(base / "src" / f"IMG_{i} 写真.jpg", i)
+        rc = _single(tmp_path, "jxl_jpeg_transcoder.py", jpg, arch, TRANSCODE)
+        assert rc == 0
+        jxls.append(arch / f"IMG_{i} 写真.jxl")
+    o1, o2 = base / "o1", base / "o2"
+    o1.mkdir(), o2.mkdir()
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.CreateFileW(str(jxls[0]), 0x80000000, 0, None, 3, 0, None)   # GENERIC_READ, share 0
+    assert h not in (None, wintypes.HANDLE(-1).value)
+    try:
+        rc, res, err = _serve(tmp_path, "jxl_jpeg_transcoder.py",
+                              ["--mode", "0", "--workers", "1", "--format", "jpeg"],
+                              [_job(1, jxls[0], o1), _job(2, jxls[1], o2)])
+    finally:
+        k32.CloseHandle(h)
+    assert rc == 0, err[-2000:]
+    assert res[1]["exit"] != 0 and res[1]["error"], res[1]
+    assert res[2]["exit"] == 0, res[2]
+
+
+def test_serve_unreadable_tiff_job_exit_1(tmp_path):
+    """Decision #13 through --serve: exit 1, the UNREADABLE line in `error`."""
+    base = tmp_path / HOSTILE
+    bad = base / "tif" / "broken 写真 [1].tif"
+    bad.parent.mkdir(parents=True)
+    bad.write_bytes(b"II*\x00\x00\x00\x00\x00")
+    out = base / "jxl"
+    out.mkdir()
+    rc, res, err = _serve(tmp_path, "jxl_tiff_encoder.py", ENCODE, [_job("bad", bad, out)])
+    assert rc == 0, err[-2000:]
+    j = res[1]
+    assert j["exit"] == 1 and "UNREADABLE" in j["error"], j
+    assert not list(out.iterdir())

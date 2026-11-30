@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev10"
+TOOLKIT_VERSION = "2.31.1-dev11"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -131,6 +131,10 @@ _abort_reason = None
 _ctrl_c_seen = False        # Ctrl+C pressed during this run (#702)
 _ctrl_c_armed = True        # False while a planning still stops at once
 _LIVE_CHILDREN = {}         # the tools running now, id -> Popen (C4: _kill_live_children)
+# Set by a press that stops at once (_kill_live_children, A-092): no tool
+# starts after it (_run_captured, _run_to_memory, the kept-open ExifTool).
+# Emptied when a run's Ctrl+C handler is entered.
+_STOP_TOOLS = set()
 
 
 # (size, mtime_ns) of every source as this run was about to READ it, keyed by
@@ -1256,7 +1260,11 @@ _OVERLAY_SAFETY_SETTINGS = frozenset({
     "STORE_MD5", "OVERWRITE_GUARD", "VERIFY_ROUNDTRIP", "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
-    "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL"})
+    "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL",
+    # The recompressor's guards against a lossy re-encode (the owner's
+    # decision #15, 2.31.1-dev11): chosen per run or in the script, never by
+    # the overlay.
+    "ON_UNKNOWN", "ON_REGENERATION", "JBRD_POLICY", "KEEP_SMALLER"})
 
 
 def _settings_overlay_path(*a, **k): return _common._settings_overlay_path(_G, *a, **k)
@@ -1844,6 +1852,7 @@ def _run_exiftool_file(*a, **k): return _common._run_exiftool_file(_G, *a, **k)
 
 
 _exiftool_unreadable = _common._exiftool_unreadable
+_without_paths = _common._without_paths
 
 
 def _exiftool_batch(*a, **k): return _common._exiftool_batch(_G, *a, **k)
@@ -2656,14 +2665,30 @@ def _has_iptc(tif) -> bool:
 _png_without_colour_chunks = _common._png_without_colour_chunks
 
 
-def _iccp_refused(r, lossy, png_icc_bytes) -> bool:
+# What cjxl 0.13.0 prints when its PNG reader refuses the iCCP chunk (measured
+# 2026-12-01 on a 16-bit PNG carrying a Lab profile, lossless and lossy, from a
+# file and from stdin; the banner line first):
+#   libpng warning: iCCP: profile 'ICC Profile': 'Lab ': invalid ICC profile color space
+#   Getting pixel data failed.
+# BOTH lines are asked for (R6-S1): a cjxl that failed for another reason (a
+# full disk) with an iCCP warning beside it is not a refused profile.
+_ICCP_REFUSED_LINE = "iccp"
+_ICCP_NO_PIXELS_LINE = "getting pixel data failed"
+
+
+def _iccp_refused(r, lossy, png_icc_bytes, paths=()) -> bool:
     """A-064: True when a LOSSLESS cjxl failed on the PNG's iCCP chunk (the
-    PNG reader refused the profile: 'libpng warning: iCCP: ...'), so the
-    page is encoded once more without it (convert_one)."""
+    PNG reader refused the profile: 'libpng warning: iCCP: ...', then
+    'Getting pixel data failed.'), so the page is encoded once more without
+    it (convert_one). Judged without `paths` (the output and the PNG: an
+    "iccp" in a file name is not a refusal) and only when both lines are
+    there (R6-S1); an older cjxl that words it otherwise falls on the safe
+    side: the page is an error, as before A-064."""
     if r.returncode == 0 or lossy or not png_icc_bytes:
         return False
-    err = r.stderr if isinstance(r.stderr, str) else (r.stderr or b"").decode("utf-8", "replace")
-    return "iccp" in (err or "").lower()
+    lines = _without_paths(r.stderr, *paths).lower().splitlines()
+    return (any(_ICCP_REFUSED_LINE in ln for ln in lines)
+            and any(_ICCP_NO_PIXELS_LINE in ln for ln in lines))
 
 
 def _tiff_exif_layout(tif):
@@ -2800,9 +2825,12 @@ def extract_xmp_original(tiff_path, tmp_dir):
     _err = r.stderr if isinstance(r.stderr, str) else (r.stderr or b"").decode("utf-8", "replace")
     # A packet it could not parse ("XMP format error", then "Nothing to
     # write") is NOT "no XMP" either: the master would be written without it.
-    _why = _exiftool_unreadable(_err.replace(str(tiff_path), ""))
+    # The paths out first, in every spelling (A-1: ExifTool writes them with
+    # "/", and a TIFF named "truncated scan.tif" was an error at every run).
+    _said = _without_paths(_err, tiff_path, xmp_path)
+    _why = _exiftool_unreadable(_said)
     if not _why and (r.returncode == 0
-                     or ("Nothing to write" in _err and "Error opening file" not in _err)):
+                     or ("Nothing to write" in _said and "Error opening file" not in _said)):
         return None
     raise RuntimeError(f"exiftool could not read the XMP of {Path(tiff_path).name} "
                        f"(rc={r.returncode}): {_why or _stderr_tail(_err) or 'no message'}")
@@ -2910,7 +2938,7 @@ def _sidecar_read_failed(r, xmp_path, what):
     XMP could not be parsed (_exiftool_unreadable). Exit 0 with nothing on
     stdout stays "the XMP has no such tag"."""
     _err = str(getattr(r, "stderr", "") or "")
-    _why = _exiftool_unreadable(_err.replace(str(xmp_path), ""))
+    _why = _exiftool_unreadable(_without_paths(_err, xmp_path))
     if r.returncode != 0 or _why:
         raise RuntimeError(f"exiftool could not read {what} from the TIFF's XMP "
                            f"(rc={r.returncode}): {_why or _stderr_tail(_err or r.stdout or 'no output')}")
@@ -5151,7 +5179,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 cjxl_cmd = [_get_cjxl_cmd() or "cjxl", "-", str(write_path), "-d", str(_dist), "--effort", str(CJXL_EFFORT)] + container_flag + modular_flag + invisible_flag + _cjxl_buffering_flag() + _cjxl_threads_flag()
                 output_dirty = True
                 r = _run_captured(cjxl_cmd, CJXL_TIMEOUT, input=png_input)
-                _png_sent = png_input if _iccp_refused(r, lossy, png_icc_bytes) else None
+                _png_sent = (png_input if _iccp_refused(r, lossy, png_icc_bytes,
+                                                        (write_path,)) else None)
                 del png_input
             else:
                 png_path = tmp_dir / f"{tiff_path.stem}.png"
@@ -5162,7 +5191,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 cjxl_cmd = [_get_cjxl_cmd() or "cjxl", str(png_path), str(write_path), "-d", str(_dist), "--effort", str(CJXL_EFFORT)] + container_flag + modular_flag + invisible_flag + _cjxl_buffering_flag() + _cjxl_threads_flag()
                 output_dirty = True
                 r = _run_captured(cjxl_cmd, CJXL_TIMEOUT)
-                _png_sent = png_path if _iccp_refused(r, lossy, png_icc_bytes) else None
+                _png_sent = (png_path if _iccp_refused(r, lossy, png_icc_bytes,
+                                                       (write_path, png_path)) else None)
 
             if _png_sent is not None:
                 # A-064: a lossless encode whose ICC profile the PNG reader
@@ -7393,6 +7423,7 @@ def build_parser():
 
 _work_dir_problem = _common._work_dir_problem
 _percent_temp_problem = _common._percent_temp_problem
+_work_dir_in_input_problem = _common._work_dir_in_input_problem
 _long_temp_problem = _common._long_temp_problem
 
 
@@ -7437,6 +7468,12 @@ def _configure_run(parser, args):
         if _why:
             parser.error(_why)
 
+    # A-088: the staging folder or TEMP_DIR inside the input tree, before
+    # either is made below.
+    _why = _work_dir_in_input_problem(
+        args.input, ("the staging folder", args.staging or TEMP2_DIR), ("TEMP_DIR", TEMP_DIR))
+    if _why:
+        parser.error(_why)
     _check_dir(TEMP_DIR, "TEMP_DIR", dry_run_uses_it=True)
     # A '%' in the temp folder: ExifTool cannot keep its own files there.
     _why = _percent_temp_problem(TEMP_DIR)
@@ -8311,9 +8348,11 @@ def main():
     # Counts alone don't answer "did something break in the middle?" — the user
     # walks away from a multi-hour manifest and needs the paths on return.
     failed_files = []
-    # Files that are simply broken. Tracked apart from both buckets: they are
-    # not policy skips (nothing asked for them to be dropped) and not errors
-    # (the run did not fail), but the user still has to know about them.
+    # Files that are simply broken. Not policy skips (nothing asked for them to
+    # be dropped). Since 2.31.1-dev11 (the owner's decision #13) each is an
+    # ERROR of the run — counted in `errors`, exit 1 — but listed apart from
+    # `failed_files`, in `unreadable_files` (the wrapper shows them in a list
+    # and a column of their own; in both they would be named twice).
     unreadable_files = []
 
     # Consume in INPUT order so the conversion order (and the log) stays
@@ -8327,7 +8366,7 @@ def main():
             analyze_errors += 1
             failed_files.append((str(t), f"cannot analyze TIFF: {payload}"))
         elif kind == "unreadable":
-            logger.warning(f"UNREADABLE (not converted) | {t.name} | {payload}")
+            logger.error(f"UNREADABLE (not converted) | {t.name} | {payload}")
             unreadable_files.append((str(t), payload))
         elif kind == "multipage_skipped":
             multipage_skipped += 1
@@ -8497,7 +8536,9 @@ def main():
             # files would not be converted. The EXIT CODE is untouched — a
             # simulation still returns 0, so a scripted dry-run-then-run flow
             # keeps working.
-            errors=analyze_errors + len(provenance_failures) + len(_restamp_failures),
+            # An unreadable TIFF is an error too (#13), still exit 0 here.
+            errors=(analyze_errors + len(provenance_failures) + len(_restamp_failures)
+                    + len(unreadable_files)),
             log_file=log_file,
             extras={
                 "Thumbnails excluded": _thumbnails_dropped["pages"],
@@ -8601,7 +8642,10 @@ def main():
             logger.debug(f"Preflight skipped: {e}")
 
     ok = skipped = overwritten = synced = aborted = 0
-    err = analyze_errors + len(provenance_failures) + len(_restamp_failures)  # count TIFFs that couldn't be analyzed at planning time
+    # TIFFs that could not be analyzed at planning time, and (#13) the ones
+    # with no readable page: an error of the run, exit 1.
+    err = (analyze_errors + len(provenance_failures) + len(_restamp_failures)
+           + len(unreadable_files))
     _reset_abort()  # a fresh run must not inherit a previous one's latch
     _source_identity.clear()
 

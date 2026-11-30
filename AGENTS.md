@@ -285,7 +285,18 @@
   "cannot tell", never "no record": the file is left as it is and counted as
   an error (`unread` → action `skip_unread`, #690 — read as unknown origin it
   was re-encoded lossy in place). Its own output folders are skipped by the
-  names of its SETTINGS (`_own_output_folder_names`, #710). A 4th channel
+  names of its SETTINGS (`_own_output_folder_names`, #710). With an output
+  folder of free name inside the input, a file there whose marks PROVE it is
+  the output of one of the run's sources (`_own_output_proof`: same
+  src/srcsum, the source's record plus a later encode, or the same record and
+  srcsum) is not a source (`_drop_own_outputs_from_sources`, before the
+  up-to-date check; read only when such a pair exists, 2.31.1-dev11) — ALL OR
+  NOTHING: one pair not proven and no file is taken out, the run is judged as
+  before on the whole list and A-010's abort names the file and why (never
+  take out only the proven ones: the unproven file whose master does not
+  write was then an ordinary source, re-encoded in place). One file whose group marks
+  cannot be read holds itself and the groups of its folder not proven
+  complete (`_MPG_UNANSWERED`, `_in_place_unproven`), not the whole run. A 4th channel
   whose `jxlphoto-extrasamples` says it is not alpha (a scanner's IR) is
   dropped before a derivative's conversion and from the thumbnail (#695,
   #700); a derivative run makes no copy of a scanner's IR MASK page
@@ -402,7 +413,8 @@ down, item by item (JP-1 to JP-23), in `../photo-backup/docs/jxlphoto_contract.m
   backups already made check it; add a new mark instead); `jxlphoto-pages`,
   `jxlphoto-page`, `jxlphoto-mpg` on every page of a multipage TIFF (JP-6); the
   distances by class (JP-7); the TIFF untouched (JP-8); no JXL claiming a TIFF
-  it could not encode (JP-9); the class marks `jxlphoto-scan:` (a scan) and
+  it could not encode (JP-9; a TIFF with no readable page is an ERROR and
+  exit 1 since 2.31.1-dev11, decision #13 — photo-backup's PB-2 takes it); the class marks `jxlphoto-scan:` (a scan) and
   `jxlphoto-origin:tiff8|tiff16`, in the order scan > 8-bit > the rest (JP-17:
   photo-backup derives from them whether a TIFF's JXL is lossless).
 - `jxl_photo.py transcode <JPEG> <folder> --mode 0 --workers 1 --effort N
@@ -494,7 +506,9 @@ changes first.
   against the script's own value and every choice against its flag's.
   `_OVERLAY_SAFETY_SETTINGS` (identical in the four: deletion,
   confirmations, guards, provenance, verification thresholds, `OVERWRITE`,
-  `STRIP_METADATA`, `AUTO_REPAIR_JBRD`, `EMBED_ICC_IN_JXL`) is never taken; never list one of
+  `STRIP_METADATA`, `AUTO_REPAIR_JBRD`, `EMBED_ICC_IN_JXL`, and since 2.31.1-dev11
+  the recompressor's `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY`,
+  `KEEP_SMALLER`) is never taken; never list one of
   those, a marker constant (`*_PREFIX`, `*_FLAG`) or a value computed at
   import (`PIL_MAX_IMAGE_PIXELS` feeds `Image.MAX_IMAGE_PIXELS`). A setting
   computed from another (`EXIFTOOL_TIMEOUT = CJXL_TIMEOUT`) goes in
@@ -891,9 +905,14 @@ changes first.
   stalled or returned no entry with `unread: True`; its src/srcsum stay None.
   So does an entry whose XMP ExifTool could not parse (#780: it came back
   "answered, no marker"); every reader names such an answer with ONE helper,
-  `_exiftool_unreadable` (common; a "[minor]" message never counts, nor a
+  `_exiftool_unreadable` (common; a "[minor]" message never counts — the
+  word at the START of the message only, `_EXIFTOOL_MINOR` —, nor a
   PNG or JPEG cut in its image data: "Truncated PNG image", "JPEG format
-  error" — a damaged export is replaced with a warning under `--overwrite`).
+  error" — a damaged export is replaced with a warning under `--overwrite`;
+  "Corrupted PNG image", a PNG cut in a metadata chunk, does count). A tool's
+  stderr is judged only through `_without_paths(text, <the command's paths>)`
+  (A-1, 2.31.1-dev11): ExifTool writes a path with "/", and a file or folder
+  named "truncated scan" was the message — the file name is never judged.
   A reader that asks ExifTool for a file's warnings asks `-G4 -Warning` and
   reads the entry through `_plain_entry`: `-Warning` alone is the FIRST
   warning only, and a harmless one of the EXIF hid the XMP's.
@@ -1057,7 +1076,10 @@ changes first.
   `main()` with `sys.argv` = input, output and the serve line's options, one
   JSON answer per job (`exit`, `outputs` new in the folder, `error` = the
   FIRST two ERROR lines the job logged, the cause, as photo-backup reads a
-  single call's output; else the last line it printed on stderr), a
+  single call's output; else the first two lines it PRINTED that start with
+  "ERROR" — the transcoder's refusals of a command line are print()s
+  (`_PrintedErrors`, A-120, also logged); else the last line it printed on
+  stderr), a
   presentation line first and an end line at EOF. What a job prints on stderr
   (argparse's usage from a check `main()` makes itself, tifffile's warnings
   through `logging.lastResort`) is caught (`redirect_stderr`) and copied into
@@ -1067,7 +1089,9 @@ changes first.
   parse plus the EFFECTIVE `DELETE_SOURCE`/`DELETE_SKIPPED`): any delete, a
   confirmation switch, `--clean-staging`, `--help`/`--version`, and each
   script's maintenance modes (`_SERVE_REFUSED`; the encoder's
-  `--provenance adopt` in common); stdin and stdout become the channels and
+  `--provenance adopt` in common), and the settings a script lists in
+  `_SERVE_REFUSED_SETTINGS` (the transcoder's `AUTO_REPAIR_JBRD`, with
+  `--auto-repair-jbrd` in its `_SERVE_REFUSED`, decision #14); stdin and stdout become the channels and
   fds 0/1 point at NUL (nothing printed can corrupt an answer or fill a pipe
   nobody reads); ONE log for all jobs (`_SERVE_LOG`: `setup_logger` hands it
   back); every per-file cache keyed by path/size/date is emptied before each
@@ -1114,7 +1138,11 @@ changes first.
   (`_tracked_child`); a press that stops at once kills them
   (`_kill_live_children`: from the #702 handler's second press and from
   `_ctrl_c_stops_children`, the handler each backend's `__main__`
-  installs). A new owner of a subprocess passes `**_own_group_for(cmd)` and
+  installs); it also latches the script's `_STOP_TOOLS` (A-092, 2.31.1-dev11):
+  after it no tool starts — `_run_captured`, `_run_to_memory` and the
+  kept-open ExifTool raise OSError first (`_tools_stopped`) — so a worker
+  that was between two tools does not start the next one; the entry of
+  `_ctrl_c_finishes_the_run` and conftest empty it. A new owner of a subprocess passes `**_own_group_for(cmd)` and
   tracks its child; never start the BACKEND that way (the wizard's
   `_stream_child`: it must hear the press; it lets the backend end by
   itself, `_CHILD_STOP_GRACE` after a second press, and polls every 0.2 s:
@@ -1222,7 +1250,15 @@ changes first.
   lossless, `--buffering 0`, 16-bit RGB, 8-bit gray).
 - **Leftover temps.** `_ORPHAN_TEMP_RE` (identical in the four) matches the
   run's temps and ExifTool's own temp of one (`<temp>_exiftool_tmp`, #763);
-  a serve answer's `outputs` never lists one. A lone `--delete-skipped` is
+  a serve answer's `outputs` never lists one. Since 2.31.1-dev11 a temp is
+  removed only once older than the script's `_STAGING_MIN_AGE_SECONDS` by its
+  NEWEST date (`_newest_file_time`: mtime, ctime, birthtime; A-097: the
+  decoder removed the recompressor's live temp), `--clean-staging` takes only
+  a real uuid4 prefix (A-089), a staging folder or `TEMP_DIR` inside the input
+  is refused at the start (`_work_dir_in_input_problem`, A-088), and the box
+  rewrites (`_carry_source_boxes`, `reorder_jxl_boxes`) go through a temp and
+  `os.replace` (`_write_box_parts`; for a write path that is already a temp,
+  a temp of the same length — never 37 characters more, #754's kind). A lone `--delete-skipped` is
   inert in every child's refusals too, as their help says (#756).
 - **Re-run defaults differ per script**: the TIFF encoder/decoder default to
   smart sync (source newer than output), the JPEG transcoder skips existing

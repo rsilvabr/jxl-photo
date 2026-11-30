@@ -331,6 +331,40 @@ def touch(p, offset):
     os.utime(p, (t, t))
 
 
+def age_leftover_temps(folder, seconds=7200):
+    """Every date of the `.tmp` files in `folder` set `seconds` back, creation
+    included: what a run killed two hours ago leaves. Since 2.31.1-dev11
+    (A-097) the sweep of leftover temps removes one only when its NEWEST date
+    is older than the script's _STAGING_MIN_AGE_SECONDS (a younger one may
+    belong to a run in progress), and os.utime cannot move a creation date.
+    Returns their names."""
+    old = time.time() - seconds
+    names = []
+    for p in sorted(Path(folder).iterdir()):
+        if p.suffix != ".tmp" or not p.is_file():
+            continue
+        names.append(p.name)
+        os.utime(p, (old, old))
+        if os.name != "nt":
+            continue
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.HANDLE]
+        k32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                    ctypes.c_void_p]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k32.CreateFileW(str(p), 0x100, 7, None, 3, 0x02000000, None)
+        ft = int((old + 11644473600) * 10 ** 7)
+        f = wintypes.FILETIME(ft & 0xFFFFFFFF, ft >> 32)
+        k32.SetFileTime(h, ctypes.byref(f), ctypes.byref(f), ctypes.byref(f))
+        k32.CloseHandle(h)
+    return names
+
+
 def rmtree(path):
     """shutil.rmtree that also removes read-only files (fixtures rescued from
     CDs keep the attribute, and copy2 carries it over)."""
@@ -1304,6 +1338,9 @@ def interrupt_checks(A1, A2, A3):
           killed and not bad and not lost, f"finals={len(finals)} bad={bad} lost={lost}")
     # Masters finished before the kill are skipped by the sync; their TIFFs go
     # only with --delete-skipped, on the strength of their provenance.
+    # The killed run's temps are aged first: a temp younger than an hour is
+    # left by the next run on purpose (A-097, 2.31.1-dev11).
+    age_leftover_temps(e)
     rc, _ = run("k_enc_again", ARGS + ["--delete-skipped"])
     left_tif = [t.name for t in tifs if t.exists()]
     tmps = [p.name for p in e.iterdir() if p.suffix == ".tmp"]
@@ -1327,6 +1364,7 @@ def interrupt_checks(A1, A2, A3):
     check("recompressor killed in place: every file still there and decodable",
           killed and present == set(before) and not bad, f"bad={bad} missing="
           f"{sorted(set(before) - present)}")
+    age_leftover_temps(r)           # as above (A-097)
     rc, out = run("k_rec_again", RARGS)
     tmps = [p.name for p in r.iterdir() if p.suffix == ".tmp"]
     check("recompressor re-run: finishes, no .tmp left behind",

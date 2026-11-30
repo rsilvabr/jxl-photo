@@ -414,11 +414,30 @@ folders and ignore the output positional. An output folder INSIDE the input
 tree is scanned too: since 2.31.1-dev7 a run where one file's output would be
 another file this run takes as a source — even one the policy skips
 (`--on-unknown skip`) — stops before writing anything (exit 2, `Output would
-overwrite another source of this run`), like two sources on one output. That
-includes a second run over the same folders once the inner folder holds the
-first run's outputs (they are then sources too): keep an output folder you
-name yourself outside the input tree. The folders the other modes create
-themselves are skipped by name and are not concerned.
+overwrite another source of this run`), like two sources on one output. The
+folders the other modes create themselves are skipped by name and are not
+concerned.
+
+Since 2.31.1-dev11 a second run over the same folders works again when the
+marks prove it: a file in the inner folder whose `jxlphoto-src` (or, with
+`--provenance content`, `jxlphoto-srcsum`) is the master's, and whose encode
+record is the master's record plus a later encode — or the same record and the
+same `srcsum` (a verbatim copy, keep-smaller or the "copy" policy) — is the
+output of that master: it is not taken as a source (an INFO line counts
+them). The marks are read only when such a pair exists. It is all or nothing:
+with one file the marks do not prove, no file is taken out and the run is
+judged as before (exit 2 whenever a master would write there), the log naming
+each such file and why: a file without
+marks (a jbrd archive, another program's JXL), marks that cannot be read, a
+record that is not this master's plus a later encode (another master of the
+same TIFF, a master re-made at another distance or effort, outputs made with
+`--encode-tag off`). A derivative (`--output-icc`, resize, sharpening) in that
+layout still ends with exit 2 from the second run on (it carries no
+`jxlphoto-src`); `--no-overwrite-guard` changes nothing here, and the wizard
+still treats the layout as in place. The simplest layout stays an output
+folder outside the input, or one named like the script's own
+(`recompressed_jxl`, `JXL_recompressed`, `JXL_small`, `16B_JXL_small` or the
+names set in its settings), which the scan leaves out.
 
 **Overwriting a foreign output is refused, in every mode.** A sync/`--overwrite`
 run that would re-encode over an existing output whose
@@ -516,10 +535,15 @@ run vetoes the replacement of
 the whole group (`GROUP HELD IN PLACE`, the re-encodes discarded). The
 all-or-nothing rule the delete gate applies to deletion therefore extends
 to the replacement itself, and no document is ever left spread across two
-generations. When the group markers cannot be read at all (an ExifTool
-failure), no file of the run is replaced in place: each is an error, left
-as it is, and the next run tries again — a page replaced alone could split
-a document. A page whose re-encode is no smaller than the original
+generations. When the group markers of some files cannot be read (an
+ExifTool failure, an XMP it cannot parse), those files are not replaced, and
+neither is any page of a multi-page group in their folders whose declared
+page count (`jxlphoto-pages`) is not the number of its pages read — each is an
+error, left as it is, and the next run tries again; the line names the files
+(since 2.31.1-dev11: before, one such file held every in-place file of the
+run). A file of that folder read without a group marker, and a group whose
+pages are all there and read, are replaced. A read that names no file holds
+every in-place file, as before. A page whose re-encode is no smaller than the original
 (keep-smaller) holds its group the same way, and the line says so: such a
 group is re-encoded, and held, on every run — `--no-keep-smaller` replaces
 it whole.
@@ -968,9 +992,14 @@ input / output        Input JXL file or folder / optional output (modes 0 and 2;
                       overwrite guard" in behavior_and_limitations.md
 --staging DIR         Staging directory on a fast SSD (overrides TEMP2_DIR). A move
                       out of it to another drive is read back and compared
-                      (VERIFY_STAGING_COPY; always in a run that deletes)
---clean-staging       Sweep staging leftovers older than 1h before the run
-                      (nothing while another run uses the same staging folder)
+                      (VERIFY_STAGING_COPY; always in a run that deletes). A
+                      staging folder or TEMP_DIR inside the input folder is
+                      refused (exit 2)
+--clean-staging       Sweep staging leftovers older than 1h before the run, by
+                      their newest date (creation included) and only names
+                      with a uuid4 prefix (nothing while another run uses the
+                      same staging folder). A leftover temp beside an output
+                      is removed by a run that writes it only once that old
 --no-preflight        Skip the advisory free-space check (it counts only the
                       files this run writes: up-to-date outputs in a sync
                       and policy skips are left out)
@@ -1013,7 +1042,10 @@ empty = off), else `.jxl_script_settings.json` next to the scripts, else the
 same name in the user profile. Only the settings this script lists in
 `_OVERLAY_SETTINGS` are taken, each checked against its type, range or
 choices; the safety settings (deletion, confirmations, guards, verification
-thresholds, `OVERWRITE`, `STRIP_METADATA`, `EMBED_ICC_IN_JXL`) never are. The log names the file
+thresholds, `OVERWRITE`, `STRIP_METADATA`, `EMBED_ICC_IN_JXL`, and since
+2.31.1-dev11 the guards against a lossy re-encode `ON_UNKNOWN`,
+`ON_REGENERATION`, `JBRD_POLICY` and `KEEP_SMALLER`: set them here, at the top
+of the script, or with their flags) never are. The log names the file
 and every setting it changed (`Script settings overlay: <file>: N value(s):
 ...`) and every entry it refused. A flag on the command line still wins over
 both.

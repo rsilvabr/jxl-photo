@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev10"
+TOOLKIT_VERSION = "2.31.1-dev11"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -160,6 +160,10 @@ _abort_reason = None
 _ctrl_c_seen = False        # Ctrl+C pressed during this run (#702)
 _ctrl_c_armed = True        # False while a planning still stops at once
 _LIVE_CHILDREN = {}         # the tools running now, id -> Popen (C4: _kill_live_children)
+# Set by a press that stops at once (_kill_live_children, A-092): no tool
+# starts after it (_run_captured, _run_to_memory, the kept-open ExifTool).
+# Emptied when a run's Ctrl+C handler is entered.
+_STOP_TOOLS = set()
 
 
 # (size, mtime_ns) of every source as this run was about to READ it, keyed by
@@ -193,6 +197,11 @@ _ORIGIN_UNREAD_IN_PLACE = ("its marks could not be read: the re-encode carries n
 _MPG_UNREAD_IN_PLACE = ("group markers could not be read: not replaced (a page of a "
                         "multi-page document must not be replaced without its "
                         "siblings; run again once ExifTool reads them)")
+# R3-S1 (2.31.1-dev11): a page of a group in the folder of a file whose marks
+# could not be read, when its group cannot be proven complete.
+_MPG_GROUP_UNPROVEN = ("its multi-page group could not be proven complete (a file in "
+                       "its folder could not be read): not replaced (fail closed; run "
+                       "again once ExifTool reads that file)")
 
 
 def _discard_in_place_temp(it) -> None:
@@ -808,7 +817,11 @@ _OVERLAY_SAFETY_SETTINGS = frozenset({
     "STORE_MD5", "OVERWRITE_GUARD", "VERIFY_ROUNDTRIP", "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
-    "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL"})
+    "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL",
+    # The recompressor's guards against a lossy re-encode (the owner's
+    # decision #15, 2.31.1-dev11): chosen per run or in the script, never by
+    # the overlay.
+    "ON_UNKNOWN", "ON_REGENERATION", "JBRD_POLICY", "KEEP_SMALLER"})
 
 
 def _settings_overlay_path(*a, **k): return _common._settings_overlay_path(_G, *a, **k)
@@ -841,14 +854,12 @@ _OVERLAY_SETTINGS = {
     "VERIFY_STAGING_COPY": ("bool",),
     "WORKER_MEMORY_FRACTION": ("float", 0.0, 2.0),   # 0 = no cap; above 1 trusts the estimate
     "WORKER_MEMORY_LIMIT": ("choice", "both", "commit", "physical"),
+    # ON_UNKNOWN, ON_REGENERATION, JBRD_POLICY and KEEP_SMALLER are safety
+    # settings since 2.31.1-dev11 (the owner's decision #15): not here.
     "ON_DOWNGRADE": ("choice", "ask", "copy", "skip", "convert"),
-    "ON_REGENERATION": ("choice", "ask", "copy", "skip", "convert"),
-    "ON_UNKNOWN": ("choice", "ask", "copy", "skip", "convert"),
     "ON_SCAN": ("choice", "ask", "copy", "skip", "convert"),
     "SCAN_SCOPE": ("choice", "all", "raw"),
     "SCANNER_SOFTWARE": ("strs",),
-    "JBRD_POLICY": ("choice", "copy", "skip", "convert"),
-    "KEEP_SMALLER": ("bool",),
     "FAST_COLOR_CONVERSION": ("bool",),
     "EXPLORER_THUMBNAIL": ("choice", "auto", "on", "off"),
     "EXPLORER_THUMBNAIL_SIZE": ("int", 64, 2048),
@@ -1348,14 +1359,18 @@ def _sweep_swap_leftovers(finals) -> None:
 def _abort_on_duplicate_outputs(*a, **k): return _common._abort_on_duplicate_outputs(_G, *a, **k)
 
 
-def _abort_on_output_over_a_source(items) -> None:
+def _abort_on_output_over_a_source(items, why=None) -> None:
     """A-010: exit 2, before anything is written, when an item that writes
     (not in place) has as its destination ANOTHER source of this same run —
     one the policy may have told to skip (--on-unknown skip). Mode 2 with the
     output folder inside the input tree took `16B_JXL\\from_lightroom\\x.jxl`
     as a source (SKIP (policy)) and overwrote it with the re-encode of
     `16B_JXL\\x.jxl` in the same run. Every source counts, whatever its action;
-    the duplicate abort only ever saw the writing items."""
+    the duplicate abort only ever saw the writing items.
+
+    `why` ({normcase(source): reason}, from _drop_own_outputs_from_sources):
+    why such a source could not be proven to be this run's own output; each
+    ERROR line says it (2.31.1-dev11)."""
     sources = {}
     for it in items:
         sources.setdefault(os.path.normcase(str(it["src"])), it["src"])
@@ -1368,14 +1383,128 @@ def _abort_on_output_over_a_source(items) -> None:
             hits.append((it["src"], sources[key]))
     if not hits:
         return
+    why = why or {}
+    # The files that could not be proven first, each with its reason: with
+    # one of them no file of the output folder is taken out of the sources
+    # (_drop_own_outputs_from_sources, all or nothing), so the pairs below
+    # may all be proven ones — the cause is these.
+    for key in sorted(why)[:10]:
+        logger.error(f"Not proven to be the output of one of this run's sources: "
+                     f"{sources.get(key, key)} ({why[key]})")
+    if len(why) > 10:
+        logger.error(f"... and {len(why) - 10} more not proven")
     for src, other in hits[:10]:
-        logger.error(f"Output would overwrite another source of this run: {src} -> {other}")
+        reason = why.get(os.path.normcase(str(other)))
+        logger.error(f"Output would overwrite another source of this run: {src} -> {other}"
+                     + (f" ({reason})" if reason else ""))
     if len(hits) > 10:
         logger.error(f"... and {len(hits) - 10} more")
     logger.error("Aborting: an output path is another file this run takes as a source "
                  "(the output folder is inside the input tree?). Nothing was written. "
-                 "Pick an output folder outside the input, or another mode.")
+                 "Pick an output folder outside the input, or one named "
+                 + ", ".join(sorted(_own_output_folder_names()))
+                 + " (the scan leaves those out), or another mode.")
     sys.exit(2)
+
+
+def _lineage_chain(info) -> list:
+    """The encode record of one _read_encode_params_batch entry as a list of
+    (d, e) — numbers where they convert, the text otherwise."""
+    entries, _stored = _merge_lineage_blocks(info.get("desc") or "",
+                                             info.get("software") or "",
+                                             info.get("history") or "")
+    chain = []
+    for d, e in entries:
+        try:
+            chain.append((float(d), int(e)))
+        except (TypeError, ValueError):
+            chain.append((d, e))
+    return chain
+
+
+def _own_output_proof(out_info, src_info):
+    """None when the file at an item's destination (`out_info`, its
+    _read_encode_params_batch entry) is PROVEN to be that item's own output
+    (`src_info`: the item's source), else the reason it is not (2.31.1-dev11,
+    the owner's decision of 30/11). Pure. Proven only when all hold:
+      1. both were read;
+      2. the same source marks (_markers_match under PROVENANCE_CHECK) — a
+         file without marks (a jbrd, another program's JXL) never passes;
+      3. the source's encode record is not empty and is a PREFIX of the
+         destination's, which is either longer (one encode more of the same
+         chain: what a re-encode of this item writes) or equal with the same
+         jxlphoto-srcsum on both (the verbatim copy keep-smaller or the
+         "copy" policy leave)."""
+    if (not out_info or not src_info or out_info.get("unread", True)
+            or src_info.get("unread", True)):
+        return "its marks could not be read"
+    if not _markers_match(out_info, src_info, PROVENANCE_CHECK):
+        return "it carries no marks naming the same source"
+    mine, there = _lineage_chain(src_info), _lineage_chain(out_info)
+    if mine and there[:len(mine)] == mine and (
+            len(there) > len(mine)
+            or (src_info.get("srcsum") and src_info.get("srcsum") == out_info.get("srcsum"))):
+        return None
+    return "its encode record is not this file's record plus a later encode"
+
+
+def _drop_own_outputs_from_sources(items):
+    """(items, unproven): the sources of this run that are PROVEN to be the
+    output of another of its items (_own_output_proof) are taken out.
+
+    Mode 2 with an output folder of free name INSIDE the input (`<lib>
+    "<lib>\\small copies" --mode 2`): from the second run on, every output of
+    the first is found as a source, and every master names it as its
+    destination — A-010's refusal then ended every run with exit 2. A pair
+    (A writes onto B's path, A not in place) is read once, in ONE batch, only
+    when there is one (no pair: no read at all). B is proven only when every
+    pair onto it is, and unproven[normcase(B)] says why it is not.
+
+    ALL OR NOTHING (the review of R8a): one file that cannot be proven and
+    NO file leaves the sources — the run is then judged exactly as before
+    this exception, on the same list (A-010's abort, which names the file
+    and the reason). Taking out only the proven ones left the unproven file
+    as an ordinary source of the run whenever its own master did not write
+    (a policy skip, marks that could not be read): A-010's abort, which only
+    looks at items that write, no longer ended the run, and that file — an
+    earlier generation, another master's copy — was re-encoded IN PLACE
+    under --delete-confirm-off, where the run used to exit 2."""
+    by_src = {os.path.normcase(str(it["src"])): it for it in items}
+    pairs = []
+    for a in items:
+        if a.get("in_place"):
+            continue
+        b = by_src.get(os.path.normcase(str(a["final"])))
+        if b is None or b is a:
+            continue
+        pairs.append((a, b))
+    if not pairs:
+        return items, {}
+    wanted = {}
+    for a, b in pairs:
+        for p in (a["src"], b["src"]):
+            wanted.setdefault(str(p), p)
+    info = _read_encode_params_batch(list(wanted.values()))
+    unproven = {}
+    targets = {}
+    for a, b in pairs:
+        key = os.path.normcase(str(b["src"]))
+        targets[key] = b
+        reason = _own_output_proof(info.get(str(b["src"])), info.get(str(a["src"])))
+        if reason is not None and key not in unproven:
+            unproven[key] = reason
+    if unproven:
+        logger.warning(f"{len(unproven)} of the {len(targets)} file(s) in the output folder "
+                       f"that this run's sources would write could not be proven to be "
+                       f"their own outputs: none is taken out of the sources (all or "
+                       f"nothing)")
+        return items, unproven
+    drop = {id(b) for b in targets.values()}
+    if drop:
+        logger.info(f"{len(drop)} file(s) in the output folder are outputs of this run's own "
+                    f"sources (same source marks, a later encode of the same record): not "
+                    f"taken as sources")
+    return [it for it in items if id(it) not in drop], unproven
 
 def setup_logger(*a, **k): return _common.setup_logger(_G, *a, **k)
 
@@ -1748,11 +1877,14 @@ def _read_encode_params_batch(paths: list) -> dict:
     ON_UNKNOWN policy, convert by default), and a lossless film scan was
     re-encoded lossy in place past every guard (Fable's sweep, 2026-11-22).
     'pixels' is width*height (0 = unknown), read in the same exiftool call for the worker memory cap.
+    'src' / 'srcsum' are the jxlphoto-src / jxlphoto-srcsum marks of the same
+    dc:Relation (None when absent; 2.31.1-dev11, _own_output_proof).
     """
     info = {str(p): {"desc": "", "software": "", "history": "", "comment": "",
                      "params": None, "gen": 0,
                      "pixels": 0, "width": 0, "height": 0, "origin": None,
-                     "scan": None, "thumb": False, "unread": True}
+                     "scan": None, "thumb": False, "src": None, "srcsum": None,
+                     "unread": True}
             for p in paths}
     index = {os.path.normcase(str(p)): str(p) for p in paths}
     # Quiet while it is fast (a warm cache); then a line per batch, at the
@@ -1822,6 +1954,18 @@ def _read_encode_params_batch(paths: list) -> dict:
                 if t.startswith(ORIGIN_PREFIX) and len(t) > len(ORIGIN_PREFIX):
                     origin = t[len(ORIGIN_PREFIX):]
                     break
+            # The source marks, from the same dc:Relation (2.31.1-dev11, the
+            # owner's decision of 30/11): _drop_own_outputs_from_sources
+            # proves with them that a file in the output folder is the
+            # output of this run's own source. Read like
+            # _read_source_markers_batch reads them; None when absent.
+            marks = {"src": None, "srcsum": None}
+            for t in rel_values:
+                t = str(t).strip()
+                if t.startswith(SRC_PREFIX):
+                    marks["src"] = t[len(SRC_PREFIX):]
+                elif t.startswith(SRCSUM_PREFIX):
+                    marks["srcsum"] = t[len(SRCSUM_PREFIX):]
             # A-037 (the owner's decision #24): a lossy JXL the transcoder
             # wrote before 2.31.1-dev10 carries no encode record — "lossy,
             # distance unknown", one generation the chain never saw
@@ -1845,6 +1989,7 @@ def _read_encode_params_batch(paths: list) -> dict:
                                           or _is_camera_thumbnail_page(
                                               rel_values, width, height)),
                                 "mask": _is_mask_page(rel_values),
+                                "src": marks["src"], "srcsum": marks["srcsum"],
                                 "unread": False}
 
     def on_error(chunk, e):
@@ -4114,9 +4259,9 @@ def process_group(items, workers: int):
             # in-place page belongs with which: none of them is converted
             # (main's _hold_incomplete_in_place_groups does the same when
             # its own read fails).
-            logger.error("Group markers could not be read: the in-place files of this "
-                         "run were NOT replaced (fail closed) — fix the exiftool failure "
-                         "and run again")
+            logger.error(f"Group markers could not be read for: {_named_unanswered()} — "
+                         f"the in-place files of this run were NOT replaced (fail closed); "
+                         f"run again once ExifTool can read them")
             _held_ids = {id(it) for it in _in_place_items}
             for it in _in_place_items:
                 results[str(it["src"])] = ("error", str(it["final"]))
@@ -4229,7 +4374,10 @@ def process_group(items, workers: int):
                     logger.error(f"  REPLACE FAILED, original kept; the "
                                  f"complete re-encode is at {dest_tmp} "
                                  f"(rename it over the original once the "
-                                 f"problem is fixed) | {final_path.name} | {e}")
+                                 f"problem is fixed — a run that writes "
+                                 f"{final_path.name} removes it once it is "
+                                 f"older than {_STAGING_MIN_AGE_SECONDS} s) | "
+                                 f"{final_path.name} | {e}")
                     moved = False
         else:
             try:
@@ -4627,6 +4775,10 @@ def _read_mpg_markers(paths: list):
     index = {os.path.normcase(str(p)): str(p) for p in paths}
     complete = True
     answered = set()
+    # Which files got no answer (R3-S1, 2.31.1-dev11): the in-place hold and
+    # the delete gate name them; the hold keeps only what they leave unproven.
+    # Filled by THIS read (the state of the last one).
+    _MPG_UNANSWERED.clear()
 
     def on_data(chunk, r, data):
         for entry in data:
@@ -4651,16 +4803,33 @@ def _read_mpg_markers(paths: list):
     def unread(chunk, _why):
         nonlocal complete
         complete = False
+        _MPG_UNANSWERED.update(os.path.normcase(str(p)) for p in chunk)
 
     def on_done(chunk):
         nonlocal complete
-        if any(os.path.normcase(str(p)) not in answered for p in chunk):
-            complete = False
+        for p in chunk:
+            if os.path.normcase(str(p)) not in answered:
+                complete = False
+                _MPG_UNANSWERED.add(os.path.normcase(str(p)))
         answered.clear()
 
     _exiftool_batch(paths, _RELATION_BATCH_HEAD, "Multipage markers", on_data,
                     on_no_output=unread, on_error=unread, on_done=on_done, strict=True)
     return mpg, complete
+
+
+# The files the last _read_mpg_markers got no answer for (normcase paths).
+# State of the script, emptied by each read (R3-S1).
+_MPG_UNANSWERED = set()
+
+
+def _named_unanswered(limit=10) -> str:
+    """The files of _MPG_UNANSWERED, the first `limit` by name, for a log line."""
+    names = sorted(Path(p).name for p in _MPG_UNANSWERED)
+    if not names:
+        return "(no file named: a batch failed)"
+    more = f" and {len(names) - limit} more" if len(names) > limit else ""
+    return ", ".join(names[:limit]) + more
 
 
 def _read_mpg_pages_batch(paths: list):
@@ -4858,6 +5027,39 @@ def _foreign_overwrite_refusals(items):
     return refused
 
 
+def _in_place_unproven(in_place, mpg_of, unanswered) -> dict:
+    """{id(item): reason} of the in-place items to hold after a group-marker
+    read that left `unanswered` (normcase paths) without an answer (R3-S1):
+    each such file, and in its folder every item of a group whose declared
+    page count (jxlphoto-pages, _read_mpg_pages_batch) is not, on every page,
+    the number of its pages read here. No file named: every item (the old
+    rule)."""
+    if not unanswered:
+        return {id(it): _MPG_UNREAD_IN_PLACE for it in in_place}
+    held, folders = {}, set()
+    for it in in_place:
+        if os.path.normcase(str(it["src"])) in unanswered:
+            held[id(it)] = _MPG_UNREAD_IN_PLACE
+            folders.add(os.path.normcase(str(it["src"].parent)))
+    grouped = [it for it in in_place if id(it) not in held
+               and os.path.normcase(str(it["src"].parent)) in folders
+               and mpg_of.get(str(it["src"]))]
+    if not grouped:
+        return held
+    totals, _complete = _read_mpg_pages_batch([it["src"] for it in grouped])
+    members = {}
+    for it in grouped:
+        members.setdefault((os.path.normcase(str(it["src"].parent)),
+                            mpg_of[str(it["src"])]), []).append(it)
+    for group in members.values():
+        if all(type(totals.get(str(m["src"]))) is int
+               and totals.get(str(m["src"])) == len(group) for m in group):
+            continue                    # every declared page is here and read
+        for m in group:
+            held[id(m)] = _MPG_GROUP_UNPROVEN
+    return held
+
+
 def _hold_incomplete_in_place_groups(items):
     """All-or-nothing for multi-page documents REPLACED IN PLACE (mode 8, or
     mode 0 without an output folder).
@@ -4871,26 +5073,47 @@ def _hold_incomplete_in_place_groups(items):
     the same rule to in-place replacement. Every runnable in-place page of an
     incomplete group is demoted to skip (nothing is replaced).
 
-    Markers unreadable -> fail CLOSED (A-085, the owner's decision #2): no
-    page can be tied to its group, so a page swapped alone could leave one
-    document in two generations; every runnable in-place item becomes
-    "skip_unread" (an error of the file: not replaced, the next run tries
-    again) — the delete gate's rule for the same failure.
+    Markers unreadable -> fail CLOSED (A-085, the owner's decision #2): a
+    page that cannot be tied to its group could leave one document in two
+    generations. Since 2.31.1-dev11 (R3-S1) what is held is what cannot be
+    proven, not the whole run: each file with no answer, and in ITS folder
+    every page of a group whose declared page count (jxlphoto-pages) is not
+    the number of its pages read — "skip_unread", an error of the file (not
+    replaced, the next run tries again). A file of that folder read without a
+    group marker, and a group whose declared pages are all there and read,
+    are replaced. Any doubt (no file named, a count that cannot be read):
+    held. A read that names no file holds every in-place item, as before.
     """
     in_place = [it for it in items if it["in_place"]]
     if len(in_place) < 2:
         return
     mpg_of, _complete = _read_mpg_markers([it["src"] for it in in_place])
     if not _complete:
+        # Only names of THIS read's files count (a reader that names none:
+        # every in-place item is held, the old rule).
+        unanswered = set(_MPG_UNANSWERED) & {os.path.normcase(str(it["src"]))
+                                             for it in in_place}
+        held = _in_place_unproven(in_place, mpg_of, unanswered)
+        n_held = 0
         for it in in_place:
+            if id(it) not in held:
+                continue
+            n_held += 1                 # held, whatever its action already was
             if not _action_runs(it["action"]):
                 continue
             it["action"] = "skip_unread"
-            it["reason"] = _MPG_UNREAD_IN_PLACE
-        logger.error("Group markers could not be read: the in-place files of this run "
-                     "were NOT replaced (fail closed) — fix the exiftool failure and "
-                     "run again")
-        return
+            it["reason"] = held[id(it)]
+        if unanswered:
+            logger.error(f"Group markers could not be read for: {_named_unanswered()} — "
+                         f"{n_held} in-place file(s) were NOT replaced (those, and the "
+                         f"multi-page groups in their folders that could not be proven "
+                         f"complete; fail closed); the others were planned as usual. Run "
+                         f"again once ExifTool can read them")
+        else:
+            logger.error("Group markers could not be read (a batch failed, no file "
+                         "named): the in-place files of this run were NOT replaced "
+                         "(fail closed) — run again once ExifTool can read them")
+        in_place = [it for it in in_place if id(it) not in held]
     groups = {}
     for it in in_place:
         g = mpg_of.get(str(it["src"]))
@@ -5049,9 +5272,9 @@ def _delete_gate(items, results, promoted, workers=1):
         # marker read failed was treated as a lone group and deleted while the
         # siblings that complete its document could be kept (or vice versa).
         _delete_stats["kept"] += len(deletables)
-        logger.error("Group markers could not be read for the whole run — "
-                     "NOTHING will be deleted (fail closed). Fix the exiftool "
-                     "failure and re-run; the outputs are already written.")
+        logger.error(f"Group markers could not be read for: {_named_unanswered()} — "
+                     f"NOTHING will be deleted (fail closed). Fix the exiftool "
+                     f"failure and re-run; the outputs are already written.")
         gate_errors.append(("(delete gate)", "group markers could not be read for the "
                             "whole run — nothing was deleted"))
         return gate_errors
@@ -5772,6 +5995,7 @@ def build_parser():
 
 _work_dir_problem = _common._work_dir_problem
 _percent_temp_problem = _common._percent_temp_problem
+_work_dir_in_input_problem = _common._work_dir_in_input_problem
 _long_temp_problem = _common._long_temp_problem
 
 
@@ -5981,6 +6205,12 @@ def _configure_run(parser, args):
         if _why:
             parser.error(_why)
 
+    # A-088: the staging folder or TEMP_DIR inside the input tree, before
+    # either is made below.
+    _why = _work_dir_in_input_problem(
+        args.input, ("the staging folder", args.staging or TEMP2_DIR), ("TEMP_DIR", TEMP_DIR))
+    if _why:
+        parser.error(_why)
     _check_dir(TEMP_DIR, "TEMP_DIR", dry_run_uses_it=True)
     # A '%' in the temp folder: ExifTool cannot keep its own files there.
     _why = _percent_temp_problem(TEMP_DIR)
@@ -6405,6 +6635,14 @@ def main():
                      f"another folder (1-7).")
         sys.exit(2)
 
+    # An output folder inside the input (2.31.1-dev11, the owner's decision
+    # of 30/11): a file there that its marks prove to be the output of one of
+    # this run's sources is not a source. BEFORE the up-to-date check and the
+    # classification: left among the sources, an own output would be asked
+    # about (ON_DOWNGRADE "ask"). In a dry run too. What cannot be proven
+    # stays, and A-010's abort below names why.
+    items, _own_unproven = _drop_own_outputs_from_sources(items)
+
     if not items:
         logger.warning("Nothing to process after folder-mode filtering.")
         emit_summary_json(args.summary_json, ok=0, overwritten=0, skipped=0,
@@ -6561,7 +6799,7 @@ def main():
     # a collision whether or not this run happens to write it.
     _planned_outputs.clear()        # run-scoped (#615)
     _promoted_identity.clear()      # run-scoped (#618)
-    _abort_on_output_over_a_source(items)
+    _abort_on_output_over_a_source(items, _own_unproven)
     _abort_on_duplicate_outputs(
         [(it["src"], it["final"]) for it in items
          if _action_writes(it["action"])])

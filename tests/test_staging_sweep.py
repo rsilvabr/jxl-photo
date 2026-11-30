@@ -26,12 +26,32 @@ import jxl_jpeg_transcoder as tr
 BACKENDS = pytest.mark.parametrize(
     "mod", [enc, dec, tr], ids=["encoder", "decoder", "transcoder"])
 
-HEX32 = "0123456789abcdef" * 2   # exactly 32 hex chars, like uuid4().hex
+# A real uuid4().hex (version nibble 4, variant 8): only those are swept
+# since 2.31.1-dev11 (A-089).
+HEX32 = "0123456789ab4def8123456789abcdef"
 
 
 def _stale(p: Path, hours=2):
+    """Every date of `p` in the past: since 2.31.1-dev11 (A-089) the sweep
+    reads the NEWEST date, creation included, which os.utime cannot move."""
     old = time.time() - hours * 3600
     os.utime(p, (old, old))
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.HANDLE]
+        k32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                    ctypes.c_void_p]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k32.CreateFileW(str(p), 0x100, 7, None, 3, 0x02000000, None)
+        ft = int((old + 11644473600) * 10 ** 7)
+        f = wintypes.FILETIME(ft & 0xFFFFFFFF, ft >> 32)
+        assert k32.SetFileTime(h, ctypes.byref(f), ctypes.byref(f), ctypes.byref(f))
+        k32.CloseHandle(h)
 
 
 def _leftover(d: Path, name="foto_p0.jxl", prefix=HEX32, stale=True):
@@ -83,7 +103,7 @@ def test_recent_files_survive(mod, tmp_path):
     """A file still being written belongs to a run in flight -- possibly a
     concurrent one sharing this directory."""
     fresh = _leftover(tmp_path, name="fresh_p0.jxl", stale=False)
-    _leftover(tmp_path, prefix="f" * 32)
+    _leftover(tmp_path, prefix="f" + HEX32[1:])
 
     removed, _ = mod._clean_staging(str(tmp_path))
 

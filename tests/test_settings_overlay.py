@@ -181,6 +181,37 @@ def test_the_overlay_sets_checks_and_refuses(tmp_path):
     assert r["o"]["path"] == str(path)
 
 
+_R8A_GUARDS = ("ON_UNKNOWN", "ON_REGENERATION", "JBRD_POLICY", "KEEP_SMALLER")
+
+
+def test_r8a_the_recompressor_guards_are_safety_settings(tmp_path):
+    """Decision #15 (2.31.1-dev11): ON_UNKNOWN, ON_REGENERATION, JBRD_POLICY and
+    KEEP_SMALLER are never taken from the overlay, and the audit says so."""
+    path = _overlay(tmp_path, {"jxl_recompressor": {
+        "ON_UNKNOWN": "skip", "KEEP_SMALLER": False, "ON_REGENERATION": "convert",
+        "JBRD_POLICY": "convert", "ON_DOWNGRADE": "skip"}})
+    r = _values("jxl_recompressor", list(_R8A_GUARDS) + ["ON_DOWNGRADE"], path, tmp_path)
+    clean = _values("jxl_recompressor", list(_R8A_GUARDS), "", tmp_path)
+    for name in _R8A_GUARDS:
+        assert r["v"][name] == clean["v"][name], name
+    assert r["v"]["ON_DOWNGRADE"] == "skip"           # still the overlay's (closed decision)
+    assert r["o"]["applied"] == ["ON_DOWNGRADE"]
+    text = " ".join(r["o"]["warnings"])
+    for name in _R8A_GUARDS:
+        assert f"{name} is a safety setting" in text, (name, text)
+
+
+def test_r8a_menu_s_does_not_list_the_recompressor_guards(tmp_path, monkeypatch):
+    monkeypatch.setenv("JXLPHOTO_SETTINGS", str(tmp_path / HOSTILE / "o.json"))
+    wp, menu = _menu(tmp_path, monkeypatch, {"settings.script": ["1", "2", "3", "4", "0"],
+                                             "settings.pick": ["", "", "", ""]})
+    menu.script_settings_flow()
+    text = "\n".join(menu._ui.output)
+    for name in _R8A_GUARDS:
+        assert not re.search(rf"^\s*\d+\s+{name}\s", text, re.M), name
+    assert re.search(r"^\s*\d+\s+ON_DOWNGRADE\s", text, re.M)
+
+
 def test_a_derived_setting_follows_its_source(tmp_path):
     one = _overlay(tmp_path, {"jxl_recompressor": {"CJXL_TIMEOUT": 4321}})
     assert _values("jxl_recompressor", ["CJXL_TIMEOUT", "EXIFTOOL_TIMEOUT"], one,

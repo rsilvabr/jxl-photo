@@ -61,9 +61,39 @@ def _jxl(tmp_path, dest, distance):
 
 
 def _orphan(folder, name, data=b"partial"):
+    """A leftover of a run killed two hours ago: every date old (since
+    2.31.1-dev11, A-097, a temp younger than _STAGING_MIN_AGE_SECONDS by its
+    newest date may be a live run's, and stays)."""
     p = folder / name
     p.write_bytes(data)
+    import time
+    _age_every_date(p, time.time() - 7200)
     return p
+
+
+def _age_every_date(p, old):
+    """Modification AND creation dates of `p` set to `old`: since 2.31.1-dev11
+    (A-089, A-097) a sweep reads a file's NEWEST date, which os.utime alone
+    cannot move back."""
+    import os
+    os.utime(p, (old, old))
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.HANDLE]
+    k32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.CreateFileW(str(p), 0x100, 7, None, 3, 0x02000000, None)
+    ft = int((old + 11644473600) * 10 ** 7)
+    f = wintypes.FILETIME(ft & 0xFFFFFFFF, ft >> 32)
+    assert k32.SetFileTime(h, ctypes.byref(f), ctypes.byref(f), ctypes.byref(f))
+    k32.CloseHandle(h)
 
 
 @pytest.mark.parametrize("mod", [enc, dec, tra, rec], ids=lambda m: m.__name__)

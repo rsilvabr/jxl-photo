@@ -299,7 +299,11 @@ def test_main_keeps_the_settings_edited_in_the_script(monkeypatch, tmp_path):
     literal: a user who set EXPORT_MARKER = "_PRINT" (or turned DELETE_CONFIRM
     off, or set TEMP2_DIR) in the file must not see it silently reverted. The
     first round-43 fix assigned "_EXPORT"/"path"/True literally."""
-    (tmp_path / "a.jpg").write_bytes(_FAKE_JPEG)
+    # The input apart from the staging folder: one inside the input is refused
+    # since 2.31.1-dev11 (A-088).
+    src = tmp_path / "in"
+    src.mkdir()
+    (src / "a.jpg").write_bytes(_FAKE_JPEG)
     staging = tmp_path / "ssd_staging"
     for name, value in (("EXPORT_MARKER", "_PRINT"),
                         ("EXPORT_JPEG_SUBFOLDER", "WEB"),
@@ -308,7 +312,7 @@ def test_main_keeps_the_settings_edited_in_the_script(monkeypatch, tmp_path):
                         ("STORE_MD5", False),
                         ("TEMP2_DIR", str(staging))):
         monkeypatch.setitem(tr._RUN_DEFAULTS, name, value)
-    _main_argv(monkeypatch, [str(tmp_path), "--dry-run"])
+    _main_argv(monkeypatch, [str(src), "--dry-run"])
     tr.main()
     assert tr.EXPORT_MARKER == "_PRINT"
     assert tr.EXPORT_JPEG_SUBFOLDER == "WEB"

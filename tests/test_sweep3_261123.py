@@ -709,6 +709,10 @@ def test_c5_exiftools_own_temp_of_our_temp_is_an_orphan(tmp_path, script):
     left.write_bytes(b"x" * 64)
     other = out / f"{'fb0a65f2' * 4}_other.tif.tmp_exiftool_tmp"
     other.write_bytes(b"x")
+    # Leftovers of a run killed long ago (A-097: a young temp may be a live run's).
+    import time
+    for _f in (left, other):
+        _age_every_date(_f, time.time() - 7200)
     assert mod._sweep_orphan_temps([final]) == 1
     assert not left.exists() and other.exists()
 
@@ -887,3 +891,28 @@ def test_review_l3_padding_and_a_motion_photo_set_to_0(tmp_path):
     assert tr._jpeg_trailer_reason(f) is None
     f.write_bytes(base[:2] + seg.replace(b'"0"', b'"1"') + base[2:])
     assert tr._jpeg_trailer_reason(f) == "a Motion Photo's video"
+
+
+def _age_every_date(p, old):
+    """Modification AND creation dates of `p` set to `old`: since 2.31.1-dev11
+    (A-089, A-097) a sweep reads a file's NEWEST date, which os.utime alone
+    cannot move back."""
+    import os
+    os.utime(p, (old, old))
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.HANDLE]
+    k32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.CreateFileW(str(p), 0x100, 7, None, 3, 0x02000000, None)
+    ft = int((old + 11644473600) * 10 ** 7)
+    f = wintypes.FILETIME(ft & 0xFFFFFFFF, ft >> 32)
+    assert k32.SetFileTime(h, ctypes.byref(f), ctypes.byref(f), ctypes.byref(f))
+    k32.CloseHandle(h)

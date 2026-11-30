@@ -591,10 +591,14 @@ Options:
   --depth 8|16        Output bit depth (overrides DJXL_OUTPUT_DEPTH setting)
   --compression TYPE  TIFF compression: uncompressed, lzw, or zip (default: zip)
   --no-preview        Skip JPEG preview generation (smaller TIFF files)
-  --staging PATH     Staging directory for output files
+  --staging PATH     Staging directory for output files (refused, exit 2, when
+                     it or TEMP_DIR is inside the input folder; a leftover temp
+                     beside an output is removed by a later run only once it is
+                     an hour old: a younger one may be another run's)
   --clean-staging Before converting, delete staging leftovers from EARLIER runs
                   (failed outputs kept for inspection). Only files this tool
-                  wrote, never subfolders, and nothing touched in the last hour
+                  wrote (a uuid4 name prefix), never subfolders, and nothing
+                  younger than an hour by its newest date, creation included
                   (a concurrent run may still own it). Sweeps the EFFECTIVE
                   staging dir, so it works with TEMP2_DIR set in the script and
                   no --staging flag. Never runs under --dry-run. Sweeps nothing

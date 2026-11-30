@@ -130,7 +130,11 @@ def test_script_set_staging_dir_is_validated(tmp_path, monkeypatch, capsys):
     _defaults = getattr(enc, "_RUN_DEFAULTS", None)
     if _defaults is not None:
         monkeypatch.setitem(_defaults, "TEMP2_DIR", str(blocker / "sub"))
-    monkeypatch.setattr(sys, "argv", ["jxl_tiff_encoder.py", str(tmp_path), "--mode", "0"])
+    # The input apart from the staging folder: one inside the input is refused
+    # for that alone since 2.31.1-dev11 (A-088).
+    src = tmp_path / "in"
+    src.mkdir()
+    monkeypatch.setattr(sys, "argv", ["jxl_tiff_encoder.py", str(src), "--mode", "0"])
 
     with pytest.raises(SystemExit) as exit_info:
         enc.main()

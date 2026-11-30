@@ -531,10 +531,12 @@ Options:
   --export-subfolder NAME  [Mode 7] Only process files inside this subfolder
                       of the export marker (default: empty = all subfolders)
 
-  --staging PATH     Staging directory for output files
+  --staging PATH     Staging directory for output files (refused, exit 2, when
+                     it or TEMP_DIR is inside the input folder)
   --clean-staging Before converting, delete staging leftovers from EARLIER runs
                   (failed outputs kept for inspection). Only files this tool
-                  wrote, never subfolders, and nothing touched in the last hour
+                  wrote (a uuid4 name prefix), never subfolders, and nothing
+                  younger than an hour by its newest date, creation included
                   (a concurrent run may still own it). Sweeps the EFFECTIVE
                   staging dir, so it works with TEMP2_DIR set in the script and
                   no --staging flag. Never runs under --dry-run. Sweeps nothing
@@ -585,7 +587,7 @@ Options:
 | --- | --- |
 | `0` | Success (all files processed or legitimately skipped) |
 | `1` | One or more files failed, or invalid input |
-| `2` | Aborted (e.g. duplicate output destinations) |
+| `2` | Aborted (e.g. duplicate output destinations, a staging folder or `TEMP_DIR` inside the input folder) |
 | `3` | User declined the delete-source confirmation |
 | `130` | Interrupted with Ctrl+C: no file started after it, the files in progress finished, the summary printed (a second Ctrl+C stops at once). Since 2.31.1-dev2 the codecs do not receive the Ctrl+C: the files in progress really finish. Ctrl+Break, or closing the window, still stops everything at once. |
 
@@ -613,7 +615,10 @@ python jxl_jpeg_transcoder.py --serve --mode 0 --workers 1 --effort 7 --force-tr
   <options>` and gets one answer line: `{"id": "1", "exit": 0, "outputs":
   ["IMG_0001.jxl"], "error": ""}` — `exit` is that call's exit code,
   `outputs` the names that were not in the folder before the job, `error`
-  the first errors it logged (or the last line it printed on stderr).
+  the first errors it logged — else the first lines it printed that start
+  with `ERROR` (a refusal of the command line, such as `--force-transcode
+  requires a JPEG input`; since 2.31.1-dev11 they are in the log too), else
+  the last line it printed on stderr.
 - Input and output are absolute paths, the output folder must exist (a
   single call in mode 2 would create it), and a missing input is answered
   `exit` 2 without running the job. `outputs` names only what is new at the
@@ -626,9 +631,10 @@ python jxl_jpeg_transcoder.py --serve --mode 0 --workers 1 --effort 7 --force-tr
 - All its jobs write to one log; stdout carries only the answers, and nothing
   else is printed (stderr only if Python itself dies).
 - It never deletes and never asks: `--delete-source`, `--delete-skipped`,
-  `--delete-confirm-off`, `--clean-staging`, `--repair-jbrd`, `-h`,
-  `--version` — or `DELETE_SOURCE` / `DELETE_SKIPPED` set to True in the
-  script — make it exit 2 before the first job. So does a temp folder with
+  `--delete-confirm-off`, `--clean-staging`, `--repair-jbrd`,
+  `--auto-repair-jbrd`, `-h`, `--version` — or `DELETE_SOURCE` /
+  `DELETE_SKIPPED` / `AUTO_REPAIR_JBRD` set to True in the script (the last
+  since 2.31.1-dev11) — make it exit 2 before the first job. So does a temp folder with
   `%` in its path, as it stops a single run (`--serve cannot start: the temp
   folder has a '%' ...` on stderr).
 - A job that raises an unexpected error is answered (`exit` 2) and the
@@ -1104,7 +1110,10 @@ disposable by construction:
 - **It refuses to overwrite what is not its own derivative** (even with
   `--overwrite`): an existing file without a `jxlphoto-derived:` marker may be
   a JPEG you exported yourself, so it is left untouched and reported
-  `REFUSED`. An existing derivative whose recorded recipe differs is
+  `REFUSED`. Only the decode direction is concerned: on a JPEG/PNG → JXL run,
+  which ignores the shaping flags (said once), an existing JXL is judged as
+  without them (since 2.31.1-dev11: every file already archived was an error
+  "not a derivative"). An existing derivative whose recorded recipe differs is
   re-derived; an identical recipe is left to the normal SKIP logic.
 - **EXIF/XMP pixel dimensions are corrected** to the output's own size after a
   resize.
@@ -1203,9 +1212,23 @@ Log output:
 [14:23:01] | WARNING | [44/90] OK (no MD5 stored) | DSC_0044.jxl
 ```
 
+**A `checksums.md5` made by another program** (`md5sum *` in the folder,
+since 2.31.1-dev11): such a file names every file by its own bytes, so the line
+for `photo.jxl` is the MD5 of the `.jxl` itself, never of a JPEG. When a line
+fails its comparison and is the `.jxl`'s own MD5, it is read as no line, with a
+WARNING per file (`the checksums.md5 line for this name is the MD5 of the .jxl
+itself: a file made by md5sum, not by jxl-photo`): the recovery is `OK (no MD5
+stored)` and the archive is kept by `--delete-source` (nothing proves the JPEG
+is the original); a skipped encode goes through the adoption by
+reconstruction (`ADOPTED`, which appends the toolkit's lines to that file);
+`--repair-jbrd` judges the archive as one without a line. It used to make every
+good recovery `MD5 FAIL (output deleted)`.
+
 **Note:** MD5 verification only applies to lossless transcoding. Lossy conversion (`--force-convert`) intentionally changes pixel data, so MD5 verification is skipped.
 
-**Note (libjxl ≥ 0.12):** on decode, `djxl` is invoked with `--reconstruct_jpeg`, which fails cleanly if the original JPEG cannot be reconstructed at all (a failure becomes a per-file error; the batch continues). On older `djxl` the flag is not passed. Its exit 0 does **not** prove the rebuilt JPEG is the original: djxl 0.12 and 0.11 rebuild another JPEG, with exit 0, from an archive cjxl 0.13 wrote with its defaults ([below](#an-archive-every-libjxl-rebuilds-bit-for-bit)). Only the MD5 comparison with the archive's `checksums.md5` line proves it — which is why, since v2.31.0-rc7, `--delete-source` deletes an archive only after that comparison passed in the same run (`OK [MD5 PASS]`), and `--repair-jbrd` reports an archive whose rebuilt JPEG is not the one its line names (`REBUILDS ANOTHER JPEG`) instead of calling it OK.
+**Note (libjxl ≥ 0.12):** on decode, `djxl` is invoked with `--reconstruct_jpeg`, which fails cleanly if the original JPEG cannot be reconstructed at all (a failure becomes a per-file error; the batch continues). On older `djxl` the flag is not passed (its output format option is, as
+`output_format=jpeg`, since 2.31.1-dev11: djxl 0.11.2 has it, and without it every recovery without
+staging failed on the temp's `.tmp` name). Its exit 0 does **not** prove the rebuilt JPEG is the original: djxl 0.12 and 0.11 rebuild another JPEG, with exit 0, from an archive cjxl 0.13 wrote with its defaults ([below](#an-archive-every-libjxl-rebuilds-bit-for-bit)). Only the MD5 comparison with the archive's `checksums.md5` line proves it — which is why, since v2.31.0-rc7, `--delete-source` deletes an archive only after that comparison passed in the same run (`OK [MD5 PASS]`), and `--repair-jbrd` reports an archive whose rebuilt JPEG is not the one its line names (`REBUILDS ANOTHER JPEG`) instead of calling it OK.
 
 * * *
 

@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #877.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #897.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-106 — gates, deletes, overwrites and what photo-backup reads](#round-106--gates-deletes-overwrites-and-what-photo-backup-reads-2026-12-01) | 2026-12-01 | v2.31.1-dev11 (not published) | #877–#896 (20) |
 | [Round-105 — exports and lineage: what the transcoder and the recompressor write](#round-105--exports-and-lineage-what-the-transcoder-and-the-recompressor-write-2026-11-30) | 2026-11-30 | v2.31.1-dev10 (not published) | #864–#876 (13) |
 | [Round-104 — the TIFF that comes back is the TIFF that went in](#round-104--the-tiff-that-comes-back-is-the-tiff-that-went-in-2026-11-30) | 2026-11-30 | v2.31.1-dev9 (not published) | #849–#863 (15) |
 | [Round-103 — the wizard says and sends what the script does](#round-103--the-wizard-says-and-sends-what-the-script-does-2026-11-30) | 2026-11-30 | v2.31.1-dev8 (not published) | #813–#848 (36) |
@@ -123,6 +124,41 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-106 — gates, deletes, overwrites and what photo-backup reads (2026-12-01)
+
+Round R8a of the fixes of the 2026-11-30 full audit (plan
+`261130_Fable_plan_audit-fixes`, findings A-055, A-056, A-057, A-088, A-089,
+A-092, A-097, A-112, A-120, A-146; the owner's decisions #13, #14, #15 and
+the one of 30/11 (the recompressor's own output folder inside its input); the
+reviews' R2-rev, R3-S1, R3-S3, R3-S5, R6-S1, the late review's A-1 and the
+should-fix of R7's review). All four backends and the common module. Fixed
+with `tests/test_auditfix_r8a_gates.py` and new cases in `tests/test_serve.py`
+and `tests/test_settings_overlay.py` (real cjxl/djxl/ExifTool, hostile
+folders), which fail on v2.31.1-dev10 but for their declared controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 877 | The owner's decision #13 (A-112): a TIFF with no readable page was a WARNING and exit 0 — photo-backup's backup saw a success with no JXL. An ERROR per file, counted in `errors` (exit 1; a dry run still 0); listed apart from the failures as before. | jxl_tiff_encoder.py | Changed |
+| 878 | The owner's decision #14: `--serve` ran `--auto-repair-jbrd` (a mode that rebuilds a JPEG archive from a repaired copy). Refused by its flag and by `AUTO_REPAIR_JBRD = True` (`_SERVE_REFUSED_SETTINGS`). | jxl_jpeg_transcoder.py, jxl_photo_common.py | Changed |
+| 879 | A-120: a refusal the transcoder prints (`print("ERROR: ...")`) went to NUL in a serve process: the answer said "see the log" and the log did not have it. The first two such lines are the answer's `error` and are logged (`_PrintedErrors`); a single call is unchanged. | jxl_photo_common.py | Fixed |
+| 880 | The owner's decision #15: `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY` and `KEEP_SMALLER` could be set by the settings file, which a run does not show. Safety settings in the four scripts: ignored with a warning; menu 9 no longer lists them. | all four | Changed |
+| 881 | The owner's decision of 30/11: with the recompressor's output folder (of free name) inside its input, every run after the first ended with exit 2 (A-010's refusal). A file there that its marks prove to be the output of one of the run's sources (`_own_output_proof`: same source marks, the source's encode record plus a later encode, or the same record and `srcsum`) is not a source; all or nothing — one file there that is not proven and none is taken out, so the run is refused as before, naming the file and the reason (the review: with only the proven ones taken out, an unproven file whose master did not write was re-encoded in place). | jxl_recompressor.py | Changed |
+| 882 | R3-S1: one in-place file whose group marks could not be read held every in-place file of the run, and the line did not name it. Held: that file and the groups of its folder whose declared pages are not all there and read; the line names the files. The delete gate's all-or-nothing stays (it names them too). | jxl_recompressor.py | Fixed |
+| 883 | R3-S3 (checked, no change needed): a run that only deletes skipped outputs already met the early djxl/numpy check (its items keep the action `convert`); pinned by a test. | jxl_recompressor.py | Pinned |
+| 884 | A-1 (the late review): a TIFF without XMP whose file or folder name held "truncated", "error reading", "empty xmp"… was an error at every run: ExifTool writes the path with `/`, and `.replace(str(path))` took nothing out. `_without_paths` takes every spelling of the command's paths out of a tool's text before it is judged, at every such place; "[minor]" counts only at the start of a message. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_jpeg_transcoder.py | Fixed |
+| 885 | R2-rev: a PNG cut inside a metadata chunk ("Corrupted PNG image") was read as a file without marks, and an export so damaged could be written over. "Cannot tell" now. | jxl_photo_common.py | Fixed |
+| 886 | R6-S1: `_iccp_refused` took any failed lossless cjxl with "iccp" anywhere in its text (a warning beside a full disk, a file name) for a refused profile, and the page was encoded again without it. Both cjxl lines are asked for, without the paths. | jxl_tiff_encoder.py | Fixed |
+| 887 | A-088: a staging folder or `TEMP_DIR` inside the input tree was accepted; what a stopped run left there became a source of the next. Refused at the start (exit 2) in the four backends. | all four, jxl_photo_common.py | Fixed |
+| 888 | A-089: `--clean-staging` removed any `<32 hex>_…` older than an hour by its modification date — another program's file, or a copy made now with an old date. Only a real uuid4 prefix, aged by the file's newest date. | jxl_photo_common.py | Fixed |
+| 889 | A-097: the sweep of leftover temps removed a temp by its name at once — the decoder removed the recompressor's live in-place temp (2 s old). Only a temp older than `_STAGING_MIN_AGE_SECONDS` by its newest date; a younger one is named in one INFO line. | jxl_photo_common.py | Fixed |
+| 890 | A-146: two messages told to rename a temp "before the next run", which removed it. They say when a later run removes it. | jxl_photo_common.py, jxl_recompressor.py | Fixed |
+| 891 | R3-S5: an exception other than `OSError` during the move out of staging (a checker that raised, Ctrl+C) left the output under its temp name in the destination folder. Undone for any exception, then raised as it came. | jxl_photo_common.py | Fixed |
+| 892 | A-092: a second Ctrl+C that came while a worker was between two tools killed nothing; the worker then started its next tool and the pool waited for it (17 s). After such a press no tool starts (`_STOP_TOOLS`). | all four, jxl_photo_common.py | Fixed |
+| 893 | A-055: with djxl 0.11.2 every JPEG recovery without staging failed (`--output_format` only went to 0.12+, and the temp ends in `.tmp`). Passed to every djxl; the command of 0.12+ is unchanged. | jxl_jpeg_transcoder.py | Fixed |
+| 894 | A-056: a `checksums.md5` made by `md5sum *` (the line for a `.jxl` is the MD5 of the `.jxl`) made every good recovery `MD5 FAIL (output deleted)` and every archived JPEG a mismatch. Such a line is read as no line, with a warning per file: the recovery is OK, nothing is proven, the archive is kept; an encode skip goes through the adoption by reconstruction (#556). | jxl_jpeg_transcoder.py | Fixed |
+| 895 | A-057: `--resize-*`/`--sharpen` on a JPEG/PNG → JXL run (which ignores them) made every file already archived an error "not a derivative". Only the decode direction derives. | jxl_jpeg_transcoder.py | Fixed |
+| 896 | The should-fix of R7's review: `_carry_source_boxes` and `reorder_jxl_boxes` rewrote the output in place; a kill in the middle left a cut JXL under its name. Through a temp of the same folder and `os.replace` (a temp no longer than the write path, itself a temp). | jxl_photo_common.py | Fixed |
 
 ## Round-105 — exports and lineage: what the transcoder and the recompressor write (2026-11-30)
 

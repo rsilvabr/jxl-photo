@@ -215,12 +215,36 @@ def test_manifest_runs_when_markers_differ(menu, tmp_path, monkeypatch):
 def _stale_leftover(staging: Path) -> Path:
     """A staging leftover old enough for the sweep to consider it orphaned."""
     staging.mkdir(parents=True, exist_ok=True)
-    leftover = staging / ("a" * 32 + "_old_p0.jxl")
+    # A real uuid4 prefix, every date old (A-089).
+    leftover = staging / ("0123456789ab4def8123456789abcdef" + "_old_p0.jxl")
     leftover.write_bytes(b"x" * 1000)
-    old = time.time() - 10 * 3600
-    import os
-    os.utime(leftover, (old, old))
+    _age_every_date(leftover, time.time() - 10 * 3600)
     return leftover
+
+
+def _age_every_date(p, old):
+    """Modification AND creation dates of `p` set to `old`: since 2.31.1-dev11
+    (A-089, A-097) a sweep reads a file's NEWEST date, which os.utime alone
+    cannot move back."""
+    import os
+    os.utime(p, (old, old))
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.HANDLE]
+    k32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.CreateFileW(str(p), 0x100, 7, None, 3, 0x02000000, None)
+    ft = int((old + 11644473600) * 10 ** 7)
+    f = wintypes.FILETIME(ft & 0xFFFFFFFF, ft >> 32)
+    assert k32.SetFileTime(h, ctypes.byref(f), ctypes.byref(f), ctypes.byref(f))
+    k32.CloseHandle(h)
 
 
 def _run_script(script: str, *args) -> subprocess.CompletedProcess:

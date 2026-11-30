@@ -45,7 +45,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev10"
+TOOLKIT_VERSION = "2.31.1-dev11"
 
 
 class Script:
@@ -161,10 +161,47 @@ def reorder_jxl_boxes(jxl_path):
 
     # Every header is settled before the file is opened: a box that cannot
     # be re-headered above raises with the file untouched.
-    with open(jxl_path, "wb") as f:
-        for _name, h, p in parts:
-            f.write(h)
-            f.write(p)
+    _write_box_parts(jxl_path, parts)
+
+
+# A name the toolkit gave a temp beside an output: _write_box_parts swaps its
+# uuid instead of adding one.
+_BOX_TEMP_OF_A_TEMP = re.compile(r"^[0-9a-f]{32}_.+\.tmp$")
+
+
+def _write_box_parts(path, parts) -> None:
+    """Write `parts` [(type, header, payload)] as the new content of `path`,
+    atomically: into a temp of the same folder ('<uuid4>_<name>.tmp', the
+    leftover form _ORPHAN_TEMP_RE knows), then os.replace — a process killed
+    in the middle leaves the old file or the new one at the name, never a
+    part of one (the should-fix of R7's review, 2.31.1-dev11: the rewrite
+    truncated the file in place). The temp is removed when the write fails.
+    The callers check the file's integrity afterwards, as before.
+
+    A `path` that is itself one of the toolkit's temps ('<32 hex>_<name>.tmp',
+    what every backend hands in as its write path) gets a temp of the SAME
+    length — another uuid in place of its own — and not 37 characters more
+    (the review of R8a): the write path is already 37 longer than the final
+    name, and where Windows opens no path past 260 characters the outputs
+    from 186 characters on would have failed here (#754's kind)."""
+    path = Path(path)
+    name = path.name
+    if _BOX_TEMP_OF_A_TEMP.match(name):
+        tmp = path.parent / f"{uuid.uuid4().hex}{name[32:]}"
+    else:
+        tmp = path.parent / f"{uuid.uuid4().hex}_{name}.tmp"
+    try:
+        with open(tmp, "wb") as w:
+            for _name, h, p in parts:
+                w.write(h)
+                w.write(p)
+        os.replace(str(tmp), str(path))
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _ordered_box_parts(boxes):
@@ -340,10 +377,7 @@ def _carry_source_boxes(g, src_path, dst_path, derivative: bool = False) -> int:
     ahead = [(t, h, p) for t, h, p, past_cs in carried if not past_cs]
     behind = [(t, h, p) for t, h, p, past_cs in carried if past_cs]
     parts = _ordered_box_parts(out[:first_cs] + ahead + out[first_cs:] + behind)
-    with open(dst_path, "wb") as w:
-        for _name, h, p in parts:
-            w.write(h)
-            w.write(p)
+    _write_box_parts(dst_path, parts)           # atomic (R7's review)
     return len(carried)
 
 
@@ -1537,6 +1571,34 @@ def _percent_temp_problem(temp_dir):
             f"folder without '%'.")
 
 
+def _work_dir_in_input_problem(input_path, *dirs):
+    """Why a work folder of the run cannot be used with this input, or None
+    (A-088, 2.31.1-dev11). `dirs`: (label, path) pairs — the staging folder
+    (--staging or TEMP2_DIR) and TEMP_DIR, when set; the system's temp folder
+    is not looked at. Inside the input tree, what a killed run leaves there
+    (a staged output, a temp) is taken as a source by the next run. Only for
+    an input FOLDER: a single file is never scanned. Checked once, at the
+    start of a run (main(), right after the '%' check)."""
+    try:
+        if not input_path or not Path(input_path).is_dir():
+            return None
+        root = os.path.normcase(os.path.realpath(str(input_path))).rstrip("\\/")
+    except (OSError, ValueError):
+        return None
+    for label, d in dirs:
+        if not d:
+            continue
+        try:
+            dr = os.path.normcase(os.path.realpath(str(d))).rstrip("\\/")
+        except (OSError, ValueError):
+            continue
+        if dr == root or dr.startswith(root + os.sep):
+            return (f"{label} ({d}) is inside the input folder ({input_path}): what a "
+                    f"stopped run leaves there would be taken as a source by the next "
+                    f"run. Pick a folder outside the input.")
+    return None
+
+
 # The length of TMP (TEMP when TMP is not set), in UTF-16 units as Windows
 # counts them, from which a Windows process hangs when it starts a program.
 _TEMP_ENV_HANG = 261
@@ -2158,8 +2220,23 @@ _CAMERA_THUMB_MAX_SIDE = 160
 # Every staging name the toolkit writes starts with a uuid4 hex prefix, and
 # that is what makes a sweep safe: a staging directory is frequently a shared
 # scratch folder, so nothing that did not come from here may be touched. The
-# scan is non-recursive for the same reason.
-_STAGING_PREFIX_RE = re.compile(r"^[0-9a-f]{32}_")
+# scan is non-recursive for the same reason. A REAL uuid4 since 2.31.1-dev11
+# (A-089): the version nibble 4 and the variant nibble 8, 9, a or b — any 32
+# hex digits took another program's "<md5>_x.jxl" (every name the toolkit
+# writes there comes from uuid.uuid4().hex).
+_STAGING_PREFIX_RE = re.compile(r"^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}_")
+
+
+def _newest_file_time(st) -> float:
+    """The newest of a file's dates (A-089, A-097): modification, the
+    st_ctime Windows gives as the creation, and st_birthtime where Python has
+    it. A copy made now with shutil.copy2 has an old modification date and a
+    new creation date: its age is the creation's."""
+    times = [st.st_mtime, st.st_ctime]
+    birth = getattr(st, "st_birthtime", None)
+    if birth is not None:
+        times.append(birth)
+    return max(times)
 
 
 def _staging_leftovers(staging_dir):
@@ -2775,6 +2852,7 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
     except OSError:
         existed = False
     renamed = False          # the temp IS the staged file (one volume)
+    placed = False           # the final name holds the output (step 3 done)
     compare = False
 
     def _undo(why):
@@ -2786,7 +2864,9 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
                 os.rename(str(tmp), str(write_path))
             except OSError as e2:
                 g.logger.error(f"    The output is at {tmp} ({e2}): move it back into "
-                               f"staging or out of that folder before the next run.")
+                               f"staging or out of that folder — a run that writes "
+                               f"{final_path.name} removes it once it is older than "
+                               f"{g._STAGING_MIN_AGE_SECONDS} s.")
         else:
             try:
                 tmp.unlink()
@@ -2824,6 +2904,7 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
         except FileExistsError:
             return _undo("a file appeared at the output path while the file was moved "
                          "(another run writing the same folder?)")
+        placed = True
         if not renamed:
             try:
                 write_path.unlink()
@@ -2839,8 +2920,9 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
                 os.rename(str(tmp), str(write_path))
             except OSError as e2:
                 g.logger.error(f"    The COMPLETE output is at {tmp} ({e2}): move it back "
-                               f"into staging or rename it to {final_path.name} before "
-                               f"the next run.")
+                               f"into staging or rename it to {final_path.name} — a run "
+                               f"that writes {final_path.name} removes it once it is "
+                               f"older than {g._STAGING_MIN_AGE_SECONDS} s.")
             g._abort_if_disk_full(final_path.parent, size)
             return False
         try:
@@ -2870,12 +2952,38 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
                                        "now holds the COMPLETE output.")
                     except OSError as e2:
                         g.logger.error(f"    The COMPLETE output is at {tmp}: rename it to "
-                                       f"{final_path.name} once the problem is fixed ({e2}).")
+                                       f"{final_path.name} once the problem is fixed ({e2}) "
+                                       f"— a run that writes {final_path.name} removes it "
+                                       f"once it is older than "
+                                       f"{g._STAGING_MIN_AGE_SECONDS} s.")
             else:
                 g.logger.error(f"    The staged file is gone and the copy at {tmp} is "
                                f"incomplete ({landed} of {size} bytes).")
         g._abort_if_disk_full(final_path.parent, size)
         return False
+    except BaseException:
+        # R3-S5 (2.31.1-dev11): anything else — a checker that raised, a
+        # KeyboardInterrupt — before the final name holds the output undoes
+        # the move like a refusal does (the temp back into staging, or the
+        # copy removed and the staged file kept), then goes on as it came. A
+        # temp left with the output's name in the destination folder is what
+        # this prevents.
+        if not placed:
+            if renamed:
+                try:
+                    os.rename(str(tmp), str(write_path))
+                except OSError as e2:
+                    try:
+                        g.logger.error(f"    The COMPLETE output is at {tmp} ({e2}): move "
+                                       f"it back into staging.")
+                    except Exception:
+                        pass
+            else:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        raise
 
 
 def _clean_staging(g, staging_dir):
@@ -2899,7 +3007,8 @@ def _clean_staging(g, staging_dir):
     for f in found:
         try:
             st = f.stat()
-            if st.st_mtime > cutoff:
+            # Its NEWEST date (A-089): a copy2 made now has an old mtime.
+            if _newest_file_time(st) > cutoff:
                 continue        # young enough that a live run may own it
             size = st.st_size
             f.unlink()
@@ -2916,7 +3025,13 @@ def _clean_staging(g, staging_dir):
 def _sweep_orphan_temps(g, finals):
     """Remove the leftover temps of these output paths (name or stem form:
     '<uuid>_photo.jxl.tmp', '<uuid>_photo.tmp', a temp of a temp). Returns how
-    many were removed; a folder or file that cannot be read is skipped."""
+    many were removed; a folder or file that cannot be read is skipped.
+
+    Only a temp older than the script's _STAGING_MIN_AGE_SECONDS by its
+    NEWEST date (_newest_file_time; A-097, 2.31.1-dev11): the name alone took
+    the live temp of another tool's run (the decoder swept the recompressor's
+    in-place re-encode, 2 s old). A younger one stays, with one INFO line per
+    folder; a later run removes it."""
     names = {}
     for f in finals:
         if f is None:
@@ -2924,11 +3039,13 @@ def _sweep_orphan_temps(g, finals):
         f = Path(f)
         names.setdefault(f.parent, set()).update((f.name, f.stem))
     removed = 0
+    cutoff = time.time() - g._STAGING_MIN_AGE_SECONDS
     for folder, wanted in names.items():
         try:
             entries = list(os.scandir(folder))
         except OSError:
             continue
+        young = 0
         for e in entries:
             m = g._ORPHAN_TEMP_RE.match(e.name)
             if not m or m.group(1) not in wanted:
@@ -2936,12 +3053,19 @@ def _sweep_orphan_temps(g, finals):
             try:
                 if not e.is_file(follow_symlinks=False):
                     continue
+                if _newest_file_time(os.stat(e.path)) > cutoff:
+                    young += 1
+                    continue
                 os.unlink(e.path)
             except OSError as exc:
                 g.logger.warning(f"Could not remove a leftover temp: {e.path} ({exc})")
                 continue
             removed += 1
             g.logger.info(f"Removed a leftover temp from an interrupted run: {e.path}")
+        if young:
+            g.logger.info(f"{young} temp(s) of these outputs in {folder} left: younger than "
+                          f"{g._STAGING_MIN_AGE_SECONDS} s, they may belong to a run in "
+                          f"progress; a later run removes them")
     return removed
 
 
@@ -3632,7 +3756,20 @@ def _unread_source_failed(g, lines, r):
     master "OK" without any of it, and the TIFF was deleted."""
     if getattr(r, "returncode", 1) != 0:
         return r
-    err = r.stderr if isinstance(r.stderr, str) else (r.stderr or b"").decode("utf-8", "replace")
+    raw = r.stderr if isinstance(r.stderr, str) else (r.stderr or b"").decode("utf-8", "replace")
+    if not ("Error opening file" in raw or _REFUSED_SOURCE_DATA.search(raw)):
+        return r            # nothing to judge (taking paths out never adds a phrase)
+    # Judged without the command's paths (A-1): every argument that is not an
+    # option and can be a path (a separator or a dot in it: an option's value
+    # such as "cg" or "utf8" taken out of the text could cut a real message),
+    # and the FILE of each -TAG<=FILE line.
+    paths = [str(a) for a in lines if not str(a).startswith("-")
+             and re.search(r"[\\/.]", str(a))]
+    for a in lines:
+        m = _FILE_SOURCE_LINE.match(str(a).strip())
+        if m:
+            paths.append(str(a).strip()[m.end():])
+    err = _without_paths(r.stderr, *paths)
     if not ("Error opening file" in err or _REFUSED_SOURCE_DATA.search(err)) or not any(
             _FILE_SOURCE_LINE.match(str(a).strip()) for a in lines):
         return r
@@ -3990,7 +4127,9 @@ def _exiftool_via_server(g, commands, timeout, binary=False):
     (its pipe already closed) goes, once, to a fresh process. A timeout or
     Ctrl+C kills the process and raises, as _run_captured did. A command that
     changes the XMP prefixes of the commands after it (_taints_xmp_prefixes)
-    is never sent: None, and the caller runs the call as before."""
+    is never sent: None, and the caller runs the call as before. After a press
+    that stops at once nothing is sent (_tools_stopped, A-092)."""
+    _tools_stopped(g)
     if not commands or any(_taints_xmp_prefixes(c) for c in commands):
         return None
     if not _exiftool_server_ok(g):
@@ -5319,7 +5458,18 @@ def _kill_live_children(g) -> None:
     process only; the thread using one sees it gone, and its pool closes its
     job). For a Ctrl+C that stops at once (C4): the tools no longer get the
     press themselves. Called from a signal handler, in the main thread, which
-    may hold any lock: no lock, no log line, nothing that can raise."""
+    may hold any lock: no lock, no log line, nothing that can raise.
+
+    It also latches the script's _STOP_TOOLS (A-092, 2.31.1-dev11): a worker
+    that was between two tools (its Python part) started the next one after
+    this, nobody killed it, and the pool waited for it — no tool starts
+    after the latch (_tools_stopped)."""
+    try:
+        stop = _script_get(g, "_STOP_TOOLS")
+        if stop is not None:
+            stop.add(True)
+    except Exception:
+        pass
     live = _script_get(g, "_LIVE_CHILDREN")
     children = []
     if live is not None:
@@ -5341,6 +5491,15 @@ def _kill_live_children(g) -> None:
             p.kill()
         except Exception:
             pass
+
+
+def _tools_stopped(g) -> None:
+    """Raise OSError when a press that stops at once has been heard
+    (_STOP_TOOLS, A-092): the error every caller already takes as "the tool
+    did not start" (the file's error). Called first by _run_captured,
+    _run_to_memory and the kept-open ExifTool."""
+    if _script_get(g, "_STOP_TOOLS"):
+        raise OSError("stopped by Ctrl+C: no tool is started")
 
 
 def _ctrl_c_stops_children(g) -> None:
@@ -5389,7 +5548,10 @@ def _run_captured(g, cmd, timeout, text=False, input=None, stall=None):
     and is left to finish, a hung exiftool prints nothing. Polled with
     Popen.wait(timeout=1), which starts no thread. Not combinable with
     `input`.
+
+    After a press that stops at once no tool starts (_tools_stopped, A-092).
     """
+    _tools_stopped(g)
     cmd = g._long_codec_paths(cmd)
     if stall is not None and input is not None:
         raise ValueError("_run_captured: stall cannot be combined with input")
@@ -5575,7 +5737,9 @@ def _run_to_memory(g, cmd, timeout, input=None):
     The rules of _run_captured hold: no thread (stdout read here,
     _read_pipe_until_eof; stderr to a temp file), long codec paths get their
     prefix, `timeout` holds while the child computes, and a timeout or a
-    Ctrl+C never leaves the child running."""
+    Ctrl+C never leaves the child running. After a press that stops at
+    once no tool starts (_tools_stopped, A-092)."""
+    _tools_stopped(g)
     cmd = g._long_codec_paths(cmd)
     deadline = time.monotonic() + timeout
     with tempfile.TemporaryFile(dir=g.TEMP_DIR) as err:
@@ -5786,7 +5950,8 @@ def _exiftool_source(g, path, tmp_dir, ifd=0, layout=None) -> str:
     r = g._run_exiftool_argfile(_cmd + _exclusions + [p], timeout=g.EXIFTOOL_TIMEOUT)
     if os.path.exists(mie):
         return mie
-    if "Nothing to write" in (r.stderr or "") + (r.stdout or ""):
+    # The paths out first (A-1): a folder named "Nothing to write" is no answer.
+    if "Nothing to write" in _without_paths(f"{r.stderr or ''}\n{r.stdout or ''}", p, mie):
         return p        # no metadata at all: there is nothing to lose
     raise RuntimeError(f"exiftool could not read the metadata of {os.path.basename(p)} "
                        f"(a '%' in its path): "
@@ -5808,9 +5973,13 @@ def _exiftool_source(g, path, tmp_dir, ifd=0, layout=None) -> str:
 # "Missing ... terminator" are the XMP parser's other ways of giving up
 # (XMP.pm, next to "XMP format error": a packet cut inside a CDATA section or
 # a comment).
+# "Corrupted PNG image" (2.31.1-dev11, the second review of R2): a PNG cut
+# INSIDE a metadata chunk before its image data — its XMP was not read and the
+# file was "answered, no mark". Surveyed again on every fixture (R8a): no
+# intact PNG or JPEG gives it.
 _EXIFTOOL_UNREADABLE = ("xmp format error", "empty xmp", "invalid xmp data", "truncated",
                         "error reading", "missing cdata terminator",
-                        "missing comment terminator")
+                        "missing comment terminator", "corrupted png image")
 # "Truncated PNG image" (or "... IEND chunk") is "JPEG format error"'s twin:
 # a PNG cut in its IMAGE data, its metadata chunks before the cut read in
 # full. Left out like it (the review of R2): with "truncated" alone a cut PNG
@@ -5819,19 +5988,71 @@ _EXIFTOOL_UNREADABLE = ("xmp format error", "empty xmp", "invalid xmp data", "tr
 _EXIFTOOL_IMAGE_CUT = re.compile(r"truncated png (?:image|iend chunk)")
 
 
+def _without_paths(text, *paths) -> str:
+    """`text` (bytes are read as UTF-8) without any spelling of `paths`
+    (A-1, 2.31.1-dev11): a tool's message names the file, and a file or a
+    folder called "truncated scan" or "[minor] scans" was judged as the
+    message. ExifTool writes a path with "/" where the caller gave "\\", so
+    each path is taken out as given AND as its absolute path, each with and
+    without the "\\\\?\\" (or "\\\\?\\UNC\\") prefix, every run of separators
+    matching either kind, letters in any case, the longest first. Only whole
+    paths: never a file name or a folder alone — a folder named "xmp" would
+    take out part of a real message. Pure."""
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8", "replace")
+    text = "" if text is None else str(text)
+    if not text:
+        return text
+    spellings = set()
+    for p in paths:
+        if p is None:
+            continue
+        s = str(p)
+        if not s:
+            continue
+        forms = {s}
+        try:
+            forms.add(os.path.abspath(s))
+        except (OSError, ValueError):
+            pass
+        for f in list(forms):
+            if f.startswith("\\\\?\\UNC\\"):
+                forms.add("\\\\" + f[len("\\\\?\\UNC\\"):])
+            elif f.startswith("\\\\?\\"):
+                forms.add(f[len("\\\\?\\"):])
+            elif f.startswith("\\\\"):
+                forms.add("\\\\?\\UNC\\" + f[2:])
+            else:
+                forms.add("\\\\?\\" + f)
+        spellings.update(f for f in forms if f.strip("\\/ "))
+    for s in sorted(spellings, key=len, reverse=True):
+        parts = re.split(r"[\\/]+", s)
+        pattern = r"[\\/]+".join(re.escape(x) for x in parts)
+        text = re.sub(pattern, "", text, flags=re.IGNORECASE)
+    return text
+
+
+# ExifTool's own word for "harmless", at the START of a message only (after
+# an optional "Warning:" / "Error:"): "[minor]" anywhere in a line was also a
+# folder named "[minor] scans" (A-1, 2.31.1-dev11).
+_EXIFTOOL_MINOR = re.compile(r"^\s*(?:(?:warning|error)\s*:\s*)?\[minor\]", re.IGNORECASE)
+
+
 def _exiftool_unreadable(text):
     """The ExifTool message in `text` (a stderr text, a JSON Warning value or
     a list of them) that says the XMP or a box/segment of the file could not
     be parsed (_EXIFTOOL_UNREADABLE), or None. One copy for every reader
     (decision #11): such an answer is "cannot tell", never "no tag". A
-    "[minor]" message never matches, nor a PNG cut in its image data
-    (_EXIFTOOL_IMAGE_CUT)."""
+    "[minor]" message never matches (_EXIFTOOL_MINOR: the word at the start
+    of the message), nor a PNG cut in its image data (_EXIFTOOL_IMAGE_CUT).
+    A caller with a stderr text that may name a file takes the paths out
+    first (_without_paths)."""
     if not text:
         return None
     for item in (text if isinstance(text, (list, tuple)) else [text]):
         for line in str(item).splitlines():
             low = line.lower()
-            if "[minor]" in low or _EXIFTOOL_IMAGE_CUT.search(low):
+            if _EXIFTOOL_MINOR.match(line) or _EXIFTOOL_IMAGE_CUT.search(low):
                 continue
             if any(p in low for p in _EXIFTOOL_UNREADABLE):
                 return line.strip()
@@ -5946,7 +6167,7 @@ def _source_tags(g, jxl_path) -> dict:
     # ExifTool's " - <path>" first).
     entry = _plain_entry(json.loads(r.stdout)[0])
     _why = (_exiftool_unreadable(entry.pop("Warning", None))
-            or _exiftool_unreadable(str(r.stderr or "").replace(str(p), "")))
+            or _exiftool_unreadable(_without_paths(r.stderr, p)))
     if _why:
         raise RuntimeError(f"exiftool could not read the metadata of {p.name}: {_why}")
     if key is not None:
@@ -6570,6 +6791,9 @@ def _ctrl_c_finishes_the_run(g, armed=True):
     # A run starts with no press: a flag left by an earlier run in the same
     # process (a test, a serve job) must not stop this one.
     g._ctrl_c_seen = False
+    _stop = _script_get(g, "_STOP_TOOLS")
+    if _stop is not None:
+        _stop.clear()           # A-092: the latch of a press before this run
     g._ctrl_c_armed = bool(armed)
     installed, previous = False, None
     try:
@@ -7359,6 +7583,55 @@ class _JobErrors(logging.Handler):
                 pass
 
 
+class _PrintedErrors:
+    """What a job PRINTS (sys.stdout while main() runs) in a serve process:
+    the first `keep` lines that start with "ERROR" (A-120), nothing else —
+    the memory it holds stays small. The transcoder refuses some command
+    lines with print("ERROR: ...") (some before its logger exists), and in a
+    serve process stdout is NUL: the answer said "see the log" and the log
+    did not have the cause. Never the logger's lines: its console handler
+    was made before (with the stream of that moment)."""
+
+    encoding = "utf-8"
+    errors = "replace"
+
+    def __init__(self, keep=2):
+        self.keep = keep
+        self.lines = []
+        self._part = ""
+
+    def write(self, s):
+        if len(self.lines) >= self.keep:
+            return len(s) if isinstance(s, str) else 0
+        text = self._part + (s if isinstance(s, str) else str(s))
+        *whole, self._part = text.split("\n")
+        if len(self._part) > 4096:          # no line end in sight: kept short
+            self._part = self._part[:4096]
+        for ln in whole:
+            self._take(ln)
+        return len(s) if isinstance(s, str) else 0
+
+    def _take(self, ln):
+        ln = ln.strip()
+        if ln.startswith("ERROR") and len(self.lines) < self.keep:
+            self.lines.append(ln)
+
+    def flush(self):
+        pass
+
+    def done(self):
+        """The last line printed without a line end."""
+        if self._part:
+            self._take(self._part)
+            self._part = ""
+
+    def isatty(self):
+        return False
+
+    def writable(self):
+        return True
+
+
 # At most this many lines a job printed on stderr are copied into the log.
 _SERVE_STDERR_LINES = 50
 
@@ -7393,7 +7666,10 @@ def _serve_refusal(g, options):
             return "--" + dest.replace("_", "-")
     if getattr(ns, "provenance", None) == "adopt":
         return "--provenance adopt (it rewrites existing outputs)"
-    for name in ("DELETE_SOURCE", "DELETE_SKIPPED"):
+    # A script adds its own settings (_SERVE_REFUSED_SETTINGS: the
+    # transcoder's AUTO_REPAIR_JBRD, the owner's decision #14).
+    for name in (("DELETE_SOURCE", "DELETE_SKIPPED")
+                 + tuple(_script_get(g, "_SERVE_REFUSED_SETTINGS", ()))):
         if _script_get(g, name):
             return f"{name} = True (the script's setting)"
     # The temp folder is the process's: every job would be refused for it.
@@ -7476,9 +7752,12 @@ def _serve_job(g, main, raw, options, log_file):
     # caller's stderr, which may be a pipe nobody reads (one usage text per
     # job filled it: the process stopped after 1 answer of 40).
     caught = io.StringIO()
+    # And what it PRINTS with an "ERROR" (A-120): the transcoder's refusals of
+    # a command line are print()s, which went to NUL.
+    printed = _PrintedErrors()
     code, text, fatal = 0, "", False
     try:
-        with contextlib.redirect_stderr(caught):
+        with contextlib.redirect_stderr(caught), contextlib.redirect_stdout(printed):
             main()
     except SystemExit as e:
         if e.code is None:
@@ -7495,6 +7774,9 @@ def _serve_job(g, main, raw, options, log_file):
     finally:
         sys.argv = saved_argv
         g.logger.removeHandler(errors)
+    printed.done()
+    for ln in printed.lines:
+        g.logger.warning(f"serve job {jid}: it printed: {ln}")
     said = [ln.rstrip() for ln in caught.getvalue().splitlines() if ln.strip()]
     if said:
         g.logger.warning(f"serve job {jid}: it printed on stderr:")
@@ -7511,8 +7793,8 @@ def _serve_job(g, main, raw, options, log_file):
     except OSError:
         outputs = []
     error = "" if code == 0 else _serve_one_line(
-        text or " | ".join(errors.messages) or (said[-1].strip() if said else "")
-        or f"see the log: {log_file}")
+        text or " | ".join(errors.messages) or " | ".join(printed.lines)
+        or (said[-1].strip() if said else "") or f"see the log: {log_file}")
     return {"id": jid, "exit": code, "outputs": outputs, "error": error}, fatal
 
 

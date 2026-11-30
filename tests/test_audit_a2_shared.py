@@ -178,11 +178,36 @@ for _ in range(600):
 '''
 
 
+def _age_every_date(p, old):
+    """Modification AND creation dates of `p` set to `old`: since 2.31.1-dev11
+    (A-089, A-097) a sweep reads a file's NEWEST date, which os.utime alone
+    cannot move back."""
+    import os
+    os.utime(p, (old, old))
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.HANDLE]
+    k32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.CreateFileW(str(p), 0x100, 7, None, 3, 0x02000000, None)
+    ft = int((old + 11644473600) * 10 ** 7)
+    f = wintypes.FILETIME(ft & 0xFFFFFFFF, ft >> 32)
+    assert k32.SetFileTime(h, ctypes.byref(f), ctypes.byref(f), ctypes.byref(f))
+    k32.CloseHandle(h)
+
+
 def _leftover(stg: Path) -> Path:
-    f = stg / ("0123456789abcdef" * 2 + "_DSC_0001 (2).jxl")
+    # A real uuid4 prefix (A-089: only those are swept).
+    f = stg / ("0123456789ab4def8123456789abcdef" + "_DSC_0001 (2).jxl")
     f.write_bytes(b"x" * 64)
-    old = time.time() - 7200
-    os.utime(f, (old, old))
+    _age_every_date(f, time.time() - 7200)
     return f
 
 
