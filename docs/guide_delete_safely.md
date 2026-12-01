@@ -1,0 +1,159 @@
+# Delete the originals safely
+
+Every script can delete its sources once their outputs are written: the TIFFs after archiving them, the JPEGs after a lossless archive, the JXLs after a decode or a recompression. This page says what each conversion proves before it deletes, what is never deleted, how the confirmation works, and what to do when a run was stopped. It is the one place for those rules; the script pages give their own details and link here.
+
+## In short
+
+- **Nothing is deleted unless you ask:** `--delete-source` on the command line (default: off), or `[D]` in the wizard's mode step. Every mode can delete; the mode only decides where the outputs go.
+- **Each source is judged on its own, after its output is written.** The output must be at its final place, readable and checked; what "checked" means depends on the direction ([the table](#what-each-conversion-proves-before-it-deletes)). For lossless runs the check proves the output identical: the same pixels, or the same JPEG bytes. For lossy runs it proves the same picture or the right file, not identical pixels.
+- **When a check cannot tell, the source stays.** A failed or impossible check is a `KEEP` line in the log, never a delete.
+- **You confirm before the run starts:** `yes`, or the current time as four digits for a lossy or riskier run. A dry run never asks and never deletes.
+- **Try it with `--dry-run` first.** It lists what would be written and how many sources would be deleted.
+
+```powershell
+py jxl_tiff_encoder.py "D:\Photos\2025" --mode 6 --delete-source --dry-run
+```
+
+## What each conversion proves before it deletes
+
+Every row also needs what all of them share: the output is at its final place (a move out of the staging folder succeeded; a copy to another drive was compared with the staged file), it is flushed to the disk, the source has not changed since the run read it, and no Ctrl+C came. Then:
+
+| Direction (script) | Deleted | What is proven first |
+|---|---|---|
+| TIFF → JXL, lossless: `d=0`, and film scans and 8-bit TIFFs by default (encoder) | the TIFF | Every page has its JXL and each JXL is a whole file; each page is decoded and is **pixel-identical** to the TIFF page |
+| TIFF → JXL, lossy, up to distance 0.1 (encoder) | the TIFF | The same, but the decoded page must be **the same picture**: mean brightness between 0.7 and about 1.43 times the TIFF's (`VERIFY_LOSSY_MIN_MEAN_RATIO`, default `0.7`) and at least 20 dB of PSNR (`VERIFY_LOSSY_MIN_PSNR`, default `20.0`). It catches a black, blown-out or wrong image; it does not grade the compression |
+| TIFF → JXL above distance 0.1 (encoder) | nothing | The JXL is written; the TIFF is kept (`MASTER_MAX_DISTANCE`, default `0.1`): such a JXL is a smaller copy, not an archive |
+| JXL → TIFF (decoder) | the JXL (every JXL of a split multi-page TIFF) | The TIFF opens and **every page reads in full**; it is a full decode (not a reduced one: see the list below); every page of a split is there. The pixels are not compared: the TIFF is the decode of that JXL |
+| JPEG → JXL, lossless (transcoder) | the JPEG | The JXL holds the JPEG reconstruction data, and a real `djxl --reconstruct_jpeg` gives the JPEG back **byte for byte** (djxl 0.12 or newer, else the JPEG is kept); the JPEG's line is in `checksums.md5` (`DELETE_SOURCE_REQUIRE_MD5`, default `True`) |
+| JXL → the original JPEG, bit-exact recovery (transcoder) | the JXL | The rebuilt JPEG's MD5 matched its line in `checksums.md5` **in this run**. djxl finishing without an error is not enough |
+| JPEG or PNG → JXL, lossy (transcoder, `--force-convert`) | the JPEG or PNG | The JXL is a whole file, and the JPEG held nothing the JXL leaves out (below). **No pixel comparison**: the file is checked, not the picture |
+| JXL → 16-bit PNG (transcoder) | the JXL | The PNG is a whole file written by this run, with the JXL's own colour profile, and the JXL holds nothing a PNG cannot (below). No pixel comparison |
+| JXL → JPEG, JXL → 8-bit PNG (transcoder) | never | Not a copy of the master: `--force-convert --decode` with `--delete-source` is refused (exit 2), and auto mode keeps each such JXL |
+| JXL → JXL, re-encoded (recompressor) | the source JXL, or replaced in place | Both files are decoded and compared: **pixel-identical** when both are lossless, the same brightness and PSNR floors as above otherwise. A copy made as it is (a JPEG archive, a file that cannot gain) has the source's size and MD5. A multi-page document goes all at once or not at all |
+| A copy with another profile, size or sharpening (recompressor, transcoder) | never | A derivative is not a copy: with `--delete-source` the run is refused (exit 2) |
+
+Two exceptions on the convert path of the transcoder: `--force-convert --distance 0` on a JPEG writes the same lossless archive as a transcode and is proven by a reconstruction like it; a PNG at `--distance 0` (lossless) is checked as a whole file, without a pixel comparison.
+
+The pixel checks are `VERIFY_ROUNDTRIP` (default: `True`) in the encoder and the recompressor. It is a safety setting: the settings file never turns it off, and no flag does either. Each script's own page has the full list of its checks: [the decoder](README_jxl_tiff_decoder.md#about---delete-source), [the transcoder](README_jxl_jpeg_transcoder.md#what-this-script-proves-before-it-deletes), [the recompressor](README_jxl_recompressor.md#deleting-the-originals).
+
+## What is never deleted
+
+A source in this list is kept with a `KEEP` (or `KEPT`) line that names the reason. It is not an error: the run ends normally, and the summary counts it (`kept by a gate`).
+
+**TIFFs (encoder)**
+- A TIFF encoded above distance 0.1 ([above distance 0.1](behavior_and_limitations.md#above-distance-01---delete-source-keeps-the-tiff)).
+- A TIFF with a page the run left out (`--multipage-mode ignore` or `skip`), or with Photoshop layers, images in SubIFDs or a private tag too large to carry: the JXL does not hold them ([what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc)). No flag releases it.
+- A TIFF whose marks could not be read during the run (its JXL then lacks the record only the TIFF can give).
+
+**JXLs decoded to a TIFF or a PNG (decoder, transcoder)**
+- A **reduced decode**: `--depth 8` from a deeper page, `--matrix`, `--basic` with another profile than the master's, a scanner profile stored as a lossy blob (the colours are an approximation). A later run keeps the JXL too: the TIFF records it ([a reduced decode](behavior_and_limitations.md#a-reduced-decode-never-deletes-its-master-in-a-later-run-either)).
+- A JXL with floating-point or deeper-than-16-bit samples, or an animation decoded to a TIFF ([details](behavior_and_limitations.md#a-float-deeper-than-16-bit-or-animated-jxl-is-not-deleted-by-a-decode)).
+- A **lossless JPEG archive** decoded by its pixels, to a TIFF or a PNG: only the bit-exact recovery of the JPEG deletes it.
+- A multi-page split with a page missing (the decoder's `--allow-incomplete-groups`, default off, releases it when the page is gone for good), and the thumbnail JXLs left out by `--thumbnail-handling ignore`.
+- A JXL decoded to a JPEG or an 8-bit PNG ([why](behavior_and_limitations.md#a-jpeg-or-8-bit-png-made-from-a-jxl-never-deletes-it)).
+- A JXL decoded to a 16-bit PNG when it is one page of a multi-page TIFF, a film scan with an infrared channel, a master carrying TIFF tags a PNG cannot hold, or when the PNG has another profile ([details](behavior_and_limitations.md#a-jxl--16-bit-png-keeps-a-page-of-a-multi-page-tiff-and-a-scan-with-infrared)).
+- An **export you may have edited**: a PNG that already existed (not written by this run) never deletes its JXL.
+
+**JPEGs and JPEG archives (transcoder)**
+- A JPEG with an **HDR gain map** (phones' Ultra HDR, Apple's), a **Motion Photo**, or other data after the picture, converted lossy: the JXL holds the picture only ([gain maps](behavior_and_limitations.md#a-jpeg-with-an-hdr-gain-map-converted-lossy-to-jxl)). The lossless archive keeps the whole file and deletes as usual.
+- A JPEG whose archive does not rebuild it byte for byte, or whose check cannot run (djxl older than 0.12).
+- A JXL archive recovered to its JPEG without a `checksums.md5` line to compare with, with `--no-verify`, or recovered from a repaired copy (`--auto-repair-jbrd`) ([the checksum file](guide_jpeg_archive.md#the-checksum-file)).
+
+**In every script**
+- A source changed during the run (re-exported, saved over), or whose output changed after the run wrote it ([details](behavior_and_limitations.md#a-file-changed-during-a-run-is-never-deleted-or-written-over-on-an-older-judgement)).
+- A source whose output stayed in the staging folder because the move failed ([details](behavior_and_limitations.md#a-move-out-of-staging-that-fails-is-an-error)).
+- The source of a derivative (another profile, size or sharpening).
+- Every source not yet deleted when Ctrl+C was pressed ([stopping a run](#stopping-a-run)).
+- In the recompressor, every page of a multi-page document when one page fails, and every source of the run when the group marks could not be read (exit 1).
+
+## Finishing an interrupted archive
+
+A source whose output already exists is reported as `SKIP`, and a skip keeps its source: a skip only means "a file with that name exists and is not older". So an archive stopped between the conversion and the delete (a locked file, a run you interrupted) would keep those sources for ever.
+
+`--delete-skipped` (default: off), together with `--delete-source`, finishes it. Run the same command again with both:
+
+```powershell
+py jxl_tiff_encoder.py "D:\Photos\2025" --mode 6 --delete-source --delete-skipped --dry-run
+py jxl_tiff_encoder.py "D:\Photos\2025" --mode 6 --delete-source --delete-skipped
+```
+
+The existing output is never trusted for its date. It must prove itself as a fresh one does, plus its origin:
+
+- **A master (encoder):** its marks name this TIFF and the TIFF's current bytes, its record shows a distance of 0.1 or less, and it passes the pixel check.
+- **A decoded TIFF (decoder):** its marks name these JXLs and their current bytes, it was not edited since the decode, and it is not a reduced decode.
+- **A JPEG archive (transcoder):** the JPEG's MD5 matches the line `checksums.md5` keeps for that archive; an archive without its line is accepted when a real reconstruction gives this JPEG back.
+- **A lossy JXL (transcoder):** its marks name this JPEG or PNG and its bytes. In the wizard this asks a second confirmation (default: no), since a mark names the file, not its pixels.
+- **A re-encoded JXL (recompressor):** its marks match the source's, and it passes the pixel check; a verbatim copy, its MD5.
+
+Such a delete is logged `DELETED source (already archived)`. `--delete-skipped` alone does nothing, with a warning. An archive made before the toolkit wrote its marks proves nothing and keeps its sources; the encoder's `--provenance adopt` checks each unmarked JXL against its TIFF and stamps it, so the next run can finish the job ([the encoder's options](README_jxl_tiff_encoder.md#existing-outputs-and-re-runs)).
+
+## The confirmation
+
+Before a run that deletes, or a recompression in place, the script asks once, and only when its plan can actually delete something (a re-run with nothing left to delete does not ask):
+
+| Script | Asks you to type |
+|---|---|
+| Encoder | `yes` when every file of the run is lossless; the current time as `HHMM` when any is lossy |
+| Decoder | the current time, always |
+| Transcoder | `yes` for the lossless archive and its bit-exact recovery (and a PNG at distance 0); the current time for a lossy conversion and a decode to PNG |
+| Recompressor | `yes` at distance 0, the current time above it; the same question before a replacement in place |
+| Wizard | the current time, for every job that deletes or replaces in place |
+
+The time is shown on the screen (`Current time: 14:37 -> to confirm, type: 1437`): typing four digits on purpose is the point, and it cannot be answered by a script. Anything else, or a run with no terminal to answer in, cancels: exit code 3, nothing written, nothing deleted.
+
+`--delete-confirm-off` (setting `DELETE_CONFIRM`, default: `True`) removes the question and nothing else: every check above still runs. It exists for a program that has already asked its own user; the wizard passes it after asking you for the time. `--no-overwrite-guard` together with a delete is refused (exit 2).
+
+## In the wizard
+
+`[D]` in the mode step ("Convert and DELETE the originals") picks the layout and arms the delete. It asks, in order: a plain yes/no (default no), the layout, the consequence with the file count ("N TIFF file(s) under ... will be converted ... and then DELETED"; the question that catches a wrong folder), whether to also delete sources already converted by an earlier run ([finishing an interrupted archive](#finishing-an-interrupted-archive)), and, in the modes that drop the folder structure, how an existing output is matched to its source. Then the review, `[d]` for a dry run, and `[r]`, which asks for the current time.
+
+The wizard refuses a job that would delete after a JPEG export or an 8-bit PNG, or that makes a derivative, before asking for the time. A `--delete-source` typed in the expert flags, or `DELETE_SOURCE = True` at the top of a script, is a delete too: the same questions, the same refusals. Every question of `[D]`, and what the red line says per task: [the wizard's `[D]`](README_jxl_tools.md#d--convert-verify-then-delete-the-originals).
+
+## In a manifest or a scheduled run
+
+- **A folder list (manifest)** with delete on asks the delete questions once, for every row, and the time once, when it runs. A row that cannot delete (a derivative) refuses the whole list before anything runs ([deleting originals from a manifest](README_manifest.md#deleting-originals-from-a-manifest)).
+- **A preset that deletes is refused unattended**, in any mode (exit 1): the confirmation is a typed time, and a scheduled task must not delete originals on its own. So is a preset that recompresses in place ([run a preset without the menu](automation.md#run-a-preset-without-the-menu)).
+- **A script started with no terminal** (Task Scheduler, another program) and `--delete-source` is cancelled at the confirmation: exit 3, nothing deleted. With `--delete-confirm-off` it would delete without asking; do that only from a program that asked its user first.
+- **Serve mode never deletes:** it exits 2 before the first job when asked to ([serve mode](automation.md#serve-mode)).
+
+A pattern that works: schedule the sync without a delete, look at the log, and delete by hand once in a while with `--delete-source --delete-skipped`, from the menu.
+
+## Stopping a run
+
+- **Ctrl+C once:** no new file starts, the files in progress finish, **nothing is deleted after the press**, the summary is printed, exit code 130. In the decoder and the recompressor, a multi-page document whose deletes had begun is finished first.
+- **Ctrl+C twice:** the script stops at once and ends the programs it started. Ctrl+Break, or closing the window, stops everything at once too.
+
+What a stop leaves is safe: a source is deleted only after its own output passed its checks, and an output takes its final name only when it is complete. A file in progress leaves at most a temporary file (the next run removes it) or a leftover in the staging folder (`--clean-staging` removes those). A recompression in place stopped during a swap leaves a second name, `<name>.<id>.jxlphoto-swap`, which the next run removes or names.
+
+To go on, run the same command again: the sync converts what is missing, and `--delete-skipped` deletes the sources whose outputs were already written ([finishing an interrupted archive](#finishing-an-interrupted-archive)). Ctrl+C in the wizard: [the review screen](README_jxl_tools.md#the-review-screen).
+
+## What the checks cost
+
+- **A run that does not delete pays almost nothing** for them.
+- **TIFF → JXL with a delete:** the pixel check of each page adds about a fifth to the run.
+- **JXL → JXL:** in place, 27 to 45 % more; to another folder with a delete, about 65 % more (measured on 10 masters of mostly 45 MP).
+- **JPEG → JXL lossless:** the reconstruction of each JPEG more than doubles the time of a transcode (about 0.3 s per JPEG).
+
+These checks are the only thing between a damaged output and the loss of its original, so they cannot be turned off from the settings file. What is worth changing for speed instead (effort, workers, the staging folder), and what each check costs, measured: [speed and checks](speed_and_checks.md#checks-the-settings-file-cannot-turn-off).
+
+## If a check fails
+
+The log line says which check and why. The end of a deleting encoder run looks like this (the time and level columns left out):
+
+```
+  DELETED source | DSC_0412.tif
+  DELETED source (already archived) | DSC_0413.tif
+  KEEP source (pages were discarded, deleting would lose them) | scan_017.tif | re-run with --multipage-mode split to encode every page, then delete
+  KEEP source (source changed since this run read it (re-exported or rewritten during the run?) — its current version was never archived) | DSC_0415.tif
+  ERROR | DSC_0416.tif | round-trip verification FAILED on page 0: mean ratio 0.081, PSNR 9.7 dB — brightness is not the source's — the source is kept, its JXL was renamed DSC_0416_jxlphoto-error.jxl, and the next run encodes it again
+Sources DELETED: 2 (1 already archived) | kept by a gate: 3
+```
+
+What happens next depends on the script:
+
+- **A master that fails its pixel check (encoder).** The page is an error: its JXL is renamed `<name>_jxlphoto-error.jxl` (or `<name> (2)_jxlphoto-error.jxl` when that name is taken), the TIFF stays, and the run ends with exit code 1. The error file is kept for a look; every later run ignores it and encodes the TIFF again. Delete it once you have seen it. A master that only could not be checked (a decode that failed) keeps its name, and the TIFF stays.
+- **An existing output that fails (`--delete-skipped`).** The source stays, with a `KEEP` line. For a master, the line adds when it may be one archived at another distance.
+- **Any other gate.** `KEEP (...)` or `KEPT ... | ...` with the reason; the source stays, the output stays, and the summary counts it (`kept by a gate`). It is not an error.
+- **A check that keeps failing** on a file that looks right: decode the output and compare it yourself ([check a round trip yourself](guide_archive_tiffs.md#check-a-round-trip-yourself)), and read [a file was kept](troubleshooting.md#a-file-was-kept). If the output is really damaged, run that file again with `--overwrite`.
+
+A `--verify-roundtrip` run that does not delete checks each page as it is written: a page that fails is an error and gets no JXL at all.
