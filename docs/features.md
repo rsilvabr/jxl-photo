@@ -10,7 +10,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 
 - **16-bit masters, lossless or near-lossless.** One JXL per TIFF at its own bit depth: `--distance 0` is pixel-identical; the default, `0.1`, is about a tenth of the TIFF. [Which distance](guide_archive_tiffs.md#which-distance)
 - **The exact colour profile, lossy files included.** The original ICC travels byte for byte in the JXL's XMP, where plain `djxl` would give a lossy file a generic profile. [What is kept](guide_archive_tiffs.md#what-is-kept)
-- **The metadata, whole.** The EXIF by value (an aperture of f/2.83 stays 2.83), the XMP as one block (keywords, ratings, a scanner's own settings), the IPTC block and a scanner's private tags up to 4 KB per page. [What is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)
+- **The metadata, whole.** The EXIF by value (an aperture of f/2.83 stays 2.83), the XMP as one block (keywords, ratings, a scanner's own settings), the IPTC block and a scanner's private tags of up to 4 KB each. [What is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)
 - **Multi-page TIFFs.** One JXL per page, each with its own profile and EXIF; embedded preview pages are kept, except Capture One's tiny one, which is recorded and rebuilt. [Multi-page TIFFs](behavior_and_limitations.md#multi-page-tiffs-every-page-is-converted-by-default)
 - **8-bit TIFFs are archived lossless** at `d=0.1` and below, where lossless is smaller than lossy (`--eight-bit-distance`, default: `auto`). [8-bit TIFFs](README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance)
 - **Where the JXLs go.** Nine modes: next to each TIFF, in a subfolder, in one flat folder, or only inside your export folders (`_EXPORT` by default) for Capture One and Lightroom layouts. [Modes](modes.md#the-modes-at-a-glance)
@@ -18,7 +18,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 - **A dry run first.** `--dry-run`, or `[d]` in the wizard, lists every output and writes nothing. [Quick start](guide_archive_tiffs.md#quick-start)
 - **Grey or RGB, with an extra channel** (alpha, or a scanner's infrared), one page or several. [The encoder at a glance](README_jxl_tiff_encoder.md#at-a-glance)
 - **Checked as it writes, on request.** `--verify-roundtrip` decodes every page and compares it with its TIFF page before the JXL takes its final name. [Check a round trip](guide_archive_tiffs.md#check-a-round-trip-yourself)
-- **Profiles with quirks.** Kodak's ProPhoto profile, a near miss of the ICC standard, is patched for cjxl; the copy kept in the XMP stays the original. [The D50 patch](design_notes.md#the-d50-patch)
+- **Profiles with quirks.** Kodak's ProPhoto profile, a near miss of the ICC standard, goes to cjxl as it is, which changes no pixel (`--d50-patch auto` patches it, if you prefer); a profile cjxl refuses in a lossless encode stays in the XMP, and the page is encoded without it. [The D50 patch](design_notes.md#the-d50-patch)
 - **A TIFF it cannot keep faithfully** (CMYK, palette, 10- or 12-bit, float samples) is an error for that file, and the TIFF is left as it is. [The encoder at a glance](README_jxl_tiff_encoder.md#at-a-glance)
 
 ## Get a TIFF back
@@ -70,7 +70,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 - **Never a default:** `--delete-source`, or `[D]` in the wizard's mode step, in any mode. [In short](guide_delete_safely.md#in-short)
 - **Each source is deleted only after its output is written and checked**, and for lossless runs proven identical: the same pixels, or the same JPEG bytes. A lossy run proves the same picture or the right file. [What each conversion proves](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes)
 - **When a check cannot tell, the source stays**, with a `KEEP` line naming the reason. [What is never deleted](guide_delete_safely.md#what-is-never-deleted)
-- **A typed confirmation**: `yes`, or the current time for a lossy run; a run with no one to answer is cancelled. [The confirmation](guide_delete_safely.md#the-confirmation)
+- **A typed confirmation**: `yes` for most lossless runs, the current time for a lossy one (the decoder and the wizard always ask for the time); a run with no one to answer is cancelled. [The confirmation](guide_delete_safely.md#the-confirmation)
 - **An interrupted archive is finished** by `--delete-skipped`, which makes every existing output prove itself first. [Finishing an interrupted archive](guide_delete_safely.md#finishing-an-interrupted-archive)
 - **A JXL above distance 0.1 is not an archive:** it is written, and the TIFF is kept. [Above distance 0.1](behavior_and_limitations.md#above-distance-01---delete-source-keeps-the-tiff)
 - **A master that fails its check** is set aside as `<name>_jxlphoto-error.jxl`; the TIFF stays, and the next run encodes it again. [If a check fails](guide_delete_safely.md#if-a-check-fails)

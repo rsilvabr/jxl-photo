@@ -169,7 +169,7 @@ py jxl_recompressor.py "D:\Archive" --mode 8 --distance 1.0
 - Each master is replaced only after its re-encode passed the pixel check (brightness and PSNR for a lossy step); a multi-page document is replaced whole or not at all ([in place](README_jxl_recompressor.md#in-place)).
 - **The generation guard.** Each lossy re-encode costs a little quality on top of the distance (measured: about 0.2 to 0.6 dB of PSNR per extra generation), and a chain of small steps ends far below one direct encode. Every JXL records its encodes (`gen=1 | cjxl d=0.1 e=7`, [the encode record](metadata_written.md#the-encode-record)).
 - The first recompression of a master is expected. From the second lossy one on (`gen=2` or more, or a master that came from a JPEG or another lossy file), `--on-regeneration` decides (default: `ask`; an unattended run reads it as *skip*).
-- In the wizard the same rule is the "Recompressed before" row, which starts at `convert` (the wizard cannot ask during a run): set it to `copy` or `skip` there to keep the guard.
+- In the wizard the same rule is the "Recompressed before" row, which starts at `copy` (the wizard cannot ask during a run): such a master is copied as it is. Set the row to `convert` on the review screen when you do want another lossy generation.
 - Film scans and JPEG archives are copied, not re-encoded, as for [a lighter copy](#a-lighter-16-bit-jxl-copy).
 
 ## Recipes

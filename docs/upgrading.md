@@ -11,6 +11,97 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## Next release (not published yet): what an existing command line does differently
+
+Nothing to do for most libraries: the masters, the copies and the archives
+earlier versions wrote stay valid. Most changes keep a file in a case where
+it used to be deleted or written over, each with a `KEEP` or `REFUSED` line
+that says why. What a command line you already use may do differently:
+
+**TIFF encoder**
+
+- **The D50 patch is off by default** (`D50_PATCH_MODE = "off"`). It never
+  changed a pixel; a lossless master now keeps the TIFF's profile byte for
+  byte in its codestream too. Masters made with it need nothing.
+  `--d50-patch auto` gives the old behaviour; a preset or a repeated job that
+  saved `auto` keeps sending it.
+- **`--delete-source` keeps a TIFF encoded above distance 0.1**
+  (`MASTER_MAX_DISTANCE`): see the section below.
+- **A TIFF with no readable page ends the run with exit 1** (it was 0 with a
+  warning).
+- **A lossless page whose profile cjxl refuses** is encoded without it, the
+  profile kept in the XMP, with a warning (it was an error).
+
+**TIFF decoder**
+
+- **The default depth policy is `preserve_original`** (it was
+  `preserve_thumbnails`): an 8-bit page that is not a thumbnail comes back
+  8-bit. A preset that saved its depth policy keeps it.
+- **`--target-icc` without `--matrix`** is a usage error (exit 2); it was
+  ignored. `--matrix` on a lossless master is an error for that file.
+- **`--overwrite --delete-source` never replaces an original TIFF** (one
+  without the decoder's marker): it is refused and the JXL kept.
+- **`--delete-skipped` keeps the JXLs whose TIFF has no pixel record**
+  (decoded before v2.8.1): decode those again with `--overwrite` first.
+- A Capture One export archived from now on comes back with its preview page
+  rebuilt, as the original had it, instead of the decoder's own preview.
+
+**JPEG transcoder**
+
+- **A PNG without `--bit-depth` follows its master**: an 8-bit master gives
+  an 8-bit PNG (it was 16-bit), and `--delete-source` then keeps the JXL.
+  `--bit-depth 16` gives the old result.
+- **`--output-name converted` typed by hand now writes to a folder named
+  `converted`**; before, that value meant "not given" and the output went to
+  `converted_jxl` or `recovered_jpeg`. Leave the flag out for those folders.
+  The setting `CONVERT_OUTPUT_FOLDER` now moves the output when you change it.
+- **A missing input, or `--workers 0`, ends with exit 2** (it was 1).
+- **A JPEG or PNG re-encode** no longer writes over a JXL without the
+  toolkit's marker unless `--overwrite` is typed, and never over the JXL its
+  source was exported from. An auto run with `--delete-source` stops (exit 2)
+  when a JPEG or PNG would land on a JXL it leaves as it is.
+- 8-bit exports with a colour conversion are now converted at 16 bits and come
+  out a little different (more exact); existing ones are not remade by a
+  sync. A grey master's new copies are labelled `grey`.
+
+**Recompressor**
+
+- **A run that deletes or replaces in place compares the pixels** of each
+  re-encode first: slower, and it needs djxl, numpy and imagecodecs (exit 2
+  before any file without them).
+- **`ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY` and `KEEP_SMALLER` are no
+  longer read from the settings file** (a warning): set them at the top of
+  `jxl_recompressor.py` or with their flags.
+- A delete gate that refuses the whole run ends with exit 1, and a JXL whose
+  `jbrd` box cannot be read is an error for that file.
+
+**Every script**
+
+- **A staging folder or `TEMP_DIR` inside the input folder is refused**
+  (exit 2): pick a folder outside it.
+- **A move out of staging to another drive is read back** in every run
+  (`VERIFY_STAGING_COPY`; it can be turned off for runs that do not delete).
+- **A JXL whose XMP ExifTool cannot parse** stops a run that would write over
+  it, delete it or recompress it (exit 1 for that file). Without `jxlinfo`, a
+  delete gate that cannot read a JXL's header keeps the JXL.
+- The encoder's ICC test cache is refreshed once.
+
+**The wizard**
+
+- **"Recompressed before" starts at `copy`** (it was `convert`): a JXL copy
+  job copies a master already recompressed lossy instead of adding another
+  generation. Set the row to `convert` on the review for the old behaviour;
+  presets keep what they saved.
+- A new job uses the scripts' effort, JPEG quality and distance unless you
+  chose one in Settings → 1 (the same numbers with unedited scripts).
+- `DELETE_SOURCE = True` at the top of a script asks for the time like `[D]`,
+  and `--run-preset` refuses such a job unattended.
+- A preset saved with `--no-adopt-scan` runs with the check.
+- A folder-list row that ends with exit 2 no longer stops the rows after it.
+- Menu 6 (Explorer thumbnails) runs a dry run first unless you answer `n`.
+
+---
+
 ## v2.31.1-dev3 (development version, 2026-11-28): --delete-source keeps a TIFF encoded above distance 0.1
 
 An existing `--delete-source` command line of the TIFF encoder at a distance

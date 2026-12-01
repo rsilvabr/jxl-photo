@@ -15,7 +15,7 @@ The script chooses the operation from the file:
 
 ```
 Python 3.9+, pip install pillow
-cjxl, djxl   libjxl release (the -static zip)
+cjxl, djxl   libjxl release (jxl-x64-windows-static: a .7z from 0.13.0, a .zip before)
 exiftool     https://exiftool.org
 magick       ImageMagick: colour conversion, resize, sharpening, a JPEG turned back to its rotation
 ```
@@ -96,7 +96,7 @@ How each mode uses these names is in [folder names per script](modes.md#folder-n
 | `EXPORT_JXL_FOLDER` | `"JXL_jpeg"` | none | overlay | Modes 6 and 7, encode: the folder made under the marker |
 | `EXPORT_JPEG_FOLDER` | `"JPEG_recovered"` | `--export-jpeg-folder` | overlay | Modes 6 and 7, decode: the folder made under the marker |
 | `EXPORT_JPEG_SUBFOLDER` | `""` | `--export-subfolder` | overlay | Mode 7: only files in this subfolder of the marker folder; empty means all |
-| `CONVERT_OUTPUT_FOLDER` | `""` | `--output-name` | overlay | The `--output-name` value that means "not given": modes 1 and 3 of the lossy convert path then use the direction's own folder. It moves no output by itself ([output modes](#output-modes)) |
+| `CONVERT_OUTPUT_FOLDER` | `""` | `--output-name` | overlay | Modes 1 and 3 of the lossy convert path: the output folder's name. Empty uses the direction's own folder, `converted_jxl` (`CONVERTED_JXL_FOLDER`) for a JXL written and `recovered_jpeg` (`RECOVERED_JPEG_FOLDER`) for a JPEG or PNG ([output modes](#output-modes)) |
 | `CONVERT_OUTPUT_SUFFIX` | `""` | `--output-suffix` | overlay | Mode 2 of the lossy convert path: write to `<folder><suffix>` sibling folders; empty writes flat |
 
 ### Paths, staging, tools and timeouts
@@ -126,9 +126,9 @@ py jxl_jpeg_transcoder.py <input> [output] [options]
 |---|---|---|
 | `--force-transcode` | off | Lossless route: JPEG to JXL, and JXL to JPEG for a JXL with a `jbrd` box. On a folder it only encodes; add `--decode` to recover |
 | `--force-convert` | off | Lossy route: re-encode pixels, with colour support, whatever the file |
-| `--decode` | off | Decode direction for JXL files. On a folder, `--force-transcode --decode` is the bit-exact recovery of `jbrd` JXLs only. A single file must be a `.jxl` (else exit 1) |
+| `--decode` | off | Decode direction for JXL files. Without `--force-convert` it is the bit-exact recovery: on a folder every JXL is taken, and one without a `jbrd` box (a master, a lossy JXL) is an error for that file, not skipped; add `--force-convert` to make new JPEGs or PNGs of those. A single file must be a `.jxl` (else exit 1) |
 | `--from-jxl` | off | Auto mode: take only `.jxl` files; JPEGs and PNGs are left alone |
-| `--from-jpeg` | off | Auto and convert: take only JPEGs; PNGs are left alone |
+| `--from-jpeg` | off | Leave the PNGs out. With `--force-convert` only JPEGs are converted; in auto mode the JPEGs are archived and the JXLs still decoded as usual |
 | `--format` | `jpeg` | What a JXL decodes to on the lossy route: `jpeg` (or `jpg`) or `png`. `--format jpeg --bit-depth 16` writes a PNG: a JPEG has no 16 bits |
 | `--quality` | `95` | JPEG quality, 1 to 100 (another value exits 2). No effect on a bit-exact recovery: the original is rebuilt, nothing is encoded |
 | `--bit-depth` | the master's | PNG only, 8 or 16: 8 for an 8-bit master, else `PNG_DEFAULT_BIT_DEPTH` |
@@ -143,7 +143,7 @@ py jxl_jpeg_transcoder.py <input> [output] [options]
 | `--export-marker` | `EXPORT_MARKER` | Folder name that anchors modes 6 and 7; matched case-insensitively on names that start or end with it. An empty value exports nothing |
 | `--export-subfolder` | `EXPORT_JPEG_SUBFOLDER` | Mode 7: only this subfolder of the marker folder |
 | `--export-jpeg-folder` | `EXPORT_JPEG_FOLDER` | Modes 6 and 7, JXL to JPEG or PNG: the folder made under the marker. One plain folder name, not the marker or the subfolder |
-| `--output-name` | `CONVERT_OUTPUT_FOLDER` (`""`) | Modes 1 and 3 of the convert path: the subfolder's name, used when it differs from the default; otherwise `converted_jxl/` or `recovered_jpeg/` ([output modes](#output-modes)) |
+| `--output-name` | `CONVERT_OUTPUT_FOLDER` (`""`) | Modes 1 and 3 of the convert path: the subfolder's name, taken as typed; when neither the flag nor the setting gives one, `converted_jxl/` or `recovered_jpeg/` ([output modes](#output-modes)) |
 | `--output-suffix` | `CONVERT_OUTPUT_SUFFIX` | Mode 2 of the convert path: `<folder><suffix>` sibling folders instead of flat output |
 | `--rename-from`, `--rename-to` | empty | Replace the first occurrence of a literal text in each output file's name (not the extension; not a pattern). Convert path only: the lossless transcode warns and ignores them |
 | `--overwrite` | off | Overwrite existing outputs. An existing file that is provably another source's is still refused |
@@ -194,7 +194,7 @@ Nothing is deleted without `--delete-source`; it works in every mode. What each 
 | `--workers` | CPU threads, at most 16 | Parallel workers; 0 or less is a usage error (exit 2) |
 | `--dry-run` | off | Show what would happen; writes nothing and starts no subprocess. With a delete armed it says `Dry run: --delete-source is ARMED. Up to N source(s) would be deleted` and which gates stand in front of it |
 | `--ram`, `--no-ram` | accepted | Accepted for compatibility; no effect. The script picks the route itself ([how](performance_details.md#decodes-that-stay-in-memory)) |
-| `--summary-json` | off | Print one `##JXLSUM##` line at the end for a program to read ([summary for programs](automation.md#summary-for-programs)); hidden from the built-in help |
+| `--summary-json` | off | Print one `##JXLSUM##` line at the end for a program to read ([summary for programs](automation.md#summary-for-programs)) |
 | `--serve` | off | Serve mode, for a program that converts many files one call at a time ([below](#serve-mode)) |
 | `--version` | | Print the version and exit |
 
@@ -239,7 +239,7 @@ Modes 0 to 8 are the toolkit's usual nine ([the modes at a glance](modes.md#the-
 
 - **Mode 2 is flat**: two sources with the same name in different folders land on the same output, and the run stops (exit 2) before writing. With `--delete-source`, modes 2, 4, 5, 6 and 7 also make every existing output prove it came from this source (`--provenance`).
 - Mode 4 looks for the word as a whole token in the folder's name (`Export_JPEG` becomes `Export_JXL`). When it is not there the output goes to `<folder>_<word>` and the log says so. Modes 4 and 5 can land outside the input tree for files at its root; the script warns.
-- **The lossy convert path** (`--force-convert`, a PNG, a JXL without `jbrd`) uses the same folders in modes 1 and 3: `converted_jxl/` going to JXL, `recovered_jpeg/` coming from it. `--output-name NAME` replaces them with a folder of your choice, but only when NAME differs from `CONVERT_OUTPUT_FOLDER` (default `converted`): that value stands for "not given", so no `converted/` folder is made by default, and changing the setting alone moves no output (it only names the value that means "not given"). `--output-suffix` is a suffix for a folder name (`<folder><suffix>`) in mode 2, not for file names.
+- **The lossy convert path** (`--force-convert`, a PNG, a JXL without `jbrd`) uses the same folders in modes 1 and 3: `converted_jxl/` going to JXL, `recovered_jpeg/` coming from it. `--output-name NAME`, or the setting `CONVERT_OUTPUT_FOLDER` for every run, replaces them with a folder of your choice; the flag wins, and an empty setting (the default) keeps the direction's own folder. The name is taken as typed: `--output-name converted` writes to `converted/`. `--output-suffix` is a suffix for a folder name (`<folder><suffix>`) in mode 2, not for file names.
 - Modes 6 and 7 need a folder, not a file, and anchor on the first marker match at or below the input folder (else the closest one above): [modes 6 and 7](modes.md#modes-6-and-7).
 - `--delete-source` is the "archive and replace" workflow and works in any mode. A lossless delete asks you to type `yes`; a lossy one asks for the current time (HHMM).
 
@@ -279,7 +279,7 @@ A JXL that cannot be read (held by another program, or gone) is "cannot tell", a
 
 **In a folder**, every file is routed on its own: JPEGs are encoded, JXLs with `jbrd` are recovered, JXLs without are converted, PNGs are encoded. A mixed archive is handled in one pass. With a colour conversion, a resize or sharpening, every JXL is decoded and re-encoded, `jbrd` ones included, and one log line says how many carried a JPEG reconstruction (a derivative cannot be a bit-exact recovery).
 
-**A deleting run works in one direction.** With `--delete-source`, a folder run in auto mode converts only JPEGs and PNGs and leaves every JXL untouched, saying how many it left. To decode JXLs and delete them, add `--from-jxl` (every JXL, lossy ones converted) or `--decode` (lossless recovery of `jbrd` JXLs only). Without this rule a deleting run decoded each lossy master to a JPEG and deleted it, and the next run turned the JXLs it had just written back into JPEGs. For the same reason:
+**A deleting run works in one direction.** With `--delete-source`, a folder run in auto mode converts only JPEGs and PNGs and leaves every JXL untouched, saying how many it left. To decode JXLs and delete them, add `--from-jxl` (every JXL, lossy ones converted) or `--decode` (the lossless recovery: a JXL without `jbrd` is then an error for that file). Without this rule a deleting run decoded each lossy master to a JPEG and deleted it, and the next run turned the JXLs it had just written back into JPEGs. For the same reason:
 
 - a JXL this tool converted from a PNG or JPEG of the same run (its `jxlphoto-src` names that file) is left as it is, not decoded back;
 - mode 3 does not decode the archives in its own `converted_jxl` folders while the run encodes too;
@@ -330,14 +330,14 @@ The bit-exact recovery returns the original JPEG, Orientation included. A master
 
 ## What this script proves before it deletes
 
-A source whose output already exists is reported as SKIP, and a skip normally blocks the delete. `--delete-skipped` finishes an archive interrupted between the conversion and the unlink ([finishing an interrupted archive](guide_delete_safely.md#finishing-an-interrupted-archive)). It never acts on the timestamp: the output must exist and pass the integrity check. What stands behind it depends on the direction:
+A source whose output already exists is reported as SKIP, and a skip normally blocks the delete. `--delete-skipped` finishes an archive interrupted between the conversion and the unlink ([finishing an interrupted archive](guide_delete_safely.md#finishing-an-interrupted-archive)). It never acts on the timestamp: the output must exist and pass the integrity check. What a fresh output proves before its source goes is in [what each conversion proves](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes); what stands behind the delete of a source whose output already existed depends on the direction:
 
-| Direction | Flags | What backs the delete |
+| Direction | Flags | What backs the delete of a skipped source |
 |---|---|---|
 | JPEG to JXL, lossless | `--force-transcode` | **Provenance proven.** `checksums.md5` holds the source's MD5 under the output's name; the source is hashed again and must match, so a different file with the same name is rejected. A JXL without its line (a run stopped midway, or `--no-md5`) is accepted only when `djxl --reconstruct_jpeg` gives this JPEG back byte for byte; the line is written then |
 | JXL to JPEG, lossless | `--force-transcode --decode` | **Provenance proven, bound to the JXL's content.** The stored hash is the original JPEG's, and the recovered JPEG on disk must match it. The JXL itself must be the file that was archived: its own MD5 is stored beside it (a `<name>.jxl-md5` line); older databases fall back to `djxl --reconstruct_jpeg` (djxl 0.12 or later). A same-named JXL that was never archived fails both, and when no proof can run the source is kept |
-| JXL to JPEG or PNG, lossy | `--force-convert --decode` | Provenance marker naming this source, plus a structural check |
-| JPEG or PNG to JXL, lossy | `--force-convert` | The same marker and check. A JPEG with an HDR gain map (Ultra HDR, ISO 21496-1, Apple) is always kept: the lossy JXL holds the standard picture only |
+| JXL to JPEG or PNG, lossy | `--force-convert --decode` | Nothing: an export that was already there never deletes its JXL, since it may have been retouched since (only an export this run writes can, and only a 16-bit PNG) |
+| JPEG or PNG to JXL, lossy | `--force-convert` | The output's provenance marker names this source and its current bytes, plus a structural check. A JPEG with an HDR gain map (Ultra HDR, ISO 21496-1, Apple), a Motion Photo or other data after the picture is always kept: the lossy JXL holds the standard picture only |
 
 ### The lossy directions prove the file, not the pixels
 
@@ -480,7 +480,7 @@ The rules every derivative shares (what a derivative is, the no-upscale rule, th
 py jxl_jpeg_transcoder.py "D:\Masters\IMG_0001.jxl" --force-convert --to-srgb --resize-long 2048 --sharpen screen --quality 92
 ```
 
-- **The recipe is written into the file**: `jxlphoto-derived:sRGB@long2048+screen/q70` (colour, size, sharpening and, for a JPEG, its quality). A sync run redoes the file when the recipe asked for differs, so a new size, sharpening or quality needs no `--overwrite`.
+- **The recipe is written into the file**: `jxlphoto-derived:sRGB@long2048+screen/q92` for the command above (colour, size, sharpening and, for a JPEG, its quality). A sync run redoes the file when the recipe asked for differs, so a new size, sharpening or quality needs no `--overwrite`.
   - A PNG's recipe records its depth (`/b8`, `/b16`) and an upright JPEG's records `/upright`. Each part is compared only when both recipes carry it: a typed `--bit-depth` over a PNG of another depth redoes it, and an older recipe never does.
   - A JPEG written by v2.24 or older has no quality in its recipe and is kept when the quality changes.
   - A grey master is never colour-converted: its recipe says `grey` instead of the target.
@@ -569,8 +569,8 @@ More: [speed and checks](speed_and_checks.md), [performance](performance.md).
 | Code | Meaning |
 |---|---|
 | `0` | Success: every file processed or legitimately skipped |
-| `1` | One or more files failed, or the input is invalid |
-| `2` | Usage error or aborted run: duplicate output destinations, a staging folder or `TEMP_DIR` inside the input, an out-of-range option |
+| `1` | One or more files failed, or a single input file of the wrong kind (`--decode` on a file that is not a `.jxl`) |
+| `2` | Usage error or aborted run: an input path that does not exist, duplicate output destinations, a staging folder or `TEMP_DIR` inside the input, an out-of-range option |
 | `3` | You declined the delete confirmation |
 | `130` | Ctrl+C: no file starts after it, the files in progress finish, the summary prints; a second press stops at once |
 

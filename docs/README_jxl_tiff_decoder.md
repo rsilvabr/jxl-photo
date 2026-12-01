@@ -11,7 +11,7 @@ How to use it, step by step: [Archive TIFFs as JXL and get them back](guide_arch
 - **Reads:** one JXL, a folder of JXLs, or a tree of them (the output mode decides how far it looks).
 - **Writes:** one TIFF per JXL, or one multi-page TIFF for the pages of a TIFF the encoder split ([Multi-Page TIFF Reconstruction](#multi-page-tiff-reconstruction)).
 - **Never overwrites an original:** a TIFF this tool did not decode (your master) is refused, not replaced ([details](#original-tiff-masters-are-never-overwritten)).
-- **Deletes the JXL only on request** (`--delete-source`), and only after the TIFF is written, checked and proved to hold what the JXL holds ([what is kept](#about---delete-source)).
+- **Deletes the JXL only on request** (`--delete-source`), and only after the TIFF is written and read back in full, and the decode was a full one, not a reduced copy; the pixels are not compared, since the TIFF is that JXL's decode ([what is kept](#about---delete-source)).
 - **Needs:** Python 3.9 or newer with `tifffile numpy pillow imagecodecs`, plus `djxl` and `exiftool` on `PATH`. `magick` (ImageMagick) is needed only for a lossy JXL that stores its profile as a blob: without it such a file is refused and never decoded to wrong colours. Download, `PATH` and checks: [install.md](install.md).
 
 ```powershell
@@ -25,7 +25,7 @@ py jxl_tiff_decoder.py "D:\Photos\photo.jxl" "D:\Output"
 py jxl_tiff_decoder.py "D:\Photos"
 
 # A whole tree, a TIFF next to every JXL
-py jxl_tiff_decoder.py "D:\Photos\2025 吾妻山 [FINAL]" --mode 8
+py jxl_tiff_decoder.py "D:\Photos\2025 京都 伏見稲荷 [final]" --mode 8
 
 # An export tree: only what is inside the _EXPORT folders
 py jxl_tiff_decoder.py "D:\Photos\2025" --mode 7
@@ -188,12 +188,12 @@ py jxl_tiff_decoder.py <input> [output] [options]
 
 | Option | Default | What it does |
 |---|---|---|
-| `--summary-json` | off | One machine-readable line at the end of the run, `##JXLSUM## {...}`, besides the normal log. The wizard reads it for every manifest row; it is not listed in the built-in help. [Summary for programs](automation.md#summary-for-programs) |
+| `--summary-json` | off | One machine-readable line at the end of the run, `##JXLSUM## {...}`, besides the normal log. The wizard reads it for every manifest row. [Summary for programs](automation.md#summary-for-programs) |
 | `--serve` | off | Serve mode: one JSON job per line on stdin, one answer per line on stdout. Never deletes ([Exit codes, logs and serve mode](#exit-codes-logs-and-serve-mode)) |
 
 ### About --delete-source
 
-A TIFF replaces its JXL only when it holds what the JXL holds. The canonical list, with the check behind each line, is in [what is never deleted](guide_delete_safely.md#what-is-never-deleted). For this script:
+A TIFF replaces its JXL only when it is a full decode of it: the TIFF opens and every page reads in full, every page of a split is there, and nothing in the list below applies. The pixels are not compared with the JXL. The canonical list, with the check behind each line, is in [what is never deleted](guide_delete_safely.md#what-is-never-deleted). For this script:
 
 - **Kept, not an error:** a reduced decode (`--depth 8` from a deeper page; `--matrix`, which can drop alpha and expands grey to RGB; `--basic` with a profile other than the one recorded in the XMP); a JXL that is an animation, has floating-point or deeper-than-16-bit samples, or has extra channels other than one alpha; a lossless JPEG archive (a JXL made from a JPEG: only the transcoder's bit-exact recovery deletes it); a JXL that changed on disk since the run read it; a multi-page split with missing pages; the thumbnail JXLs of `--thumbnail-handling ignore`; a scanner profile stored as a lossy ICC blob ([below](#a-lossy-icc-blob-of-a-scanner-profile-is-decoded-but-never-deleted)).
 - **Kept when it cannot tell:** if neither `jxlinfo` nor the script's own reading of the JXL header can say what the JXL holds, the JXL is kept. Without `jxlinfo` the header read in Python decides.
@@ -460,7 +460,7 @@ py jxl_tiff_decoder.py "D:\film_scans_jxl" "D:\film_scans_tiff" --mode 2 --thumb
 
 ## Exit codes, logs and serve mode
 
-**Exit codes.** `0` all files decoded or legitimately skipped (a dry run is always 0); `1` one or more files failed; `2` usage error or aborted (a bad option, a duplicate output, a full disk); `3` you declined the delete confirmation; `130` Ctrl+C. After a first Ctrl+C no file starts, the files in progress finish, no JXL is deleted, and the summary is printed; a second press stops at once. The full table for the four scripts: [Exit codes](automation.md#exit-codes). A run with errors names the failed files again at its end (`Errors (N):`, the first ten, as warnings).
+**Exit codes.** `0` all files decoded or legitimately skipped (a dry run is always 0); `1` one or more files failed; `2` usage error or aborted (a bad option, a duplicate output, a full disk); `3` you declined the delete confirmation; `130` Ctrl+C. After a first Ctrl+C no file starts, the files in progress finish, no JXL is deleted after it (a multi-page group whose deletes had begun is finished first), and the summary is printed; a second press stops at once. The full table for the four scripts: [Exit codes](automation.md#exit-codes). A run with errors names the failed files again at its end (`Errors (N):`, the first ten, as warnings).
 
 **Logs.** One log per run, `Logs\jxl_tiff_decoder\YYYYMMDD_HHMMSS_<pid>.log` next to the script (`JXLPHOTO_LOG_DIR` moves it). It opens with the toolkit version, the name of the log and one line with the mode, depth, compression and workers, then each file:
 

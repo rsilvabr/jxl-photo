@@ -124,14 +124,14 @@ One table for the four scripts. A dry run that meets no usage error ends `0`, an
 
 Things that differ by script:
 
-- A missing input path ends `2` in the encoder, decoder and recompressor, and `1` in the transcoder.
+- A missing input path ends `2` in all four scripts.
 - The transcoder's `--repair-jbrd` ends `1` when an archive is still broken, rebuilds another JPEG or cannot be read; the recompressor's `--refresh-explorer-thumbnails` ends `1` when a file failed.
 - The wizard ends `130` on Ctrl+C in a menu; `jxl_photo.py setup --check` ends `1` on an error it found, and writes nothing.
 
 A program reads the code like any other:
 
 ```powershell
-py jxl_photo.py encode "D:\Photos\2025 春 [FINAL]" --mode 7 --summary-json
+py jxl_photo.py encode "D:\Photos\2025 京都 嵐山 [final]" --mode 7 --summary-json
 if ($LASTEXITCODE -eq 2) { "refused or gave up: fix the command or the disk, then run it again" }
 elseif ($LASTEXITCODE -ne 0) { "some files failed: see Errors (N) in the log" }
 ```
@@ -185,7 +185,7 @@ The call is made before the wizard loads, so there is no menu and no dependency 
 
 ## Summary for programs
 
-`--summary-json` (in the four scripts; not listed in the help text) prints one machine-readable line at the end of the run, on standard output, besides the normal lines:
+`--summary-json` (in the four scripts) prints one machine-readable line at the end of the run, on standard output, besides the normal lines:
 
 ```
 ##JXLSUM## {"script": "jxl_tiff_decoder", "ok": 1, "overwritten": 0, "skipped": 0, "errors": 0, "dry_run": false, "extras": {}, "failures": [], "failures_truncated": false, "log": "C:\\Logs\\jxl_tiff_decoder\\20261201_030000_4172.log"}
@@ -211,7 +211,7 @@ For a program that converts many files, one call each: every call pays Python's 
 
 ```
 py jxl_tiff_encoder.py --serve --mode 0 --distance 0.1 --workers 1 --verify-roundtrip
-{"id": "1", "input": "D:\\Photos\\2025 春 [FINAL]\\DSC_0001.tif", "output": "D:\\Archive\\0001"}
+{"id": "1", "input": "D:\\Photos\\2025 京都 嵐山 [final]\\DSC_0001.tif", "output": "D:\\Archive\\0001"}
 ```
 
 - **The first line on standard output** presents the process: `{"serve": 1, "version": "<version>", "script": "jxl_tiff_encoder.py"}`.

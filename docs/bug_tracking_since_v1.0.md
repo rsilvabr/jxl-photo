@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #934.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #937.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-112 — a profile libjxl refuses, a missing transcoder input, the convert folder's setting (no new version)](#round-112--a-profile-libjxl-refuses-a-missing-transcoder-input-the-convert-folders-setting-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #934–#936 (3) |
 | [Round-111 — the wizard's task memory keeps nothing of a delete step left after a dry run (no new version)](#round-111--the-wizards-task-memory-keeps-nothing-of-a-delete-step-left-after-a-dry-run-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #933 (1) |
 | [Round-110 — the wizard's count says where the recovered-copy proof is (no new version)](#round-110--the-wizards-count-says-where-the-recovered-copy-proof-is-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #932 (1) |
 | [Round-109 — messages, the setup and the tests (no new version)](#round-109--messages-the-setup-and-the-tests-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #916–#931 (16) |
@@ -129,6 +130,23 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-112 — a profile libjxl refuses, a missing transcoder input, the convert folder's setting (no new version) (2026-12-01)
+
+The small code round before the docs review (plan
+`AI_tools/261201_Opus_plan_small-code-round.md`, commit e92e2c8): no new
+version, by the owner's call (TOOLKIT_VERSION stays 2.31.1-dev13; it ships in
+the next release). The same commit turned the D50 patch off by default and
+made the wizard's "Recompressed before" start at `copy`, both decisions, not
+bugs ([upgrading](upgrading.md)). Pinned by
+`tests/test_small_code_round_261201.py` (hostile folders, real cjxl), which
+fails on 54f63bd but for its declared controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 934 | A lossless page whose profile libjxl itself refuses (`JxlEncoderSetICCProfile() failed.`, for example a header illuminant far from D50) was an error: the A-064 retry, which encodes the page once more without the `iCCP` and keeps the profile in the XMP, recognised only the PNG reader's refusal (an `iCCP` line plus `Getting pixel data failed`). `_iccp_refused` now takes libjxl's line alone; libpng's harmless `PCS illuminant is not D50` warning, which every near-D50 profile prints once the D50 patch is off, never counts as a refusal (review R1: with it, a PNG cut for another reason would have been re-encoded without its profile). Completes #858 (A-064, v2.31.1-dev9, not published); before it, every such page was an error. | jxl_tiff_encoder.py | Fixed |
+| 935 | A transcoder input path that does not exist ended with exit 1 and a printed `ERROR:` line, where the other three scripts end with 2 (a usage error). It is now `parser.error`, exit 2, the message on stderr; serve mode already refused such a job before `main()`. | jxl_jpeg_transcoder.py | Fixed |
+| 936 | Changing `CONVERT_OUTPUT_FOLDER` alone did not move the convert path's output in modes 1 and 3: the setting was only the default of `--output-name`, and that default was read as "not given", so the output stayed in `converted_jxl` or `recovered_jpeg`. The setting is now `""` (the direction's own folder) and a name there, or a typed `--output-name`, is the folder (`_convert_folder_name`). A typed `--output-name converted`, which meant "not given" before, now writes to `converted/` ([upgrading](upgrading.md)). | jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-111 — the wizard's task memory keeps nothing of a delete step left after a dry run (no new version) (2026-12-01)
 

@@ -6,7 +6,8 @@ compares:
 
   * a README link pointed at a heading that had been renamed (a dead anchor);
   * the README's Acknowledgments credited the current AI tools while all five
-    script READMEs still credited the old ones;
+    script READMEs still credited the old ones (since the 2026-12 rewrite the
+    credit is the README's only);
   * the wrapper README's per-script settings tables are hand-copied defaults
     (those tables are gone: docs/settings.md and the script pages' tables
     are checked against the code by tests/test_settings_doc.py).
@@ -85,8 +86,12 @@ def _ai_credit(path):
 
 
 def test_acknowledgments_credit_the_same_ai_tools():
-    want = _ai_credit(REPO / "README.md")
+    """The credit lives in README.md only (the owner's decision 4 of the docs
+    rewrite, 2026-12-01: the five script pages lost their repeated footers).
+    A script page that grows its own credit again would drift from it."""
+    _ai_credit(REPO / "README.md")
     for name in SCRIPT_READMES:
-        assert _ai_credit(REPO / "docs" / name) == want, (
-            f"docs/{name} Acknowledgments differ from README.md's:\n  {want}")
+        text = (REPO / "docs" / name).read_text(encoding="utf-8")
+        assert "## Acknowledgments" not in text and "for code assistance" not in text, (
+            f"docs/{name} credits the AI tools itself; the credit is README.md's only")
 

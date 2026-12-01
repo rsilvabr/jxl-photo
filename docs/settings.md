@@ -55,7 +55,7 @@ What goes into the file: distance, effort, bit depth. A master's distance is cho
 | `EIGHT_BIT_DISTANCE` | `--eight-bit-distance` | E | `"auto"` | Distance for 8-bit TIFFs that are not film scans: `"auto"` is lossless up to EIGHT_BIT_LOSSLESS_UP_TO, `"same"` uses the run's distance, or a number | script | [film scans and 8-bit TIFFs](guide_archive_tiffs.md#film-scans-and-8-bit-tiffs) |
 | `EIGHT_BIT_LOSSLESS_UP_TO` | — | E | `0.1` | Highest run distance at which `"auto"` still archives an 8-bit TIFF lossless | script | [film scans and 8-bit TIFFs](guide_archive_tiffs.md#film-scans-and-8-bit-tiffs) |
 | `JPEG_DEFAULT_QUALITY` | `--quality` | T | `95` | Quality (1 to 100) of a JPEG written from a JXL by the lossy path | overlay | [JPEG or PNG for sharing](guide_copies.md#jpeg-or-png-for-sharing) |
-| `PNG_DEFAULT_BIT_DEPTH` | `--bit-depth` | T | `16` | Bit depth of a PNG written from a JXL (8 or 16) | overlay | [JPEG or PNG for sharing](guide_copies.md#jpeg-or-png-for-sharing) |
+| `PNG_DEFAULT_BIT_DEPTH` | `--bit-depth` | T | `16` | Bit depth (8 or 16) of a PNG written from a JXL when `--bit-depth` is not given; an 8-bit master always gives an 8-bit PNG then | overlay | [JPEG or PNG for sharing](guide_copies.md#jpeg-or-png-for-sharing) |
 | `DJXL_OUTPUT_DEPTH` | `--depth` | D | `16` | Bit depth of the TIFF written from a JXL (8 or 16) | overlay | [get the TIFF back](guide_archive_tiffs.md#get-the-tiff-back) |
 | `TIFF_COMPRESSION` | `--compression` | D | `"zip"` | TIFF compression: `"zip"`, `"lzw"` or `"uncompressed"` (the flag also takes `none`) | overlay | [decoder options](README_jxl_tiff_decoder.md#options) |
 | `DEPTH_POLICY` | `--depth-policy` | D | `"preserve_original"` | Bit depth per page: `"preserve_original"` keeps each page's own, `"force16"` writes 16-bit, `"preserve_thumbnails"` restores 8-bit thumbnails only | overlay | [get the TIFF back](guide_archive_tiffs.md#get-the-tiff-back) |
@@ -76,7 +76,7 @@ The folder names and suffixes the modes use, and what each mode anchors on. Ever
 | `CONVERTED_JXL_FOLDER` | — | R | `"recompressed_jxl"` | Mode 1: subfolder made inside the input folder | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `CONVERTED_TIFF_FOLDER` | — | D | `"converted_tiff"` | Mode 1: subfolder made inside each JXL folder for the TIFFs | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `RECOVERED_JPEG_FOLDER` | — | T | `"recovered_jpeg"` | Mode 1, JXL to JPEG: subfolder for the recovered JPEGs | overlay | [folder names per script](modes.md#folder-names-per-script) |
-| `CONVERT_OUTPUT_FOLDER` | `--output-name` | T | `""` | Modes 1 and 3 of the lossy convert path: the output folder's name (`--output-name`) | overlay | [folder names per script](modes.md#folder-names-per-script) |
+| `CONVERT_OUTPUT_FOLDER` | `--output-name` | T | `""` | Modes 1 and 3 of the lossy convert path: the output folder's name; empty uses the direction's own folder (`converted_jxl` for a JXL written, `recovered_jpeg` for a JPEG or PNG) | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `CONVERT_OUTPUT_SUFFIX` | `--output-suffix` | T | `""` | Mode 2 of the lossy convert path: put outputs in `<folder><suffix>` sibling folders; empty writes flat into the input root | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `JXL_FOLDER_NAME` | — | E | `"JXL_16bits"` | Modes 3 and 5: the folder made for the JXLs | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `JXL_FOLDER_NAME` | — | R | `"JXL_recompressed"` | Modes 3 and 5: the folder made for the recompressed JXLs | overlay | [folder names per script](modes.md#folder-names-per-script) |
@@ -155,7 +155,7 @@ How the ICC profile travels and how a decode or a copy converts colour.
 | `ICC_PNG_STRATEGY` | `--icc-png-strategy` | E | `"cautious"` | Lossy encodes only: whether the PNG handed to cjxl carries the ICC profile: `"cautious"` tests each new profile once and caches the verdict | overlay · speed | [scanner profiles](behavior_and_limitations.md#scanner-icc-profiles-and-lossy-encoding) |
 | `ICC_PROBLEMATIC_SIZE_THRESHOLD` | — | E | `51200` | With `"heuristic"`: profiles larger than this many bytes are not embedded in the PNG | overlay | [encoder settings](README_jxl_tiff_encoder.md#settings) |
 | `ICC_CACHE_DIR_OVERRIDE` | `--icc-cache-dir` | E | `None` | Folder of the cautious test's cache (`None` uses the per-user default) | script | [encoder options](README_jxl_tiff_encoder.md#options) |
-| `D50_PATCH_MODE` | `--d50-patch` | E | `"off"` | Rewrite a near-miss D50 illuminant in the profile before cjxl: `"on"`, `"off"` or `"auto"` | overlay | [encoder options](README_jxl_tiff_encoder.md#options) |
+| `D50_PATCH_MODE` | `--d50-patch` | E | `"off"` | Rewrite the illuminant in the header of the profile handed to cjxl: `"off"` never, `"auto"` only a near miss of D50 (Kodak's ProPhoto), `"on"` always; the XMP copy stays the original | overlay | [encoder options](README_jxl_tiff_encoder.md#options) |
 | `EMBED_ICC_IN_JXL` | — | E | `True` | Keep the original ICC profile byte for byte in the JXL's XMP, so a decode can restore it | **safety** | [what is kept](guide_archive_tiffs.md#what-is-kept) |
 | `CLEANUP_XMP_ICC_MARKER` | — | E | `False` | Remove legacy ICC markers from the XMP | overlay | [encoder settings](README_jxl_tiff_encoder.md#settings) |
 | `CLEANUP_XMP_ICC_MARKER` | `--no-icc-cleanup` | D | `True` | Remove the ICC copy from the TIFF's XMP after the profile is restored (`--no-icc-cleanup` keeps it) | overlay | [decoder settings](README_jxl_tiff_decoder.md#settings) |
@@ -201,7 +201,7 @@ What is written into the files besides pixels. [Every field](metadata_written.md
 | — | `--embed-thumbnail` | E | off | Deprecated and ignored; see `--explorer-thumbnail` | flag | [Explorer thumbnails](troubleshooting.md#viewers) |
 | `COMPRESS_METADATA_BOXES` | `--compress-metadata` | T | `False` | Store the EXIF and XMP copied from a JPEG Brotli-compressed; IrfanView then shows no EXIF | overlay | [Windows Explorer and IrfanView](troubleshooting.md#viewers) |
 | `JPEG_ORIENTATION` | `--jpeg-orientation` | T | `"original"` | A JPEG made from a rotated one: `"original"` (as the camera wrote it) or `"upright"` | overlay | [rotated JPEGs](guide_jpeg_archive.md#rotated-jpegs) |
-| `PRIVATE_TAG_MAX_BYTES` | — | E | `4096` | Largest total size of a page's private TIFF tags the encoder carries into the JXL (the IPTC block is carried whatever its size) | script | [metadata written](metadata_written.md#the-fields-at-a-glance) |
+| `PRIVATE_TAG_MAX_BYTES` | — | E | `4096` | Largest private TIFF tag the encoder carries into the JXL; a page with a larger one keeps none of its private tags (the IPTC block is carried whatever its size) | script | [metadata written](metadata_written.md#the-fields-at-a-glance) |
 | `IPTC_TO_XMP_FILL` | — | E | 15 IPTC to XMP field pairs | The 15 IPTC fields copied into the XMP when the XMP lacks them (keywords, caption, author, title, copyright, location and so on) | script | [IPTC copied into the XMP](metadata_written.md#iptc-copied-into-the-xmp) |
 | `EXIFTOOL_IGNORE_MINOR` | `--exiftool-ignore-minor` | D | `False` | Run ExifTool with `-m` so a TIFF with unreadable maker notes still decodes; refused with a delete | script | [decoder options](README_jxl_tiff_decoder.md#options) |
 
@@ -298,4 +298,4 @@ Saved defaults of the wizard itself (Settings, menu 9 → 1). They live in `~/.j
 | Export marker | `_EXPORT` | The marker a job sends for modes 6 and 7 (not the script's `EXPORT_MARKER`) |
 | Explorer thumbnail tip | on | Show the menu's line about JXL thumbnails in Explorer |
 | `child_idle_timeout_minutes` | `60` (at least `5`) | Minutes a script may print nothing before the wizard stops it as hung; file only |
-| `check_for_updates` | on | Ask GitHub at most once a day whether a new release is out; file only. `JXLPHOTO_NO_UPDATE_CHECK=1` turns it off too |
+| `check_for_updates` | on | Ask GitHub at most once a day whether a new release is out (menu 9 → 1 asks it). `JXLPHOTO_NO_UPDATE_CHECK` set to any non-empty value turns it off too |

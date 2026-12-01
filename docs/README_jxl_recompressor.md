@@ -151,7 +151,7 @@ py jxl_recompressor.py <input> [output] [options]
 | `--staging DIR` | `TEMP2_DIR` | Staging folder on a fast SSD. A staging folder or `TEMP_DIR` inside the input folder is refused (exit 2) |
 | `--clean-staging` | off | Before the run, sweep staging leftovers older than one hour (by their newest date, only names with a `uuid4` prefix, nothing while another run uses the same staging folder). A leftover temp beside an output is removed by a run that writes that output, once it is that old |
 | `--no-preflight` | off | Skip the advisory free-space check; it counts only the files this run writes |
-| `--summary-json` | off | One machine-readable `##JXLSUM##` line at the end (hidden from the help text; the wizard reads it: [automation.md](automation.md#summary-for-programs)) |
+| `--summary-json` | off | One machine-readable `##JXLSUM##` line at the end (the wizard reads it: [automation.md](automation.md#summary-for-programs)) |
 | `--version` | off | Print the toolkit version and exit |
 
 ### Quality and policies
@@ -578,7 +578,7 @@ And the decisive row: **effort 9 with `--buffering 1` gives effort 7's file**: i
 | 1 | One or more files failed; a pre-flight check refused the run (a tool missing); or the delete gate refused the whole run (group markers unread: nothing deleted) |
 | 2 | Usage error (argparse); the run aborted early (disk full); or a deleting or in-place run that checks its pixels without `djxl`, `numpy` or `imagecodecs` |
 | 3 | Aborted by the user at the delete confirmation |
-| 130 | Interrupted with Ctrl+C: no new file started after it, nothing was deleted, the files in progress finished (an in-place replacement in progress completed its swap) and the summary was printed. A second Ctrl+C stops at once; Ctrl+Break, or closing the window, also stops everything at once |
+| 130 | Interrupted with Ctrl+C: no new file started after it, nothing was deleted after it (a multi-page group whose deletes had begun was finished first), the files in progress finished (an in-place replacement in progress completed its swap) and the summary was printed. A second Ctrl+C stops at once; Ctrl+Break, or closing the window, also stops everything at once |
 
 The table for all four scripts is [automation.md](automation.md#exit-codes). A run that had errors names the failed files once more at its end (`Errors (N):`, WARNING lines, the first ten), for whoever reads only the last lines of a console or a log; not with `--summary-json`, where the wizard prints its own list.
 

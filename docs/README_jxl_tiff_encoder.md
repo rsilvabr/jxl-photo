@@ -132,7 +132,7 @@ The mode decides where the JXL lands: [Output modes](#output-modes) below, and i
 | `EXPLORER_THUMBNAIL` | `--explorer-thumbnail` | `"auto"` | A small JPEG stored in the JXL for jxl-thumb: `"auto"`, `"on"` or `"off"`. See [Explorer thumbnails](#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail) | overlay · speed |
 | `EXPLORER_THUMBNAIL_SIZE` | none | `768` | Longest side of that thumbnail, in pixels | overlay |
 | `EXPLORER_THUMBNAIL_MAX_SHARE` | none | `0.1` | No thumbnail when it would be more than this share of the file | overlay |
-| `PRIVATE_TAG_MAX_BYTES` | none | `4096` | The largest total size of a page's private TIFF tags carried into the JXL (the IPTC block is carried whatever its size) | script |
+| `PRIVATE_TAG_MAX_BYTES` | none | `4096` | The largest private TIFF tag carried into the JXL; a page with a larger one keeps none of its private tags (the IPTC block is carried whatever its size) | script |
 | `IPTC_TO_XMP_FILL` | none | the 15 IPTC → XMP field pairs (keywords, caption, author, title, copyright, location, …) | IPTC fields copied into the XMP when the XMP lacks them | script |
 
 ### Speed, memory and disks
@@ -163,7 +163,7 @@ Above a distance, a JXL is a smaller copy of the photo, not an archive of the TI
 - A TIFF encoded above it is **kept**. Its JXL is written as usual, with the same markers (`jxlphoto-src`, `jxlphoto-srcsum`) and the same encode record. The log has a `KEEP source (… above MASTER_MAX_DISTANCE …)` line for it, a warning at the start of the run and one line at the end. It is never an error, and the exit code does not change.
 - Each TIFF is judged by the distance of its own class: `--distance`, `--scan-distance` (film scans) or `--eight-bit-distance` (8-bit TIFFs). In a run at `--distance 1`, the film scans, lossless by default, are still deleted; the other TIFFs are kept.
 - With `--delete-skipped`, an output that already exists is judged by the distance its own encode record names: the highest `cjxl d=` of its whole chain (every `xmpMM:History` entry, `dc:Description`, `Software`), not the last one and not this run's. A master encoded at d=1 and recompressed in place at 0.05, or lossless with `--encode-tag off`, is still a d=1 image. An output whose record cannot be read, or has an entry that does not parse, keeps its TIFF. An output with no record anywhere keeps it unless it is lossless.
-- `--verify-roundtrip` typed with `--delete-source`: a TIFF kept by the limit never reaches the delete gate's pixel check, so its pages are checked as in a run without `--delete-source`, before each takes its final name, with the same `>Round-trip verified page N` log line. A page that fails is an error and gets no JXL. The TIFF is kept either way. Without the flag, such a TIFF is not decoded.
+- `--verify-roundtrip` typed with `--delete-source`: a TIFF kept by the limit never reaches the delete gate's pixel check, so its pages are checked as in a run without `--delete-source`, before each takes its final name, with the same `>Round-trip verified page N` line in the log (a DEBUG line, not on the screen). A page that fails is an error and gets no JXL. The TIFF is kept either way. Without the flag, such a TIFF is not decoded.
 
 Why 0.1: it is the shipped `--distance`, and colour grain stays identical only up to d=0.1. To change the limit, edit the setting in the script (`None` is no limit). It is a safety setting: the settings file never changes it, and there is no flag. To delete such a TIFF after all, encode it again at a distance within the limit with `--overwrite --delete-source`.
 
@@ -236,7 +236,7 @@ Renamed folders and the guard: [behavior_and_limitations.md](behavior_and_limita
 
 **`--delete-skipped`** finishes an archive interrupted between the encode and the delete. It never acts on the timestamp: the output must exist, pass the integrity check and carry this source's marker, and the TIFF's bytes must still match the `jxlphoto-srcsum` in it (a TIFF replaced since, such as a restored backup, is kept: rebuild its archive with `--overwrite`). A markerless or foreign output is kept, with a line saying how to heal it. Use it with `--verify-roundtrip`: the marker proves the pairing, the round trip proves the pixels. Without `--delete-source` it does nothing and says so.
 
-**`--verify-roundtrip`.** At `--distance 0` the pixels must match exactly; for a lossy output it is a brightness and PSNR sanity check that catches a black or scrambled encode, not a quality check. Without `--delete-source`, every page is checked before it takes its final name, and a page that fails, or cannot be checked, is an error and gets no JXL (about a fifth more time on a TIFF run). With `--delete-source`, the same check gates the deletion. A JXL this run wrote that fails it is an error (exit 1): its TIFF is kept and the JXL stays beside it as `<name>_jxlphoto-error.jxl`, never under its final name, so the next run encodes the TIFF again. No script takes a `_jxlphoto-error.jxl` as a source; delete it once you have looked at it. A lossy master that keeps its profile as an ICC blob (`ICC_PNG_STRATEGY` `always` or `heuristic`) cannot be compared, because djxl returns it in linear sRGB; the check fails for it and the log says why. Needs `djxl`, and `imagecodecs` when it gates a delete.
+**`--verify-roundtrip`.** At `--distance 0` the pixels must match exactly; for a lossy output it is a brightness and PSNR sanity check that catches a black or scrambled encode, not a quality check. Without `--delete-source`, every page is checked before it takes its final name, and a page that fails, or cannot be checked, is an error and gets no JXL (about a quarter more time on a TIFF run). With `--delete-source`, the same check gates the deletion. A JXL this run wrote that fails it is an error (exit 1): its TIFF is kept and the JXL stays beside it as `<name>_jxlphoto-error.jxl`, never under its final name, so the next run encodes the TIFF again. No script takes a `_jxlphoto-error.jxl` as a source; delete it once you have looked at it. A lossy master that keeps its profile as an ICC blob (`ICC_PNG_STRATEGY` `always` or `heuristic`) cannot be compared, because djxl returns it in linear sRGB; the check fails for it and the log says why. Needs `djxl`, and `imagecodecs` when it gates a delete.
 
 ### Multi-page TIFFs and thumbnail pages
 
@@ -340,10 +340,10 @@ Files that already exist get theirs from the recompressor's `--refresh-explorer-
 
 With a lossy encode, cjxl by default converts the ICC profile to native primaries and drops the profile's own detail (curves, copyright). The JXL then decodes with a generic profile. So the encoder keeps the original in the XMP and the decoder puts it back. Why it is built this way: [design_notes.md](design_notes.md#the-original-icc-travels-in-the-xmp). What you see in a viewer: [guide_archive_tiffs.md](guide_archive_tiffs.md#what-is-kept).
 
-1. The profile is read from the TIFF with ExifTool. Two copies are used: the original, unmodified, for the XMP, and one with the header illuminant normalised ([D50](#d50-illuminant-patch)) for the PNG handed to cjxl.
+1. The profile is read from the TIFF with ExifTool. By default the same bytes go to the XMP and to the PNG handed to cjxl. Only with `--d50-patch auto` or `on` does the PNG get a copy with the header illuminant rewritten, while the XMP keeps the original ([D50](#d50-illuminant-patch)).
 2. The original is stored as a `jxlphoto-iccprofile:<base64>` item in `dc:Relation`, next to the toolkit's other markers (`EMBED_ICC_IN_JXL`). The base64 text is not meant to be read; it is the exact binary profile. Files written by v2.18.x or older keep it in the XMP `CreatorTool` as `ICC:<base64>`: still read, and a new encode moves it ([metadata_written.md](metadata_written.md#the-icc-copy-jxlphoto-iccprofile)).
 3. The encode record (`gen=1 | cjxl d=0.1 e=7`) goes to the output's `xmpMM:History` entry, appended on every encode: re-encoding a TIFF the decoder made, at the same distance and effort, adds a second entry, because decode-then-encode is where a generation of loss happens. `gen=N` counts the lossy entries and is rebuilt from the chain on every write, never incremented. Files written by v2.23.x or older keep the chain in `dc:Description` (the Title); it is still read there.
-4. A lossless encode (`d=0`) always stores the profile in the codestream. A lossless encode whose profile the PNG reader refuses (a cut profile, a CMYK or Lab profile on RGB pixels) is encoded once more without it, with a warning: the pixels as they are, the profile in the XMP only, which the decoder reads.
+4. A lossless encode (`d=0`) stores the profile in the codestream too. When cjxl refuses the profile (the PNG reader rejects a cut profile or a CMYK or Lab profile on RGB pixels, or libjxl rejects one whose header illuminant is far from D50), the page is encoded once more without it, with a warning (`cjxl refused the page's ICC profile ...; encoding again without it — the profile is kept in XMP only`): the pixels as they are, the profile in the XMP only, which the decoder reads. Any other cjxl failure is an error for that page.
 
 To check what a JXL carries: `exiftool -XMP-dc:Relation photo.jxl` (the `jxlphoto-iccprofile:` item) and `exiftool -XMP-xmpMM:HistoryParameters photo.jxl` (the record). More checks: [guide_archive_tiffs.md](guide_archive_tiffs.md#check-a-round-trip-yourself).
 
@@ -368,21 +368,23 @@ py jxl_tiff_encoder.py "F:\Scans" --mode 7 --distance 0.1 --icc-png-strategy cau
 
 ## D50 Illuminant Patch
 
-Every ICC profile has an illuminant field in its header (bytes 68 to 79), and the ICC specification requires D50 there, in sRGB and Adobe RGB as well. Kodak's `ProPhoto.icm`, the ProPhoto RGB profile that Windows ships and that Capture One embeds in a ProPhoto export, stores it 2/65536 off. The patch rewrites those 12 bytes to the exact value before cjxl sees the profile; the copy stored in the XMP stays untouched. The change is invisible in practice, and no cjxl failure was ever traced to it. What it is and why: [design_notes.md](design_notes.md#the-d50-patch).
+Every ICC profile has an illuminant field in its header (bytes 68 to 79), and the ICC specification requires D50 there, in sRGB and Adobe RGB as well. Kodak's `ProPhoto.icm`, the ProPhoto RGB profile that Windows ships and that Capture One embeds in a ProPhoto export, stores it 2/65536 off. The patch rewrites those 12 bytes to the exact value in the copy handed to cjxl; the copy stored in the XMP always stays the original.
+
+**It is off by default** (`D50_PATCH_MODE = "off"`), and `--d50-patch auto` turns it on for one run. Measured on real encodes, lossless and lossy, the patch never changed a pixel: no colour engine tested (littleCMS, ImageMagick, libjxl 0.11 to 0.13) reads that header field in a conversion, and cjxl accepts Kodak's profile as it is. Left off, the only trace is a libpng warning inside cjxl (`PCS illuminant is not D50`), and a lossless master keeps the TIFF's profile byte for byte in its codestream too. Masters written with the patch need nothing done. What it is and why: [design_notes.md](design_notes.md#the-d50-patch).
 
 | `D50_PATCH_MODE` / `--d50-patch` | Behaviour |
 |---|---|
-| `auto` (default) | Patch only a near-miss illuminant: each of X, Y and Z within 4/65536 of the specification (such as Kodak's `ProPhoto.icm`). Decided from the profile itself, with no extra ExifTool call |
+| `off` (default) | Never patch: cjxl gets the TIFF's profile as it is |
+| `auto` | Patch only a near-miss illuminant: each of X, Y and Z within 4/65536 of the specification (such as Kodak's `ProPhoto.icm`). Decided from the profile itself, with no extra ExifTool call |
 | `on` | Patch every profile, including one far from D50 |
-| `off` | Never patch |
 
-A profile far from D50 (Capture One's `PhaseOne RGB(Trinitron G18 D50).icm`, for one) is left as it is by `auto` and counted as "other illuminant". A profile that already carries the exact bytes comes out unchanged in every mode.
+A profile far from D50 (Capture One's `PhaseOne RGB(Trinitron G18 D50).icm`, for one) is left as it is by `auto` and counted as "other illuminant". A profile that already carries the exact bytes comes out unchanged in every mode. In a v4 profile with a Profile ID, the patch makes that ID invalid.
 
-The run's summary counts what happened:
+The run's summary counts the profiles it saw:
 
 ```
 Done: 42 OK | 0 overwrites | 0 skipped | 0 errors
-D50 patch: 0 applied | 0 skipped (already correct) | 0 needed patch, 42 already correct (mode: auto)
+D50 patch: 40 already correct | 2 near-D50 left as is (mode: off)
 ```
 
 `skipped` in the `Done` line counts only files you asked to skip (`--multipage-mode skip`, a thumbnail-only file under `--thumbnail-mode exclude`, a file outside the export marker in modes 6 and 7). A TIFF that cannot be read is reported apart, as an error:
@@ -416,7 +418,7 @@ The encoder copies the TIFF's EXIF and XMP into the JXL, by value (a printed val
 - **EXIF:** the fields ExifTool can copy, by value, from the page's own IFD; for a multi-page TIFF each page gets its own (see below). ExifTool's "unsafe" tags (`InteropIndex`, `InteropVersion`) and `CompressedBitsPerPixel` are copied by name.
 - **XMP:** the TIFF's XMP packet is written into the JXL as a block, so a namespace ExifTool can read but not write (SilverFast's) survives. Then, as targeted edits: one `xmpMM:History` entry with the encode record, and the `jxlphoto-*` items in `dc:Relation` (source, page, depth, scan class, origin, the ICC copy, …). The TIFF's own ratings, keywords and captions stay as they are; the record goes into the Title only with `--encode-tag title`, after the caption.
 - **IPTC:** a JXL has no IPTC box, so the fields the XMP lacks are copied into the XMP, and the whole block rides as a `jxlphoto-tifftag:33723` marker the decoder writes back.
-- **Private TIFF tags** (code 32768 and up) that ExifTool cannot copy ride as `jxlphoto-tifftag` markers, up to `PRIVATE_TAG_MAX_BYTES` per page. A page with a larger one (a layered document stored in a tag) keeps none of them, and the log says so. **Not carried at all:** Photoshop layers (tag 37724), images in SubIFDs, and a pointer to another place of the file. For the first two, and for private tags left out, `--delete-source` and `--delete-skipped` keep the TIFF (`KEEP source`).
+- **Private TIFF tags** (code 32768 and up) that ExifTool cannot copy ride as `jxlphoto-tifftag` markers, each up to `PRIVATE_TAG_MAX_BYTES` (4 KB). A page with a larger one (a layered document stored in a tag) keeps none of them, and the log says so. **Not carried at all:** Photoshop layers (tag 37724), images in SubIFDs, and a pointer to another place of the file. For the first two, and for private tags left out, `--delete-source` and `--delete-skipped` keep the TIFF (`KEEP source`).
 - **Left out:** `--strip` writes none of this ([Options](#colour-and-metadata)).
 
 Where the exceptions to "everything is copied" are, such as what a JXL cannot hold: [behavior_and_limitations.md](behavior_and_limitations.md#what-a-jxl-cannot-hold).
@@ -559,7 +561,7 @@ A SilverFast scan (image, 1:8 thumbnail, IR page) archived with the defaults and
 - the IR page keeps its role (`SubfileType` 4, `jxlphoto-subfiletype`);
 - the thumbnail page is kept (`--thumbnail-mode auto`);
 - **the XMP travels as one block.** SilverFast keeps its IR and iSRD settings in an XMP namespace of its own, which ExifTool can read but not write; a field-by-field copy dropped it, and SilverFast then no longer saw an IR channel;
-- **private TIFF tags** (SilverFast's 35243 and 35244, for instance) ride as `jxlphoto-tifftag` markers and are written back on the same page: byte-sized and numeric types, up to 4 KB per page. A page with a larger one keeps none of them, and the log says so; a tag that points to another place of the file is never carried (an INFO line names it); Photoshop's layers (tag 37724) are not carried: the JXL holds the flattened image. In those cases `--delete-source` and `--delete-skipped` keep the TIFF (`KEEP source`, also shown by `--dry-run`); no flag releases it;
+- **private TIFF tags** (SilverFast's 35243 and 35244, for instance) ride as `jxlphoto-tifftag` markers and are written back on the same page: byte-sized and numeric types, each up to 4 KB. A page with a larger one keeps none of them, and the log says so; a tag that points to another place of the file is never carried (an INFO line names it); Photoshop's layers (tag 37724) are not carried: the JXL holds the flattened image. In those cases `--delete-source` and `--delete-skipped` keep the TIFF (`KEEP source`, also shown by `--dry-run`); no flag releases it;
 - **the IPTC block** (tag 33723): the fields the XMP lacks are copied into it, and the whole block rides in a `jxlphoto-tifftag:33723` marker, whatever its size. A SilverFast scan whose capture date lives only in the IPTC keeps it as `XMP-photoshop:DateCreated`;
 - **the Photoshop image resources** (tag 34377): up to 4 KB (most scanner programs write a 28-byte caption digest) ride in a `jxlphoto-tifftag:34377` marker and come back byte for byte; a larger block (Lightroom and Photoshop TIFFs keep a preview there) is left out, and a warning at the end of the run says how many. Its size never keeps a TIFF from being deleted. An IPTC block that lives only inside it is copied into the XMP like the IPTC tag's. The zeros Windows Photos reserves for edits in place (tag 59932) are not carried.
 
@@ -617,14 +619,14 @@ py jxl_tiff_encoder.py "E:\photos" "E:\photos_jxl" --mode 2 --multipage-mode spl
 | `1` | One or more files failed, or a TIFF could not be read |
 | `2` | Aborted or refused: duplicate output destinations, invalid arguments, a `MASTER_MAX_DISTANCE` that is not a number from 0 to 25 or `None`, a staging folder or `TEMP_DIR` inside the input folder, a `%` in the temp folder. Outranks `1` |
 | `3` | The delete confirmation was declined |
-| `130` | Interrupted with Ctrl+C: no file starts after it, the files in progress finish, no source is deleted, the summary is printed. A second Ctrl+C stops at once |
+| `130` | Interrupted with Ctrl+C: no file starts after it, the files in progress finish, no source is deleted after it, the summary is printed. A second Ctrl+C stops at once |
 
 The same table for all four scripts: [automation.md](automation.md#exit-codes). A run with errors names the failed files once more at its end (`Errors (N):`, warning lines, the first ten); not with `--summary-json`.
 
 **Logs.** Each run writes `Logs/jxl_tiff_encoder/YYYYMMDD_HHMMSS_<pid>.log` next to the script (`JXLPHOTO_LOG_DIR` moves it). The first line shows the settings the run uses:
 
 ```
-Mode: 7 | Effort: 7 | Distance: 0.1 (lossy/VarDCT) | RAM PNG: True | Staging: disabled | Overwrite: smart | Tag: history | D50 patch: auto | delete_source=OFF | Multi-page: split | Thumbnail: auto | Workers: 16
+Mode: 7 | Effort: 7 | Distance: 0.1 (lossy/VarDCT) | RAM PNG: True | Staging: disabled | Overwrite: smart | Tag: history | D50 patch: off | delete_source=OFF | Multi-page: split | Thumbnail: auto | Workers: 16
 ```
 
 The last lines hold the `Done:` summary, the D50 counts and the path of the log. More: [automation.md](automation.md#logs).

@@ -34,7 +34,7 @@ py jxl_tiff_encoder.py "D:\Photos\2025\Lake trip" --mode 8
 py jxl_tiff_encoder.py "D:\Photos\2025" --mode 6
 
 # Lossless instead of near-lossless
-py jxl_tiff_encoder.py "D:\Photos\2025\春の湖 [FINAL]" --mode 8 --distance 0
+py jxl_tiff_encoder.py "D:\Photos\2025\富士山 trip [final]" --mode 8 --distance 0
 ```
 
 Each run ends with a summary (converted, skipped, errors) and the path of its log. Nothing else is needed for a first archive: the TIFFs are still there, and you can compare the two at leisure ([check a round trip yourself](#check-a-round-trip-yourself)).
@@ -85,7 +85,7 @@ With jxl-photo, both:      TIFF (ProPhoto) → JXL (+ the original ICC in XMP)  
 
 To see that a master carries it: `exiftool -XMP-dc:Relation photo.jxl | findstr "jxlphoto-iccprofile:"`. Where it is stored and what it reveals: [the ICC copy](metadata_written.md#the-icc-copy-jxlphoto-iccprofile); why it is built this way: [design notes](design_notes.md#the-original-icc-travels-in-the-xmp).
 
-**The metadata.** The EXIF (by value, so an aperture of f/2.83 stays 2.83), the XMP as a whole block (keywords, ratings, captions, a scanner's own settings), the IPTC block (its fields copied into the XMP as well, since a JXL has no IPTC box), and a scanner's private TIFF tags up to 4 KB per page ([what is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)).
+**The metadata.** The EXIF (by value, so an aperture of f/2.83 stays 2.83), the XMP as a whole block (keywords, ratings, captions, a scanner's own settings), the IPTC block (its fields copied into the XMP as well, since a JXL has no IPTC box), and a scanner's private TIFF tags of up to 4 KB each ([what is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)).
 
 **What the toolkit adds.** A record of the source (`jxlphoto-src`, `jxlphoto-srcsum`), how it was encoded (`cjxl d=0.1 e=7`, in the processing history), and a small thumbnail box for Windows Explorer (in lossless outputs, or in every output when jxl-thumb is installed). Every field, and what it reveals about your files: [metadata_written.md](metadata_written.md).
 
@@ -158,7 +158,7 @@ magick compare -metric PSNR "DSC_0412.tif[0]" "original.tif[0]" null:   # lossy 
 
 ImageMagick reads `[ ]` and `%` in a file name as its own syntax: for such names, compare copies with plain names. When the profile or the colours differ, the checks in order: [colours look wrong](troubleshooting.md#colours-look-wrong).
 
-**Or let the encoder check as it writes.** `--verify-roundtrip` (in a run that does not delete) decodes every page the run writes and compares it with its TIFF page before the JXL takes its final name: identical pixels for a lossless page, the same picture (brightness and a PSNR floor) for a lossy one. A page that fails is an error and gets no JXL; the log file lists each page checked (`Round-trip verified page 0`). It costs about a quarter more time ([what can be turned off](speed_and_checks.md#what-can-be-turned-off)). A run with `--delete-source` makes the same check before each delete without being asked.
+**Or let the encoder check as it writes.** `--verify-roundtrip` (in a run that does not delete) decodes every page the run writes and compares it with its TIFF page before the JXL takes its final name: identical pixels for a lossless page, the same picture (brightness and a PSNR floor) for a lossy one. A page that fails is an error and gets no JXL; the log file lists each page checked (`Round-trip verified page 0`, a DEBUG line: in the log only, not on the screen). It costs about a quarter more time ([what can be turned off](speed_and_checks.md#what-can-be-turned-off)). A run with `--delete-source` makes the same check before each delete without being asked.
 
 ## Film scans and 8-bit TIFFs
 

@@ -59,7 +59,7 @@ One row per mode, one column per script and direction. The names are settings at
 Notes on the table:
 
 - A mode 4 name with no token takes `_` plus the replacement word: the recompressor's is `_JXL_small`, the transcoder's JXL → JPEG `_JPEG_recovered`.
-- **The transcoder has two paths.** The lossless one (a JPEG to a JXL that rebuilds it bit for bit, and back) and the lossy convert path (`--force-convert`, a PNG, a JXL with no JPEG inside) use the same folders in modes 1 and 3. `--output-name NAME` (default: `converted`, which stands for "the direction's own folder" in the table) names that folder instead, but only on the convert path: a lossless run ignores it.
+- **The transcoder has two paths.** The lossless one (a JPEG to a JXL that rebuilds it bit for bit, and back) and the lossy convert path (`--force-convert`, a PNG, a JXL with no JPEG inside) use the same folders in modes 1 and 3. `--output-name NAME` (default: the setting `CONVERT_OUTPUT_FOLDER`, empty, which means the direction's own folder in the table) names that folder instead, but only on the convert path: a lossless run ignores it. The name is taken as typed: `--output-name converted` writes to a folder called `converted`.
 - **`--output-suffix SUFFIX` is a folder suffix, not a file suffix.** In mode 2 of the convert path it puts the outputs of each folder in a sibling folder named `<folder><suffix>`; without it (default: empty) mode 2 writes flat. Mode 1 does not read it.
 - **A single file in mode 2:** the encoder and the recompressor write to a `converted_jxl` or `recompressed_jxl` folder beside it; the decoder and the transcoder write next to it.
 
@@ -125,7 +125,7 @@ Give a file instead of a folder and the run takes that file, with these limits:
 |---|---|
 | `0`, `1`, `2`, `8` | Works. Mode 2 without an output folder: see the notes under the folder names table |
 | `3`, `4`, `5` | Works. The folder rules apply to the file's own folder: `TIFF\deep\c.tif` in mode 5 goes to `TIFF\JXL_16bits\c.jxl` |
-| `6`, `7` | The encoder, the decoder and the transcoder refuse it (exit 2: *needs a DIRECTORY*, they scan a tree for the marker). The recompressor finds nothing to do and ends with a warning, exit 0 |
+| `6`, `7` | The encoder, the decoder and the transcoder refuse it (exit 2: *needs a DIRECTORY*, they scan a tree for the marker). The recompressor takes a file that sits inside a marker folder and writes it where a folder run would (`_EXPORT\JXL16\a.jxl` gives `_EXPORT\16B_JXL_small\a.jxl`); a file outside one leaves it nothing to do: `Nothing to process after folder-mode filtering`, a warning, exit 0 |
 
 ## Two files on one output
 

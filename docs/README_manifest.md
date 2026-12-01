@@ -337,7 +337,7 @@ D:\Photos\2026,D:\Photos\2026,7,jxl2jpeg,sRGB,long:2048,screen,ProPhoto-g22,sRGB
 One event folder then looks like this:
 
 ```
-250118_Event [FINAL]\_EXPORT\
+2025 京都 嵐山 [final]\_EXPORT\
 ├── TIFF16\DSC_0001_ProPhoto-g22_v1.tif        ← from Capture One
 ├── 16B_JXL\DSC_0001_ProPhoto-g22_v1.jxl       ← master
 ├── sRGB\DSC_0001_sRGB_v1.jxl                  ← 16-bit sRGB copy
@@ -454,26 +454,26 @@ everything:
 
 ```
 ===========================================================================
-Manifest complete: 3 entries - 2 ok, 1 with failures, 0 cancelled
+Manifest complete: 3 entries - 1 ok, 2 with failures, 0 cancelled
 ---------------------------------------------------------------------------
   #  mode folder                           OK    ovw   skip corrupt    err
-  1  6    D:\2026\260318_Rio             2003      0      0       0      2
-  2  6    E:\2026\260425_Nara            3001      2      4       0      0
-  3  6    F:\2026\260512_Recife           758      0      0       1      0
+  1  6    D:\2026\Salvador               2003      0      0       0      2
+  2  6    E:\2026\Jericoacoara           3001      2      4       0      0
+  3  6    F:\2026\Maceió beach            758      0      0       1      1
 ---------------------------------------------------------------------------
-  TOTAL files                            5762      2      4       1      2
+  TOTAL files                            5762      2      4       1      3
 ---------------------------------------------------------------------------
-  D50 patched: 12  |  Thumbnails excluded: 5762
+  Thumbnails excluded: 5762
 ---------------------------------------------------------------------------
   FAILURES (2):
-    [1] D:\2026\260318_Rio\_EXPORT\IMG_0412.tif
+    [1] D:\2026\Salvador\_EXPORT\IMG_0412.tif
         -> cjxl exit 1
-    [1] D:\2026\260318_Rio\_EXPORT\IMG_0587.tif
+    [1] D:\2026\Salvador\_EXPORT\IMG_0587.tif
         -> ICC profile rejected
 ---------------------------------------------------------------------------
   CORRUPT / UNREADABLE (1):
   These were NOT converted. The source files are damaged.
-    [3] F:\2026\260512_Recife\_EXPORT\scan_099.tif
+    [3] F:\2026\Maceió beach\_EXPORT\scan_099.tif
         -> no readable pages (corrupt or truncated TIFF)
 ===========================================================================
 ```
@@ -486,8 +486,8 @@ separate:
 
 | Section | Meaning |
 |---------|---------|
-| `FAILURES` | The conversion failed on that file — this is what makes the run exit non-zero. |
-| `CORRUPT / UNREADABLE` | The source file is damaged and was not converted. The run itself is fine, so exit codes are unaffected. |
+| `FAILURES` | The conversion failed on that file; the run ends with exit 1. |
+| `CORRUPT / UNREADABLE` | The source file is damaged and was not converted. It also counts in its row's `err` column and makes the run end with exit 1; it is listed apart because the input is what is broken, not the conversion. |
 
 Both list the file **paths**, not just a count: a number still leaves you
 opening per-entry logs to find out which photo broke.

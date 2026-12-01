@@ -25,7 +25,7 @@ At start it checks the tools, then shows the main menu:
 ┌──────────────────────────────────────────────── Main Menu ────────────────────────────────────────────────┐
 │     CONVERT                                                                                               │
 │  1  New job: archive, restore, export, recompress...                                                      │
-│  2  Repeat last job: Archive TIFFs as JXL masters, mode 6, 250118_山の写真 [FINAL]                        │
+│  2  Repeat last job: Archive TIFFs as JXL masters, mode 6, 横浜 trip [final]                              │
 │  3  Presets (1 saved)                                                                                     │
 │  4  Folder list (manifest): run a CSV of folders                                                          │
 │     MAINTAIN                                                                                              │
@@ -114,7 +114,7 @@ A New job is six pages, always in this order: task, folder, mode, mode settings,
 
 A task this PC cannot run is shown with what it lacks (`needs tifffile`, `needs cjxl`) and refused.
 
-**Make smaller or resized JXL copies** runs the recompressor. A request that cannot gain anything (the same or a lower distance than the file's recorded encode) becomes a verbatim copy or a skip, a file already recompressed lossy once is held by the regeneration policy, a re-encode that comes out larger keeps the original bytes, and a lossless JPEG archive (jbrd) is copied as it is. **Modes 0 and 8 replace the source JXLs in place** for this task: the mode list says so, the review's "Delete the sources" row says "REPLACES each source JXL in place (originals NOT kept)", the current time is asked before the run like a delete, and Auto Mode never recommends either mode. Every rule: [the recompressor](README_jxl_recompressor.md#how-it-decides-what-to-do-with-each-file).
+**Make smaller or resized JXL copies** runs the recompressor. A request that cannot gain anything (the same or a lower distance than the file's recorded encode) becomes a verbatim copy or a skip, a file already recompressed lossy once is copied as it is (the review's "Recompressed before" row, `--on-regeneration`, starts at `copy`; set it to `convert` for another lossy generation), a re-encode that comes out larger keeps the original bytes, and a lossless JPEG archive (jbrd) is copied as it is. **Modes 0 and 8 replace the source JXLs in place** for this task: the mode list says so, the review's "Delete the sources" row says "REPLACES each source JXL in place (originals NOT kept)", the current time is asked before the run like a delete, and Auto Mode never recommends either mode. Every rule: [the recompressor](README_jxl_recompressor.md#how-it-decides-what-to-do-with-each-file).
 
 ### Folder
 
@@ -244,7 +244,7 @@ Every job ends on one screen:
 
 ```
 ┌────────────────────────────────── Review — Archive TIFFs as JXL masters ──────────────────────────────────┐
-│ Folder    F:\Photos\2024\250118_山の写真 [FINAL]                                                           │
+│ Folder    F:\Photos\2024\横浜 trip [final]                                                                │
 │ Mode      6 — Marker _EXPORT (full)                                                                       │
 │ Multi-page TIFFs: split — one JXL per page (thumbnail pages kept, except Capture One previews)            │
 │                                                                                                           │
@@ -260,7 +260,7 @@ Every job ends on one screen:
 │    8   Staging folder       system default                             settings                           │
 │    9   PNG in RAM           yes                                        script                             │
 │   10   Overwrite guard      on                                         script                             │
-│   11   D50 patch            auto                                       script                             │
+│   11   D50 patch            off                                        script                             │
 │                                                                                                           │
 │ · Film scans: scanner software, an IR page, or a TIFF without camera EXIF.                                │
 │ · From: you · last job · settings (menu 9 → 1) · script (its own setting) · default (the wizard's) ·      │
@@ -453,7 +453,7 @@ Windows Explorer shows no thumbnail for a JXL unless a thumbnail handler for `.j
 
 ### New release notice
 
-When the menu starts, it asks GitHub whether a newer release is out, at most once a day, with a 3-second limit; without a network it says nothing and the next run asks again. The menu waits half a second at most: the answer is kept in the settings file as soon as it arrives, so the next start shows it at once with its date. A newer release adds a line at the top (`A new release is out: ...`) and a `U` entry that opens its page; nothing is downloaded or installed. Test releases are ignored. When jxl-thumb is installed, the same daily question compares its version with the latest one, and `T` opens its releases page. `--run-preset` and `--list-presets` never ask. It is one anonymous request to `api.github.com/repos/rsilvabr/jxl-photo/releases/latest`. Turn it off in menu 9 → 1, with `"check_for_updates": false` in the settings file, or with the environment variable `JXLPHOTO_NO_UPDATE_CHECK=1`.
+When the menu starts, it asks GitHub whether a newer release is out, at most once a day, with a 3-second limit; without a network it says nothing and the next run asks again. The menu waits half a second at most: the answer is kept in the settings file as soon as it arrives, so the next start shows it at once with its date. A newer release adds a line at the top (`A new release is out: ...`) and a `U` entry that opens its page; nothing is downloaded or installed. Test releases are ignored. When jxl-thumb is installed, the same daily question compares its version with the latest one, and `T` opens its releases page. `--run-preset` and `--list-presets` never ask. It is one anonymous request to `api.github.com/repos/rsilvabr/jxl-photo/releases/latest`. Turn it off in menu 9 → 1, with `"check_for_updates": false` in the settings file, or with the environment variable `JXLPHOTO_NO_UPDATE_CHECK` set to any non-empty value.
 
 * * *
 

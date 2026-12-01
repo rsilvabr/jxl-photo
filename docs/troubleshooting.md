@@ -51,6 +51,9 @@ Comparable to viewing an Adobe RGB file next to the same file converted to sRGB 
 **A scanner or table-curve profile looks wrong in a viewer, but the decoded TIFF is right.**
 Profiles whose tone curve is a table (eciRGB v2, scanner profiles) have no native JXL form; the encoder's `cautious` strategy encodes such a JXL tagged sRGB and keeps the real profile in the XMP. The JXL then shows other colours in a viewer, and the TIFF decoded from it is right: treat the JXL as the container and the TIFF as the image ([why](behavior_and_limitations.md#scans-and-colour-profiles)).
 
+**A warning `cjxl refused the page's ICC profile ...; encoding again without it`.**
+In a lossless encode cjxl could not take the page's profile (a cut profile, a CMYK or Lab profile on RGB pixels, a header illuminant far from D50). The page is encoded again without it: the pixels are exact, the profile travels in the XMP, and the decoded TIFF gets it back. A viewer shows the JXL itself as sRGB, as above. Nothing to do ([what the encoder does with the profile](README_jxl_tiff_encoder.md#what-the-encoder-does-with-the-profile)).
+
 ## A file was refused
 
 A refusal protects a file that could be the only copy. The log line says which rule; the usual ones:
