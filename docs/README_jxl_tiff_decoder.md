@@ -1,360 +1,276 @@
 # jxl_tiff_decoder.py
 
-Batch JPEG XL → TIFF 16-bit converter. Decodes JXL files back to editable TIFF format
-while preserving all metadata (EXIF, XMP, ICC color profiles).
+Batch JPEG XL → TIFF converter. It decodes JXL files back to editable TIFFs (16-bit by default) and puts the metadata back: EXIF, XMP, IPTC and the ICC colour profile.
 
-Works with any JXL file — lossless (`d=0`) or lossy (`d>0`) — produced by cjxl, 
-Capture One exports, or any libjxl-based workflow.
+It reads any JXL, lossless or lossy, made by the encoder, by `cjxl`, by an export from Capture One or by any other libjxl-based program. **The original ICC profile comes back:** `jxl_tiff_encoder.py` keeps the exact profile of the TIFF (curves, copyright and all) in the JXL's XMP, and the decoder attaches it to the new TIFF. That matters most for lossy JXLs, which plain `djxl` decodes with a generic profile built from the primaries ([ICC profile](#icc-profile)).
 
-**Key feature: the original ICC profile comes back.** `jxl_tiff_encoder.py`
-stores the exact original profile (curves, copyright and all) in the JXL's XMP,
-and the decoder puts it back on the TIFF. This matters most for **lossy** JXLs,
-which plain djxl decodes with a generic profile built from the primaries (see
-[ICC Preservation](#icc-profile-preservation) below).
----
+How to use it, step by step: [Archive TIFFs as JXL and get them back](guide_archive_tiffs.md#get-the-tiff-back). This page is the reference: every setting, every option, every rule of the script.
 
-## Requirements
+## At a glance
 
-```
-Python 3.9+, pip install tifffile numpy pillow imagecodecs
-djxl         →  https://github.com/libjxl/libjxl/releases (the -static zip)
-exiftool     →  https://exiftool.org
-magick       →  https://imagemagick.org
-```
-
-ImageMagick is needed only for lossy JXLs that carry their ICC profile as a
-blob (table-curve profiles, see [jxl_color_internals.md](jxl_color_internals.md)):
-without it such a file is refused, never decoded to wrong colours.
-
-Download, PATH and the checks: [install.md](install.md) — the same tools serve all four scripts.
-
----
-
-## Quick start
+- **Reads:** one JXL, a folder of JXLs, or a tree of them (the output mode decides how far it looks).
+- **Writes:** one TIFF per JXL, or one multi-page TIFF for the pages of a TIFF the encoder split ([Multi-Page TIFF Reconstruction](#multi-page-tiff-reconstruction)).
+- **Never overwrites an original:** a TIFF this tool did not decode (your master) is refused, not replaced ([details](#original-tiff-masters-are-never-overwritten)).
+- **Deletes the JXL only on request** (`--delete-source`), and only after the TIFF is written, checked and proved to hold what the JXL holds ([what is kept](#about---delete-source)).
+- **Needs:** Python 3.9 or newer with `tifffile numpy pillow imagecodecs`, plus `djxl` and `exiftool` on `PATH`. `magick` (ImageMagick) is needed only for a lossy JXL that stores its profile as a blob: without it such a file is refused and never decoded to wrong colours. Download, `PATH` and checks: [install.md](install.md).
 
 ```powershell
-# ── The easy way — mode 0, no flags needed ──────────────────────
-# Single file, in-place
-py jxl_tiff_decoder.py "F:\Photos\photo.jxl"
+# One file, next to the JXL
+py jxl_tiff_decoder.py "D:\Photos\photo.jxl"
 
-# Single file → specific output folder
-py jxl_tiff_decoder.py "F:\Photos\photo.jxl" "F:\output"
+# One file, into another folder
+py jxl_tiff_decoder.py "D:\Photos\photo.jxl" "D:\Output"
 
-# Whole folder, in-place (flat — subfolders not touched)
-py jxl_tiff_decoder.py "F:\Photos"
+# A folder (not its subfolders), in place
+py jxl_tiff_decoder.py "D:\Photos"
 
-# Whole folder → specific output folder (flat)
-py jxl_tiff_decoder.py "F:\Photos" "F:\output"
+# A whole tree, a TIFF next to every JXL
+py jxl_tiff_decoder.py "D:\Photos\2025 吾妻山 [FINAL]" --mode 8
 
-# ── Matrix mode (for color space conversion) ─────────────────────
-py jxl_tiff_decoder.py "F:\Photos\photo.jxl" --matrix
+# An export tree: only what is inside the _EXPORT folders
+py jxl_tiff_decoder.py "D:\Photos\2025" --mode 7
 
-# ── Other modes ──────────────────────────────────────────────────
-# Capture One _EXPORT workflow (mode 7) — most common for C1 users
-py jxl_tiff_decoder.py "F:\2024" --mode 7
+# Run it again later: only the JXLs newer than their TIFF
+py jxl_tiff_decoder.py "D:\Photos\2025" --mode 7 --sync
 
-# Sync — only reconvert JXLs newer than existing TIFF
-py jxl_tiff_decoder.py "F:\2024" --mode 7 --sync
-
-# 16 parallel workers
-py jxl_tiff_decoder.py "F:\2024" --mode 7 --workers 16
-
-# Output 8-bit instead of 16-bit (smaller files, web delivery)
-py jxl_tiff_decoder.py "F:\Photos" --depth 8
-
-# Mode 8 — in-place recursive: TIFF next to each JXL, all subfolders
-py jxl_tiff_decoder.py "F:\2024" --mode 8
-
-# Use LZW compression instead of ZIP (faster, slightly larger files)
-py jxl_tiff_decoder.py "F:\Photos" --compression lzw
-
-# Uncompressed TIFF (fastest, largest files - for editing workflows)
-py jxl_tiff_decoder.py "F:\Photos" --compression uncompressed
+# 8-bit TIFFs for delivery, LZW compression
+py jxl_tiff_decoder.py "D:\Photos" --depth 8 --compression lzw
 ```
 
----
+Add `--dry-run` to any command to see what it would write, refuse or keep. To check a decoded TIFF yourself: [check a round trip yourself](guide_archive_tiffs.md#check-a-round-trip-yourself).
 
-## Decode Modes
+## Settings
 
-The script has four decode modes, selected automatically based on ICC presence or via flags:
+The settings at the top of the script, with their defaults. Three ways to change one (a flag for one run, the settings file, an edit of the script) and the meaning of the `Where` column are on [settings.md](settings.md#three-ways-to-change-a-setting); the same rows, next to those of the other scripts, are in [settings.md](settings.md). In the `Where` column, `overlay` = the settings file may change it; **safety** = never read from the settings file; `script` = only at the top of the script.
 
-| Mode | Trigger | Description | Best For |
-|------|---------|-------------|----------|
-| **Roundtrip** | Has ICC in XMP (default) | djxl auto + attach original ICC from XMP | Files from `jxl_tiff_encoder.py` |
-| **Basic** | No ICC in XMP (default) | djxl auto + attach ICC generated by djxl | Most use cases — preserves color profile |
-| **None** | `--none` flag | djxl auto only, no ICC handling | Web/sRGB workflows only |
-| **Matrix** | `--matrix` flag | linear + LittleCMS transform | Color space conversion |
+### Output files
 
-### Roundtrip Mode (Recommended)
+| Setting | Flag | Default | What it does | Where |
+|---|---|---|---|---|
+| `DJXL_OUTPUT_DEPTH` | `--depth` | `16` | `8` forces every page to 8-bit (about half the size, for delivery); a page decoded at 8 bits from a deeper JXL is a reduced copy and never lets `--delete-source` remove its JXL. `16` leaves the depth of each page to `DEPTH_POLICY` | overlay |
+| `TIFF_COMPRESSION` | `--compression` | `"zip"` | `"zip"` (smallest), `"lzw"` (widest compatibility) or `"uncompressed"` (fastest to write, largest). The flag also takes `none` | overlay |
+| `ADD_JPEG_PREVIEW` | `--no-preview` | `True` | Add a small JPEG preview page to a single-page TIFF, for Explorer and viewers ([JPEG preview](#jpeg-preview)) | overlay |
+| `JPEG_PREVIEW_SIZE` | — | `256` | Longest side of that preview, in pixels | overlay |
+| `DEPTH_POLICY` | `--depth-policy` | `"preserve_original"` | The bit depth each page comes back at, unless `--depth 8` forces 8: its own recorded depth, always 16, or 16 except 8-bit thumbnails ([policy](#per-page-bit-depth-policy)) | overlay |
 
-**When**: The JXL has an ICC available — embedded in XMP by `jxl_tiff_encoder.py` (a `jxlphoto-iccprofile` item in `dc:Relation`; `ICC:` in CreatorTool for files written up to v2.18.x) or as a native ICC profile in the JXL container
+### Colour and metadata
 
-```
-djxl auto (display-optimized)
-    ↓
-Attach original ICC from XMP
-    ↓
-TIFF with restored color profile
-```
+| Setting | Flag | Default | What it does | Where |
+|---|---|---|---|---|
+| `CLEANUP_XMP_ICC_MARKER` | `--no-icc-cleanup` | `True` | Remove the JXL's copy of the ICC profile from the TIFF's XMP once the profile is attached as the TIFF's own. The flag keeps the copy | overlay |
+| `USE_MATRIX_MODE` | `--matrix` | `False` | Decode with the Matrix mode (linear decode plus LittleCMS) | script |
+| `FORCE_BASIC_MODE` | `--basic` | `False` | Decode with the Basic mode: the profile djxl writes, not the one in the XMP | script |
+| `FORCE_NONE_MODE` | `--none` | `False` | Decode with the None mode: no colour profile, EXIF only | script |
+| `EXIFTOOL_IGNORE_MINOR` | `--exiftool-ignore-minor` | `False` | Run ExifTool with `-m` so a JXL whose maker notes it cannot parse still decodes. Refused with a delete | script |
 
-**Why this works**: The JXL stores native primaries for encoding efficiency, but the XMP contains the exact original ICC. By combining djxl's optimized output with the original ICC, you get perfect visual fidelity.
+### Multi-page TIFFs and thumbnails
 
-**Visual result**: Identical to original TIFF. Best for Adobe RGB, ProPhoto, and all wide-gamut profiles.
+| Setting | Flag | Default | What it does | Where |
+|---|---|---|---|---|
+| `RECONSTRUCT_MULTIPAGE` | `--no-reconstruct-multipage` | `True` | Rejoin the pages of a split into one TIFF. The flag writes one TIFF per JXL | overlay |
+| `THUMBNAIL_HANDLING` | `--thumbnail-handling` | `"include"` | Thumbnail JXLs of a split: `"include"` them in the TIFF or `"ignore"` them. `"generate"` is accepted but not implemented: it behaves as `"include"`, with a warning | overlay |
+| `THUMBNAIL_SUFFIX` | `--thumbnail-suffix` | `"_thumbnail"` | File-name suffix that marks a thumbnail JXL, used only when a file has no marker. Must match the encoder's setting | overlay |
+| `ALLOW_INCOMPLETE_GROUPS` | `--allow-incomplete-groups` | `False` | With a delete: delete the JXLs of a split even when pages of it are missing | **safety** |
 
-### Basic Mode
+### Where the TIFFs go
 
-**When**: No ICC found in XMP metadata (default fallback)
+The folder and word settings below take effect only in the mode named in each row; the modes themselves are in [Output modes](#output-modes).
 
-```
-djxl auto → PNG
-    ↓
-Extract ICC from PNG generated by djxl
-    ↓
-TIFF with djxl ICC attached
-```
+| Setting | Flag | Default | What it does | Where |
+|---|---|---|---|---|
+| `CONVERTED_TIFF_FOLDER` | — | `"converted_tiff"` | Mode 1: subfolder made inside each JXL folder | overlay |
+| `TIFF_FOLDER_NAME` | — | `"TIFF_16bits"` | Modes 3 and 5: the folder made for the TIFFs | overlay |
+| `JXL_SUFFIX_TO_REPLACE` | — | `"JXL"` | Mode 4: the word in a JXL folder's name that gets replaced | overlay |
+| `TIFF_SUFFIX_REPLACE` | — | `"TIFF"` | Mode 4: the word that takes its place | overlay |
+| `EXPORT_MARKER` | `--export-marker` | `"_EXPORT"` | Modes 6 and 7: the folder name that anchors them (a folder that starts or ends with it, any case) | overlay |
+| `EXPORT_TIFF_FOLDER` | — | `"16B_TIFF"` | Modes 6 and 7: the output folder made under the marker folder | overlay |
+| `EXPORT_JXL_SUBFOLDER` | `--export-subfolder` | `""` | Mode 7: only the JXLs in this subfolder of the marker folder; empty means all of them | overlay |
+| `EXCLUDE_FOLDERS` | `--exclude-folders` | `()` | Folder names left out of the search, in every mode. The flag takes names separated by `;` | script |
 
-**Use case**: Most JXL files from any source. Preserves the ICC profile that djxl generates from the JXL's embedded primaries — better than no profile.
+### Existing outputs and deleting
 
-**Migration note (v1.2)**: Previous versions had a "Basic" mode that discarded ICC entirely. That mode is now called **"None"**. The current "Basic" mode preserves the ICC generated by djxl, which makes more sense for most workflows.
+These are never read from the settings file: you choose them for a run, with the flag, or by editing the script.
 
-### None Mode
+| Setting | Flag | Default | What it does | Where |
+|---|---|---|---|---|
+| `OVERWRITE` | `--overwrite`, `--sync` | `"smart"` | `False` skips an existing TIFF, `True` overwrites it, `"smart"` redoes it only when the JXL is newer (what `--sync` says). `--overwrite` sets `True` | **safety** |
+| `OVERWRITE_GUARD` | `--no-overwrite-guard` | `True` | Refuse to overwrite a TIFF whose marker names other JXLs. Refused together with `--delete-source` | **safety** |
+| `PROVENANCE_CHECK` | `--provenance` | `"path"` | How an existing TIFF is matched to its JXLs: by recorded location (`"path"`) or also by content (`"content"`) | **safety** |
+| `DELETE_SOURCE` | `--delete-source` | `False` | Delete each JXL after its TIFF is written and verified, in every mode; irreversible | **safety** |
+| `DELETE_SKIPPED` | `--delete-skipped` | `False` | With a delete: also delete the JXLs whose TIFF already exists and proves itself | **safety** |
+| `DELETE_CONFIRM` | `--delete-confirm-off` | `True` | Ask for the time as a code before deleting; the flag is for programs that already asked | **safety** |
 
-**When**: `--none` flag explicitly set
+### Speed, folders and timeouts
 
-```
-djxl auto
-    ↓
-TIFF (no ICC attached)
-```
+| Setting | Flag | Default | What it does | Where |
+|---|---|---|---|---|
+| `TEMP_DIR` | — | `None` | Folder for the small temporary files; `None` is the system's. No `%` in its path (the run stops before the first file) and not inside the input folder | overlay |
+| `TEMP2_DIR` | `--staging` | `None` | Staging folder: TIFFs are written there and moved to their folder when it is done. Not inside the input folder (exit 2) | overlay |
+| `VERIFY_STAGING_COPY` | — | `True` | A move out of staging to another drive is read back and compared with the staged file. `False` does that only in a run that deletes | overlay |
+| `DJXL_TIMEOUT` | — | `900` | Seconds allowed for one `djxl` call; a timeout is that file's error | overlay |
+| `EXIFTOOL_TIMEOUT` | — | `900` | Seconds allowed for one per-file ExifTool call (the codec's timeout unless changed) | overlay |
+| `EXIFTOOL_BATCH_STALL` | — | `180` | Planning reads: stop a batch of ExifTool reads after this many seconds without output | overlay |
+| `EXIFTOOL_BATCH_TIMEOUT` | — | `1800` | Planning reads: stop a batch after this many seconds in all | overlay |
+| `EXIFTOOL_STAY_OPEN` | — | `True` | Windows: keep ExifTool open and send it each file's commands instead of starting it every time | overlay |
+| `PIL_MAX_IMAGE_PIXELS` | — | `None` | Pillow's limit on image size in pixels; `None` removes it (panoramas pass) | script |
 
-**Use case**: Consumer JXLs from web, cameras, or software that doesn't embed ICC. Output assumes sRGB display space. Only use this if you specifically want no ICC profile attached.
+Which of these change speed, and what each check costs: [speed and checks](speed_and_checks.md).
 
-### Matrix Mode
-
-**When**: `--matrix` flag specified (or `USE_MATRIX_MODE = True` in settings)
-
-```
-djxl --color_space=RGB_D65_202_Per_Lin
-    ↓
-LittleCMS transform: Rec.2020 Linear → Target ICC
-    ↓
-TIFF with transformed ICC
-```
-
-**Use cases**:
-- Converting between color spaces (e.g., ProPhoto → sRGB)
-- Special workflows requiring mathematically precise transforms
-- Testing/validation of color pipelines
-
-**Note**: Matrix mode is slower and may show slight differences in extreme shadow detail due to rounding. Roundtrip mode is recommended for normal use.
-
-> **Fails closed (since 2.31.1-dev9):** the profile djxl writes beside the
-> pixels must describe the linear Rec.2020 space asked for. djxl 0.13 ignores
-> the request for a **lossless** master and decodes into the master's own
-> space: such a page is now an error ("--matrix: djxl did not decode into the
-> requested linear space") and no TIFF is written — before, the original
-> profile was attached to those pixels and the TIFF came out about a stop
-> darker with an OK. A colour transform that fails is an error too (it used
-> to leave the pixels unconverted). `--target-icc` without `--matrix` is a
-> usage error (exit 2); it used to be ignored with a warning.
-
-> **Limitation**: Pillow's LittleCMS path currently processes the transform in 8-bit precision, so 16-bit output in Matrix mode is created by scaling 8-bit data. This is a known limitation of the Pillow/LittleCMS route; use Roundtrip mode for full 16-bit fidelity.
-
-> **Limitation**: Matrix mode decodes through PPM and transforms via an RGB-only LittleCMS pipeline, so **alpha channels are dropped** and **grayscale pages are expanded to 3-channel RGB** (three times the size, and a different page structure than the original). Both are logged when they happen. Roundtrip, Basic and None modes preserve alpha and keep grayscale single-channel. Because alpha may have been dropped, `--delete-source` under `--matrix` always KEEPS the sources (fail closed): the gate can only delete pixels that provably reached the TIFF, and a PPM decode cannot prove it for alpha.
-
----
-
-## Private TIFF tags and the IPTC block
-
-The encoder keeps a TIFF's private tags (SilverFast's `35243`/`35244`) and, since v2.27.0, its IPTC block (tag 33723) in `jxlphoto-tifftag` markers. The decoder writes them back on page 0, byte for byte: the IPTC comes back identical to the original (as an UNDEFINED tag, whatever the original's declared type). The decoder does not map XMP fields back to IPTC; a master made before v2.27.0 has no IPTC block to return.
-
-## Key settings
-
-Edit at the top of the script:
-
-```python
-DJXL_OUTPUT_DEPTH = 16
-# Output bit depth for TIFF (8 or 16).
-# 16 is recommended for maximum quality preservation (especially for further editing).
-# 8 can be used for web/delivery to save ~50% space.
-
-TIFF_COMPRESSION = "zip"
-# TIFF compression method. Options: "uncompressed", "lzw", "zip"
-# "uncompressed" - No compression, largest files, fastest write
-# "lzw"          - LZW compression, good compatibility, medium size  
-# "zip"          - Deflate/ZIP compression (default), best compression
-
-ADD_JPEG_PREVIEW = True
-# Add an embedded JPEG preview/thumbnail to the TIFF file.
-# This enables fast preview in file explorers (Windows Explorer, etc.)
-# and image viewers without loading the full-resolution image.
-# True  → Add JPEG preview (default, recommended)
-# False → No preview, slightly smaller file
-# CLI override: --no-preview (disables preview for that run)
-
-JPEG_PREVIEW_SIZE = 256
-# Maximum dimension (width or height) of the JPEG preview.
-# Default: 256 pixels (similar to Capture One's ~160px preview).
-# The preview is automatically converted to sRGB for maximum compatibility
-# with Windows Explorer and other viewers: a colour page is converted to
-# sRGB; a grey one keeps its values (so does the rebuilt thumbnail page of a
-# Capture One export, without a warning since 2.31.1-dev12).
-
-PIL_MAX_IMAGE_PIXELS = None
-# PIL's decompression bomb protection limit (prevents DOS attacks with malicious images).
-# None  → Disable the limit completely (recommended for trusted local files/panoramas)
-# N     → Maximum number of pixels (e.g., 500_000_000 for ~500MP limit)
-# The default PIL limit (~89MP) is too low for large panoramas. Set to None for photography workflows.
-
-USE_MATRIX_MODE = False
-# When True, use Matrix decode mode (linear + LittleCMS color transform).
-# Useful for color space conversions or special workflows.
-# Default (False) uses Roundtrip mode for ICC files, Basic mode for others.
-
-FORCE_BASIC_MODE = False
-# Force Basic mode for all files, ignoring ICC preservation.
-# Use when you explicitly don't want ICC handling even if present.
-
-FORCE_NONE_MODE = False
-# Force None mode for all files: djxl only, no ICC handling and minimal
-# metadata (EXIF only). Same as passing --none on the CLI.
-# Use for consumer JXLs / web workflows where output assumes sRGB.
-
-CLEANUP_XMP_ICC_MARKER = True
-# Remove the JXL's ICC copy from the TIFF's XMP after extraction: the
-# jxlphoto-iccprofile item in dc:Relation, and the ICC:base64 marker in
-# CreatorTool of files written up to v2.18.x.
-# True  → removes it; CreatorTool keeps only human-readable text (default)
-# False → leaves both unchanged
-
-DJXL_TIMEOUT = 900
-# Timeout (seconds) for each djxl invocation; a timeout is a per-file error.
-
-EXIFTOOL_TIMEOUT = DJXL_TIMEOUT
-# Timeout for each per-file exiftool call (metadata copy into the TIFF, tag
-# cleanup). Same patience as the codec: many workers on a busy hard disk can
-# stall a metadata rewrite for minutes. The planning-time batch reads use the
-# two settings below.
-
-EXIFTOOL_STAY_OPEN = True
-# Windows: keep ExifTool open (-stay_open) and send it the per-file commands
-# instead of starting it for each one (~0.2 s per start; a command that copies
-# XMP fields from a file still gets a process of its own). Same commands, same
-# answers; the processes end with the script (a Windows Job Object).
-# False = one ExifTool per command, as before v2.31.0.
-
-EXIFTOOL_BATCH_STALL = 180
-# A planning-time batch read (up to 400 files per exiftool call) is stopped only
-# after this many seconds with no output from exiftool (a hang).
-EXIFTOOL_BATCH_TIMEOUT = 1800
-# … or after this many seconds in all. A slow disk that keeps printing is left
-# to finish (#537).
-
-TEMP2_DIR = None
-# Staging SSD for output TIFFs. Separates read I/O (HDD with JXLs) from write I/O.
-# None (default) → write directly to the final destination.
-# Example: r"E:\staging"
-# Files are moved to their final destination after each folder group completes.
-
-VERIFY_STAGING_COPY = True
-# A move out of staging to ANOTHER drive is a copy: True (default) -> the copy
-# is read back and compared with the staged file (size + MD5) before it takes
-# the final name, in every run. False -> only in a run that deletes its
-# sources (there it always runs). One drive: a rename, nothing to compare.
-# In the overlay (menu 9 -> the scripts' settings). Since 2.31.1-dev6.
-
-OVERWRITE = "smart"
-# False   → skip if TIFF already exists (safe for resuming)
-# True    → always overwrite
-# "smart" → same as --sync: reconvert only if JXL is newer than TIFF —
-#           and NEVER over an original master (see "Original TIFF masters
-#           are never overwritten" below)
-
-DELETE_SOURCE = False
-# [Any mode] False → JXL and TIFF coexist (safe default)
-# True  → delete source JXL after confirmed successful decode (irreversible)
-
-# — Safety (DELETE_SOURCE only) —
-DELETE_CONFIRM = True
-# True  (default) → ask for confirmation before deleting any source JXL.
-#   Type the current time in HHMM format shown on screen — this cannot be automated,
-#   forcing a conscious decision before deleting files.
-# False → skip confirmation (for automation). Not recommended for manual use.
-
-# — Mode 1 only —
-CONVERTED_TIFF_FOLDER = "converted_tiff"
-# Name of the subfolder created inside each JXL folder.
-
-# — Mode 3 only —
-TIFF_FOLDER_NAME = "TIFF_16bits"
-# Name of the output folder created next to each JXL folder.
-
-# — Mode 4 only —
-JXL_SUFFIX_TO_REPLACE = "JXL"
-TIFF_SUFFIX_REPLACE     = "TIFF"
-# Replaces JXL_SUFFIX_TO_REPLACE with TIFF_SUFFIX_REPLACE in the folder name.
-# Case-insensitive. If not found, appends TIFF_SUFFIX_REPLACE and logs a warning.
-
-# — Modes 6 and 7 —
-EXPORT_MARKER     = "_EXPORT"    # anchor folder name to look for in the path
-EXPORT_TIFF_FOLDER = "16B_TIFF"  # output folder created inside the anchor
-EXPORT_JXL_SUBFOLDER = ""
-# Mode 7: process only JXLs in this subfolder of _EXPORT.
-# Set to "" to process all subfolders inside _EXPORT.
-```
-
-### Safety confirmation (DELETE_SOURCE)
-
-> **Changed in v2.0.0 — read this if you have a saved command.** `--delete-source`
-> used to be honoured **in mode 8 only**: outside it the flag was accepted and
-> silently ignored. It now works in **every** mode, so a stored command or
-> scheduled task using it with any other mode deleted nothing before and deletes
-> the originals now. Deleting is a separate opt-in from the output layout, which
-> is what makes "convert into a separate tree and drop the masters" possible at
-> all — but it means the flag has to be read as written.
-
-When `DELETE_SOURCE = True` and `DELETE_CONFIRM = True`, the script asks for confirmation 
-before deleting any source file. This happens once at startup, before any conversion begins.
-
-The script shows the current time and asks you to type it in `HHMM` format. 
-The intention is to create "friction" and force a conscious decision — 
-you are about to delete JXLs that cannot be recovered if the decode had issues.
+## Options
 
 ```
-  ⚠  WARNING — DELETE_SOURCE is enabled
-     Source JXLs will be deleted after successful decode.
-     This deletion is IRREVERSIBLE.
-     Current time: 14:23  →  to confirm, type: 1423
-
-     > 1423
-     Confirmed.
+py jxl_tiff_decoder.py <input> [output] [options]
 ```
 
-If anything other than the exact token is entered, the script exits without converting
-or deleting anything.
+`input` is a JXL file or a folder; `output` is the output folder, used by modes 0 and 2 and ignored by the others (mode 1 says so in the log). Options are spelled in full: an abbreviation is an error. A flag on the command line wins over the settings file and over the top of the script.
 
-The token is only charged when the plan can actually delete something: a no-TTY
-re-run of an already-decoded folder produces an all-skip plan, deletes nothing
-and exits `0` without prompting.
+### What to decode and where it goes
 
-Set `DELETE_CONFIRM = False` only if running the script from an automation pipeline
-where interactive input is not possible. For any manual use, leave it `True` —
-it takes 3 seconds and is much safer.
+| Option | Default | What it does |
+|---|---|---|
+| `--mode 0-8` | `0` | Where the TIFFs go ([Output modes](#output-modes)) |
+| `--export-marker M` | `EXPORT_MARKER` | Folder name that anchors modes 6 and 7, matched on folder names that start or end with it |
+| `--export-subfolder NAME` | `EXPORT_JXL_SUBFOLDER` | Mode 7: only the JXLs inside this subfolder of the marker folder |
+| `--exclude-folders NAMES` | none | Folder names (not paths) left out of the search, separated by `;`. An entry with `\` or `/` is rejected at the start. [Leaving folders out](modes.md#leaving-folders-out) |
+| `--workers N` | `min(CPU threads, 16)` | Parallel files. The decoder does not lower it when memory is short |
+| `--dry-run` | off | Show what would be written, refused or kept; nothing is written and no confirmation is asked. A dry run that would refuse files still exits 0 |
+| `--version` | — | Print the toolkit version and exit |
 
+### Existing outputs
 
----
+| Option | Default | What it does |
+|---|---|---|
+| `--sync` | smart sync | Redo only the JXLs newer than their TIFF, and never over a TIFF this tool did not decode. Wins over `--overwrite` when both are given |
+| `--overwrite` | off | Always overwrite an existing TIFF, including an original master the default sync refuses. Not in a run that deletes ([original masters](#original-tiff-masters-are-never-overwritten)) |
+| `--provenance path\|content` | `path` | How an existing TIFF is matched to the JXLs it would replace or vouch for, in every mode. `path` compares the recorded location (free; a moved folder reads as another source). `content` also accepts matching bytes, so it survives moved folders, and reads every source. A mismatch is never overwritten. This script has NO `adopt` (the encoder has one): a TIFF written with `--none`, or before these marks existed, carries no record that can be added afterwards; use a mode that keeps the folder structure (0, 1, 3 or 8) for those |
+| `--no-overwrite-guard` | guard on | Overwrite a TIFF whose marker names other JXLs (a renamed or moved folder) instead of refusing, with a log line per file. For libraries whose JXLs are never deleted. Refused with `--delete-source` (exit 2). The original-master and edited-decode refusals stay. [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
+
+### Colour
+
+| Option | Default | What it does |
+|---|---|---|
+| `--matrix` | off | Matrix mode: linear decode, then a LittleCMS transform to the profile in the XMP (or to `--target-icc`) ([Decode modes](#decode-modes)) |
+| `--basic` | off | Basic mode: attach the profile djxl writes, ignore the XMP's |
+| `--none` | off | None mode: no profile, EXIF only. Refused with `--delete-source` (exit 2) |
+| `--target-icc PATH` | none | With `--matrix`: convert to this profile, a file path or `sRGB`. Without `--matrix` the run stops with exit 2 |
+| `--no-icc-cleanup` | cleanup on | Keep the JXL's copy of the profile in the TIFF's XMP (`jxlphoto-iccprofile`; `ICC:<base64>` in `CreatorTool` for JXLs written by v2.18.1 or older) |
+
+### The TIFF
+
+| Option | Default | What it does |
+|---|---|---|
+| `--depth 8\|16` | `DJXL_OUTPUT_DEPTH` (16) | `8` forces 8-bit pages; `16` leaves each page's depth to `--depth-policy` |
+| `--compression TYPE` | `TIFF_COMPRESSION` (`zip`) | `zip`, `lzw`, `uncompressed` (or `none`) |
+| `--no-preview` | preview on | Leave the JPEG preview page out |
+| `--depth-policy POLICY` | `DEPTH_POLICY` (`preserve_original`) | `preserve_original`, `force16` or `preserve_thumbnails`: the depth each page comes back at ([policy](#per-page-bit-depth-policy)) |
+| `--thumbnail-handling H` | `THUMBNAIL_HANDLING` (`include`) | `include`, `ignore` or `generate` (same as `include`, with a warning) |
+| `--thumbnail-suffix S` | `THUMBNAIL_SUFFIX` (`_thumbnail`) | Suffix of a thumbnail JXL, a fallback for files without a marker. A third-party `holiday_thumbnail.jxl` stays a photo. Must not be empty |
+| `--no-reconstruct-multipage` | rejoin | Decode every JXL to its own TIFF. Only files carrying the encoder's split marker are ever merged; this turns even that off |
+| `--exiftool-ignore-minor` | off | Run ExifTool with `-m`: a JXL whose maker notes it cannot parse (an old phone's JPEG, say) is decoded, and the block is carried over as it is, unchecked, perhaps unusable. By default such a file is an error and its JXL stays; the end of the run lists them. Refused with `--delete-source` (exit 2) |
+
+### Staging
+
+| Option | Default | What it does |
+|---|---|---|
+| `--staging PATH` | `TEMP2_DIR` | Write the TIFFs here first and move each folder's output when it is complete. A folder inside the input folder, or a `TEMP_DIR` inside it, stops the run (exit 2): what a stopped run leaves there would be read as a source next time |
+| `--clean-staging` | off | Before converting, delete leftovers of earlier runs in the staging folder: only files this tool wrote (a long hexadecimal name prefix), never subfolders, and nothing touched in the last hour. Sweeps nothing while another run uses the same folder. Never in a dry run |
+
+### Deleting
+
+| Option | Default | What it does |
+|---|---|---|
+| `--delete-source` | off | Delete each JXL after its TIFF is written and verified, in every mode. Irreversible ([what is kept](#about---delete-source)) |
+| `--delete-skipped` | off | With `--delete-source`: also delete JXLs whose TIFF already exists, to finish a run that was cut between the write and the delete. Without `--delete-source` it does nothing (warning) |
+| `--allow-incomplete-groups` | off | With `--delete-source`: delete the JXLs of a multi-page split even when pages are missing. The group is decoded and named in a warning either way. Without `--delete-source` it does nothing (warning) |
+| `--delete-confirm-off` | ask | Skip the confirmation (for a program that already asked). [The confirmation](guide_delete_safely.md#the-confirmation) |
+
+### For other programs
+
+| Option | Default | What it does |
+|---|---|---|
+| `--summary-json` | off | One machine-readable line at the end of the run, `##JXLSUM## {...}`, besides the normal log. The wizard reads it for every manifest row; it is not listed in the built-in help. [Summary for programs](automation.md#summary-for-programs) |
+| `--serve` | off | Serve mode: one JSON job per line on stdin, one answer per line on stdout. Never deletes ([Exit codes, logs and serve mode](#exit-codes-logs-and-serve-mode)) |
+
+### About --delete-source
+
+A TIFF replaces its JXL only when it holds what the JXL holds. The canonical list, with the check behind each line, is in [what is never deleted](guide_delete_safely.md#what-is-never-deleted). For this script:
+
+- **Kept, not an error:** a reduced decode (`--depth 8` from a deeper page; `--matrix`, which can drop alpha and expands grey to RGB; `--basic` with a profile other than the one recorded in the XMP); a JXL that is an animation, has floating-point or deeper-than-16-bit samples, or has extra channels other than one alpha; a lossless JPEG archive (a JXL made from a JPEG: only the transcoder's bit-exact recovery deletes it); a JXL that changed on disk since the run read it; a multi-page split with missing pages; the thumbnail JXLs of `--thumbnail-handling ignore`; a scanner profile stored as a lossy ICC blob ([below](#a-lossy-icc-blob-of-a-scanner-profile-is-decoded-but-never-deleted)).
+- **Kept when it cannot tell:** if neither `jxlinfo` nor the script's own reading of the JXL header can say what the JXL holds, the JXL is kept. Without `jxlinfo` the header read in Python decides.
+- **Refused with exit 2 before any file:** `--none`, `--no-overwrite-guard` and `--exiftool-ignore-minor` next to a delete.
+- **A TIFF without a metadata copy** (`METADATA COPY FAILED`) counts as a file error, and its JXL stays.
+- This script has no `--verify-roundtrip`: its output depends on too many choices (depth, depth policy, mode, preview page) to be re-derived and compared. The check before a delete is the TIFF's integrity plus the rules above.
+
+The first run of a deleting command asks you to type the current time as `HHMM` (exit 3 if you decline). The token is only asked when the plan can actually delete something: a re-run over a folder that is already decoded deletes nothing and exits 0 without asking.
+
+## Output modes
+
+The same nine modes in every script: [the modes at a glance](modes.md#the-modes-at-a-glance), with the names of the folders each script uses in [folder names per script](modes.md#folder-names-per-script). What the decoder does:
+
+| Mode | Finds the JXLs | The TIFF goes | Example |
+|---|---|---|---|
+| `0` | the folder only, no subfolders | next to the JXL; with an `output` folder, into it | `photo.tif` |
+| `1` | the folder only | into `converted_tiff/` (`CONVERTED_TIFF_FOLDER`) inside the JXL's folder. An `output` argument is ignored, with a warning | `.../converted_tiff/photo.tif` |
+| `2` | every subfolder | all into the `output` folder (the input folder when there is none), flat | `output/photo.tif` |
+| `3` | every subfolder | into `TIFF_16bits/` (`TIFF_FOLDER_NAME`) inside each JXL's folder | `.../JXL/TIFF_16bits/photo.tif` |
+| `4` | every subfolder | into a sibling of the JXL's folder whose name has the word `JXL` replaced by `TIFF` (`JXL_SUFFIX_TO_REPLACE`, `TIFF_SUFFIX_REPLACE`; case-insensitive, as a whole word) | `Export_JXL/` to `Export_TIFF/` |
+| `5` | every subfolder | into a sibling folder `TIFF_16bits/` (`TIFF_FOLDER_NAME`) next to each JXL's folder | `.../TIFF_16bits/photo.tif` |
+| `6` | every subfolder, **only inside a marker folder** (`EXPORT_MARKER`) | `<marker>/16B_TIFF/` (`EXPORT_TIFF_FOLDER`); the first folder below the marker is dropped, deeper ones are kept | `_EXPORT/16B_TIFF/photo.tif` |
+| `7` | like 6, **only inside one subfolder** of the marker (`EXPORT_JXL_SUBFOLDER`; empty = all of them) | like 6; with a subfolder, that folder is dropped and deeper ones are kept | `_EXPORT/16B_TIFF/photo.tif` |
+| `8` | every subfolder | a TIFF next to each JXL, in place | `.../photo.tif` |
+
+Notes:
+
+- **Mode 4:** a folder whose name has no `JXL` word gets `_TIFF` added (`holiday` becomes `holiday_TIFF`), with a warning. A JXL at the root of the input comes out in a sibling of the input folder, outside the tree, with a warning ("Output outside input tree"). **Mode 5** does the same for a JXL at the root.
+- **Modes 6 and 7** need a folder as input: a file stops the run with exit 2. A JXL directly inside the marker folder goes straight into `16B_TIFF/`. Files outside the marker are not touched. Which marker counts, and the other tools' output folders and derivative JXLs that these modes leave out: [Modes 6 and 7](modes.md#modes-6-and-7).
+- **Modes 2, 4, 5, 6 and 7 drop folder structure.** Two JXLs with the same name in different folders land on the same TIFF: the run stops before writing anything, with exit 2, and names them ([Two files on one output](modes.md#two-files-on-one-output)). Modes 0, 1, 3 and 8 keep a TIFF with its JXL's folder.
+- **A single file as input** works in every mode except 6 and 7 ([A single file as input](modes.md#a-single-file-as-input)).
+- `--exclude-folders` works in every mode, but the flat modes 0 and 1 and a single file have nothing below the root to exclude.
+
+```powershell
+# Everything under the root EXCEPT the _EXPORT trees, in place
+py jxl_tiff_decoder.py "D:\Photos\2025" --mode 8 --exclude-folders _EXPORT
+```
+
+## Decode modes
+
+The decoder picks one of four ways to decode, from what the JXL carries and from the flags.
+
+| Decode mode | When | What it does | Best for |
+|---|---|---|---|
+| **Roundtrip** | the JXL has the original ICC in its XMP (the default for the encoder's files) | djxl's decode plus the original profile from the XMP | files from `jxl_tiff_encoder.py`: the TIFF has the original profile |
+| **Basic** | no profile in the XMP (the default), or `--basic` | djxl's decode plus the profile djxl writes | any other JXL |
+| **None** | `--none` | djxl's decode, no profile, EXIF only | web JXLs and sRGB workflows |
+| **Matrix** | `--matrix` | linear decode, LittleCMS transform to a target profile | colour-space conversion |
+
+### Roundtrip
+
+The JXL stores its colour as native primaries, which is efficient; the XMP holds the exact ICC profile of the original TIFF. The decoder attaches that profile to djxl's pixels: the TIFF carries the original profile, so colours display as they did in the original, whatever the gamut (Adobe RGB, ProPhoto, Rec.2020).
+
+A lossy JXL whose profile has no native form (eciRGB v2, a scanner profile with table curves) stores the whole profile as a blob, and djxl then decodes to linear sRGB. The decoder detects that case from djxl's two profile outputs, decodes to float and converts to the original profile with ImageMagick (measured 51.9 dB, the figure of the native path). That needs `magick`: without it the file is an error and its JXL is kept. When djxl writes neither profile, the file is also an error rather than a guess (libjxl 0.11.2 or newer writes both). Files the encoder wrote with its default `cautious` strategy for such profiles do not need any of this ([design notes](design_notes.md#scanner-profiles-and-the-cautious-icc-test)).
+
+### Basic
+
+For a JXL with no profile in the XMP: the decoder attaches the profile djxl generates from the JXL's own colour description (better than no profile). Used for most JXLs from other sources. With `--basic` on an encoder's file, the profile recorded in the XMP is ignored, and if it differs from djxl's the TIFF is a reduced copy and its JXL is never deleted.
+
+### None
+
+`--none`: djxl's decode and nothing else. No profile (a viewer assumes sRGB), no XMP, no IPTC, no provenance marker and no JPEG preview; only the EXIF is copied. Use it for consumer JXLs that carry no profile. Because it writes no marker, a later run with `--delete-source` refuses these TIFFs in the modes that drop folder structure, and this script cannot add the marker afterwards.
+
+### Matrix
+
+`--matrix` (or `USE_MATRIX_MODE`): djxl decodes into linear Rec.2020, and LittleCMS converts to the target profile: `--target-icc` when given, else the profile recorded in the XMP, else the pixels stay in linear Rec.2020 with djxl's profile. Meant for colour-space conversion and tests of colour pipelines. `--target-icc` takes a profile file or `sRGB`.
+
+- It fails closed. The profile djxl writes must say that the linear space was really used; djxl 0.13 ignores the request for a lossless master and decodes into the master's own space, and such a page is an error (`--matrix: djxl did not decode into the requested linear space`) instead of a TIFF about a stop too dark. A colour transform that fails is an error too.
+- **Pillow's LittleCMS path works in 8 bits**, so 16-bit output in Matrix mode is made by scaling 8-bit data, and the log says so. Use Roundtrip for full 16-bit fidelity.
+- It decodes through PPM and an RGB-only pipeline: **alpha is dropped and grey pages become 3-channel RGB**. Both are logged. Because it cannot prove alpha was not dropped, `--delete-source` with `--matrix` always keeps the JXLs.
+- `--target-icc` without `--matrix` stops the run with exit 2 (`--target-icc applies only with --matrix`).
 
 ## Original TIFF masters are never overwritten
 
-The encoder's default mode 0 leaves `photo.tif` and `photo.jxl` **side by
-side**. The JXL is newer, so a plain sync decode into the same folder used to
-see "JXL newer than TIFF" and **overwrite the original master** with the
-decode — lossy, if the archive was lossy — without any delete flag involved.
+The encoder's default mode 0 leaves `photo.tif` and `photo.jxl` side by side, and the JXL is newer. A plain sync decode into the same folder would see "JXL newer than TIFF" and replace your original master with a decode of it, lossy if the archive was lossy.
 
-The decoder now tells its own outputs apart: every TIFF it writes carries the
-`jxlphoto-src`/`jxlphoto-srcsum` provenance marker. In the default smart sync
-an existing TIFF **without** that marker is treated as an original and is
-**refused**, not overwritten:
+So the decoder tells its own outputs apart. Every TIFF it writes carries `jxlphoto-src`/`jxlphoto-srcsum` provenance markers. In the default smart sync an existing TIFF **without** them is an original, and it is **refused**:
 
 ```
 WARNING | [1/1] KEEP (refusing to overwrite photo.tif: this TIFF carries no jxlphoto-src marker ...) | photo.jxl
@@ -362,676 +278,103 @@ WARNING | [1/1] KEEP (refusing to overwrite photo.tif: this TIFF carries no jxlp
 WARNING | Refused: 1 existing TIFF(s) are not decodes of these JXLs — ORIGINAL masters (no jxlphoto-src marker), the decode of a DIFFERENT same-named JXL, or a decode EDITED since — and were NOT overwritten
 ```
 
-The marker must also name **these** JXLs, not merely exist: a TIFF decoded from
-a *different* `photo.jxl` (another folder in mode 2, say) is not "up to date"
-for this one and is never overwritten by it. When an earlier run deleted that
-other JXL, its TIFF is the only copy of the photo. In the smart sync's "TIFF up
-to date" direction such a TIFF is refused (as above); when the run would
-**overwrite** it (the JXL is newer, or `--overwrite`) the refusal is an
-**error** (exit 1, listed in the failures) and is previewed by `--dry-run`.
-`--overwrite` does not override it — rename one of the files or decode into
-another folder (or, if the JXLs were MOVED, use `--provenance content`).
+The marker must also name **these** JXLs. A TIFF decoded from a different `photo.jxl` (another folder in mode 2, say) is not "up to date" for this one and is never overwritten by it: when an earlier run deleted that other JXL, its TIFF is the only copy of the photo. In the sync's "up to date" direction that TIFF is refused as above; when the run would overwrite it (the JXL is newer, or `--overwrite`) the refusal is an **error** (exit 1) and `--dry-run` previews it. `--overwrite` does not override it: rename one of the files, decode into another folder, or, when the JXLs were moved, use `--provenance content`.
 
-- A refused file is **not** a skip: its JXL is not decoded, and it is never
-  deleted — not even with `--delete-source --delete-skipped` (the TIFF on disk
-  is not that JXL's decode, so it proves nothing about it).
-- Refusals are listed at the end of the run and reported to the wrapper
-  (`Refused (existing TIFF is an original master)`); the exit code is
-  unchanged — refusing is the intended, safe outcome. Since 2.31.1-dev12 the
-  summary also counts the original masters among them, right under the
-  `Done:` line: `WARNING | Refused (2): original TIFFs without this tool's
-  marker — kept as they are, ...`.
-- `--dry-run` previews them (`would REFUSE`).
-- To decode such a folder, write somewhere else (`--mode 1`, `--mode 3`, an
-  output folder), or pass `--overwrite` (without `--sync`) if replacing those
-  TIFFs is really what you want — never together with `--delete-source`
-  (since 2.31.1-dev7): a run that deletes refuses an original master even with
-  `--overwrite` (`KEEP (refusing to overwrite …)`), and its JXL stays.
-- TIFFs written in **None** mode (`--none`) carry no XMP, hence no marker:
-  re-decoding over them also needs `--overwrite` (the failure is in the safe
-  direction). The same holds for TIFFs decoded by versions before v2.0.0.
+- A refused file is **not** a skip. Its JXL is not decoded and is never deleted, not even with `--delete-source --delete-skipped`: the TIFF on disk is not that JXL's decode, so it proves nothing about it.
+- Refusals are listed at the end of the run and reported to the wrapper (`Refused (existing TIFF is an original master)`). The exit code is unchanged: refusing is the intended, safe outcome. The summary also counts the original masters (`Refused (2): original TIFFs without this tool's marker — kept as they are`).
+- `--dry-run` previews them (`would REFUSE`) and still exits 0.
+- To decode such a folder, write somewhere else (`--mode 1`, `--mode 3`, an output folder), or pass `--overwrite` (without `--sync`) if replacing those TIFFs is what you want. Never together with `--delete-source`: **a run that deletes refuses an original master even with `--overwrite`** (`KEEP (refusing to overwrite …)`), and its JXL stays.
+- TIFFs written in None mode carry no XMP, hence no marker, so re-decoding over them also needs `--overwrite`. So do TIFFs decoded by v1.9.0 or older.
 
 ### A decode you edited afterwards is not decoded over
 
-Photoshop and most editors keep a file's XMP when they save it, so a decode
-you retouched still carries the marker that names its JXL. Since v2.8.1 each
-decode also records its pixels (`jxlphoto-pixsum:<pages>:<md5>` in
-`dc:Relation`), and before overwriting one of its own TIFFs — or letting a
-skipped TIFF certify a `--delete-skipped` deletion — the decoder compares:
+Photoshop and most editors keep a file's XMP when they save it, so a decode you retouched still carries the marker that names its JXL. Each decode therefore also records its pixels (`jxlphoto-pixsum:<pages>:<md5>` in `dc:Relation`), and before overwriting one of its own TIFFs, or letting a skipped TIFF vouch for a `--delete-skipped` deletion, the decoder compares:
 
 ```
 WARNING | [1/1] KEEP (refusing to overwrite photo.tif: this TIFF was EDITED after this tool decoded it (its pixels no longer match the decode). Re-run with --overwrite to replace it anyway) | photo.jxl
 ```
 
-- It is a refusal, like an original master: the JXL is not decoded and not
-  deleted. `--overwrite` replaces the TIFF if that is what you want — and
-  says so (since 2.31.1-dev7): `replaced an edited TIFF: photo.tif` per file
-  and `Edited TIFFs replaced (N):` at the end of the run (warnings, never
-  errors). A TIFF without a pixel record is replaced without a word.
-- Only the pixels count. A metadata-only edit (keywords, rating) is not an
-  edit here; a re-decode replaces it.
-- The comparison reads the whole TIFF, so it runs only where a TIFF is about
-  to be overwritten or is about to vouch for a deletion — never on an
-  ordinary "up to date" skip.
-- TIFFs decoded before v2.8.1 carry no record: the sync treats them as
-  before, but they no longer vouch for a `--delete-skipped` deletion (since
-  v2.31.1-dev4): nothing proves such a TIFF was not edited, so its JXLs are
-  kept (`KEPT … carries no pixel record (decoded before v2.8.1)`). Decode
-  them again with `--overwrite` to give them a record; a later
-  `--delete-skipped` run then deletes the JXLs.
-- `--dry-run` previews it (`would REFUSE`).
+- It is a refusal, like an original master: the JXL is not decoded and not deleted.
+- **`--overwrite` replaces the edited TIFF, and says so:** `replaced an edited TIFF: photo.tif` for each file and `Edited TIFFs replaced (N):` at the end of the run (warnings, never errors). If the record cannot be compared, the replacement is also said (`replaced a TIFF whose pixel record could not be checked`). This holds in a deleting run too, for a TIFF that carries its own marker.
+- Only the pixels count. A metadata-only edit (keywords, a rating) is not an edit here; a re-decode replaces it.
+- The comparison reads the whole TIFF, so it runs only where a TIFF is about to be overwritten or to vouch for a deletion, never on an ordinary "up to date" skip.
+- **A TIFF decoded by v2.8.0 or older has no pixel record.** The sync treats it as before and `--overwrite` replaces it without a word, but it can no longer vouch for a `--delete-skipped` deletion: nothing proves it was not edited, so its JXLs are kept (`KEPT … carries no pixel record (decoded before v2.8.1)`). Decode it again with `--overwrite` to give it a record; a later `--delete-skipped` run then deletes the JXLs.
 
 ### A lossy ICC blob of a scanner profile is decoded, but never deleted
 
-A lossy JXL that stores its profile as an ICC blob decodes as linear sRGB and
-is CONVERTED back into the original profile (float decode, ImageMagick). For
-an input/scanner profile with A2B tables and no B2A (a film scanner's
-`SFprofT`, say) that way back is not the inverse of the way in, so the TIFF is
-only an approximation (27 dB on a real scan). The decode is still written,
-with a warning, but `--delete-source` keeps the JXL:
-`KEPT ... store(s) a scanner profile (no B2A table) as a lossy ICC blob`. The
-encoder never writes such files by default (its cautious strategy encodes
-them tagged sRGB with the profile in XMP), and the recompressor no longer
-does either.
+A lossy JXL that stores its profile as an ICC blob decodes as linear sRGB and is converted back into the original profile (float decode, ImageMagick). For an input profile with A2B tables and no B2A table (a film scanner's, say) that way back is not the inverse of the way in, so the TIFF is only an approximation (27 dB on a real scan). The TIFF is still written, with a warning, but `--delete-source` keeps the JXL: `KEPT ... store(s) a scanner profile (no B2A table) as a lossy ICC blob`. The encoder does not write such files by default: its `cautious` strategy encodes them tagged sRGB with the profile in the XMP.
 
----
+The other tools' folders and the derivatives that modes 6 and 7 leave out are described in [Modes 6 and 7](modes.md#modes-6-and-7); the settings file and the order in which it is read in [Three ways to change a setting](settings.md#three-ways-to-change-a-setting).
 
-## Modes 6 and 7 — ONLY files inside `_EXPORT`
+## ICC profile
 
-**Modes 6 and 7 ONLY process files inside folders whose names start with or end with `_EXPORT` (case-insensitive). Everything outside is IGNORED.**
-
-```
-E:\sessao\
-├── foto1.jxl          ← NOT processed (outside _EXPORT)
-├── foto2.jxl          ← NOT processed (outside _EXPORT)
-└── _EXPORT\
-    ├── folder1\
-    │   └── img.jxl    ← PROCESSED ✓
-    ├── folder2\
-    │   └── img.jxl    ← PROCESSED ✓
-    └── folder3\sub\
-        └── img.jxl    ← PROCESSED ✓
-```
-
-**Mode 6** — processes ALL JXLs under ALL `_EXPORT` folders.
-
-**Mode 7** — only JXLs inside a specific subfolder of `_EXPORT` (configurable via `EXPORT_JXL_SUBFOLDER`; default is `""`, which processes all subfolders inside `_EXPORT`).
-
-```
-Mode 7 example with EXPORT_JXL_SUBFOLDER = "JXL":
-session/_EXPORT/JXL/photo.jxl      → session/_EXPORT/16B_TIFF/photo.tif  ✓
-session/_EXPORT/AdobeRGB/photo.jxl → ignored
-session/_EXPORT/sRGB/photo.jxl     → ignored
-```
-
-**The other scripts' JXL folders are skipped** below `_EXPORT`: the
-recompressor's derivatives (`16B_JXL_small`, `recompressed_jxl`,
-`JXL_recompressed`, `JXL_small`, any folder ending in `_JXL_small`, and its
-configured `EXPORT_JXL_FOLDER`, `CONVERTED_JXL_FOLDER` and `JXL_FOLDER_NAME` —
-the last two since 2.31.1-dev12) and the transcoder's JPEG archives
-(`JXL_jpeg` and its configured folders). They carry the masters' file names,
-so they landed on the same TIFF and the run stopped on the duplicate. The
-names come from those scripts' settings (configured value and shipped
-default). A folder the encoder writes masters into is never skipped
-(`EXPORT_JXL_FOLDER`, `CONVERTED_JXL_FOLDER`, `JXL_FOLDER_NAME`) — so
-`converted_jxl`, which the transcoder uses too, keeps being decoded — and
-neither is a folder mode 7 asks for by name. The log says
-`Ignored N JXL(s) in other tools' output folders`. A folder named only on a
-command line (another run's `--export-jxl-folder`, e.g. `16B_JXL_sRGB`) is not
-known by name, but its files are derivatives and are left out by their marker
-(below).
-
-**Derivatives are left out** in mode 6, and in mode 7 without an explicit
-subfolder: a file carrying `jxlphoto-derived` (a colour-converted, resized or
-sharpened copy written by the recompressor or the transcoder) sits next to
-its master with the same name and would land on the same output, so the run
-used to stop on the duplicate — even when its folder was named only on a
-command line (`--export-jxl-folder 16B_JXL_sRGB`). A file whose marker
-cannot be read is kept. To process a derivative folder on purpose, use mode
-7 with that folder as the subfolder.
-
-**Which `_EXPORT` counts.** The first folder matching the marker **at or
-below the input folder**; only when there is none below it, the closest one
-above (a run pointed at a folder inside `_EXPORT`). A library stored under a
-folder whose name also matches the marker (`Lightroom_Export`, `C1_Export`)
-no longer anchors there instead of on the real `_EXPORT` below. A run
-pointed AT such a folder still anchors on it (the input folder counts):
-point it at the year or event folder inside.
-
----
-
-## Script settings overlay
-
-The settings at the top of this script can also be changed without editing
-it, in the JSON file the wrapper's script settings write (Settings, menu 9 → 2;
-[details](README_jxl_tools.md#script-settings-menu-9-option-2)):
-
-```json
-{"jxl_tiff_decoder": {"JPEG_PREVIEW_SIZE": 512, "EXPORT_TIFF_FOLDER": "TIFF16"}}
-```
-
-Read when the script starts, from the path in `JXLPHOTO_SETTINGS` (set but
-empty = off), else `.jxl_script_settings.json` next to the scripts, else the
-same name in the user profile. Only the settings this script lists in
-`_OVERLAY_SETTINGS` are taken, each checked against its type, range or
-choices; the safety settings (deletion, confirmations, guards, verification
-thresholds, `OVERWRITE`, `STRIP_METADATA`, `EMBED_ICC_IN_JXL`) never are. The log names the file
-and every setting it changed (`Script settings overlay: <file>: N value(s):
-...`) and every entry it refused. A flag on the command line still wins over
-both.
-
----
-
-## Excluding folders from discovery (`--exclude-folders`)
-
-`--exclude-folders` takes a `';'`-separated list of folder **names**, not
-paths (entries containing `\` or `/` are rejected at startup). Matching is by
-**segment**, case-insensitive — `_EXPORT` never matches `My_EXPORT_photos` —
-and is evaluated **relative to the input folder**: only folders **below** the
-input count, so the input folder's own name and its ancestors never exclude,
-and pointing the input AT a folder named `_EXPORT` still processes it. The
-run logs `Excluded N file(s) under: ...` whenever something is excluded, so an
-exclusion is never invisible. The flag is accepted in every mode (0–8), but
-the flat modes 0/1 and single-file inputs never have anything below the root
-to exclude — like the export marker, it only really bites in the recursive
-modes:
-
-```powershell
-# Everything under the root EXCEPT the _EXPORT trees, in place
-py jxl_tiff_decoder.py "F:\2024" --mode 8 --exclude-folders _EXPORT
-```
-
----
-
-## Output modes
-
-| Mode | Input | How it finds files | Output location | Example |
-|------|-------|-------------------|----------------|---------|
-| `0` | File or directory | Flat (non-recursive) — only files in the given folder | In-place (flat, non-recursive) or → output_dir | `photo.tif` / `output_dir/photo.tif` |
-| `1` | File or directory | Flat (non-recursive) — only files in the given folder | `converted_tiff/` subfolder next to source | `.../converted_tiff/photo.tif` |
-| `2` | Directory | Recursive — all subfolders | Recursive → output_dir | `output_dir/photo.tif` |
-| `3` | Directory | Recursive — all subfolders | `TIFF_16bits/` inside each JXL folder | `.../JXL/TIFF_16bits/photo.tif` |
-| `4` | Directory | Recursive — all subfolders | Rename folder `JXL` → `TIFF` | `.../Export_TIFF/photo.tif` |
-| `5` | Directory | Recursive — all subfolders | Sibling folder `TIFF_16bits/` | `.../TIFF_16bits/photo.tif` |
-| `6` | Directory | Recursive, **only inside `EXPORT_MARKER`** (default: `_EXPORT`) | ONLY JXLs INSIDE `EXPORT_MARKER` — ignores everything outside. Marker name configurable. | `.../session/_EXPORT/16B_TIFF/photo.tif` |
-| `7` | Directory | Recursive, **only inside specific `EXPORT_MARKER` subfolder** (configurable) | Like mode 6 but only specific `EXPORT_MARKER` subfolder. Both marker and subfolder are configurable. | `.../session/_EXPORT/16B_TIFF/photo.tif` |
-| `8` | File or directory | Recursive — walks all subfolders | In-place **recursive** — TIFF next to each JXL | `.../session/photo.tif` |
-```
-session/_EXPORT/JXL/photo.jxl      →  session/_EXPORT/16B_TIFF/photo.tif  ✓
-session/_EXPORT/AdobeRGB/photo.jxl →  ignored
-session/_EXPORT/sRGB/photo.jxl     →  ignored
-```
-
----
-
-## CLI reference
-
-```
-py jxl_tiff_decoder.py <input> [output] [options]
-
-Arguments:
-  input           Input root folder or file
-  output          Output folder (modes 0 and 2; other modes ignore it)
-
-Options:
-  --version           Print the toolkit version and exit
-  --mode 0-8          Output folder mode (default: 0)
-  --workers N         Parallel threads (tested up to 32 on a Ryzen 9 5950X)
-  --overwrite         Always overwrite existing TIFFs — including an
-                      original master the default sync refuses to touch.
-                      Not in a run that deletes (since 2.31.1-dev7): with
-                      --delete-source a TIFF without its own jxlphoto-src marker
-                      (an original master, or one whose marks cannot be read) is
-                      refused, never replaced, and its JXL kept. A decode edited
-                      since this tool wrote it is replaced with a WARNING per
-                      file and "Edited TIFFs replaced (N):" at the end
-  --sync              Reconvert only JXLs newer than their TIFF, and never
-                      over a TIFF this tool did not decode
-                      (wins over --overwrite if both are given)
-  --matrix            Use Matrix decode mode (linear + LittleCMS)
-  --basic             Force Basic mode (attach the ICC generated by djxl)
-  --target-icc PATH   Convert to specific ICC profile (requires --matrix: without
-                      it the run stops with exit 2, since 2.31.1-dev9)
-  --no-icc-cleanup    Keep the JXL's ICC copy in the TIFF's XMP (jxlphoto-iccprofile;
-                      ICC:base64 in CreatorTool for files written up to v2.18.x)
-  --depth 8|16        Output bit depth (overrides DJXL_OUTPUT_DEPTH setting)
-  --compression TYPE  TIFF compression: uncompressed, lzw, or zip (default: zip)
-  --no-preview        Skip JPEG preview generation (smaller TIFF files)
-  --staging PATH     Staging directory for output files (refused, exit 2, when
-                     it or TEMP_DIR is inside the input folder; a leftover temp
-                     beside an output is removed by a later run only once it is
-                     an hour old: a younger one may be another run's)
-  --clean-staging Before converting, delete staging leftovers from EARLIER runs
-                  (failed outputs kept for inspection). Only files this tool
-                  wrote (a uuid4 name prefix), never subfolders, and nothing
-                  younger than an hour by its newest date, creation included
-                  (a concurrent run may still own it). Sweeps the EFFECTIVE
-                  staging dir, so it works with TEMP2_DIR set in the script and
-                  no --staging flag. Never runs under --dry-run. Sweeps nothing
-                  while another run is using the same staging folder (its
-                  finished outputs may be waiting there for their folder)
-  --delete-source    Delete source JXLs after successful decode. Works in EVERY
-                     mode, not just 8. IRREVERSIBLE. A DEGRADED decode never
-                     deletes: --none + --delete-source exits 2, and a page
-                     decoded at --depth 8 from a deeper source, or by --basic
-                     with a profile other than the one recorded in XMP, keeps
-                     its JXL ("the TIFF is a degraded copy"), like --matrix.
-                     --dry-run previews those keeps (the --basic ones as
-                     "may be KEPT": djxl decides them).
-                     A JXL changed on disk since this run read it is kept too,
-                     and so is a lossless JPEG archive (a JXL made from a JPEG,
-                     v2.31.0-rc7): a TIFF of its pixels leaves out the original
-                     JPEG's bytes; only the transcoder's bit-exact recovery
-                     deletes it
-  --provenance path|content
-                     How an EXISTING output is matched to
-                     the source it would replace OR certify, in EVERY mode: the
-                     folder-collapsing modes (2/4/5/6/7) drop folder structure, so
-                     two JXLs with the same name in different folders land on the
-                     same TIFF, and --delete-skipped's gate reads the same proof
-                     everywhere else. Before overwriting a TIFF that already exists
-                     -- and deleting the JXL that made it -- the run checks that
-                     TIFF really came from this source, using the markers a decode
-                     writes (jxlphoto-src = location, jxlphoto-srcsum = image).
-                     path (default): compares the LOCATION. Free. A MOVED folder
-                     reads as a different file.
-                     content: also accepts matching source BYTES, so it survives
-                     moved folders -- slower, it reads and hashes every source.
-                     A mismatch always fails closed: not decoded, nothing
-                     overwritten or deleted.
-                     EVERY run (any mode, with or without --delete-source) also
-                     refuses to OVERWRITE a TIFF whose marker names DIFFERENT
-                     JXLs: the overwrite itself is the loss when an earlier run
-                     already deleted those JXLs. That refusal is an error (exit 1);
-                     a markerless TIFF keeps the master rule above.
-                     There is NO `adopt` here (the encoder has one): a TIFF written
-                     before these markers existed, or written with --none, carries no
-                     record and this script cannot verify one after the fact. Such
-                     outputs are refused in those modes -- use a structure-preserving
-                     mode (0/1/3/8) for them, or re-decode without --none.
-  --no-overwrite-guard
-                     Turn OFF the "marker names DIFFERENT JXLs" refusal: overwrite
-                     the TIFF anyway, with a log line per file. For libraries whose
-                     sources are never deleted and whose folders get renamed (the
-                     marker records the source's full PATH, so a renamed folder reads
-                     as "a different source"). Refused together with --delete-source
-                     (exit 2). Still kept: a TIFF with NO marker (the original master)
-                     and an edited decode. Same as OVERWRITE_GUARD = False. Details:
-                     behavior_and_limitations.md, "Renamed folders and the overwrite
-                     guard" (#renamed-folders-and-the-overwrite-guard)
-  --exiftool-ignore-minor
-                     Decode a JXL whose maker notes exiftool cannot parse (an old
-                     phone's JPEG, say). By default such a file is an ERROR:
-                     exiftool refuses to write the TIFF, the JXL stays, and the
-                     end of the run lists those files. With this flag exiftool
-                     runs with -m and carries that block over AS IT IS, without
-                     checking it -- it may be unusable in the TIFF; the rest of
-                     the metadata is copied as usual. Refused together with
-                     --delete-source (exit 2). Same as EXIFTOOL_IGNORE_MINOR = True.
-  --allow-incomplete-groups
-                     [with --delete-source] Delete the JXLs of a multi-page split
-                     even when pages of it are MISSING. By default those sources
-                     are KEPT: the TIFF built from the pages that did arrive is a
-                     VALID file, so nothing downstream can tell it is short, and
-                     once the JXLs are gone the missing page has nowhere to come
-                     from. Use this when that page is already lost for good.
-                     It never changes what is DECODED -- an incomplete group is
-                     decoded, and named in a warning, either way.
-  --delete-skipped   [with --delete-source] Also delete sources whose TIFF ALREADY
-                     EXISTS (reported as SKIP), so a decode interrupted between the
-                     write and the unlink can be finished without redoing the whole
-                     library. Never acts on the timestamp alone -- the output must
-                     exist, pass the integrity check, AND its `jxlphoto-src` marker
-                     must MATCH these sources: the match (not the marker's mere
-                     presence) is what proves whose decode the TIFF is. An
-                     unreadable, absent or foreign marker KEEPS the sources, with a
-                     log line naming the fix (re-decode into place; if the sources
-                     MOVED, re-run with --provenance content).
-                     The source's BYTES must also still match the TIFF's
-                     `jxlphoto-srcsum`: a JXL replaced since that decode (a
-                     restored backup with an older date, which sync skips) is
-                     KEPT, in every --provenance mode. Re-decode with --overwrite.
-                     The TIFF's pixels must still match the pixel record the
-                     decode wrote (`jxlphoto-pixsum`): an edited TIFF, or one
-                     decoded before v2.8.1 that carries no record (since
-                     v2.31.1-dev4), KEEPS the sources. A REDUCED decode an
-                     earlier run wrote keeps them too (since 2.31.1-dev7): a TIFF
-                     carrying `jxlphoto-reduced` (--depth 8, --matrix, --basic,
-                     an A2B approximation, --target-icc), and, for TIFFs written
-                     before that token, a page shallower than the JXL's recorded
-                     depth (an 8-bit page when the JXL records none: only
-                     --depth 8 writes one), a scanner profile without a B2A table over a lossy
-                     ICC blob, or an embedded profile other than the one the JXL
-                     carries. This script has no --verify-roundtrip (the encoder
-                     does)
-  --delete-confirm-off  Skip the interactive delete confirmation (for wrappers/
-                     automation that already asked the user)
-  --export-subfolder NAME
-                     [Mode 7] Only process JXLs inside this subfolder of the
-                     export marker (default: script setting, empty = all)
-  --dry-run          Preview operations without converting
-  --summary-json     Emit ONE machine-readable line per run:
-                     `##JXLSUM## {"ok": N, "errors": N, "failures": [...], ...}`
-                     on stdout, in addition to the normal log. jxl_photo.py
-                     passes this to every manifest child and consumes the line
-                     to total a multi-entry run; it is never printed to the
-                     user. Safe to use in your own scripts -- the prefix is
-                     stable and the payload is JSON.
-  --serve            Serve mode, for a program that decodes many files one at a
-                     time: one job per line on stdin, one answer per line on
-                     stdout. Never deletes. See "Serve mode" below
-  --export-marker M  Folder name marker for modes 6/7 (default: the EXPORT_MARKER
-                     setting in the script). Matched case-insensitively on
-                     folder names that START or END with it.
-  --exclude-folders NAMES
-                     ';'-separated folder NAMES skipped during discovery, in
-                     every mode (see "Excluding folders" above). Entries
-                     containing '\' or '/' are rejected at startup
-  --thumbnail-suffix S
-                     Filename suffix that marks a thumbnail JXL (default: the
-                     THUMBNAIL_SUFFIX setting, `_thumbnail`). Only a FALLBACK:
-                     the encoder's `jxlphoto-thumb` marker wins when present, so
-                     a third-party `holiday_thumbnail.jxl` is treated as a photo.
-                     Under `--no-reconstruct-multipage` the suffix decides only
-                     for a file that ALSO carries a `jxlphoto-page`/`jxlphoto-group`
-                     marker (a legacy split page); a standalone output named
-                     `*_thumbnail` (which carries only `jxlphoto-depth`) is a photo
-```
-
-### Exit codes
-
-| Code | Meaning |
-|------|---------|
-| `0` | Success (all files decoded or legitimately skipped) |
-| `1` | One or more files failed |
-| `2` | Aborted (e.g. duplicate output destinations, invalid arguments) |
-| `3` | User declined the delete-source confirmation |
-| `130` | Interrupted with Ctrl+C: no file started after it, the files in progress finished, the summary printed (a second Ctrl+C stops at once). Since 2.31.1-dev2 the codecs do not receive the Ctrl+C: the files in progress really finish. Ctrl+Break, or closing the window, still stops everything at once. |
-
-A run that had errors names the failed files once more at its end
-(`Errors (N):`, WARNING lines, the first ten), for whoever reads only the last
-lines of a console or a log. Not with `--summary-json`: the wizard prints its
-own list.
-
-### Serve mode (`--serve`)
-
-For a program that decodes many files one call at a time (photo-backup's
-restore): each call pays Python's start, the imports, the tool checks and a
-log of its own. A serve process is started once, with the options every file
-shares, and reads one job per line:
-
-```
-python jxl_tiff_decoder.py --serve --mode 0 --workers 1 --depth-policy preserve_original --no-preview
-{"id": "1", "input": "D:\\Backup\\0001", "output": "D:\\Restore\\0001"}
-```
-
-- Its first line on stdout presents it:
-  `{"serve": 1, "version": "2.31.0", "script": "jxl_tiff_decoder.py"}`.
-- Each job runs exactly like `python jxl_tiff_decoder.py <input> <output>
-  <options>` and gets one answer line: `{"id": "1", "exit": 0, "outputs":
-  ["DSC_0001.tif"], "error": ""}` — `exit` is that call's exit code,
-  `outputs` the names that were not in the folder before the job, `error`
-  the first errors it logged (or the last line it printed on stderr).
-- Input and output are absolute paths, the output folder must exist (a
-  single call in mode 2 would create it), and a missing input is answered
-  `exit` 2 without running the job. `outputs` names only what is new at the
-  top of the folder: an output rewritten in place (`--overwrite`, a sync)
-  is not listed, and two serve processes sharing a folder see each other's
-  files.
-- A malformed line is answered with `exit` 2 and the next job runs. When
-  stdin closes, the last line is `{"end": true, "jobs": N, "failed": M}` and
-  the process exits 0. Lines are JSON in ASCII (`\uXXXX` for the rest).
-- All its jobs write to one log; stdout carries only the answers, and nothing
-  else is printed (stderr only if Python itself dies).
-- It never deletes and never asks: `--delete-source`, `--delete-skipped`,
-  `--delete-confirm-off`, `--clean-staging`, `-h`, `--version` — or
-  `DELETE_SOURCE` / `DELETE_SKIPPED` set to True in the script — make it exit
-  2 before the first job. So does a temp folder with `%` in its path, as it
-  stops a single run (`--serve cannot start: the temp folder has a '%' ...`
-  on stderr).
-- A job that raises an unexpected error is answered (`exit` 2) and the
-  process ends, so nothing half done reaches the next job. On Windows it and
-  everything it started (djxl, magick, ExifTool) end together, however it
-  ends.
-- `jxl_photo.py decode --serve ...` works the same; the wizard itself never
-  uses it (refused in the expert flags).
-
----
-
-## Performance
-
-With `TEMP2_DIR` set to a separate SSD, TIFFs are written to fast storage during conversion
-and moved in bulk at the end — eliminates random write contention on HDD collections. A move to another drive is a copy, read back and
-compared with the staged file before it takes its name (`VERIFY_STAGING_COPY`;
-turn it off to skip that read in runs that do not delete — a run that
-deletes always compares). A file that appears at the output name during the
-move is never replaced.
-
-Decoding is typically faster than encoding, as djxl is highly optimized.
-
-
----
-
-## Logs
-
-```
-<script_folder>/Logs/jxl_tiff_decoder/YYYYMMDD_HHMMSS_<pid>.log
-```
-
-Opening line shows all active settings. Each converted file logs:
-```
-HH:MM:SS | INFO | [n/total] OK | photo.jxl → F:\...\photo.tif
-```
-
-Final summary:
-```
-Done: 90 OK | 0 overwrites | 0 skipped | 0 errors
-```
-
----
-
-## Relationship with jxl_tiff_encoder.py
-
-These scripts are designed to work as a pair:
-
-```powershell
-# Encode: TIFF → JXL
-py jxl_tiff_encoder.py "photo.tif" --mode 0
-
-# Decode: JXL → TIFF (round-trip)
-py jxl_tiff_decoder.py "photo.jxl" --mode 0
-```
-
-**Lossless round-trip:**
-- TIFF → JXL (d=0) → TIFF produces **bit-identical** pixel data
-- All metadata and ICC profiles are preserved
-- File size returns to original (modulo TIFF compression differences)
-
-**Lossy round-trip:**
-- TIFF → JXL (d>0) → TIFF produces **visually similar** but not identical pixels
-- Further round-trips accumulate generational loss — avoid multiple lossy conversions
-
----
-
-## ICC Profile Preservation
-
-### Standard cjxl lossy conversion
-
-When you convert TIFF → **lossy JXL** (`d>0`), the default `cjxl` configuration converts 
-the ICC color profile to **native primaries** for efficient encoding:
-
-```
-Original TIFF: ICC ProPhoto RGB (Kodak, with TRC curves, copyright, etc.)
-     ↓ cjxl (lossy)
-JXL file: Native primaries (red=0.7347,0.2653; green=0.1596,0.8404...)
-     ↓ djxl decode
-TIFF without ICC preservation: Generic ICC generated from primaries (no TRC detail)
-```
-
-The generic ICC **works** for display, but lacks:
-- **Tone Reproduction Curves (TRC)**: Precise gamma curves for shadow/highlight handling
-- **Copyright and metadata**: Original profile attribution (Kodak, Adobe, etc.)
-- **Device-specific calibration**: Perceptual/relative colorimetric intents
-
-For professional editing workflows, these details matter!
-
-### The Solution: XMP-Embedded ICC
-
-When using `jxl_tiff_encoder.py` with `EMBED_ICC_IN_JXL = True` (default):
-
-1. The **original ICC profile** is extracted from the TIFF
-2. It's **base64-encoded** and embedded in XMP metadata
-3. The JXL still uses native primaries for encoding (efficient)
-4. On conversion back, the **exact original ICC** is restored via **Roundtrip Mode**
+A lossy `cjxl` encode converts the TIFF's ICC profile to native primaries, so a plain `djxl` decode comes back with a generic profile: it displays correctly, but it has lost the original curves, the copyright and the calibration details. The encoder prevents that by carrying the exact original profile in the JXL's XMP (`jxlphoto-iccprofile` in `dc:Relation`, `EMBED_ICC_IN_JXL` on by default in the encoder), and Roundtrip mode attaches it again:
 
 ```
 TIFF with ProPhoto ICC
-     ↓ jxl_tiff_encoder.py (EMBED_ICC_IN_JXL = True)
-JXL: Native primaries + XMP(dc:Relation "jxlphoto-iccprofile:AAADrE...")
-     ↓ jxl_tiff_decoder.py (Roundtrip Mode)
-TIFF: Original ProPhoto ICC restored (Kodak TRC, copyright, etc.)
+     ↓ jxl_tiff_encoder.py
+JXL: native primaries + XMP (dc:Relation "jxlphoto-iccprofile:...")
+     ↓ jxl_tiff_decoder.py (Roundtrip)
+TIFF: the original ProPhoto profile again
 ```
 
+For most uses the generic profile is close enough; for calibrated workflows the original is the right one. Why it is stored this way: [design notes](design_notes.md#the-original-icc-travels-in-the-xmp); what the JXL holds, and the byte-level facts: [jxl_color_internals.md](jxl_color_internals.md).
 
-### Why This Matters
+## JPEG preview
 
-| Aspect | Generic ICC (from primaries) | Original ICC (preserved) |
-|--------|-------------------------------|--------------------------|
-| **Visual display** | ✅ Correct colors | ✅ Correct colors |
-| **Professional editing** | ⚠️ Slight gamma inaccuracies | ✅ Precise TRC curves |
-| **Archive value** | ⚠️ Loses original profile info | ✅ Full metadata preserved |
+With `ADD_JPEG_PREVIEW` on, a single-page TIFF gets a second page with a JPEG preview, in a structure Capture One uses:
 
-For most uses, the difference is negligible. But for calibrated workflows, 
-the original ICC provides may give more accurate and predictable results.
-
-→ See [JXL Color Internals](jxl_color_internals.md) for technical deep-dive.
-
----
-
-## JPEG Preview / Thumbnail
-
-When `ADD_JPEG_PREVIEW = True` (default), the TIFF file includes a second page 
-with a JPEG-compressed preview image. This enables:
-
-- **Fast thumbnail generation** in Windows Explorer / Finder
-- **Quick preview** in image viewers without loading full 16-bit data
-- **Compatibility** with older software that expects embedded previews
-
-The resulting TIFF uses a **Capture One-compatible structure**:
 ```
-Page 0: 7195x4802 @ 16-bit (main image, ZIP compressed, ICC profile embedded)
-Page 1: 256x171 @ 8-bit sRGB (preview, JPEG compressed, no ICC, thumbnail flag)
+Page 0: 7195x4802 @ 16-bit (the image, ZIP, with its ICC profile)
+Page 1: 256x171 @ 8-bit sRGB (preview, JPEG, no ICC, thumbnail flag)
 ```
 
-**Key features:**
-- **sRGB conversion**: The preview is automatically converted from the source color space 
-  (e.g., ProPhoto RGB) to sRGB using LittleCMS. This ensures correct colors in 
-  Windows Explorer and other viewers that assume sRGB for thumbnails.
-- **ICC placement**: The ICC profile is embedded **only in the main image** (Page 0),
-  matching Capture One's behavior. The preview (Page 1) has no embedded ICC and
-  is assumed to be sRGB.
+Explorer and image viewers show the small page without reading the full image. The preview is converted from the page's profile to sRGB (a grey page keeps its values) and has no profile of its own; the profile is on page 0 only. Its longest side is `JPEG_PREVIEW_SIZE` (256). It is not added to a multi-page TIFF or in None mode, and `--no-preview` leaves it out. A TIFF rebuilt with a thumbnail page of the original keeps that page instead ([below](#a-thumbnail-page-the-encoder-left-out)).
 
-**To disable:** Set `ADD_JPEG_PREVIEW = False` at the top of the script.
-**To adjust size:** Change `JPEG_PREVIEW_SIZE` (default: 256 pixels max dimension).
+## Metadata: what comes back
 
----
+The metadata is copied from the JXL with ExifTool, in one rewrite of the TIFF:
 
-## EXIF Metadata Handling
+- **EXIF:** copied by value (`-exif:all#`), so a number such as an aperture or a focal length comes back as the exact stored value, not a rounded print. Page 0 gets the EXIF of the JXL; the TIFF takes the master's byte order (II or MM).
+- **XMP:** the whole XMP packet of the JXL, as a block, so namespaces ExifTool can read but not write (a film scanner's settings) survive. The toolkit's own page, group and depth marks are not carried over; the decoder writes its own `jxlphoto-src`, `jxlphoto-srcsum`, `jxlphoto-pixsum` (and, for a reduced decode, `jxlphoto-reduced`) in their place. A `jxlphoto-origin` mark is kept, so a TIFF encoded again later inherits it. The ICC copy is removed unless `--no-icc-cleanup`. One `xmpMM:History` entry is appended, naming the toolkit version and the `image/jxl → image/tiff` conversion ([Processing history](metadata_written.md#processing-history-xmpmmhistory)).
+- **IPTC and private TIFF tags** come back from the encoder's `jxlphoto-tifftag` marks ([below](#private-tiff-tags-and-the-iptc-block)).
+- **Pages after the first** take only a fixed list of tags from their own JXL: resolution (`XResolution`, `YResolution`, `ResolutionUnit`, inches when a scan gives none), `Orientation`, `PageNumber`, `WhitePoint`, `PrimaryChromaticities`, `XPosition` and `YPosition`. The rest of a JXL's EXIF belongs to page 0. A page whose tags cannot be read makes its TIFF an error, never a TIFF without them. TIFFs decoded by v2.31.0 or older came back without those page tags: [known issues](known_issues.md#find-the-files-a-version-wrote).
+- **A JXL made from a rotated JPEG** carries its orientation in the codestream, so djxl already turns the pixels: the TIFF's EXIF `Orientation` is set to 1 and XMP `tiff:Orientation` is removed, and the TIFF is upright. A TIFF → JXL → TIFF chain keeps the TIFF's own `Orientation`.
+- **None mode** copies the EXIF only.
 
-This version uses the reliable `-tagsfromfile` method:
-```bash
-exiftool -tagsfromfile source.jxl -exif:all -xmp:all -iptc:all destination.tif
-```
+A failed copy is not silent. ExifTool's exit code is checked; a corrupt tag or a failed write is logged as `METADATA COPY FAILED` and counts as a file error. The new TIFF is discarded, never promoted to its final name, and with `--delete-source` the JXL stays: it may hold the only copy of that metadata. Maker notes that ExifTool cannot parse are such a failure, unless `--exiftool-ignore-minor` is given; JPEG and PNG outputs of the same JXL need no such option.
 
-**Result**: EXIF is now correctly preserved in all cases, visible in IrfanView and other applications.
+What the toolkit writes into a file, in all: [metadata_written.md](metadata_written.md). What a JXL cannot hold: [behavior and limitations](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc).
 
-A failed metadata copy is not silent: exiftool's exit code is checked, a failure
-(a corrupt tag, a failed write) is logged as `METADATA COPY FAILED` and counts
-as a per-file error. The TIFF itself stays — its pixels are fine — but with
-`--delete-source` the source JXL is **kept**, since it may hold the only copy of
-that metadata. The delete gate fails closed here, like everywhere else.
+## Private TIFF tags and the IPTC block
 
-A `jxlphoto-origin` token in the JXL's `dc:Relation` (what the first master of
-the photo was made from) is copied into the TIFF like any other `dc:Relation`
-value, so a TIFF re-encoded later inherits it.
+The encoder keeps a TIFF's private tags (SilverFast's `35243` and `35244`, a program's own) and its IPTC block (tag 33723) in `jxlphoto-tifftag` marks. The decoder writes them back, byte for byte for the byte types, and for numeric types (SHORT, LONG, RATIONAL, DOUBLE) with their values in the new TIFF's byte order. The IPTC block comes back on page 0 as an UNDEFINED tag, whatever the original's declared type, and of any size. The decoder does not turn XMP fields into IPTC, and a master written by v2.26.1 or older has no IPTC block to return. A malformed mark is skipped, never a failed decode; a LONG8 tag (a BigTIFF type) is left out of the classic TIFF the decoder writes, with a warning.
 
-The decode also appends one `xmpMM:History` entry to the TIFF, naming this
-toolkit's version and the `image/jxl → image/tiff` conversion, after the entries
-the JXL carried. The ICC strategy `none` writes no XMP at all and so no entry.
-The exact format is in [Processing history (`xmpMM:History`)](README_jxl_tiff_encoder.md#processing-history-xmpmmhistory).
+## Known limits
 
----
+The rest is in [behavior and limitations](behavior_and_limitations.md#known-limits-by-design). For this script:
 
-## Appendix: How to verify output
-
-Check the decoded TIFF has correct colorspace and metadata:
-
-```powershell
-# Show all EXIF and XMP metadata
-exiftool photo.tif
-
-# Show ICC color profile
-exiftool -ICC_Profile photo.tif
-
-# Check for JPEG preview (multiple pages)
-exiftool photo.tif | findstr /C:"Page" /C:"Image Count"
-
-# Show basic image properties (dimensions, bit depth, etc.)
-identify photo.tif        # ImageMagick
-# or
-exiftool -ImageSize -BitDepth -ColorSpace photo.tif
-```
-
-Compare with original JXL info:
-```powershell
-jxlinfo photo.jxl
-```
-
----
-
-## Known limitations
-
-- **eciRGB v2, scanner profiles and other table-curve ICC profiles**: a lossy JXL whose profile has no native form (table curve) stores the whole ICC, and djxl decodes it to linear sRGB. Files the encoder wrote with its default `cautious` strategy as "skip" (eciRGB v2 and Epson scanner profiles, verified) round-trip correctly. A lossy JXL that *does* carry such an ICC blob is detected in Roundtrip mode (djxl's `--icc_out` and `--orig_icc_out` differ only in this case) and decoded to float, then CONVERTED to the original profile — correct colours, wide gamut intact (measured 51.9 dB, the native-path figure). When djxl writes **neither** probe profile, the decoder refuses the decode instead of pasting the original ICC (that paste is the linear-sRGB trap on a lossy ICC-blob file) — libjxl ≥ 0.11.2 writes both. **That decode needs ImageMagick (`magick`) on PATH**; without it the file fails with an error instead of writing a wrong-colour TIFF, and the JXL is kept. An ICC blob with an alpha channel is refused in the derivative paths of the other tools (the float decode has no alpha); plain decode to TIFF handles it. Details: [Lossy JXL with an ICC blob](jxl_color_internals.md#lossy-jxl-with-an-icc-blob-what-djxl-returns-measured-2026-09-25).
-- **Metadata extraction**: Some exotic JXL metadata formats may not transfer perfectly to TIFF. Standard EXIF/XMP/ICC from cjxl/libjxl work correctly.
-- **Animation**: JXL animations decode to the first frame only (TIFF doesn't support animation). `--delete-source` **keeps** the JXL of an animation, and of a JXL with floating-point or deeper-than-16-bit samples: the TIFF is not a full copy of it (`KEPT`; told by `jxlinfo`, which ships with libjxl next to `djxl`, and by the JXL's header read in Python — without `jxlinfo` the header decides, and when neither can tell the JXL is kept, since v2.31.1-dev4).
-- **JXL made from a rotated JPEG**: its codestream carries the orientation, so `djxl` already turns the pixels; the TIFF's EXIF Orientation is set to 1 and XMP `tiff:Orientation` removed, so a viewer does not turn them again (read with `jxlinfo`, or from the JXL's header without it). The TIFF is always upright; a `jxlphoto-orientation` token from a recompressed copy stays in it. A TIFF → JXL → TIFF chain keeps its Orientation.
-- **Maker notes exiftool cannot parse** (the JXL of an old phone's JPEG, say): exiftool copies the EXIF and then refuses every later write to that TIFF, so the file is an ERROR and its JXL stays; the end of the run lists such files. `--exiftool-ignore-minor` (`EXIFTOOL_IGNORE_MINOR`) decodes them with exiftool's `-m`: the maker notes reach the TIFF as they are, **unchecked** — they may be unusable there — while the rest of the metadata is copied as usual. Off by default, and refused together with `--delete-source`. JPEG and PNG outputs of the same JXL need no such option.
-- **Grayscale with alpha**: May produce RGB TIFF depending on djxl version. Use `--depth 8` for smaller files if alpha is not needed.
-
----
+- **Animation:** a JXL animation decodes to its first frame (TIFF has no animation). `--delete-source` keeps such a JXL, and a JXL with floating-point or deeper-than-16-bit samples: [a float, deeper-than-16-bit or animated JXL is not deleted](behavior_and_limitations.md#a-float-deeper-than-16-bit-or-animated-jxl-is-not-deleted-by-a-decode).
+- **Grey with alpha** may give an RGB TIFF with some djxl versions; `--depth 8` makes it smaller when alpha is not needed.
+- **Matrix mode** is 8-bit internally and drops alpha ([Decode modes](#matrix)).
+- **A lossless JPEG archive** (a JXL made from a JPEG) decodes to a TIFF of its pixels, but is never deleted by this script: [JPEG archives](guide_jpeg_archive.md).
 
 ## Multi-Page TIFF Reconstruction
 
-`jxl_tiff_decoder.py` reconstructs multi-page TIFFs from pages that carry the encoder's XMP group marker (`jxlphoto-mpg:` in `XMP-dc:Relation`). Grouping is marker-based, not name-based, so independently-named files such as `scan.jxl` + `scan_page2.jxl` are never merged unless they were split by this encoder. Groups are keyed by `(folder, group-id)`, so two encodes of the same TIFF to different folders are never merged either.
+`jxl_tiff_decoder.py` reconstructs multi-page TIFFs from pages that carry the encoder's group marker (`jxlphoto-mpg:` in `XMP-dc:Relation`). Grouping goes by marker, not by name: files such as `scan.jxl` and `scan_page2.jxl` are never merged unless this encoder split them. Groups are keyed by folder and group id, so two encodes of the same TIFF into different folders are never merged either.
 
-Page index and thumbnail role come from the `jxlphoto-page:<N>` / `jxlphoto-thumb` markers when present (v1.8.1+); the filename suffix is only a fallback for older JXLs. A third-party `portrait_thumbnail.jxl` without markers is treated as a normal photo, never as a thumbnail. Under `--no-reconstruct-multipage` the suffix is trusted only for a file that also carries a `jxlphoto-page`/`jxlphoto-group` marker (a legacy split page): an ordinary encoder output whose stem ends in `_thumbnail`, which carries only `jxlphoto-depth`, decodes as a normal full-resolution photo rather than a reduced-resolution page.
+The page index and the thumbnail role come from the `jxlphoto-page:<N>` and `jxlphoto-thumb` markers; the file-name suffix is only a fallback for older JXLs. A third-party `portrait_thumbnail.jxl` without markers is a normal photo. Under `--no-reconstruct-multipage` the suffix counts only for a file that also carries a `jxlphoto-page` or `jxlphoto-group` marker (a legacy split page): an ordinary encoder output whose name ends in `_thumbnail` decodes as a normal full-resolution photo.
 
-- `--thumbnail-handling ignore` — ignore `_thumbnail.jxl` files. Their pixels do
-  not reach the reconstructed TIFF, so with `--mode 8 --delete-source` those
-  source files are **kept** (deleting them would destroy data you never got
-  back) and reported in the log. Delete them yourself if you do not want them;
-  on later runs they form a thumbnail-only group that is skipped with a warning.
-- `--thumbnail-handling include` — include thumbnails in the reconstructed TIFF (default)
-- `--thumbnail-handling generate` — reserved for future use; currently falls back to `include`
-- `--no-reconstruct-multipage` — disable multi-page reconstruction entirely.
-  A `*_thumbnail` filename is a thumbnail here only when its `jxlphoto-page`/
-  `jxlphoto-group` marker says so; a standalone photo named like one is decoded
-  normally
+- `--thumbnail-handling include` (default): thumbnail pages go into the reconstructed TIFF.
+- `--thumbnail-handling ignore`: thumbnail JXLs are left out. Their pixels do not reach the TIFF, so with `--delete-source` those JXLs are **kept** and reported (deleting them would destroy data you never got back). On later runs they form a thumbnail-only group that is skipped with a warning.
+- `--thumbnail-handling generate` is accepted but not implemented: it behaves as `include`, with a warning.
+- `--no-reconstruct-multipage`: every JXL decodes to its own TIFF.
 
-JPEG previews are automatically skipped when reconstructing multi-page TIFFs.
+The decoder's own JPEG preview is skipped in a multi-page TIFF.
 
 ### Incomplete splits
 
-A split that arrives with **pages missing** — a JXL lost, moved, or a run pointed
-at a folder holding only part of it — still decodes to a perfectly **valid**
-TIFF, just a shorter one. Nothing downstream can tell: it passes the integrity
-check, and there is no checksum for "how many pages should there be". With
-`--delete-source` the JXLs that *did* arrive were then deleted, and the missing
-page had nowhere left to come from.
-
-Every page of a split now records how many the split produced
-(`jxlphoto-pages:<N>` in `dc:Relation`), and a group whose members do not add up
-is reported and its sources **kept**:
+A split that arrives with pages missing (a JXL lost or moved, or a run pointed at a folder holding only part of it) still decodes to a valid TIFF, just a shorter one. Nothing downstream can tell: it passes the integrity check, and there is no checksum for "how many pages there should be". Every page of a split records how many the split produced (`jxlphoto-pages:<N>` in `dc:Relation`), and a group whose members do not add up is reported and its sources are **kept**:
 
 ```
 Multi-page group is INCOMPLETE (the split recorded 3 page(s), and 2 are here
@@ -1039,48 +382,17 @@ Multi-page group is INCOMPLETE (the split recorded 3 page(s), and 2 are here
 KEEP (incomplete multi-page group; deleting would lose the missing pages)
 ```
 
-The TIFF is still written either way — the refusal is about **deleting**, never
-about decoding.
+The TIFF is written either way: the refusal is about deleting, never about decoding.
 
-- **A gap in the page numbers is not, by itself, incomplete.**
-  `--thumbnail-mode exclude` drops the thumbnail page and leaves the real pages
-  on their original indices, so an ordinary film scan of `[real, thumb, real]`
-  archives completely and correctly as pages `{0, 2}`. Only the recorded count
-  decides.
-- **Archives written before v2.0.0 carry no count.** "No count" means "cannot
-  tell", not "incomplete", so they are not refused — a group of exactly one page
-  that is not page 0 is still caught, since that needs no count.
-- `--allow-incomplete-groups` deletes the remaining JXLs anyway. For when the
-  missing page is genuinely gone and you want the archive finished rather than a
-  folder that can never be cleared. The warning naming the missing pages is
-  printed either way.
+- **A gap in the page numbers is not, by itself, incomplete.** `--thumbnail-mode exclude` of the encoder drops the thumbnail page and leaves the real pages on their original indices, so an ordinary film scan of `[real, thumb, real]` archives completely as pages `{0, 2}`. Only the recorded count decides.
+- **Archives written by v1.9.0 or older carry no count.** "No count" means "cannot tell", not "incomplete", so they are not refused. A group of exactly one page that is not page 0 is still caught, since that needs no count.
+- `--allow-incomplete-groups` deletes the remaining JXLs anyway, for when the missing page is really gone and you want the archive finished. The warning naming the missing pages is printed either way.
 
-### Groups with MORE pages than the split recorded
+### Groups with more pages than the split recorded
 
-The opposite problem, and a worse one: files that do **not** belong to the group
-being pulled into it.
+The opposite problem: files that do not belong to the group are pulled into it. It happens after a second archive cycle. A film scan is `[real, thumbnail, IR]`; excluding the thumbnail archives it as pages `{0, 2}`; the reconstructed TIFF is `[real, IR]`, and encoding it again **in the same folder** writes pages `{0, 1}` and leaves `scan_page2.jxl` from the first round. The encoder's group id identifies the split, so a leftover can never join a different split, and the encoder names such leftovers at archive time (`look like pages of a PREVIOUS split`). Nothing is deleted for you.
 
-It happens after a second archive cycle. A film scan is
-`[real, thumbnail, IR]`; `--thumbnail-mode exclude` archives it as pages
-`{0, 2}`, because excluding a thumbnail does not renumber the real pages. The
-reconstructed TIFF is `[real, IR]`, so re-encoding it **in the same folder**
-writes pages `{0, 1}` and leaves `scan_page2.jxl` behind from the first round.
-Until v2.0.2 the group id was derived from the source path alone, so all three
-files claimed one group and the decode produced a TIFF with the IR page twice —
-a structurally valid file, reported as `0 errors`.
-
-Two things changed:
-
-- **The encoder's group id now identifies the split**, not just its source, so a
-  leftover written by a later version can never join a different split. It also
-  names such leftovers at archive time (`look like pages of a PREVIOUS split`).
-  Nothing is deleted for you — a `<name>_page1.jxl` can legitimately be a file
-  of its own.
-- **The decoder refuses to merge an oversized group.** It first tries to
-  resolve it: every output records `jxlphoto-srcsum` (the id of the source
-  *bytes*), which differs between two encodes, so when exactly one set of
-  members adds up to the recorded count that set is the split and the rest are
-  reported as leftovers and decoded on their own:
+The decoder refuses to merge an oversized group. It first tries to resolve it: every output records `jxlphoto-srcsum` (the id of the source bytes), which differs between two encodes, so when exactly one set of members adds up to the recorded count, that set is the split and the rest are decoded on their own:
 
 ```
 Multi-page group has 3 member(s) but the split recorded 2 | group 4721b88f... |
@@ -1089,10 +401,7 @@ earlier split) and will be decoded on their own. Delete them once you have
 checked them.
 ```
 
-  When nothing distinguishes them — every member sharing one `srcsum`, or an
-  archive with no `srcsum` at all — it **fails closed**: each file is decoded on
-  its own, no TIFF is written under the group's name, and the run reports a real
-  error (exit `1`).
+When nothing tells them apart (every member shares one `srcsum`, or an archive has none), it fails closed: each file is decoded on its own, no TIFF is written under the group's name, and the run reports an error (exit 1):
 
 ```
 REFUSING to merge multi-page group ... | scan.jxl, scan_page1.jxl,
@@ -1100,129 +409,74 @@ scan_page2.jxl | each one is decoded on its own instead, so no TIFF is written
 with a page that may not belong to it.
 ```
 
-  Nothing is lost either way: every JXL still decodes. This is also what repairs
-  archives **already written** by an older encoder, where all the members share
-  one group id.
+Every JXL still decodes either way. This is also what repairs archives already written by an older encoder, where all the members share one group id.
 
 ### Per-Page ICC Preservation
 
-Each reconstructed page gets its own ICC profile restored when the source page had one. Pages that inherited ICC from IFD0 (flagged `jxlphoto-icc:inherited` in `dc:Relation`) are reconstructed without an ICC tag, matching the original TIFF structure while preserving the effective color interpretation.
+Each reconstructed page gets its own ICC profile when the source page had one. Pages that inherited the profile from IFD0 (flagged `jxlphoto-icc:inherited` in `dc:Relation`) are rebuilt without an ICC tag, matching the original TIFF's structure while keeping the effective colour interpretation.
 
 ### Grayscale and SubfileType Preservation
 
-Single-channel pages are restored as 2D grayscale TIFFs. Grayscale pages that inherited ICC from IFD0 are reconstructed without an ICC tag. Non-zero `SubfileType` values from the original TIFF are restored **exactly**, including `SubfileType=4` (MASK).
+Single-channel pages are restored as 2D grayscale TIFFs; grey pages that inherited the profile come back without an ICC tag. Non-zero `SubfileType` values of the original TIFF are restored **exactly**, including `SubfileType=4` (MASK): `tifffile` accepts only 0, 1 and 2 in its own parameter, so other values are written as the raw TIFF tag (254), and a film scanner's IR or transparency page keeps its role. A lossless round trip of an RGB+IR scan returns `SubfileType` 4 as 4.
 
-> **Changed since v1.7.0.** MASK used to be rewritten as `PAGE` (`2`), because `tifffile` validates its own `subfiletype=` parameter against an enum that accepts only `0`/`1`/`2` and rejects `4`. Values outside that set are now written as the raw TIFF tag (254) instead, so a film scanner's IR/transparency page keeps the role it had. A lossless round trip of an RGB+IR scan returns `SubfileType` `4 → 4`, not `4 → 2`.
+A second or fourth **channel** (grey plus extra, RGB plus extra: VueScan's RGBI layout keeps the IR this way) keeps its role too. JPEG XL stores it as alpha, so the encoder records the page's `ExtraSamples` (`jxlphoto-extrasamples:0` for an unspecified channel such as IR, `1` for associated and `2` for unassociated alpha) and the decoder writes it back. A JXL without that mark (written by v2.8.0 or older, or by another program) comes back as unassociated alpha.
 
-A 2nd or 4th **channel** (grey + extra, RGB + extra — VueScan's RGBI layout keeps the IR this way) keeps its role too: JPEG XL stores it as alpha, so the encoder records the page's `ExtraSamples` (`jxlphoto-extrasamples:0` for an unspecified channel such as IR, `1` for associated alpha, `2` for unassociated alpha) and the decoder writes it back (v2.8.1). JXLs without that marker — encoded before v2.8.1, or by other tools — come back as unassociated alpha, as before.
-
-> **⚠️ IR channel / Digital ICE warning:** If your scanner software (e.g. SilverFast, VueScan) uses the IR page as a hidden channel for Digital ICE / dust & scratch removal, converting the TIFF to JXL and back may break that feature. Those programs often rely on vendor-specific tags and exact page ordering beyond the standard TIFF `SubfileType`. This tool preserves the page as a standard grayscale `PAGE`, but the original scanner software may no longer recognize it as an IR mask. Test with one file before batch-processing important film scans.
+> **IR channel and Digital ICE:** if your scanner software uses the IR page as a hidden channel for dust and scratch removal, test with one file before a batch of important scans. Those programs often rely on vendor-specific tags and on the exact page order, beyond the standard `SubfileType`. The page, its role, its extra-sample type and the vendor XMP come back; whether the original scanner software still recognises the file is the one thing this tool cannot promise.
 
 ### Per-Page Bit Depth Policy
 
-When a TIFF is split into separate JXLs, the encoder records the original `BitsPerSample` (8 or 16) of each page in `XMP-dc:Relation`. The decoder can then restore each page at its original depth:
+The encoder records the original `BitsPerSample` (8 or 16) of each page in `XMP-dc:Relation`. `--depth-policy` (`DEPTH_POLICY`) says what the decoder does with it:
 
-- `--depth-policy preserve_original` — restore every page at its original bit depth (the default since 2.31.1-dev9, `DEPTH_POLICY`).
-- `--depth-policy force16` — output every page as 16-bit.
-- `--depth-policy preserve_thumbnails` — keep real pages at 16-bit, but restore thumbnail pages as 8-bit if the original thumbnail was 8-bit (the default before 2.31.1-dev9).
+- `preserve_original` (default): every page comes back at its original bit depth, so the TIFF that comes back is the TIFF that went in.
+- `force16`: every page is 16-bit.
+- `preserve_thumbnails`: real pages 16-bit; thumbnail pages 8-bit if the original thumbnail was 8-bit.
 
-JXL files without a `jxlphoto-depth` marker (for example, files created before v1.7.0) fall back to 16-bit for all pages.
+This applies to every TIFF, split or not: the encoder records the depth on every JXL it writes. A JXL without a `jxlphoto-depth` mark (written by v1.6.0 or older, or by another program) comes back at 16 bits. `--depth 8` overrides the policy for every page.
 
-### Per-page TIFF tags (since 2.31.1-dev9)
+### A thumbnail page the encoder left out
 
-Each page after the first comes back with its own resolution (`XResolution`,
-`YResolution`, `ResolutionUnit`), `Orientation`, `PageNumber`, `WhitePoint`,
-`PrimaryChromaticities`, `XPosition` and `YPosition`, read from that page's
-JXL (the encoder gives each page's JXL the page's own IFD). That fixed list,
-nothing more: the rest of a page's JXL EXIF is page 0's. Up to 2.31.1-dev8
-those pages came back at 1 × 1 "no unit" and without the other tags. A
-resolution without a `ResolutionUnit` (some Epson scans) comes back in inches,
-TIFF 6.0's default, instead of "no unit". The tags are read in the planning's
-batch read; a page whose tags could not be read makes its TIFF an error, never
-a TIFF without them.
+The encoder leaves a Capture One export's preview page out of the JXL (`THUMBNAIL_DROP_SOFTWARE`, or `--thumbnail-mode exclude`) and records it on the main page's JXL (`jxlphoto-droppedpage`: place, size, depth, colour samples, SubfileType). The decoder rebuilds that page from the main image at its place: same size and role, at the depth the depth policy gives a thumbnail of that depth, with no profile of its own and its colours converted to sRGB from the main image's profile. It does so with and without `--no-preview`, because it is a page of the original, not the decoder's own preview. **The decoder's own JPEG preview is not added to such a TIFF** (it now has two pages, and the preview goes only into a single-page TIFF), so a Capture One master comes back with its 160 px page in place of the 256 px preview. That page is not identical to the original's preview, and nothing compares them.
 
-Private TIFF tags come back from their `jxlphoto-tifftag` markers: byte types
-as before and, for masters written since 2.31.1-dev9, numeric types (SHORT,
-LONG, RATIONAL, DOUBLE... — the ones ExifTool does not copy by itself; it
-copies GeoTIFF's, which always came back) with their values written in the
-byte order of the new TIFF; an IPTC block of any size. A malformed marker is
-skipped, never a failed decode; a LONG8/SLONG8 tag (a BigTIFF type) is left
-out of the classic TIFF the decoder writes, with a warning.
-
-### A thumbnail page the encoder left out (since 2.31.1-dev9)
-
-The encoder leaves a Capture One export's preview page out of the JXL (its
-`THUMBNAIL_DROP_SOFTWARE`, or `--thumbnail-mode exclude`) and records it on
-the main page's JXL (`jxlphoto-droppedpage`: place, size, depth, colour
-samples, SubfileType). The decoder rebuilds that page from the main image —
-same size and role, at its place, at the depth the depth policy gives a
-thumbnail of that depth, no profile of its own and its colours converted to
-sRGB from the main image's profile (what a page without a profile means, what
-Capture One's own preview page holds, and what the decoder's preview has
-always held) — with and without `--no-preview` (it is a page of the
-original, not the decoder's own preview). **The decoder's own JPEG preview is
-not added to such a TIFF:** it has two pages, and the preview goes only into
-a TIFF of one page — so a Capture One master written since 2.31.1-dev9 comes
-back with its 160 px page in place of the decoder's 256 px JPEG preview. It
-is not identical to the original preview, and nothing compares it. A record
-the main image cannot serve (grey against colour, a page larger than the main
-image) is skipped with a WARNING; `--thumbnail-handling ignore`
-rebuilds none. A master written before 2.31.1-dev9 has no record, and its
-TIFF comes back with one page less, as before. A decoder before 2.31.1-dev9
-does not know the record: it gives the TIFF of one page (with its preview) and
-leaves the record in the TIFF's `dc:Relation`, where it does nothing (the
-encoder drops it when that TIFF is encoded again).
+A record the main image cannot serve (grey against colour, a page larger than the main image) is skipped with a warning; `--thumbnail-handling ignore` rebuilds none. A master written by v2.31.0 or older has no such record, and its TIFF comes back with one page less; the TIFFs that older decoders wrote from it are in [known issues](known_issues.md#find-the-files-a-version-wrote).
 
 ### Examples
 
-```bash
-# Reconstruct multi-page TIFFs including thumbnail pages (each page at its own depth)
-python jxl_tiff_decoder.py "E:\photos_jxl" "E:\photos_reconstructed" --mode 2 --thumbnail-handling include
+```powershell
+# Rejoin multi-page TIFFs, thumbnail pages included, each page at its own depth
+py jxl_tiff_decoder.py "D:\jxl" "D:\tiff" --mode 2 --thumbnail-handling include
 
-# Reconstruct only real pages, ignore _thumbnail.jxl files
-python jxl_tiff_decoder.py "E:\photos_jxl" "E:\photos_reconstructed" --mode 2 --thumbnail-handling ignore
+# Only the real pages, ignore *_thumbnail.jxl
+py jxl_tiff_decoder.py "D:\jxl" "D:\tiff" --mode 2 --thumbnail-handling ignore
 
-# Decode every JXL to its own TIFF, never merge pages
-python jxl_tiff_decoder.py "E:\photos_jxl" "E:\photos_reconstructed" --mode 2 --no-reconstruct-multipage
+# Every JXL to its own TIFF, never merge pages
+py jxl_tiff_decoder.py "D:\jxl" "D:\tiff" --mode 2 --no-reconstruct-multipage
 
-# Real pages at 16-bit, thumbnails 8-bit if they were 8-bit (the default before 2.31.1-dev9)
-python jxl_tiff_decoder.py "E:\photos_jxl" "E:\photos_reconstructed" --mode 2 --thumbnail-handling include --depth-policy preserve_thumbnails
+# Real pages at 16-bit, 8-bit thumbnails kept at 8 bits
+py jxl_tiff_decoder.py "D:\jxl" "D:\tiff" --mode 2 --depth-policy preserve_thumbnails
 
-# Film scanner workflow: restore main + preview + IR/mask pages
-python jxl_tiff_decoder.py "E:\film_scans_jxl" "E:\film_scans_tiff" --mode 2 --thumbnail-handling include
+# Film scans: main page, preview and IR/mask pages
+py jxl_tiff_decoder.py "D:\film_scans_jxl" "D:\film_scans_tiff" --mode 2 --thumbnail-handling include
 ```
 
----
+## Exit codes, logs and serve mode
 
-## Disclaimer
+**Exit codes.** `0` all files decoded or legitimately skipped (a dry run is always 0); `1` one or more files failed; `2` usage error or aborted (a bad option, a duplicate output, a full disk); `3` you declined the delete confirmation; `130` Ctrl+C. After a first Ctrl+C no file starts, the files in progress finish, no JXL is deleted, and the summary is printed; a second press stops at once. The full table for the four scripts: [Exit codes](automation.md#exit-codes). A run with errors names the failed files again at its end (`Errors (N):`, the first ten, as warnings).
 
-These tools were made for my personal workflow. 
-Use at your own risk — I am not responsible for any issues you may encounter.
+**Logs.** One log per run, `Logs\jxl_tiff_decoder\YYYYMMDD_HHMMSS_<pid>.log` next to the script (`JXLPHOTO_LOG_DIR` moves it). It opens with the toolkit version, the name of the log and one line with the mode, depth, compression and workers, then each file:
 
-However, If you find any bugs, report to me - I want to try my best to improve this project.
+```
+HH:MM:SS | INFO | jxl-photo <version> | jxl_tiff_decoder.py
+HH:MM:SS | INFO | Mode: 0 | Depth: 16 | Compression: zip | Workers: 16
+HH:MM:SS | INFO | [n/total] OK | photo.jxl (1 page(s))
+HH:MM:SS | INFO | Done: 90 OK | 0 overwrites | 0 skipped | 0 errors
+```
 
-Always test with a small batch before processing important archives.
+More about logs: [Logs](automation.md#logs).
 
----
+**Serve mode (`--serve`).** For a program that decodes many files one call at a time: the script starts once, reads one JSON job per line (`id`, `input`, `output`, absolute paths) and answers one JSON line per job. It never deletes: `--delete-source`, `--delete-skipped`, `--delete-confirm-off`, `--clean-staging`, `-h`, `--version`, or `DELETE_SOURCE` or `DELETE_SKIPPED` set to `True` in the script, make it exit 2 before the first job, as does a temp folder with `%` in its path. `jxl_photo.py decode --serve ...` works the same. The protocol: [Serve mode](automation.md#serve-mode).
 
-## Version history
-
-Feature and fix history: [version_history.md](./version_history.md) · [bug_tracking_since_v1.0.md](./bug_tracking_since_v1.0.md) · [new_features_since_v1.0.md](./new_features_since_v1.0.md)
-
----
-
-## License
-
-MIT License — feel free to use, modify, and distribute.
+**Speed.** With `TEMP2_DIR` on a separate SSD, the TIFFs are written to fast storage and moved when each folder is done, which removes random-write contention on a hard-disk collection. A move to another drive is a copy, read back and compared with the staged file before it takes its name (`VERIFY_STAGING_COPY`); a file that appears at the output name during the move is never replaced. Decoding is usually faster than encoding. More: [speed and checks](speed_and_checks.md).
 
 ---
 
-## Acknowledgments
-
-- [libjxl](https://github.com/libjxl/libjxl) team for JPEG XL implementation  
-- [ExifTool](https://exiftool.org) by Phil Harvey for metadata handling  
-- [tifffile](https://github.com/cgohlke/tifffile) by Christoph Gohlke for TIFF I/O  
-- [Claude](https://www.anthropic.com/claude) (Anthropic) and [DeepSeek](https://www.deepseek.com), among other AI tools, for code assistance, reviews and technical discussion
-
-
-
+Part of [jxl-photo](https://github.com/rsilvabr/jxl-photo) · [README](../README.md) · MIT
