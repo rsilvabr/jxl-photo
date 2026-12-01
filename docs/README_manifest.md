@@ -48,7 +48,7 @@ D:\Photos\2024,,3,tiff2jxl
 D:\Photos\Maceió trip (2023),,3,tiff2jxl
 D:\Photos\São Luís beach,,3,tiff2jxl
 D:\Photos\2024 横浜 [final],,3,tiff2jxl
-D:\Photos\京都 嵐山 100% raw,,3,tiff2jxl
+D:\Photos\京都 嵐山 best 10%,,3,tiff2jxl
 ```
 
 Write folder names exactly as they are: accents, Japanese, `[ ]`, spaces,
