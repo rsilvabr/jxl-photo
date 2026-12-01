@@ -36,7 +36,10 @@ takes a copy off the PATH; `[p]` installs or upgrades the packages with pip
 - It writes the **user PATH** only, putting the new folder first. A copy on the
   **system PATH** wins over any user entry (Windows puts the system PATH first):
   then the setup offers to remove that system entry, which needs one
-  administrator prompt; say no and nothing changes.
+  administrator prompt; say no and nothing changes. That administrator step
+  runs your own `python.exe` and this folder's `jxl_photo.py`, so it trusts
+  whoever can change those files; the SHA-256 it checks on the plan proves the
+  plan arrived unchanged, not who wrote it.
 - Every change is backed up first in `%LOCALAPPDATA%\jxl-photo\path-backups\`
   (one file per change, plus `changes.log`); `[z]` undoes the last one.
 - `[d]` downloads the versions this release was tested with (the ones
@@ -80,7 +83,7 @@ wizard, its presets and its manifests always use the first form.
 
 | Tool | Download URL | What to download | Extract to |
 |------|-------------|------------------|------------|
-| **cjxl / djxl** | https://github.com/libjxl/libjxl/releases | `jxl-x64-windows-static.zip` (**not** `jxl-x64-windows.zip`, which has only DLLs) | `C:\tools\libjxl\` or your choice |
+| **cjxl / djxl** | https://github.com/libjxl/libjxl/releases | `jxl-x64-windows-static` (a `.7z` for 0.13.0, a `.zip` for older releases; **not** `jxl-x64-windows`, which has only DLLs) | `C:\tools\libjxl\` or your choice |
 | **exiftool** | https://exiftool.org | `exiftool-XX.XX_64.zip` (**not** the `.tar.gz`, which is Perl source) | `C:\tools\exiftool\` or your choice |
 | **ImageMagick** | https://imagemagick.org | Installer `.exe` (Q16-HDRI x64) | Default location |
 
@@ -122,13 +125,13 @@ python -c "import tifffile, numpy, PIL, rich, imagecodecs; print('All Python pac
 py jxl_photo.py         # from the repository folder
 ```
 
-You should see: `[✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] pillow | [✓] imagecodecs | [✓] rich`
+You should see: `[✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] imagecodecs | [✓] pillow | [✓] rich`
 
 ### Troubleshooting
 
 | Problem | Cause | Solution |
 |---------|-------|----------|
-| `cjxl` not recognized | Downloaded `jxl-x64-windows.zip` (runtime DLLs only) | Download `jxl-x64-windows-static.zip` |
+| `cjxl` not recognized | Downloaded `jxl-x64-windows` (runtime DLLs only) | Download `jxl-x64-windows-static` |
 | `exiftool` not recognized at the prompt | Its folder is not on PATH, or the file is still named `exiftool(-k).exe` — the scripts accept that name, your shell does not | Add the folder to PATH (step 3) and reopen the terminal; rename or copy to `exiftool.exe` if you want the bare command to work too |
 | `exiftool` returns nothing | Downloaded `.tar.gz` (Perl source) | Download `.zip` with `_64` suffix |
 | `jxl_photo_common.py is missing next to ...` or `jxl_photo_common.py is version ... and ... is ...` | Only some of the files were copied, or files from two releases were mixed | Keep every `.py` file of one release together in the same folder: the five scripts and `jxl_photo_common.py`, which holds the code they share |
@@ -137,5 +140,8 @@ You should see: `[✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffil
 | The setup says `NOT_AN_EXE` | A `.cmd`/`.bat` shim, for example from a package manager, is on PATH instead of the tool: `where` finds it, but the scripts start `cjxl`, `exiftool`, ... directly and Windows then runs only an `.exe` | Put the folder of the `.exe` itself on PATH (`[p]` in the tool's menu); for ExifTool, remove a shim named `exiftool` that sits before a working `exiftool-k.exe` or `exiftool(-k).exe` |
 | The setup says `PYTHON_FOLDER_COPY` | A copy of the tool sits next to `python.exe`: Windows starts it before anything on PATH, so every script runs it | Move or delete that file by hand if it is not the copy you want (the setup never touches files outside PATH) |
 | The setup says `CURRENT_FOLDER_COPY` | A copy of the tool is in the folder you start the scripts from: a script started there runs it before anything on PATH | Move or delete it by hand, or start the scripts from another folder |
+| The scripts run another ExifTool than the one the setup shows | One case the setup does not see: the PATH has ExifTool only as `exiftool-k.exe` or `exiftool(-k).exe`, and the folder you start the scripts from holds an `exiftool.exe`. The scripts look for the name `exiftool` first and find it there (unless `NoDefaultCurrentDirectoryInExePath` is set) | Move or delete that `exiftool.exe`, or start the scripts from another folder |
+
+Problems after the install (a run that stops before the first file, a run that seems stuck, a viewer): [troubleshooting.md](troubleshooting.md#errors-at-the-start-of-a-run).
 
 Setup feels heavy? [tiff-workflow](related_projects.md#a-simpler-tiff-only-alternative) needs no libjxl at all.

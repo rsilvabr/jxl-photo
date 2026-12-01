@@ -8,6 +8,15 @@ Batch JPEG XL conversion tools with **full ICC color profile and EXIF metadata p
 
 ---
 
+## Is it for you?
+
+- **Yes**, if you export 16-bit TIFFs (Capture One, Lightroom, a film scanner) or keep JPEGs, and want files a fraction of the size without losing the colour profile or the metadata.
+- **Yes**, if you want phone, web or print copies made from those archives and kept in step with them, or your library is large and lives in folders: whole trees, export folders, runs from a schedule.
+- **No**, if you are looking for a RAW converter or a viewer: jxl-photo starts from the files your editor exports, and the results are viewed in any program that reads JPEG XL.
+- **To try it:** the wizard and a dry run, which lists what a job would write and changes nothing. Everything it does, case by case: [docs/features.md](docs/features.md).
+
+---
+
 ## Why JPEG XL?
 
 Spectacular compression with no compromise on bit depth.
@@ -36,25 +45,26 @@ Typical sizes in MB of ProPhoto exports from Capture One (median of 10–20 phot
 
 ## Features
 
-- **The original ICC profile comes back, lossy too.** Plain cjxl/djxl keep it only in a lossless file; a lossy one comes back with a generic profile. The encoder stores the original profile in the JXL and the decoder puts it back byte for byte, even from a lossy file ([how](docs/commands_and_settings.md#how-the-icc-profile-is-preserved)).
-- **TIFF → JXL masters**: 16-bit, lossless or near-lossless, EXIF/XMP visible in IrfanView and XnView MP; multi-page TIFFs and film scans (IR page included) split and rebuilt page for page.
-- **JXL → TIFF**: the TIFF back in its original profile, to edit again.
-- **JPEG ↔ JXL**: lossless, with the bit-exact JPEG back on demand.
-- **Copies made from the masters**: lighter 16-bit JXLs and JPEG/PNG for sharing, with colour conversion, resize and output sharpening fitted to Capture One's presets.
-- **The right distance for each file**: in one run, 8-bit TIFFs and film scans are archived lossless while the rest gets your distance.
-- **Batch work**: folder modes for flat, recursive and Capture One / Lightroom export layouts, [manifests](docs/README_manifest.md) and presets that run unattended.
-- **Built for large libraries**: almost all of a run's time goes to the codec — parallel workers capped to the free memory, SSD staging, smart sync that redoes only re-exported photos, images handed between programs in memory and each output written once ([how](docs/performance.md)).
-- **Archive and replace, safely**: `--delete-source` deletes a source only after its output is written, checked and decoded back to the same pixels; every output records which source made it.
+- **The original ICC profile comes back, lossy too.** Plain cjxl/djxl keep it only in a lossless file; a lossy one comes back with a generic profile. The encoder stores the original profile in the JXL and the decoder puts it back byte for byte, even from a lossy file ([how](docs/guide_archive_tiffs.md#what-is-kept)).
+- **TIFF → JXL masters, and back**: 16-bit, lossless or near-lossless, EXIF/XMP visible in IrfanView and XnView MP, IPTC kept; multi-page TIFFs split and rebuilt page for page; the TIFF back in its original profile, to edit again ([guide](docs/guide_archive_tiffs.md)).
+- **The right distance for each file**: in one run, 8-bit TIFFs and film scans are archived lossless while the rest gets your distance, and a scan's infrared channel comes back ([film scans](docs/guide_archive_tiffs.md#film-scans-and-8-bit-tiffs)).
+- **JPEG ↔ JXL**: lossless and about 20 % smaller, with the bit-exact JPEG back on demand, a phone's HDR gain map or Motion Photo included ([guide](docs/guide_jpeg_archive.md)).
+- **Copies made from the masters**: lighter 16-bit JXLs and JPEG/PNG for sharing, with colour conversion, resize and output sharpening fitted to Capture One's presets, made again when a master or the recipe changes ([guide](docs/guide_copies.md)).
+- **Archive and replace, safely**: `--delete-source` deletes a source only after its output is written and checked, and for lossless runs proven identical; when a check cannot tell, the source stays ([what is proven](docs/guide_delete_safely.md)).
+- **Batch work**: folder modes for flat, recursive and Capture One / Lightroom export layouts ([modes](docs/modes.md)), [manifests](docs/README_manifest.md) and presets that run unattended ([automation](docs/automation.md)).
+- **Built for large libraries**: almost all of a run's time goes to the codec — parallel workers capped to the free memory, SSD staging, smart sync that redoes only re-exported photos, images handed between programs in memory and each output written once ([how](docs/performance.md); [what can be turned off](docs/speed_and_checks.md)).
 - **Explorer thumbnails at once, in the right colours**, with [jxl-thumb](https://github.com/rsilvabr/jxl-thumb): the masters and copies made here carry a small preview that it shows instantly, even for a lossless 45 MP master; the wizard adds one to the JXLs you already have.
 - **A backup made for these files**, with [photo-backup](https://github.com/rsilvabr/photo-backup): it backs up the JXL masters, the originals and your edits, leaves out the copies jxl-photo can make again, and can keep TIFFs and JPEGs as JXL in the backup — each one checked before it counts, a JPEG back byte for byte.
 
-| Script | What it does |
-|--------|--------------|
-| [`jxl_photo.py`](jxl_photo.py) | The interactive wizard: guided jobs, Auto Mode, presets, manifests |
-| [`jxl_tiff_encoder.py`](jxl_tiff_encoder.py) | TIFF → JXL masters |
-| [`jxl_tiff_decoder.py`](jxl_tiff_decoder.py) | JXL → TIFF, original profile restored |
-| [`jxl_jpeg_transcoder.py`](jxl_jpeg_transcoder.py) | JPEG ↔ JXL lossless; JXL → JPEG/PNG copies |
-| [`jxl_recompressor.py`](jxl_recompressor.py) | JXL → JXL: smaller archives and 16-bit copies (sRGB, resized, sharpened) |
+Everything else it does, one line each with its link: [docs/features.md](docs/features.md).
+
+| Script | What it does | Guide · Reference |
+|--------|--------------|-------------------|
+| `jxl_photo.py` | The interactive wizard: guided jobs, Auto Mode, presets, manifests | [wizard](docs/README_jxl_tools.md) |
+| `jxl_tiff_encoder.py` | TIFF → JXL masters | [guide](docs/guide_archive_tiffs.md) · [reference](docs/README_jxl_tiff_encoder.md) |
+| `jxl_tiff_decoder.py` | JXL → TIFF, original profile restored | [guide](docs/guide_archive_tiffs.md#get-the-tiff-back) · [reference](docs/README_jxl_tiff_decoder.md) |
+| `jxl_jpeg_transcoder.py` | JPEG ↔ JXL lossless; JXL → JPEG/PNG copies | [guide](docs/guide_jpeg_archive.md) · [reference](docs/README_jxl_jpeg_transcoder.md) |
+| `jxl_recompressor.py` | JXL → JXL: smaller archives and 16-bit copies (sRGB, resized, sharpened) | [guide](docs/guide_copies.md) · [reference](docs/README_jxl_recompressor.md) |
 
 ---
 
@@ -68,51 +78,49 @@ Typical sizes in MB of ProPhoto exports from Capture One (median of 10–20 phot
 pip install tifffile numpy pillow rich imagecodecs
 ```
 
-plus three tools on PATH: [cjxl / djxl / jxlinfo](https://github.com/libjxl/libjxl/releases) (the `jxl-x64-windows-static.zip`), [ExifTool](https://exiftool.org) and [ImageMagick](https://imagemagick.org). Then run `py jxl_photo.py`: its first line shows what it found. Step by step, with the PATH setup and troubleshooting: [docs/install.md](docs/install.md).
-
-`python jxl_photo.py setup` checks and fixes the tools on PATH and the Python packages.
+plus three tools on PATH: [cjxl / djxl / jxlinfo](https://github.com/libjxl/libjxl/releases) (the `jxl-x64-windows-static` archive), [ExifTool](https://exiftool.org) and [ImageMagick](https://imagemagick.org). Then run `py jxl_photo.py`: its first line shows what it found. Step by step, with the PATH setup and troubleshooting: [docs/install.md](docs/install.md). `python jxl_photo.py setup` checks and fixes the tools on PATH and the Python packages.
 
 ---
 
-## Quick Start — Interactive Wrapper
+## Quick Start — the wizard
 
-The easiest way to use this toolkit. Run `py jxl_photo.py` and follow the guided menu:
+Run `py jxl_photo.py`. It checks the tools, then shows the main menu:
 
 ```
-╭───────────────────────────────────────────── JXL Tools Environment ────────────────────────────────────────────────╮
-│ [✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] pillow | [✓] imagecodecs | [✓] rich                    │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭───────────────────────────────────────────────────── Main Menu ────────────────────────────────────────────────────╮
-│     CONVERT                                                                                                        │
-│  1  New job: archive, restore, export, recompress...                                                               │
-│  2  Repeat last job                                                                                                │
-│  3  Presets (2 saved)                                                                                              │
-│  4  Folder list (manifest): run a CSV of folders                                                                   │
-│     MAINTAIN                                                                                                       │
-│  5  Renamed or moved folders: fix the masters' path records                                                        │
-│  6  Explorer thumbnails for existing JXLs (jxl-thumb)                                                              │
-│  7  JPEG archives (jbrd): audit, repair, EXIF for IrfanView                                                        │
-│  8  Reset the encoder's ICC test cache                                                                             │
-│     SETTINGS                                                                                                       │
-│  9  Settings: wrapper defaults, script settings, reset, move                                                       │
-│  D  Dependencies and new releases: check again                                                                     │
-│  0  Exit                                                                                                           │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+┌────────────────────────────────── jxl-photo 2.31.0 — tools found ─────────────────────────────────────────┐
+│ [✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] imagecodecs | [✓] pillow | [✓] rich        │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────── Main Menu ────────────────────────────────────────────────┐
+│     CONVERT                                                                                               │
+│  1  New job: archive, restore, export, recompress...                                                      │
+│  2  Repeat last job: Archive TIFFs as JXL masters, mode 6, Lake trip                                      │
+│  3  Presets (1 saved)                                                                                     │
+│  4  Folder list (manifest): run a CSV of folders                                                          │
+│     MAINTAIN                                                                                              │
+│  5  Renamed or moved folders: fix the masters' path records                                               │
+│  6  Explorer thumbnails for existing JXLs (jxl-thumb)                                                     │
+│  7  JPEG archives (jbrd): audit, repair, EXIF for IrfanView                                               │
+│  8  Reset the encoder's ICC test cache                                                                    │
+│     SETTINGS                                                                                              │
+│  9  Settings: wrapper defaults, script settings, reset, move                                              │
+│  D  Dependencies and new releases: check again                                                            │
+│  0  Exit                                                                                                  │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 A **New job** asks what to do, where, and how, then shows one review screen:
 
 ```
-[1] New job
-  Task      → Archive TIFFs as JXL masters
-  Folder    → F:\Photos\2024
-  Mode      → 7 (below _EXPORT, one subfolder) — or [A] to have the folder analysed
-  Quality   → d=0.1, near-lossless (recommended); film scans stay lossless
-  Review    → every option with its value and where it came from;
-              [a] all options, [d] dry run, [r] run, [s] save as a preset
+1  New job
+   Task     1  Archive TIFFs as JXL masters
+   Folder   F:\Photos\2024
+   Mode     7  below _EXPORT, one subfolder     ([A] analyses the folder and suggests one)
+   Quality  3  d=0.1 — near-lossless            (Enter = your default distance)
+   Review   every option, its value and where it came from;
+            [d] runs it dry first and comes back, [r] runs it
 ```
 
-The value between `[brackets]` (blue in the menu) is the default: press `Enter` to accept it. Full wrapper guide: [docs/README_jxl_tools.md](docs/README_jxl_tools.md). Its settings live in `.jxl_tools_config.json`, next to `jxl_photo.py` or in your home folder (Settings, menu 9, moves it).
+Enter takes the value shown in brackets or parentheses, and `<` alone at any question of a new job goes back one step. Nothing is written before the review. The wizard, screen by screen: [docs/README_jxl_tools.md](docs/README_jxl_tools.md). Its settings live in `.jxl_tools_config.json`, next to `jxl_photo.py` or in your user folder (Settings, menu 9, moves it).
 
 ---
 
@@ -124,14 +132,12 @@ From there, **[P]** writes a **manifest**: a CSV with one Source → Destination
 
 ```csv
 Source,Destination,Mode,Direction
-F:\2025\Recife\_Export\TIFF,F:\2025\Recife\_Export\TIFF,6,tiff2jxl
-F:\2025\São Paulo\_EXPORT\16bit,F:\2025\São Paulo\_EXPORT\16B_JXL,7,tiff2jxl
 F:\2025\横浜\RAW,F:\2025\横浜\JXL,0,tiff2jxl
 F:\2026\京都・嵐山 [FINAL]\_EXPORT\TIFF,F:\2026\京都・嵐山 [FINAL]\_EXPORT\TIFF,6,tiff2jxl
 # F:\2026\Outtakes (later)\_EXPORT\TIFF,F:\2026\Outtakes (later)\_EXPORT\TIFF,6,tiff2jxl
 ```
 
-The whole manifest is checked before anything runs: two rows writing the same file, or an invalid cell, refuse it up front. Every column, what can be left out, and recipes — among them a whole library from masters to phone JPEGs: [docs/README_manifest.md](docs/README_manifest.md#7-a-whole-library-end-to-end-masters-a-16-bit-srgb-copy-phone-jpegs).
+The whole manifest is checked before anything runs: two rows writing the same file, or an invalid cell, refuse it up front. Every column and the recipes, among them a whole library from masters to phone JPEGs: [docs/README_manifest.md](docs/README_manifest.md#7-a-whole-library-end-to-end-masters-a-16-bit-srgb-copy-phone-jpegs). Modes, one table for every script: [docs/modes.md](docs/modes.md).
 
 ---
 
@@ -148,32 +154,28 @@ jxl_tiff_encoder.py      TIFF → JXL      the master: 16-bit, lossless or near-
 ```
 
 ```powershell
-py jxl_tiff_encoder.py "F:\Photos\2024" --mode 7                   # TIFF → JXL masters (Capture One _EXPORT layout)
-py jxl_tiff_decoder.py "photo.jxl"                                  # JXL → TIFF, original profile restored
-py jxl_jpeg_transcoder.py "F:\Photos\2024"                          # JPEG → JXL, lossless
-py jxl_jpeg_transcoder.py "F:\Photos\2024" --to-srgb --quality 95   # JXL → sRGB JPEG
+py jxl_tiff_encoder.py "F:\Photos\2024" --mode 6 --dry-run           # see first: TIFFs inside _EXPORT → JXL masters
+py jxl_tiff_decoder.py "F:\Photos\2024\photo.jxl" "F:\Restored"      # JXL → TIFF, original profile restored
+py jxl_jpeg_transcoder.py "F:\Photos\2024" --force-transcode         # JPEG → JXL, lossless
+py jxl_jpeg_transcoder.py "F:\Photos\2024\16B_JXL" --mode 1 --force-convert --decode --to-srgb --quality 95   # JXL → sRGB JPEG
 py jxl_recompressor.py "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run   # simulate a smaller archive
 ```
 
-`py jxl_photo.py encode …` (or `decode`, `recompress`, `transcode`) runs the same scripts, with the names of the Windows program; flags are written in full (`--workers`, not `--work`). The encoder only writes masters, by design: colour conversion, resize and sharpening live where copies are made, in the recompressor and the transcoder. More commands, the settings I recommend, what a re-run redoes and what to do after converting: [docs/commands_and_settings.md](docs/commands_and_settings.md).
+`py jxl_photo.py encode …` (or `decode`, `recompress`, `transcode`) runs the same scripts, with the names of the Windows program; flags are written in full (`--workers`, not `--work`). The encoder only writes masters, by design: colour conversion, resize and sharpening live where copies are made. Step by step: [archive TIFFs](docs/guide_archive_tiffs.md), [JPEG archives](docs/guide_jpeg_archive.md), [copies](docs/guide_copies.md); every setting and flag with its default: [docs/settings.md](docs/settings.md).
 
 ---
 
 ## Good to know
 
-One line each; the detail is in [docs/behavior_and_limitations.md](docs/behavior_and_limitations.md).
-
-- **Lossy is the default** (`--distance 0.1`, near-lossless, about a tenth of the TIFF); use `--distance 0` for a bit-exact archive. [More](docs/behavior_and_limitations.md#lossy-is-the-default---distance-01)
-- **cjxl 0.12 and newer treat every distance up to 0.05 as 0.05**, so smaller values buy nothing there. [More](docs/behavior_and_limitations.md#the-distance-floor-depends-on-your-cjxl-005-from-libjxl-012-on-001-on-011)
+- **Lossy is the default** (`--distance 0.1`, near-lossless, about a tenth of the TIFF); use `--distance 0` for a bit-exact archive. cjxl 0.12 and newer treat every distance up to 0.05 as 0.05. [More](docs/behavior_and_limitations.md#lossy-is-the-default---distance-01)
 - **Every page of a multi-page TIFF is converted by default**, embedded previews included, except Capture One's. [More](docs/behavior_and_limitations.md#multi-page-tiffs-every-page-is-converted-by-default)
+- **8-bit TIFFs and film scans are archived lossless** by default; SilverFast recognises the IR channel and dust removal after the round trip, other scanner programs were not tested — try one file first. [More](docs/guide_archive_tiffs.md#film-scans-and-8-bit-tiffs)
 - **The decoder never overwrites an original TIFF**, nor a decode you edited since. [More](docs/behavior_and_limitations.md#the-decoder-never-overwrites-an-original-tiff)
-- **Re-runs differ per script:** the TIFF encoder/decoder sync by date, the JPEG transcoder skips existing outputs; a changed distance redoes the copies but not the masters ([table](docs/commands_and_settings.md#what-a-re-run-redoes)). [More](docs/behavior_and_limitations.md#default-re-run-behavior-differs-per-script)
-- **Renaming folders:** a re-export after renaming its folder is refused by default; if you rename folders and never delete sources, turn the overwrite guard off. [More](docs/behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
-- **8-bit TIFFs** are archived lossless when the distance is 0.1 or less, where lossy saves little (`d=0.1`) or comes out larger (`d=0.05`); `--eight-bit-distance same` turns it off. [More](docs/README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance)
-- **Film scans** are archived lossless by default, and SilverFast recognises the IR channel and dust removal after the round trip; other scanner programs were not tested — test one file first. [More](docs/behavior_and_limitations.md#film-scanners-ir-channel--digital-ice)
-- **Viewers:** Windows Explorer thumbnails are slow and not colour-managed ([jxl-thumb](https://github.com/rsilvabr/jxl-thumb) fixes both; the menu reminds you when no JXL thumbnail handler is installed); IrfanView reads the EXIF only from an uncompressed box placed first, which jxl-photo writes by default. [More](docs/behavior_and_limitations.md#viewer-quirks-not-data-loss)
-- **New releases:** the menu checks GitHub at most once a day and adds a line when a newer release is out; nothing is downloaded, and `--run-preset` never checks. [More](docs/README_jxl_tools.md#new-release-notice)
-- **What goes into your files:** your metadata is copied; the toolkit adds the original ICC, the encode record, a few `jxlphoto-*` markers and one `xmpMM:History` entry per write — no readable path or name — plus a 768 px thumbnail for jxl-thumb (lossless files, or every file when jxl-thumb is installed), which a metadata edit keeps and a pixel edit drops. [More](docs/metadata_written.md)
+- **Re-runs differ per script:** the TIFF encoder/decoder sync by date, the JPEG transcoder skips existing outputs; a changed distance redoes the copies but not the masters. [More](docs/behavior_and_limitations.md#what-a-re-run-redoes)
+- **Renaming folders:** a re-export after renaming its folder is refused by default; `--restamp-moved` (menu 5) fixes the masters' records. [More](docs/behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
+- **Deleting the originals is never a default**, and a JXL above distance 0.1 never replaces its TIFF. [More](docs/guide_delete_safely.md)
+- **Viewers:** Windows Explorer thumbnails are slow and not colour-managed without [jxl-thumb](https://github.com/rsilvabr/jxl-thumb); IrfanView reads the EXIF only from an uncompressed box placed first, which jxl-photo writes. [More](docs/troubleshooting.md#viewers)
+- **What goes into your files:** your metadata is copied; the toolkit adds the original ICC, the encode record, a few `jxlphoto-*` markers and one `xmpMM:History` entry per write — no readable path or name — plus a 768 px thumbnail for jxl-thumb. [More](docs/metadata_written.md)
 
 ---
 
@@ -181,33 +183,32 @@ One line each; the detail is in [docs/behavior_and_limitations.md](docs/behavior
 
 | Document | Contents |
 |----------|----------|
-| **Getting started** | |
-| [docs/install.md](docs/install.md) | Installing the Python version step by step: downloads, PATH, troubleshooting |
-| [docs/README_jxl_tools.md](docs/README_jxl_tools.md) | The interactive wrapper |
-| [docs/commands_and_settings.md](docs/commands_and_settings.md) | Everyday commands of each script, recommended settings, what a re-run redoes |
-| [docs/behavior_and_limitations.md](docs/behavior_and_limitations.md) | Defaults, limits and viewer quirks worth knowing before a large batch |
-| [docs/related_projects.md](docs/related_projects.md) | The Windows program, Explorer thumbnails, the TIFF-only alternative, the backup script |
-| **The scripts, one by one** | |
-| [docs/README_jxl_tiff_encoder.md](docs/README_jxl_tiff_encoder.md) | TIFF → JXL encoding |
-| [docs/README_jxl_tiff_decoder.md](docs/README_jxl_tiff_decoder.md) | JXL → TIFF decoding |
-| [docs/README_jxl_jpeg_transcoder.md](docs/README_jxl_jpeg_transcoder.md) | JPEG ↔ JXL / JXL → PNG |
-| [docs/README_jxl_recompressor.md](docs/README_jxl_recompressor.md) | JXL → JXL recompression |
-| [docs/README_manifest.md](docs/README_manifest.md) | Manifests: every column, what can be omitted, recipes, and manifest → preset → Task Scheduler |
+| **Start here** | |
+| [docs/features.md](docs/features.md) | Everything it does, case by case, one or two lines each |
+| [docs/install.md](docs/install.md) | Installing the Python version step by step: downloads, PATH, the `setup` command |
+| [docs/README_jxl_tools.md](docs/README_jxl_tools.md) | The wizard, screen by screen |
+| **Guides** | |
+| [docs/guide_archive_tiffs.md](docs/guide_archive_tiffs.md) | Archive TIFFs as JXL masters, and get them back |
+| [docs/guide_jpeg_archive.md](docs/guide_jpeg_archive.md) | Keep JPEGs as JXL, and get the same JPEG back |
+| [docs/guide_copies.md](docs/guide_copies.md) | Lighter JXLs, JPEGs and PNGs made from the masters |
+| [docs/guide_delete_safely.md](docs/guide_delete_safely.md) | What is proven before a delete, and what is never deleted |
+| [docs/README_manifest.md](docs/README_manifest.md) | Folder lists (manifests): every column, recipes |
+| [docs/automation.md](docs/automation.md) | Presets without the menu, Task Scheduler, exit codes, logs, serve mode |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Viewers, colours, refused or kept files, messages |
+| **Reference** | |
+| [docs/settings.md](docs/settings.md) · [speed and checks](docs/speed_and_checks.md) | Every setting and flag, with its default; what can be turned off for speed, and the risk of each |
+| [docs/modes.md](docs/modes.md) | Modes 0–8: where each script looks and writes |
+| [docs/README_jxl_tiff_encoder.md](docs/README_jxl_tiff_encoder.md) · [decoder](docs/README_jxl_tiff_decoder.md) · [transcoder](docs/README_jxl_jpeg_transcoder.md) · [recompressor](docs/README_jxl_recompressor.md) | Each script: its settings, options and rules |
+| [docs/behavior_and_limitations.md](docs/behavior_and_limitations.md) · [metadata written](docs/metadata_written.md) | Defaults and limits worth knowing before a large batch; every field the toolkit writes into your photos, and what it reveals |
 | **Background** | |
-| [docs/metadata_written.md](docs/metadata_written.md) | Every field the toolkit writes into your photos, and what it reveals |
-| [docs/why_jxl.md](docs/why_jxl.md) | Why JPEG XL: sizes, the grain tests and the measurements behind the settings |
-| [docs/file_sizes.md](docs/file_sizes.md) | File sizes per camera and for film scans, and what effort 9 buys |
-| [docs/performance.md](docs/performance.md) | How the toolkit stays fast on large libraries, in short; every change and its measurements in [performance_details.md](docs/performance_details.md) |
-| [docs/jxl_color_internals.md](docs/jxl_color_internals.md) | Deep dive: XYB, ICC blobs vs primaries, troubleshooting |
+| [docs/why_jxl.md](docs/why_jxl.md) · [file sizes](docs/file_sizes.md) | Why JPEG XL: the grain tests and measurements behind the settings; sizes per camera and for film scans, and what effort 9 buys |
+| [docs/performance.md](docs/performance.md) | How the toolkit stays fast, in short; the details in [performance_details.md](docs/performance_details.md) |
+| [docs/design_notes.md](docs/design_notes.md) · [colour internals](docs/jxl_color_internals.md) | Why it works this way, and [how it is tested](docs/design_notes.md#how-it-is-tested); how a JXL stores colour |
+| [docs/related_projects.md](docs/related_projects.md) | The Windows program, Explorer thumbnails, the TIFF-only alternative, the backup script |
 | **Releases** | |
-| [docs/whats_new.md](docs/whats_new.md) | What changed in each release, in a few lines |
-| [docs/upgrading.md](docs/upgrading.md) | What to check when you upgrade from an older version |
+| [docs/whats_new.md](docs/whats_new.md) · [upgrading](docs/upgrading.md) | Each release in a few lines; what to check when you upgrade from an older version |
 | [docs/known_issues.md](docs/known_issues.md) | The bugs that changed files an earlier version wrote: which versions, how to find those files, what to do |
-| [docs/version_history.md](docs/version_history.md) | Every release in detail, and the full release table |
-| [docs/bug_tracking_since_v1.0.md](docs/bug_tracking_since_v1.0.md) | Every bug fix since v1.0, numbered and dated |
-| [docs/new_features_since_v1.0.md](docs/new_features_since_v1.0.md) | Every new feature since v1.0 |
-
-**Testing.** `pytest tests/` runs the test suite (synthetic files, plus real-codec tests that skip when `cjxl`/`djxl`/`exiftool` are missing). [tools/real_photo_battery.py](tools/real_photo_battery.py) runs the four scripts end to end on **copies of your own photos** (`py tools/real_photo_battery.py --fixtures <folder>`; the fixture layout is in its docstring).
+| [docs/version_history.md](docs/version_history.md) · [bug tracking](docs/bug_tracking_since_v1.0.md) | Every release in detail; every bug fix since v1.0 |
 
 ---
 
@@ -227,7 +228,7 @@ One line each; the detail is in [docs/behavior_and_limitations.md](docs/behavior
 
 ## About this project
 
-I am sharing these scripts because getting all of this to work correctly was unexpectedly difficult: preserving 16-bit depth through the conversion pipeline, embedding EXIF so it is visible in IrfanView and other applications, handling the ICC profiles of Capture One exports (sRGB, AdobeRGB, ProPhoto RGB), fixing an XMP overwrite bug that destroyed original metadata and an EXIF extraction that produced corrupted data, a sync mode that reconverts only re-exported photos, and performance ([RAM usage, parallelism, staging](docs/performance.md)). Several of those bugs appear because of the specific combination of programs I use (Capture One, cjxl, exiftool, IrfanView); they and their fixes are documented in [`docs/bugs_fixes_explained.md`](docs/bugs_fixes_explained.md).
+I am sharing these scripts because getting all of this to work correctly was unexpectedly difficult: preserving 16-bit depth through the conversion pipeline, embedding EXIF so it is visible in IrfanView and other applications, handling the ICC profiles of Capture One exports (sRGB, AdobeRGB, ProPhoto RGB), fixing an XMP overwrite bug that destroyed original metadata and an EXIF extraction that produced corrupted data, a sync mode that reconverts only re-exported photos, and performance ([RAM usage, parallelism, staging](docs/performance.md)). Several of those problems come from the specific combination of programs I use (Capture One, cjxl, exiftool, IrfanView); what was chosen for each, and why: [docs/design_notes.md](docs/design_notes.md).
 
 Related projects, all mine ([more on each](docs/related_projects.md)):
 
