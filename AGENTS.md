@@ -405,7 +405,7 @@
 The sibling repo `photo-backup` (since its v0.14.0-rc2; JPEG since rc3) runs
 jxl-photo to keep a TIFF or a JPEG as JXL in a backup and to make it again on
 restore, and it reads the marks this repo writes. What it needs is written
-down, item by item (JP-1 to JP-23), in `../photo-backup/docs/jxlphoto_contract.md`
+down, item by item (JP-1 to JP-24), in `../photo-backup/docs/jxlphoto_contract.md`
 (仕様書). In short:
 - `jxl_photo.py encode --version` prints `jxl-photo X.Y.Z` (JP-1); a backup
   refuses a version older than photo-backup's `JXLPHOTO_MIN_VERSION`
@@ -699,8 +699,8 @@ changes first.
   writes the MASTER, and its outputs carry the `jxlphoto-src`/`srcsum` proof
   that the delete gates trust. Derivatives (colour/size/sharpening) come from
   the master via the recompressor/transcoder and never carry that proof. Do
-  not add such options to the encoder; see "Why the encoder never converts
-  colour or resizes" in `docs/README_jxl_tiff_encoder.md`.
+  not add such options to the encoder; see "The encoder writes masters
+  only" in `docs/design_notes.md`.
 - **The original ICC copy is `jxlphoto-iccprofile:<base64>` in dc:Relation
   (v2.19.0)**, never `jxlphoto-icc:` (that prefix is the page flag
   `jxlphoto-icc:inherited`). Up to v2.18.x it was `ICC:<base64>` appended to
@@ -1214,7 +1214,7 @@ changes first.
   and do not start with ERROR (photo-backup reads the lines that do; the serve
   answer's `error` and `--summary-json` carry the same text, and the recap at
   the end shortens it in the middle to 300 characters, `_cut_middle`).
-- **A TMP of 261 characters or more (#689, v2.31.0-rc4).** On Windows a
+- **A TMP of 261 characters or more (#689, JP-24, v2.31.0-rc4).** On Windows a
   process whose TMP (its TEMP only when TMP is not set at all: an empty TMP
   is taken) is 261 UTF-16 units or longer hangs inside `GetTempPathW`, the
   call that hands out the temp folder — and starting ANY program makes it
@@ -1933,69 +1933,71 @@ trusting the report; write the review with
 must-fix / should-fix items and a commit verdict.
 
 ## Docs map
-- `README.md` — short by design (about 240 lines since 2026-11-11, from 690):
-  the size table, features one line each, a five-line install, the wizard's
-  quick start, one command per script, a one-line-per-item "Good to know",
-  the documentation table and a SHORT "What's new" for the current
-  release ONLY (calm, a few bullets, one line of links). No "In vX.Y.Z"
-  sections for earlier releases, no release table, no table of contents
-  (owner's rule, 2026-11-11: the README must not grow). Anything longer goes
-  to a page below with a link and a row in the documentation table
-- `docs/install.md` — the Python install step by step (downloads, PATH,
-  verify, troubleshooting); the per-script pages link to it
-- `docs/why_jxl.md` — the long "Why JPEG XL": the size table again, the
-  grain tests, the r/jpegxl measurements, the comparison with ZIP TIFF
-- `docs/commands_and_settings.md` — everyday commands per script, "After
-  conversion", recommended settings, "What a re-run redoes", how the ICC
-  profile is kept, the encode record
-- `docs/related_projects.md` — jxl-photo-exe, jxl-thumb, tiff-workflow,
-  photo-backup (the README keeps one line each)
+Three layers, by reader. One subject has ONE home; the other pages give two
+lines and the link. A page of use describes today's version: "since vX" only
+where a file an older version wrote behaves differently (then with a link to
+known_issues.md or upgrading.md), never a -devN.
+- `README.md` — the entrance, short by design (264 lines on 2026-12-01; it
+  does not grow, `tests/test_docs_structure.py`): "Is it for you?", the size
+  table, features by task with a link to each guide, a five-line install, the
+  wizard's quick start, one command per script, "Good to know" one line each,
+  the documentation table by reader and a SHORT "What's new" for the current
+  release ONLY. No earlier releases, no release table, no table of contents.
+- Entrance: `docs/features.md` (everything it does, by case, one or two lines
+  each: a new feature gets its line there), `docs/install.md` (the Python
+  install; the "Tested with" line is checked by a test), `docs/why_jxl.md`.
+- Use: `docs/README_jxl_tools.md` (the wizard; every flag of jxl_photo.py),
+  `docs/guide_archive_tiffs.md`, `docs/guide_jpeg_archive.md`,
+  `docs/guide_copies.md`, `docs/guide_delete_safely.md` (the ONE place that
+  says what each conversion proves before a delete and what is never
+  deleted: a new delete gate or keep reason adds its line there),
+  `docs/README_manifest.md` (the CSV: do not re-document columns elsewhere),
+  `docs/automation.md` (presets without the menu, Task Scheduler, exit codes
+  of every script, logs, environment variables, --summary-json, --serve),
+  `docs/troubleshooting.md` (viewers, messages, common problems).
+- Reference: `docs/settings.md` (every setting and flag with its default, by
+  theme; `tests/test_settings_doc.py` checks names, defaults, scripts,
+  overlay/safety and flags against the code, `tools/settings_doc.py
+  --skeleton` prints the mechanical columns and `--check` the same check by
+  hand: a new setting or flag gets its row in the same change),
+  `docs/modes.md` (modes 0-8, modes 6/7, --exclude-folders: once), the four
+  `docs/README_jxl_*.md` (per script: the Settings table, the Options tables,
+  the rules only that script has; every `--flag` must appear,
+  `tests/test_docs_cover_the_flags.py`), `docs/speed_and_checks.md` (what
+  can be turned off, the measured gain with its source, the risk; no number
+  without a source), `docs/behavior_and_limitations.md` (defaults and limits;
+  the heading "Renamed folders and the overwrite guard" is printed by every
+  released version: never rename it), `docs/metadata_written.md` (every field
+  written into a photo; `tests/test_metadata_doc.py`).
+- Background: `docs/file_sizes.md` (the README's size table is its summary,
+  the same table is in why_jxl.md: update the three together),
+  `docs/performance.md` (SHORT on purpose: only a new idea or a new headline
+  number changes it), `docs/performance_details.md` (a speed or memory change
+  adds its row and paragraph there), `docs/design_notes.md` (why it works
+  this way: a design decision goes there, never into a guide or a reference
+  page), `docs/jxl_color_internals.md`, `docs/related_projects.md`.
+- Records, only added to: `docs/whats_new.md`, `docs/upgrading.md`,
+  `docs/known_issues.md`, `docs/version_history.md`,
+  `docs/bug_tracking_since_v1.0.md`, `docs/bug_tracking_archive.md`,
+  `docs/prerelease_archive.md` (their rules, below, are unchanged);
+  `docs/new_features_since_v1.0.md` and `docs/code_quality_refactoring.md`
+  are frozen (no new entries).
+- Headings a record, the code or a test links to are listed in
+  AI_tools/261201_Fable_plan_docs-architecture.md, section 5.2: keep their
+  text. Never the owner's folders, shoots or presets in any page.
+- `docs/RELEASE_v*.md` — gitignored; local drafts for GitHub Releases.
 - `docs/whats_new.md` — the short "What's new" of every recent release,
   newest first, with the at-a-glance table of the last releases. Each release
   adds its section at the top (the same bullets as the README's) and one
   table row; the README's own section is replaced, never appended to
 - `docs/upgrading.md` — what to check when upgrading, newest first (one
   section per release that changed an existing command line's behaviour)
-- `docs/behavior_and_limitations.md` — defaults, limits and viewer quirks
-  (the README's "Good to know" links into it)
 - `docs/known_issues.md` — only the bugs that changed FILES the toolkit
   wrote: which versions, how to find those files (an ExifTool `-if` on the
   `xmpMM:History` version, tested on a real master) and what to do. A fix of
   such a bug adds its entry at the top in the same change; everything else
   stays in the bug tracker only. The README's documentation table gets its
   row at the next release
-- `docs/file_sizes.md` — measured file sizes per camera and for film scans,
-  effort 7 vs 9 (sizes, time, ssimulacra2/butteraugli) and `--buffering 0`;
-  libjxl 0.12.0, 2026-10-30. The README's size table is its summary (the
-  same table is in `docs/why_jxl.md`) — update the three together, and never
-  name the owner's shoots or folders there
-- `docs/performance.md` — how the toolkit stays fast, SHORT on purpose
-  (owner's rule, 2026-11-16, like the README): a table of headline numbers,
-  the six ideas one paragraph each with a link to their section, the life of
-  one photo, the speed settings. It does not grow with each release: only a
-  new idea or a new headline number changes it
-- `docs/performance_details.md` — the long version: the design it started
-  with (worker threads around the codec processes, the image handed to cjxl
-  in memory, staging, smart sync, effort 7), then every speed and memory
-  change by theme, with an "At a glance" table by version and the numbers
-  each release measured. A change made for speed or memory adds its row
-  there and its paragraph in the same change (the full detail stays in
-  `docs/version_history.md`); never name the owner's shoots, folders or
-  presets in either page
-- `docs/metadata_written.md` — every field the toolkit writes into a photo
-  (CreatorTool ICC, encode record, each `jxlphoto-*` token, xmpMM:History)
-  and what it reveals. A new token or a new written field goes there in the
-  same change — `tests/test_metadata_doc.py` fails on an undocumented
-  `jxlphoto-*` token
-- `docs/README_jxl_tiff_encoder.md`, `docs/README_jxl_tiff_decoder.md`,
-  `docs/README_jxl_jpeg_transcoder.md`, `docs/README_jxl_recompressor.md` —
-  per-script CLI, settings and modes (every `--flag` must appear in its doc:
-  `tests/test_docs_cover_the_flags.py` enforces it)
-- `docs/README_jxl_tools.md` — the interactive wrapper
-- `docs/README_manifest.md` — the manifest CSV format: base/optional columns,
-  absent-vs-empty-vs-filled semantics, guards, recipes, scheduling. The wrapper
-  README keeps only a summary and links here — do not re-document columns there
-- `docs/jxl_color_internals.md` — XYB, ICC blobs vs native primaries
 - `docs/bug_tracking_since_v1.0.md` — every fix since v1.0, newest round
   first (bugs #1–#171 in their original format: `docs/bug_tracking_archive.md`).
   A new bug takes the header's "Next free number" (then bump it), goes in its
@@ -2005,7 +2007,6 @@ must-fix / should-fix items and a commit verdict.
 - `docs/version_history.md` — detailed notes for EVERY release, the current
   one included, plus the full release table (the README keeps the last few
   rows)
-- `docs/RELEASE_v*.md` — gitignored; local drafts to paste into GitHub Releases
 - `docs/prerelease_archive.md` — the notes of the GitHub pre-releases whose
   release pages were removed (the owner's call, 2026-11-23: too many
   pre-releases), as published, with the tag, the commit and the date. A later
