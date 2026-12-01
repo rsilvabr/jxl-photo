@@ -734,7 +734,11 @@ Multi-page TIFFs: split — one JXL per page (thumbnail pages excluded)
   setting, or the script settings of menu 9 → 2); empty for a fixed default.
   `last job` is the last job **of the same task** (since v2.31.0-rc5): an
   8-bit PNG export no longer sets the depth of the next "Restore TIFFs", nor
-  the copies' folder the masters' folder. A value you left at the script's
+  the copies' folder the masters' folder. The `[D]` questions (delete
+  already-converted originals, how outputs are matched, the pixel check)
+  start from the task's last job that used `[D]` (a job without it in
+  between keeps them); a `[D]` you left after a dry run (`[d]`, then back)
+  leaves nothing. A value you left at the script's
   setting follows that setting when it changes (menu 9 → 2). After the
   update, the first new job of a task starts from the last job if it was the
   same task, else from the Settings. The staging folder, the number of

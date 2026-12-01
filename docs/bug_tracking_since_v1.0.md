@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #933.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #934.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-111 — the wizard's task memory keeps nothing of a delete step left after a dry run (no new version)](#round-111--the-wizards-task-memory-keeps-nothing-of-a-delete-step-left-after-a-dry-run-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #933 (1) |
 | [Round-110 — the wizard's count says where the recovered-copy proof is (no new version)](#round-110--the-wizards-count-says-where-the-recovered-copy-proof-is-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #932 (1) |
 | [Round-109 — messages, the setup and the tests (no new version)](#round-109--messages-the-setup-and-the-tests-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #916–#931 (16) |
 | [Round-108 — a recovered copy proven by its content](#round-108--a-recovered-copy-proven-by-its-content-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published) | #915 (1) |
@@ -128,6 +129,17 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-111 — the wizard's task memory keeps nothing of a delete step left after a dry run (no new version) (2026-12-01)
+
+Review S3 of the wizard's back: a wizard memory change only, no new version
+(TOOLKIT_VERSION stays 2.31.1-dev13). Pinned by `tests/test_wizard_back.py`
+(`-k t933`, a hostile folder), which fails on 601609f but for its two declared
+controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 933 | Review S3 of the wizard's back: a `[D]` the user left after a dry run stayed in its task's memory. `[D]` → `[d]` (which saves the job and the task's memory) → back (`[b]` or `<`) to mode 1 → `[r]` kept `last_delete_skipped` and `last_provenance` "adopt" there: the run without a delete carried them over from the save the same job had just made, so the next `[D]` of the task offered them on Enter. Two siblings with the same cause: a `[D]` layout left before a dry run filled the provenance of a later `[D]` run, a guard "off" of a path left the same way filled its guard. Every save of a job ([s], [d], [r]) now builds its task's entry from the memory as the job started (`_task_memory_before`, set by `new_job_flow`'s task page). A sync between two real `[D]` jobs still keeps their answers (rc5, the owner's call). No delete was ever turned on by it (`[D]` and the HHMM stay required). Since v2.31.0-rc5 (#704-#709). | jxl_photo.py | Fixed |
 
 ## Round-110 — the wizard's count says where the recovered-copy proof is (no new version) (2026-12-01)
 

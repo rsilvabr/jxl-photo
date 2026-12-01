@@ -5396,7 +5396,9 @@ _RUN_SCOPED_SESSION_FIELDS = ('last_verify_roundtrip', 'last_delete_skipped',
                               'last_overwrite_guard')
 # The [D] answers. In a task's memory they come from its last run WITH a
 # delete (a sync in between keeps them), the guard's from its last run
-# without one (a delete never offers the guard).
+# without one (a delete never offers the guard). "Last run" is the task's
+# memory as the JOB started (#933): an earlier save of the same job ([d]
+# before a back) is never it, so a [D] the user left leaves nothing.
 _DELETE_ANSWER_FIELDS = ('last_verify_roundtrip', 'last_delete_skipped',
                          'last_provenance', 'last_adopt_scan')
 
@@ -5445,7 +5447,9 @@ def _task_memory_entry(snapshot: Dict, workflow: Dict, previous: Optional[Dict])
     options a None does not clear there ("script default" chosen on [a]), the
     [D] answers of a run without a delete carried over from the task's last
     one (and the guard's of a run with one), and every value equal to the
-    script's setting kept as None (_script_own_fields)."""
+    script's setting kept as None (_script_own_fields). `previous` is the
+    task's entry as the JOB started (_save_last_from_workflow, #933), never
+    an earlier save of the same job."""
     entry = dict(snapshot)
     previous = previous if isinstance(previous, dict) else {}
     origin, dest = workflow.get('origin_format'), workflow.get('dest_format')
@@ -8102,8 +8106,13 @@ class InteractiveMenu:
         if _tid in _TASK_BY_ID:
             memory = (dict(config.config.task_memory)
                       if isinstance(config.config.task_memory, dict) else {})
-            memory[_tid] = _task_memory_entry(config.session_snapshot(), workflow,
-                                              memory.get(_tid))
+            # The task's entry as THIS job found it (#933): a [d] earlier in the
+            # job already wrote the task's memory, and what that save kept of a
+            # path the user then left ([D] answers, a guard answer) must not
+            # fill this one. A workflow made elsewhere has no such key.
+            _before = (workflow['_task_memory_before'] if '_task_memory_before' in workflow
+                       else memory.get(_tid))
+            memory[_tid] = _task_memory_entry(config.session_snapshot(), workflow, _before)
             config.config.task_memory = memory
             config.save_config()
 
@@ -8118,6 +8127,14 @@ class InteractiveMenu:
         entered, so nothing of the abandoned path is left."""
         import copy
 
+        # The tasks' memories as this job found them (#933): every save of the
+        # job ([s], [d], [r]) builds its task's entry from this, never from
+        # what an earlier save of the SAME job wrote. Read once, here: the task
+        # page can run again after a [d] (back to the task).
+        _memory_at_start = copy.deepcopy(
+            self.config.config.task_memory
+            if isinstance(self.config.config.task_memory, dict) else {})
+
         def _p_task(_wf):
             tid = self._job_pick_task(
                 status, "Folder list (manifest) — which task do its rows run?" if manifest
@@ -8126,6 +8143,7 @@ class InteractiveMenu:
                 return None
             _tid, _label, origin, dest, convs = _TASK_BY_ID[tid]
             wf = self._new_workflow(tid)
+            wf['_task_memory_before'] = copy.deepcopy(_memory_at_start.get(tid))
             wf.update(origin_format=origin, dest_format=dest,
                       conversion_type=convs[0], _task=tid)
             return wf

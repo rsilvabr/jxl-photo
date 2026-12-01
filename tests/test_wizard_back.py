@@ -903,3 +903,186 @@ def test_the_layer_and_the_wizard_cannot_lose_a_back():
                 bad.append(f"except (..., BaseException) at line {node.lineno}")
     assert issubclass(wp._GoBack, BaseException) and not issubclass(wp._GoBack, Exception)
     assert not bad, "\n".join(bad)
+
+
+# --- #933: a save of a job starts from the task's memory as the job found it ----
+#
+# Every save of a job ([s], [d], [r]) builds its task's entry from the memory
+# as the JOB started (workflow['_task_memory_before']), never from what an
+# earlier save of the same job wrote: a [D] (or a guard answer) the user left
+# after a dry run leaves nothing. A sync between two real [D] jobs still keeps
+# their answers (rc5, #704-#709: the owner's call, alternative B).
+
+D_FIELDS = ("last_delete_skipped", "last_provenance", "last_verify_roundtrip",
+            "last_adopt_scan")
+SESSION_ANSWERS = {"session.folder": None, "session.overwrite": "2",
+                   "session.dry_run": False, "session.proceed": True}
+
+
+def _task_entry(result, task):
+    return ((result["config"] or {}).get("task_memory") or {}).get(task) or {}
+
+
+def _flag_value(cmd, flag):
+    cmd = list(cmd)
+    return cmd[cmd.index(flag) + 1] if flag in cmd else None
+
+
+def _abandoned_after_dry_run(tmp_path, monkeypatch, lib, scenario, task, way, name):
+    """[D] path of `scenario`, [d] on the review, then back to the mode list
+    ('<' at every question, or [b]) and mode 1, [r]. Returns (result, menu)."""
+    answers, _man = SCENARIOS[scenario](tmp_path, lib, monkeypatch)
+    if way == "lt":
+        answers["review.action"] = ["d", "r"]
+        direct = _Walker(answers)
+        _run(tmp_path, f"{name}-direct", direct)
+        walker = _Walker(script=direct.log, back_at=len(direct.log),
+                         abandon=_mode1_answers(task, lib))
+    else:
+        walker = _Walker(dict(answers, **{"mode.pick": ["D", "1"],
+                                          "review.action": ["d", "b", "r"]}))
+    return _run(tmp_path, name, walker)
+
+
+@pytest.mark.parametrize("way", ["lt", "b"])
+@pytest.mark.parametrize("scenario,task", [("S2", "archive_tiff"), ("S3", "reencode_jpeg"),
+                                           ("S8", "archive_tiff")])
+def test_t933_an_abandoned_d_leaves_nothing_in_the_task_memory(env, tmp_path, monkeypatch,
+                                                                scenario, task, way):
+    got, menu = _abandoned_after_dry_run(tmp_path, monkeypatch, env, scenario, task, way, "t1")
+    assert "--delete-source" in got["argv"][0] and "--dry-run" in got["argv"][0]
+    final = list(got["argv"][-1])
+    assert final[final.index("--mode") + 1] == "1" and not (set(final) & DELETE_FLAGS)
+    entry = _task_entry(got, task)
+    assert entry and not any(entry.get(f) for f in D_FIELDS), entry
+    # "Repeat last job" runs that mode-1 job, nothing of the [D].
+    menu._ui = wp.ScriptedUI(dict(SESSION_ANSWERS))
+    del _CALLS[:]
+    menu._run_saved_session(menu.config.session_snapshot(), STATUS)
+    assert _CALLS and list(_CALLS[-1])[2:] == final[2:]
+
+
+@pytest.mark.parametrize("way", ["lt", "b"])
+def test_t933_the_next_d_of_the_task_starts_from_the_scripts(env, tmp_path, monkeypatch, way):
+    _abandoned_after_dry_run(tmp_path, monkeypatch, env, "S2", "archive_tiff", way, "t2")
+    answers, _m = _s2(tmp_path, env, monkeypatch)
+    nxt = _Walker(dict(answers, **{"delete.skipped": None, "delete.provenance": None,
+                                   "delete.adopt_scan": None, "review.action": ["d", "q"]}))
+    got, _m = _run(tmp_path, "t2", nxt)
+    cmd = list(got["argv"][-1])
+    assert "--delete-source" in cmd and "--delete-skipped" not in cmd, cmd
+    assert _flag_value(cmd, "--provenance") in (
+        None, wp._child_default("jxl_tiff_encoder", "provenance")), cmd
+
+
+def test_t933_control_a_d_job_keeps_its_answers(env, tmp_path, monkeypatch):
+    answers, _m = _s2(tmp_path, env, monkeypatch)
+    answers.update({"delete.provenance": "content", "review.action": ["s", "r"],
+                    "review.preset_name": "D [x] 5%"})
+    got, menu = _run(tmp_path, "t3", _Walker(answers))
+    direct = list(got["argv"][-1])
+    assert "--delete-skipped" in direct and _flag_value(direct, "--provenance") == "content"
+    entry = _task_entry(got, "archive_tiff")
+    assert entry["last_delete_skipped"] is True and entry["last_provenance"] == "content"
+    for session in (menu.config.session_snapshot(),
+                    wp._preset_session(menu.config.config.presets["D [x] 5%"])):
+        menu._ui = wp.ScriptedUI(dict(SESSION_ANSWERS))
+        del _CALLS[:]
+        menu._run_saved_session(session, STATUS)
+        assert _CALLS and list(_CALLS[-1])[2:] == direct[2:]
+    nxt = _Walker(dict(answers, **{"delete.skipped": None, "delete.provenance": None,
+                                   "review.action": ["d", "q"]}))
+    got2, _m = _run(tmp_path, "t3", nxt)
+    cmd = list(got2["argv"][-1])
+    assert "--delete-skipped" in cmd and _flag_value(cmd, "--provenance") == "content"
+
+
+def test_t933_a_preset_saved_after_an_abandoned_d(env, tmp_path, monkeypatch):
+    answers, _m = _s2(tmp_path, env, monkeypatch)
+    walker = _Walker(dict(answers, **{"mode.pick": ["D", "1"],
+                                      "review.action": ["d", "b", "s", "q"],
+                                      "review.preset_name": "P [x] 5%"}))
+    got, _m = _run(tmp_path, "t4", walker)
+    preset = got["config"]["presets"]["P [x] 5%"]
+    assert not any(preset.get(f) for f in D_FIELDS), preset
+    assert not any(preset["job"]["options"].get(f[len("last_"):]) for f in D_FIELDS)
+    assert not (preset.get("last_advanced_options") or {}).get("delete_source")
+    entry = _task_entry(got, "archive_tiff")
+    assert not any(entry.get(f) for f in D_FIELDS), entry
+
+
+def test_t933_a_left_d_layout_does_not_fill_the_d_run(env, tmp_path):
+    """[D] layout 2 + adopt, [d], [b], [D] layout 1 (no provenance question),
+    [r]: the provenance the run did not ask is the task's as the job found it."""
+    w = _Walker({"job.task": TASK_KEY["archive_tiff"], "job.folder": str(env),
+                 "job.exclude": "-", "mode.pick": ["D", "D"], "delete.continue": True,
+                 "delete.layout": ["2", "1"], "delete.sure": True,
+                 "delete.skipped": [True, False], "delete.provenance": "adopt",
+                 "delete.adopt_scan": True, "mode.cfg.output_dir": str(tmp_path / "out [x] 5%"),
+                 "job.quality": "3", "review.action": ["d", "b", "r"]})
+    got, _m = _run(tmp_path, "t5", w)
+    final = list(got["argv"][-1])
+    assert "--delete-source" in final and final[final.index("--mode") + 1] == "1"
+    entry = _task_entry(got, "archive_tiff")
+    assert entry["last_delete_skipped"] is False and entry.get("last_provenance") is None, entry
+
+
+def test_t933_a_left_guard_answer_does_not_fill_the_d_run(env, tmp_path):
+    """Mode 3 with the guard off, [d], [b], [D] layout 1, [r]: the guard the
+    [D] run did not offer is the task's as the job found it."""
+    w = _Walker({"job.task": TASK_KEY["archive_tiff"], "job.folder": str(env),
+                 "job.exclude": "-", "mode.pick": ["3", "D"], "delete.continue": True,
+                 "delete.layout": "1", "delete.sure": True, "delete.skipped": False,
+                 "job.quality": "3", "review.overwrite_guard": False,
+                 "review.action": [lambda w: w.row("Overwrite guard"), "d", "b", "r"]})
+    got, _m = _run(tmp_path, "t6", w)
+    assert "--no-overwrite-guard" in got["argv"][0]
+    assert "--delete-source" in got["argv"][-1]
+    assert _task_entry(got, "archive_tiff").get("last_overwrite_guard") is None
+
+
+def test_t933_control_a_sync_between_two_d_jobs_keeps_the_answers(env, tmp_path, monkeypatch):
+    """rc5 (#704-#709), kept by the owner's call: a real [D] run, then a job
+    of the same task without [D] (mode 1), then a new [D] — Enter there gives
+    the real [D]'s answers."""
+    answers, _m = _s2(tmp_path, env, monkeypatch)
+    answers["delete.provenance"] = "content"
+    first, _m = _run(tmp_path, "t7", _Walker(answers))                         # [D], [r]
+    assert "--delete-skipped" in first["argv"][-1]
+    got, _m = _run(tmp_path, "t7", _Walker(_mode1_answers("archive_tiff", env)))
+    assert not (set(got["argv"][-1]) & DELETE_FLAGS)
+    entry = _task_entry(got, "archive_tiff")
+    assert entry["last_delete_skipped"] is True and entry["last_provenance"] == "content", entry
+    nxt = _Walker(dict(answers, **{"delete.skipped": None, "delete.provenance": None,
+                                   "review.action": ["d", "q"]}))
+    got2, _m = _run(tmp_path, "t7", nxt)
+    cmd = list(got2["argv"][-1])
+    assert "--delete-skipped" in cmd and _flag_value(cmd, "--provenance") == "content", cmd
+
+
+def test_t933_a_folder_list_whose_delete_was_left(env, tmp_path, monkeypatch):
+    answers, manifest = _s7(tmp_path, env, monkeypatch)
+    answers.update({"manifest.delete": [True, False], "review.action": ["d", "b", "r"]})
+    got, _m = _run(tmp_path, "t9", _Walker(answers), manifest=True)
+    assert any("--delete-source" in cmd and "--dry-run" in cmd for cmd in got["argv"])
+    runs = [cmd for cmd in got["argv"] if "--dry-run" not in cmd]
+    assert runs and not any(set(cmd) & DELETE_FLAGS for cmd in runs)
+    entry = _task_entry(got, "archive_tiff")
+    assert not any(entry.get(f) for f in D_FIELDS), entry
+
+def test_t933_back_to_the_task_after_a_dry_run(env, tmp_path):
+    """S2's [D], [d], '<' page by page back to the task, the same task, mode 1,
+    [r]: the task page reads the memory as the JOB started, not the [d]'s."""
+    w = _Walker({"job.task": TASK_KEY["archive_tiff"],
+                 "job.folder": [str(env), "<", str(env)], "job.exclude": "-",
+                 "mode.pick": ["D", "<", "1"], "delete.continue": True, "delete.layout": "2",
+                 "delete.sure": True, "delete.skipped": True, "delete.provenance": "adopt",
+                 "delete.adopt_scan": True,
+                 "mode.cfg.output_dir": [str(tmp_path / "out [x] 5%"), "<"],
+                 "job.quality": ["3", "<", None], "review.action": ["d", "<", "r"]})
+    got, _m = _run(tmp_path, "t10", w)
+    assert w.asked.count("job.task") == 2, w.asked
+    final = list(got["argv"][-1])
+    assert final[final.index("--mode") + 1] == "1" and not (set(final) & DELETE_FLAGS)
+    entry = _task_entry(got, "archive_tiff")
+    assert entry and not any(entry.get(f) for f in D_FIELDS), entry

@@ -1669,7 +1669,12 @@ changes first.
   value on a new-job path goes through `_task_memory`. **The last job saved
   is the run:** `_RUN_SCOPED_SESSION_FIELDS` are cleared before each save and
   `_pending_session_fields` are read, not popped — [s], [d] and [r] each save
-  the same job (#706, #707). The legacy shortcut of `_task_memory` (a config
+  the same job (#706, #707). Each of those saves builds its task's entry
+  from the memory as the JOB started (`workflow['_task_memory_before']`, set
+  by `new_job_flow`'s task page), never from an earlier save of the same job
+  (#933): a `[D]` or a guard answer of a path left after a `[d]` leaves
+  nothing, while a sync between two real `[D]` jobs still keeps the `[D]`
+  answers (`_DELETE_ANSWER_FIELDS`, rc5; the owner's call). The legacy shortcut of `_task_memory` (a config
   with no task memory at all) never applies to a conversion two tasks share
   (`_CONVERSIONS_OF_TWO_TASKS`, #717). A mode-6/7/99 job saves the export
   marker it ran with, even the wrapper's (#720). Menu 9's TIFF distance is

@@ -170,7 +170,9 @@ taken when it was entered, so no answer of the abandoned path reaches the job.
 On the review `[<]` is the previous step and `[b]` still the mode step; inside
 one of its questions `<` cancels that question. Elsewhere, and while a job
 runs (the HHMM, "delete already-converted originals anyway?"), `<` is refused.
-No command line changes.
+No command line changes. A `[D]` left after a dry run (`[d]`, then back)
+leaves nothing in its task's memory: the next `[D]` of the task starts from
+its last real `[D]` job, or from the scripts' settings (#933).
 
 ## v2.31.1-dev12
 
