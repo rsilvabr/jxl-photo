@@ -167,7 +167,7 @@ py jxl_recompressor.py "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run   #
 
 ## Good to know
 
-- **Lossy is the default** (`--distance 0.1`, near-lossless, about a tenth of the TIFF); use `--distance 0` for a bit-exact archive. cjxl 0.12 and newer treat every distance up to 0.05 as 0.05. [More](docs/behavior_and_limitations.md#lossy-is-the-default---distance-01)
+- **Lossy is the default** (`--distance 0.1`, near-lossless, about a tenth of the TIFF); use `--distance 0` for a bit-exact archive. Above 0, cjxl 0.12 and newer never go below 0.05 (0.01 is encoded as 0.05). [More](docs/behavior_and_limitations.md#lossy-is-the-default---distance-01)
 - **Every page of a multi-page TIFF is converted by default**, embedded previews included, except Capture One's. [More](docs/behavior_and_limitations.md#multi-page-tiffs-every-page-is-converted-by-default)
 - **8-bit TIFFs and film scans are archived lossless** by default; SilverFast recognises the IR channel and dust removal after the round trip, other scanner programs were not tested — try one file first. [More](docs/guide_archive_tiffs.md#film-scans-and-8-bit-tiffs)
 - **The decoder never overwrites an original TIFF**, nor a decode you edited since. [More](docs/behavior_and_limitations.md#the-decoder-never-overwrites-an-original-tiff)
