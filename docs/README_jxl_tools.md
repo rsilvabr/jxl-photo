@@ -1,464 +1,138 @@
-# jxl_photo.py
+# jxl_photo.py — the wizard
 
-Interactive wrapper for the JPEG XL processing toolkit. Provides a **wizard-style menu interface** that guides you through all conversion options — no need to remember CLI flags for each script.
+`jxl_photo.py` is the menu that runs the four scripts for you. You pick a task (archive TIFFs, get them back, make copies, archive JPEGs, ...), a folder, where the outputs go and a quality; the last screen shows every option with its value and where that value came from, and runs the job. Nothing it does is out of reach of the scripts themselves: the review's `[c]` prints the exact command line.
 
-Handles TIFF → JXL, JXL → TIFF, JXL → JXL (smaller or colour-converted copies), JPEG → JXL, JXL → JPEG and JXL → PNG conversions through one menu, with settings that persist between runs.
+In short: run `py jxl_photo.py`, press `1`, answer four questions (Enter takes the default), check the review, press `d` for a dry run or `r` to run. A job you like can be saved as a preset and run again from the menu or from a scheduled task. Deleting the originals is never a default: it is chosen with `[D]` in the mode step and confirmed with the current time.
 
-* * *
-
-## Requirements
-
-```
-Python 3.9+
-rich            (optional — enables fancy UI, auto-detected)
-tifffile        (for TIFF workflows)
-numpy           (tifffile dependency)
-imagecodecs     (for LZW/ZIP compressed TIFFs)
-pillow          (JPEG preview in decoded TIFFs, derivatives)
-cjxl / djxl →  https://github.com/libjxl/libjxl/releases
-exiftool    →  https://exiftool.org
-ImageMagick →  https://imagemagick.org  (for JXL -> JPEG/PNG ICC conversion)
-```
-
-If `rich` is not installed, the tool falls back to plain text mode automatically.
-
-Download, PATH and the checks: [install.md](install.md)
-in the main README. The menu's status bar then shows what it found.
+Every setting and option of the scripts, with its default: [settings.md](settings.md). Where each mode writes: [modes.md](modes.md).
 
 * * *
 
 ## Quick start
 
 ```powershell
-# Just run — dependency check happens automatically
 py jxl_photo.py
 ```
 
-The tool shows a status bar with all detected dependencies (`cjxl/djxl` turns into a warning when `jxlinfo`, which ships beside them, is missing), then presents the main menu:
+The wizard needs Python 3.9 or newer, the libjxl tools (`cjxl`, `djxl`, `jxlinfo`), ExifTool, and for TIFF jobs `tifffile`, `numpy` and `imagecodecs`; ImageMagick and Pillow for copies with another profile, size or sharpening. `rich` is optional: without it the wizard runs in plain text with the same questions. How to install and check them: [install.md](install.md), or `py jxl_photo.py setup` ([below](#setup-the-tools-on-path-and-the-python-packages)).
+
+At start it checks the tools, then shows the main menu:
 
 ```
-╭───────────────────────────────────────────── JXL Tools Environment ────────────────────────────────────────────────╮
-│ [✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] pillow | [✓] imagecodecs | [✓] rich                    │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭───────────────────────────────────────────────────── Main Menu ────────────────────────────────────────────────────╮
-│     CONVERT                                                                                                        │
-│  1  New job: archive, restore, export, recompress...                                                               │
-│  2  Repeat last job (manifest: manifest_library.csv)                                                               │
-│  3  Presets (2 saved)                                                                                              │
-│  4  Folder list (manifest): run a CSV of folders                                                                   │
-│     MAINTAIN                                                                                                       │
-│  5  Renamed or moved folders: fix the masters' path records                                                        │
-│  6  Explorer thumbnails for existing JXLs (jxl-thumb)                                                              │
-│  7  JPEG archives (jbrd): audit, repair, EXIF for IrfanView                                                        │
-│  8  Reset the encoder's ICC test cache                                                                             │
-│     SETTINGS                                                                                                       │
-│  9  Settings: wrapper defaults, script settings, reset, move                                                       │
-│  D  Dependencies and new releases: check again                                                                     │
-│  0  Exit                                                                                                           │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+┌────────────────────────────────── jxl-photo 2.31.0 — tools found ─────────────────────────────────────────┐
+│ [✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] imagecodecs | [✓] pillow | [✓] rich        │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────── Main Menu ────────────────────────────────────────────────┐
+│     CONVERT                                                                                               │
+│  1  New job: archive, restore, export, recompress...                                                      │
+│  2  Repeat last job: Archive TIFFs as JXL masters, mode 6, 250118_山の写真 [FINAL]                        │
+│  3  Presets (1 saved)                                                                                     │
+│  4  Folder list (manifest): run a CSV of folders                                                          │
+│     MAINTAIN                                                                                              │
+│  5  Renamed or moved folders: fix the masters' path records                                               │
+│  6  Explorer thumbnails for existing JXLs (jxl-thumb)                                                     │
+│  7  JPEG archives (jbrd): audit, repair, EXIF for IrfanView                                               │
+│  8  Reset the encoder's ICC test cache                                                                    │
+│     SETTINGS                                                                                              │
+│  9  Settings: wrapper defaults, script settings, reset, move                                              │
+│  D  Dependencies and new releases: check again                                                            │
+│  0  Exit                                                                                                  │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**A typical job:**
+A typical job:
+
 ```
-[1] New job
-  Task      → 1  Archive TIFFs as JXL masters
-  Folder    → F:\Photos\2024
-  Mode      → 7 (below _EXPORT, one subfolder)  [A] analyses the folder and suggests one
-  Quality   → 3  d=0.1 — near-lossless (recommended)   (Enter = your default distance)
-  Review    → every option with its value and where it came from;
-              [r] runs it, [d] runs it dry first and comes back
+1  New job
+   Task     1  Archive TIFFs as JXL masters
+   Folder   F:\Photos\2024
+   Mode     7  below _EXPORT, one subfolder     ([A] analyses the folder and suggests one)
+   Quality  3  d=0.1 — near-lossless            (Enter = your default distance)
+   Review   every option, its value and where it came from;
+            [d] runs it dry first and comes back, [r] runs it
 ```
 
-> **Tip:** Values shown in **blue/cyan** (Rich) or between `[brackets]`/`(parentheses)` are defaults. Just press `Enter` to accept!
->
-> A yes/no question takes `y`, `yes`, `s` or `sim` for yes and `n`, `no`, `nao` or `não` for no, in either screen; `Enter` is its default, and any other answer asks again (until v2.29.0 the plain screen read any answer not starting with `n` as yes on a `[Y/n]` question).
+Enter takes the value shown in brackets or parentheses. A yes/no question takes `y`, `yes`, `s` or `sim` for yes and `n`, `no`, `nao` or `não` for no; any other answer asks again.
 
 * * *
 
-## Main menu options
+## Main menu
 
-| # | Option | Description |
-|---|--------|-------------|
-| `1` | New job | Pick a task (archive TIFFs, restore TIFFs, smaller/resized JXL copies, export JPEGs or PNGs, archive JPEGs bit-exact, get the original JPEGs back, re-encode JPEGs lossy), a folder, a mode and a quality, then the [review](#the-review-screen) |
-| `2` | Repeat last job | Re-run the previous job with the same settings. **Manifest runs are repeatable too**: the entry reads `Repeat last job (manifest: <file>.csv)`, skips the input-folder question and re-reads the CSV, so edits you made in Excel between runs are picked up. It is disabled only while that CSV is missing. You are still asked overwrite/sync (default: sync) and dry-run every time |
-| `3` | Presets | Save a job under a name and re-run it later (also `[s]` on the review). See below |
-| `4` | Folder list (manifest) | Pick a task, then a manifest CSV (one folder per row), then the review. A manifest is generated from a folder with `[A]` then `[P]` in the mode step of a New job — see [Running a list of folders](#running-a-list-of-folders-manifest) |
-| `5` | Renamed or moved folders | After a folder of TIFFs was renamed or moved, the masters' path record names the old place and the overwrite guard refuses to re-encode them. This rewrites the record of every master whose TIFF is unchanged — nothing is re-encoded, file dates are kept, masters whose TIFF changed are listed and left alone. Dry run first, then asks. Runs `jxl_tiff_encoder.py <folder> --mode N --restamp-moved` ([details](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)) |
-| `6` | Explorer thumbnails for existing JXLs | Stores or renews the small thumbnail [jxl-thumb](https://github.com/rsilvabr/jxl-thumb) shows in Explorer, in JXLs that already exist (a folder, with or without subfolders): automatic (recommended: every file when jxl-thumb is installed, lossless files only otherwise), every file, or remove them. Re-encodes nothing; each file keeps its modified date, so syncs are not fooled. A dry run is the default answer (since 2.31.1-dev8), like menus 5 and 7. Runs `jxl_recompressor.py --refresh-explorer-thumbnails` ([details](README_jxl_recompressor.md#explorer-thumbnails-for-existing-files---refresh-explorer-thumbnails)) |
-| `7` | JPEG archives (jbrd) | Audit/repair lossless JPEG → JXL files: those whose bit-exact JPEG recovery broke (v2.0.0–v2.0.3 wrote XMP markers into jbrd containers), and those whose EXIF IrfanView cannot read (compressed, as the transcoder wrote it before v2.19.2). Audit (dry run) is the default; every repair works on a copy and only replaces a file when the copy provably rebuilds the same JPEG. It takes a folder or a single `.jxl`; an archive with its `checksums.md5` line is "OK" only when it rebuilds the JPEG that line names |
-| `8` | Reset the ICC test cache | The encoder's cautious ICC strategy remembers, per profile and cjxl version, whether a profile survives a lossy encode; clearing it makes the next lossy run test each profile again (after a libjxl update, or to re-check a profile). Runs `jxl_tiff_encoder.py --clear-icc-cache` |
-| `9` | Settings | `1` the wrapper's defaults ([below](#settings-menu-9)), `2` the scripts' own settings ([Script settings](#script-settings-menu-9-option-2)), `3` reset all settings (delete the config and start fresh: it says how many presets go, and keeps a copy as `<config>.bak`), `4` move the settings file (script folder ↔ user profile) |
-| `D` | Dependencies | Re-scan all tools and libraries |
-| `0` | Exit | Quit |
+| # | Option | What it does |
+|---|---|---|
+| `1` | New job | Task, folder, mode, quality, then [the review](#the-review-screen). [Below](#new-job-menu-1) |
+| `2` | Repeat last job | Runs the last job again with its settings. It asks the folder (Enter = the same), sync or overwrite (Enter = sync) and dry run, every time. A folder-list job re-reads its CSV, so edits made since are taken; while the CSV is missing the entry says so and cannot be chosen |
+| `3` | Presets | Saved jobs under a name. [Below](#repeat-last-job-and-presets) |
+| `4` | Folder list (manifest) | A task, then a CSV with one folder per row. [Below](#running-a-list-of-folders-manifest) |
+| `5` | Renamed or moved folders | Rewrites the path record of masters whose TIFF folder was renamed or moved. [Maintenance menus](#maintenance-menus) |
+| `6` | Explorer thumbnails | Writes, renews or removes the thumbnail jxl-thumb shows, in existing JXLs. [Maintenance menus](#maintenance-menus) |
+| `7` | JPEG archives (jbrd) | Audits and repairs lossless JPEG archives. [Maintenance menus](#maintenance-menus) |
+| `8` | Reset the ICC test cache | The next lossy encode tests each colour profile again. [Maintenance menus](#maintenance-menus) |
+| `9` | Settings | The wizard's defaults, the scripts' settings, reset, move the file. [Below](#settings-menu-9) |
+| `D` | Dependencies | Looks for the tools again and asks GitHub about a new release; then offers the [setup](#setup-the-tools-on-path-and-the-python-packages) |
+| `0` | Exit | |
 
-Letters are taken in either case (`d`, `D`). The letters of v2.22.0_beta1's
-menus still work: `R` = 5, `C` = 8, `S` = the script settings.
+Letters are taken in either case. The older letters still work: `R` = 5, `C` = 8, `S` = the script settings.
 
-The stored workflow is validated before a repeat or a preset replays it: the
-config is plain JSON you can hand-edit, so not just the numbers (mode, workers,
-distance, ...) but also the enumerated values (bit depth, provenance,
-multi-page policy, compression, depth policy, conversion type, ICC profile)
-are checked. A corrupt value is **refused with the reason**, not defaulted and
-not passed to a child as a command line nobody typed. That includes the two
-fields that pick WHICH script runs (`last_origin_format`/`last_dest_format`):
-an unknown value there is refused instead of routing the run to the wrong
-script while the panel still shows the direction you expected — and, since
-2.31.1-dev8, a conversion type that is not one of a task of that direction
-(a JPEG → JXL job holding `jxl_recompress` ran the transcoder in its auto
-mode, both directions).
+**A saved job is checked before it runs.** The settings file is plain JSON you can edit by hand, so a repeat or a preset checks every stored value first: the numbers (mode, workers, distance, ...), the named choices (bit depth, provenance, multi-page policy, compression, depth policy, ICC profile), which script the job runs (`last_origin_format`, `last_dest_format`), and that its conversion type belongs to a task of that direction. A value that does not fit is refused with the reason, and nothing starts; it is never replaced by a default nor passed to a script as a command line nobody typed. A preset saved by a newer version of the toolkit runs from its saved settings, with a warning that anything newer in it is ignored.
 
-A preset saved by a newer version of the toolkit is replayed from its saved
-settings, with a warning. An adoption without the scan (`--no-adopt-scan`,
-answered in `[D]`) is for that run only: it is never saved with the job or a
-preset, and a repeat verifies each adoption — the panel says so, and says
-"Delete already-converted: ON" and the provenance check when they apply.
-
-The settings file is read even when an editor saved it with a BOM. One that
-cannot be read is kept as `<file>.corrupt-<date>-<time>` before the wizard
-starts from the defaults (it used to be written over at the next save, every
-preset lost). Two wizard windows open at once keep each other's presets: each
-save reads the file again and changes only what that window changed.
-
-### Presets (menu 3)
-
-`Repeat last job` only ever remembers **one** run. Presets let several
-recurring jobs coexist — a nightly manifest sync, a per-shoot conversion — each
-under its own name:
-
-```
---- Presets ---
-  1. nightly-sync
-     TIFF->JXL | manifest: manifest_2026.csv | workers 12 | d=0.05
-  2. shoot-inplace
-     TIFF->JXL | mode 6 | G:\2026 | workers 8 | d=0.05
-[number] run | [S] save last workflow as preset | [D] delete | [B] back
-```
-
-- **`[S]`** snapshots whatever ran last (including a manifest run) under a name
-  you choose, so it stops being affected by later runs.
-- **`[number]`** runs a preset. It goes through exactly the same questions as
-  `Repeat last job`: overwrite/sync (default sync) and dry-run are always
-  asked, never inherited.
-- Presets live in the same `~/.jxl_tools_config.json` as the rest of the settings.
-
-#### Running a preset unattended (Task Scheduler / cron)
-
-```powershell
-py jxl_photo.py --list-presets                    # names + what each one does
-py jxl_photo.py --run-preset nightly-sync         # runs it, no menu, no prompts
-py jxl_photo.py --run-preset nightly-sync --dry-run
-py jxl_photo.py --run-preset nightly-sync --overwrite
-```
-
-`--list-presets` is read-only and works even with no codecs installed — useful
-for checking what a config carries before copying it to another machine.
-
-The other command-line flags are `--version` (print the toolkit version and
-exit) and `--recheck`, which re-runs the dependency detection
-(cjxl/djxl/exiftool/ImageMagick) and refreshes what the status line at the top
-of the menu reports — use it after installing or moving a tool, instead of
-wondering why the menu still shows it as missing.
-
-At startup the wrapper also warns, without blocking, when a script in its folder
-carries a different `TOOLKIT_VERSION` than itself — a copy forgotten during an
-update. Each output records the version of the script that wrote it in its
-`xmpMM:History`, so such a mix would otherwise only show up in the files.
-
-`--run-preset` runs once and exits — safe to point a scheduled task at, since it
-never waits on stdin.
-
-| | |
-|---|---|
-| **Default** | sync (reconvert only what is newer). `--overwrite` redoes everything |
-| **Dry-run** | off unless you pass `--dry-run`. It is **never** inherited from the stored run — a saved simulation does not silently make the scheduled job a simulation, nor the other way round |
-| **Exit code** | `0` ran, `1` failed or refused, `2` no such preset (available names are printed) |
-
-`--overwrite` and `--dry-run` are rejected without `--run-preset`, rather than
-silently ignored — a stray `--dry-run` that did nothing would mean a real
-conversion for someone who asked for a simulation.
-
-##### Scheduling on Windows (Task Scheduler)
-
-One line — it works the same in `cmd` and in PowerShell (a `^` line
-continuation does **not** work in PowerShell, and a long line pasted from a
-narrow window can arrive broken in two, so keep it on one line):
-
-```text
-schtasks /Create /TN "jxl-photo nightly" /SC DAILY /ST 03:00 /RL LIMITED /TR "cmd /k cd /d C:\tools\jxl-photo && py jxl_photo.py --run-preset nightly-sync"
-```
-
-`cmd /k` keeps the window open when the run ends, so you see the result and any
-error the next morning — see [Keep the window open](#keep-the-window-open--or-a-failed-run-goes-unseen)
-for why that matters. The `cd /d` matters too — see *Start in* below. Or use the
-task editor: *Create Task → Actions → New → Start a program*:
-
-- **Program/script:** `cmd`
-- **Add arguments:** `/k py jxl_photo.py --run-preset "nightly-sync"` — quote a
-  name that contains spaces (`--run-preset "SYNC PHOTOS"`)
-- **Start in:** the folder where `jxl_photo.py` lives. **Do not leave this
-  blank**: `py jxl_photo.py` is looked up in it, so a blank field (which
-  starts the task in `C:\Windows\System32`) makes every run fail at once with
-  `can't open file ... jxl_photo.py` and exit code 2 — the same code as
-  "no such preset". The logs themselves always land in `Logs\` next to the
-  scripts.
-
-##### Several presets in one scheduled run (a `.cmd` file)
-
-One scheduled task can run any number of presets, in order, from a small batch
-file. That is how a library with several workflows stays in sync with one
-task — e.g. the TIFF masters, then light copies made FROM those masters (they
-must run after the masters of the same night), then a JPEG folder. Save this as
-`run_scheduled_presets.cmd` in the folder where `jxl_photo.py` lives:
-
-```bat
-@echo off
-rem One block per preset, in the order they must run.
-cd /d "%~dp0"
-
-echo === %date% %time%  SYNC PHOTOS
-py jxl_photo.py --run-preset "SYNC PHOTOS"
-echo === exit code %errorlevel%
-
-echo === %date% %time%  MOBILE
-py jxl_photo.py --run-preset "MOBILE"
-echo === exit code %errorlevel%
-
-rem py jxl_photo.py --run-preset "OUTTAKES JPEG"
-echo === %date% %time%  done
-```
-
-- **The `echo` lines are the morning report.** With the window kept open
-  (`cmd /k`, below), each preset ends in one line — `exit code 0` ran,
-  `1` something failed or was refused, `2` no such preset — so a glance at the
-  bottom of the window tells you whether to scroll up. They are optional; the
-  two `py` lines alone work the same.
-- **Order matters** when one preset reads what another writes: masters first,
-  derivatives (`--output-icc`/resize/a lighter distance) after.
-- **Each line runs even if the one before failed** — every preset is its own
-  run with its own log, so one bad folder does not cancel the others. (Join
-  lines with `&&` only if a failure must stop everything after it.)
-- **`rem` disables a line** without deleting it — handy for a preset you only
-  want after a backup.
-- `cd /d "%~dp0"` makes the batch work from wherever it is started (logs land
-  in `Logs\` next to the scripts), so the task needs no *Start in*.
-- **Do not list presets that delete sources**: they are refused unattended
-  (exit 1) and only clutter the log. Run those from the menu.
-
-Then point one task at the batch file — again one line, `cmd` or PowerShell
-(the example runs every Saturday at 23:30; `/SC DAILY` for every night):
-
-```text
-schtasks /Create /TN "jxl-photo" /SC WEEKLY /D SAT /ST 23:30 /RL LIMITED /TR "cmd /k C:\tools\jxl-photo\run_scheduled_presets.cmd"
-```
-
-- **A task you already have**: `schtasks /Change /TN "jxl-photo" /TR "cmd /k
-  C:\tools\jxl-photo\run_scheduled_presets.cmd"` replaces only what it runs
-  (the schedule stays). If it asks for the *run as* password, just press
-  Enter — the task stays "run only when logged on". *Access denied* means the
-  task was created by an administrator: run the console as administrator — or
-  save that one line as a `.cmd` file and use *right-click → Run as
-  administrator*.
-- **Keep the path free of spaces** (`C:\tools\jxl-photo`), or the quoting
-  inside `/TR` gets fiddly; the task editor (*Actions → Edit*) takes any path.
-- **`/k`, not `/c`** — see the next section.
-- **Leave "random delay" off** in the task's trigger: with *Delay task for up
-  to 1 day* the run can start any time in the 24 hours after the time you set.
-
-##### Keep the window open — or a failed run goes unseen
-
-A scheduled run has nobody watching it. With `cmd /c` — or with **Program**
-`py` in the task editor — the console window closes the moment the run ends,
-**including when it failed**. Everything is still written to `Logs\`, but
-nobody opens the logs after every run: a preset that starts failing one night
-(a moved or unplugged drive, a full disk, a safety abort, a batch of
-out-of-memory errors) keeps failing quietly, night after night, until you
-happen to look for a file that was never written.
-
-That is why every example on this page uses **`cmd /k`**: the window **stays
-open** after the run, with the run summary and every error on screen, until you
-close it. The next morning the window on your desktop *is* the report — a
-failure is in front of you instead of buried in a log.
-
-Setting it up:
-
-- **New task, one line:** `/TR "cmd /k ..."`, as in the examples above.
-- **A task you already have:** `schtasks /Change /TN "<task name>" /TR "cmd /k
-  C:\tools\jxl-photo\run_scheduled_presets.cmd"` changes only what it runs —
-  or in the task editor, *Actions → Edit*: **Program/script** `cmd`, **Add
-  arguments** `/k ` followed by what it ran before.
-- **In a `.cmd` file**, the `echo === exit code %errorlevel%` line after each
-  preset (example above) gives one verdict per preset at the bottom of the
-  window.
-
-Three things to know:
-
-- **The window only appears when the task runs as you, while you are logged
-  on** — *General → Run only when user is logged on*, which is what
-  `schtasks /Create` without `/RU` sets up. A task set to *Run whether user is
-  logged on or not* runs in a hidden session: no window at all, whatever `/k`
-  says. On nights it runs, lock the screen instead of signing out.
-- **Close the window once you have read it.** While it is open the task counts
-  as *Running*, and Task Scheduler's default (*Settings → If the task is
-  already running: Do not start a new instance*) skips the next run. That is
-  as much a safeguard as a catch: a failure nobody has looked at holds the next
-  run back instead of piling up behind it. (The same tab's *Stop the task if it
-  runs longer than 3 days* closes a forgotten window eventually.)
-- **`/c` is for a machine nobody reads** — a server, an account nobody logs on
-  to. Then check the exit code in Task Scheduler's *History* (`0x1` = failed,
-  refused or aborted) and the [logs](#logs): every run writes the child's own
-  log, plus a combined wrapper log for manifest runs, and an abort names its
-  culprits there.
-
-##### Run it now, without waiting for the schedule
-
-To test a new task, or to catch up after a night it skipped, start the **task
-itself**. It runs exactly what the schedule would, with the same program, the
-same folder and the same `cmd /k` window:
-
-```text
-schtasks /Run /TN "jxl-photo"
-```
-
-You can also do it from Task Scheduler: right-click the task → **Run**.
-
-- **Close the window of the previous run first.** While that window is open the
-  task still counts as *Running*, and Task Scheduler silently ignores the new
-  start (*Do not start a new instance*, above). `schtasks /Query /TN
-  "jxl-photo"` shows `Running` or `Ready`.
-- **`SUCCESS: Attempted to run` only means the task was started.** The result
-  is in the window it opens, and in the logs.
-
-To run without the task, or to watch a run live, start it in a terminal
-yourself. The window is yours and stays open:
-
-```text
-cd /d C:\tools\jxl-photo
-run_scheduled_presets.cmd
-```
-
-To run a single preset instead, use `py jxl_photo.py --run-preset nightly-sync`.
-Add `--dry-run` to that line to see what the preset would convert without
-writing anything.
-
-> **Presets that delete sources cannot run unattended — in any mode.** A preset
-> with `delete_source` on is refused with an explanation: that confirmation is a
-> typed token, and honouring it automatically would let a scheduled task delete
-> originals on its own. Run it from the menu, or add `--dry-run` to simulate it.
-> (This used to be keyed on mode 8; deleting is available in every mode now, and
-> so is the refusal.)
+**The settings file.** It is read even when an editor saved it with a BOM. One that cannot be read is renamed `<file>.corrupt-<date>-<time>` before the wizard starts from the defaults, so nothing is written over it. Two wizard windows open at once keep each other's presets: each save reads the file again and changes only what that window changed.
 
 * * *
 
 ## New job (menu 1)
 
+A New job is six pages, always in this order: task, folder, mode, mode settings, quality, review. Nothing is saved or started before the review.
+
 ### Task
 
-| Task | Converts | What it is for |
+```
+┌──────────── New job — what do you want to do? ─────────────┐
+│  1  Archive TIFFs as JXL masters               TIFF → JXL  │
+│  2  Restore TIFFs from JXL masters             JXL → TIFF  │
+│  3  Make smaller or resized JXL copies         JXL → JXL   │
+│  4  Export JPEGs for sharing (lossy)           JXL → JPEG  │
+│  5  Export PNGs                                JXL → PNG   │
+│  6  Archive JPEGs losslessly (bit-exact)       JPEG → JXL  │
+│  7  Get the original JPEGs back (bit-exact)    JXL → JPEG  │
+│  8  Re-encode JPEGs lossy                      JPEG → JXL  │
+│  0  back                                                   │
+└────────────────────────────────────────────────────────────┘
+  At any question of a new job, < goes back one step.
+```
+
+| Task | Script | What it is for |
 |---|---|---|
-| Archive TIFFs as JXL masters | TIFF → JXL | The masters, lossless or near-lossless, with the original ICC and every marker the delete gates read |
-| Restore TIFFs from JXL masters | JXL → TIFF | The TIFF back, in the original profile (Roundtrip), with an optional JPEG preview |
-| Make smaller or resized JXL copies | JXL → JXL | `jxl_recompressor.py`: a new distance/effort, or a colour/resize/sharpening derivative |
-| Export JPEGs for sharing (lossy) | JXL → JPEG | Quality, colour conversion, resize, sharpening; the review can switch it to *auto* (bit-exact when the JXL holds a JPEG, else lossy) |
-| Export PNGs | JXL → PNG | 8 or 16 bits |
-| Archive JPEGs losslessly (bit-exact) | JPEG → JXL | About 20% smaller, the original JPEG comes back byte for byte |
-| Get the original JPEGs back (bit-exact) | JXL → JPEG | The bit-exact recovery of JPEG archives; the review can switch it to *auto* |
-| Re-encode JPEGs lossy | JPEG → JXL | A lossy re-encode at a chosen distance |
+| Archive TIFFs as JXL masters | encoder | The masters, lossless or near-lossless, with the original profile and the marks the delete checks read. [Guide](guide_archive_tiffs.md) |
+| Restore TIFFs from JXL masters | decoder | The TIFF back in its original profile, with an optional JPEG preview |
+| Make smaller or resized JXL copies | recompressor | A lighter distance, or a copy with another profile, size or sharpening. [Guide](guide_copies.md) |
+| Export JPEGs for sharing (lossy) | transcoder | Quality, colour conversion, resize, sharpening; the review can switch it to *auto* (the original JPEG when the JXL holds one, else lossy) |
+| Export PNGs | transcoder | 8 or 16 bits; with no answer the PNG takes the master's depth |
+| Archive JPEGs losslessly (bit-exact) | transcoder | About 20 % smaller; the original JPEG comes back byte for byte. [Guide](guide_jpeg_archive.md) |
+| Get the original JPEGs back (bit-exact) | transcoder | The bit-exact recovery; the review can switch it to *auto* |
+| Re-encode JPEGs lossy | transcoder | A lossy JXL at a chosen distance |
 
-A task the PC cannot run is shown with what it needs (`needs tifffile`, `needs
-cjxl`) and refused.
+A task this PC cannot run is shown with what it lacks (`needs tifffile`, `needs cjxl`) and refused.
 
-The quality comes right after the mode, and only where a task has one.
-Archiving TIFFs shows a named list with the typical file size of each
-distance at 45, 24 and 12 MP:
-
-```
-                                                             JXL size from a 16-bit TIFF (typical)
-                                                               45 MP    24 MP    12 MP
-  1  d=0    — lossless                                        173 MB    89 MB    43 MB
-  2  d=0.05 — finest lossy available                           42 MB    21 MB   9.9 MB
-  3  d=0.1  — near-lossless (recommended)                      31 MB    15 MB   7.2 MB
-  4  d=0.5  — high-quality lossy (headroom for later edits)    11 MB   4.9 MB   2.4 MB
-  5  d=0.7  — visually lossless (keeps the grain texture)     7.8 MB   3.7 MB   1.7 MB
-  6  d=1    — visually lossless (JPEG XL's definition)        5.5 MB   2.7 MB   1.2 MB
-  7  your distance (0-25) — shows every distance's size
-  A photo can be half or twice these, depending on its detail and noise.
-  From an 8-bit TIFF: lossless is 43 / 21 / 10 MB (about the size of d=0.05), lossy about the same as above.
-```
-
-`Enter` takes your default distance (0.1 out of the box; Settings → wrapper
-defaults changes it). "Your distance" first shows every distance from 0 to
-25 with its size, then asks for the number, pre-filled with the last one you
-used. Below the list, a note says when film scans or 8-bit TIFFs will get
-another distance in this run (lossless, by default).
-
-Making smaller JXL copies shows the same kind of list for copies: d=0.5,
-0.7 and 1 as above, then d=2 (about quality 79: phones, sharing), d=3 (about
-quality 68: web and social media) and d=5 (about quality 46: screens only).
-Nothing higher: from d=10 libjxl halves the resolution by itself, so a
-smaller copy is better made with a resize.
-JPEG → JXL lossy asks the distance; a JPEG export asks the quality.
-Everything else is on the review.
-
-**Make smaller or resized JXL copies** runs `jxl_recompressor.py`: ICC,
-metadata and provenance markers carried over. Requests that cannot gain
-anything (same or lower distance than the source's recorded `cjxl d=/e=`)
-fall back to a verbatim copy or are skipped, files that were already
-lossy-recompressed once (`gen≥2` in the record — every lossy encoder output is
-born at `gen=1`, so its first recompression is the normal case) trigger the
-regeneration policy (`--on-regeneration`), and a re-encode that comes out
-*larger* keeps the original bytes. JPEG-recoverable JXLs (jbrd) are copied
-verbatim by default. Derivatives (a colour/resize/sharpening recipe) record
-their distance/effort too; the review's options screen sets whether an
-existing derivative is re-derived when those change (untouched: the
-recompressor's `REDERIVE_ON_ENCODE_CHANGE`) and whether a LOWER effort at the
-same distance re-derives too (`REDERIVE_ON_LOWER_EFFORT`).
-
-**Modes 0 and 8 REPLACE the source JXLs** there (the recompressor writes the
-new file over the old one; nothing stays "side by side"). The mode list says
-so and the HHMM token is charged before the run, exactly like a delete;
-`--run-preset` refuses such a preset unattended. In a manifest, a mode-0 row
-whose Destination is empty or equal to its Source is the same in-place run and
-is gated the same way (mode 8 always is). A mode-2 row whose Destination equals
-its Source is refused before the first row runs (since 2.31.1-dev8; the
-recompressor refuses it too): mode 2 would flatten the subfolders into the
-root, next to the originals. The review's "Delete the sources" row of such an
-in-place job says "REPLACES each source JXL in place (originals NOT kept)", and
-Auto Mode never recommends mode 0 or 8 for JXL → JXL (it says what mode 0
-does and recommends a subfolder instead).
+**Make smaller or resized JXL copies** runs the recompressor. A request that cannot gain anything (the same or a lower distance than the file's recorded encode) becomes a verbatim copy or a skip, a file already recompressed lossy once is held by the regeneration policy, a re-encode that comes out larger keeps the original bytes, and a lossless JPEG archive (jbrd) is copied as it is. **Modes 0 and 8 replace the source JXLs in place** for this task: the mode list says so, the review's "Delete the sources" row says "REPLACES each source JXL in place (originals NOT kept)", the current time is asked before the run like a delete, and Auto Mode never recommends either mode. Every rule: [the recompressor](README_jxl_recompressor.md#how-it-decides-what-to-do-with-each-file).
 
 ### Folder
-Enter the folder path containing the files (surrounding quotes are stripped, so Explorer's "Copy as path" works; `%VAR%` and `~` are expanded — the same for every folder question of the wizard: the staging folder of Settings and menus 5, 6 and 7, each checked before anything else is asked).
-
-A New job takes **one** folder here. To run a **list of folders** in a single
-session — `G:\2024`, `G:\2025`, `G:\2026` — use a manifest (see below).
-
-TIFF→JXL and JXL→TIFF runs — and only those; the flag lives only in the
-TIFF encoder and decoder — get one more question right after the folder:
 
 ```
-Exclude folders? (';'-separated folder names, '-' = none; only affects recursive modes)
+Folder with the files:
+Folders to skip (names separated by ';', '-' = none; recursive modes only) (-):
 ```
 
-`-`, `none` or an empty answer means no exclusion; anything else is passed to
-the child as `--exclude-folders` (folder NAMES, relative to the input root —
-see the encoder/decoder READMEs). The default is your **last answer for that
-task** (since 2.31.1-dev8: an *Archive TIFFs* exclusion is no longer the Enter
-of the next *Restore TIFFs*), and
-the answer is asked here — before the mode is known and before the `[D]`
-delete panel counts the files — so that count always matches what the child
-will actually process. The answer is also only **persisted and replayed for
-these two directions**: a stale `last_exclude_folders` left over from a TIFF
-run is not carried into a JPEG/JXL workflow — no child there reads the flag,
-so the stale value can neither shrink a run nor raise the spammy "IGNORED"
-warning on a direction that never asked.
+One folder per job; for several folders in one session, use a [folder list](#running-a-list-of-folders-manifest). Surrounding quotes are taken off (Explorer's "Copy as path" works), and `%VAR%` and `~` are expanded; the same holds at every folder question of the wizard.
+
+The second question comes only for TIFF → JXL and JXL → TIFF, the two scripts that take `--exclude-folders` (folder names, matched below the input folder: [Leaving folders out](modes.md#leaving-folders-out)). Enter keeps the last answer of the same task; `-`, `none` or an empty answer means none. It is asked here, before the mode, so the file count the `[D]` panel shows is the count the script will take.
+
+**A long count says where it is.** In modes 6 and 7, when the transcoder's `EXPORT_JPEG_FOLDER` was renamed, counting the files means comparing same-named JPEGs by their content. When that takes more than 3 s, a grey line every 3 s shows how far it is and the time left:
+`Checking 24 name collision(s) of JPEG files in 'jpeg_back' (EXPORT_JPEG_FOLDER) by their content: 9/24, about 15 s left`, and a last line `24/24, done in 24 s`. The same line appears while a folder list is checked for collisions. A shorter check prints nothing.
 
 ### Going back one step (`<`)
 
-In a New job (menu 1, and menu 4's folder list), typing `<` alone at any
-question goes back one step. A job is made of pages: task → folder → mode →
-mode settings → quality → review. `<` at the first question of a page goes
-back to the previous page that asked something; `<` at a later question of a
-page starts that page again.
+In a New job (menu 1, and menu 4's folder list), typing `<` alone at any question goes back one step. A job is made of pages: task → folder → mode → mode settings → quality → review. `<` at the first question of a page goes back to the previous page that asked something; `<` at a later question of a page starts that page again.
 
 | Page | Its questions | `<` at its first question | `<` at a later one |
 |---|---|---|---|
@@ -469,744 +143,319 @@ page starts that page again.
 | Quality | the quality, your distance | the previous page that asked something | the quality again |
 | Review | the review's own prompt | the previous page that asked something (`[b]` still goes to the mode list) | inside a row, `[x]` or `[s]`: that question is cancelled and nothing changes; on the `[a]` screen, the options already changed stay changed, the one being asked stays as it was |
 
-- Going back never remembers what was typed further on: the pages after it
-  are asked again with their usual defaults, and nothing of the abandoned path
-  (a `[D]`, a mode, an answer) reaches the job.
-- `<` inside `[D]` goes back to the mode list, never one question back: its
-  answers depend on each other and two of them are confirmations.
+- Going back never remembers what was typed further on: the pages after it are asked again with their usual defaults, and nothing of the abandoned path (a `[D]`, a mode, an answer) reaches the job.
+- `<` inside `[D]` goes back to the mode list, never one question back: its answers depend on each other and two of them are confirmations.
 - A folder list written by Auto Mode's `[P]` stays on disk: it was asked for.
-- Outside a New job (the main menu, *Repeat last job*, presets, menus 5–9,
-  `setup`) `<` is refused with one line and the question is asked again.
-  While a job runs it is never a yes: at the HHMM time it is a wrong token,
-  and at "delete already-converted originals anyway?" the question comes back.
-- Only a bare `<` goes back (`<old>` is an answer). An answer that is only `<`
-  cannot be typed in the wizard; a setting or a flag with that value goes in
-  the settings file or on the command line.
+- Outside a New job (the main menu, *Repeat last job*, presets, menus 5–9, `setup`) `<` is refused with one line and the question is asked again. While a job runs it is never a yes: at the HHMM time it is a wrong token, and at "delete already-converted originals anyway?" the question comes back.
+- Only a bare `<` goes back (`<old>` is an answer, and spaces around it do not count). An answer that is only `<` cannot be typed in the wizard; a setting or a flag with that value goes in the settings file or on the command line.
+
+### Mode
+
+```
+   Key   Mode                                  What it does
+     A   Auto Mode                             analyses the folder and recommends a mode
+     0   In-place                              TIFF and JXL side by side in the same folder
+     1   Subfolder                             Creates a 'converted_jxl' subfolder
+     2   Flat → one output folder              Every file from every subfolder in one folder (recursive)
+     3   Recursive subfolders                  Creates 'JXL_16bits' in each subfolder
+     4   Folder rename (suffix swap)           Replaces TIFF with JXL in the folder name
+     5   Sibling folder                        Creates a sibling folder next to each source folder
+     6   Marker _EXPORT (full)                 ONLY the files INSIDE folders matching '_EXPORT' — nothing outside
+     7   Marker _EXPORT (one subfolder)        Like mode 6, but only one subfolder of the marker (asked next; empty = all = mode 6)
+     8   In-place recursive                    JXL next to each source file, all subfolders (originals kept — use [D] to delete)
+     M   Folder list                           run a manifest CSV made before
+     D   Convert and DELETE the originals ⚠️   pick a layout above, then the sources are removed once each output is written and verified
+     ?   Details                               each mode explained, with examples
+```
+
+The folder names in the list are the task's script's (Settings, menu 9 → 2 changes them); the export marker is the wizard's own (menu 9 → 1). What each mode reads and writes, the modes 6/7 rules and what two files on one output do: [modes.md](modes.md). Auto Mode (`A`) counts what the folder holds, recommends a mode and shows where the outputs would go; `[P]` there writes a folder-list CSV of the folder: [Auto Mode](modes.md#auto-mode).
+
+### `[D]` — convert, verify, then delete the originals
+
+Deleting is not a layout, so it is not a mode: `[D]` asks for a layout (`0`–`8`) and arms the delete with it, which on the command line is `--mode 3 --delete-source`. Mode 8 alone keeps your files.
+
+What `[D]` asks, in order:
+
+1. a plain yes/no (default no), so a mistyped `D` costs nothing;
+2. the layout;
+3. the consequence, with the count: "N TIFF file(s) under `<folder>` will be converted to JXL in `<_EXPORT>/16B_JXL/`, and then DELETED from where they are now. Is that what you want?" This is the one that catches a wrong folder;
+4. the pixel check, where the script has one: for TIFF → JXL (the encoder's `VERIFY_ROUNDTRIP`, default `True`) and JXL → JXL (the recompressor's, default `True`) `[D]` says each output is decoded and compared with its source before the source goes, and asks nothing. With that setting off in the script, it asks;
+5. **also delete originals that were already converted?** (default: your last answer for that task, else no). Without it, a source whose output exists from an earlier run is reported as SKIP and kept, so an archive stopped between the encode and the delete could never be finished. With it, such a source is deleted only when its output is checked, and for lossless runs proven identical. On a lossy direction this asks a second, separate confirmation (default no): there the output can only be tied to its source by the provenance mark, which names the file, not its pixels;
+6. in the modes that drop folder structure (2, 4, 5, 6, 7), **how an existing output is matched to its source**: `path` (the recorded location; instant), `content` (also accepts the same bytes, for folders moved since; reads every source) or, TIFF → JXL only, `adopt` (for an archive made before the marks existed: each unmarked output is checked against its TIFF, then stamped; one more question, "Verify each one before adopting?", default yes). Enter takes your last answer for that task, else the script's `PROVENANCE_CHECK` (default: `path`). A mismatch always keeps the source.
+
+What each direction checks before it deletes, and what it never deletes: [What each conversion proves before it deletes](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes). Two inputs that would land on one output stop the run before anything is written.
+
+**The current time (HHMM).** A run that deletes, and a JXL → JXL run in place, asks for the current time as four digits before it starts; a dry run never does. The red line above the question says what this task deletes, and when:
+
+| Task | The confirmation says |
+|---|---|
+| Archive TIFFs | the original TIFFs are deleted, each once its JXL master is written and verified |
+| Restore TIFFs | the source JXL masters are deleted, each once its TIFF is written and verified (JPEG archives are kept) |
+| JXL copies | the source JXLs are deleted, each once its recompressed JXL is written and verified |
+| Archive JPEGs losslessly | the original JPEGs are deleted, each once its JXL is proven to rebuild it bit for bit |
+| Re-encode JPEGs lossy | the original JPEGs are deleted, each once its lossy JXL is written (the JXL does not rebuild the JPEG) |
+| Get the original JPEGs back | the JXL archives are deleted, each once its original JPEG is rebuilt bit for bit; in *auto*, only those, the JXLs converted lossy are kept |
+| Export PNGs (16-bit) | the source JXLs are deleted, each once its 16-bit PNG is written and verified |
+
+A folder list adds "(in every manifest row that deletes)". Before the token of a TIFF → JXL job, the wizard also says which TIFFs the encoder will keep because this run encodes them above its `MASTER_MAX_DISTANCE` (default `0.1`): [the limit](README_jxl_tiff_encoder.md#a-jxl-above-distance-01-does-not-replace-its-tiff-master_max_distance). A JPEG export or an 8-bit PNG never deletes its JXL, and the wizard refuses such a job before the token.
+
+**A delete you did not choose with `[D]` is still a delete.** `--delete-source` typed in the expert flags, or `DELETE_SOURCE = True` at the top of the script, counts the same for every check before the token: the review says "(set in the script)", the HHMM is asked, and a scheduled preset is refused. Next to such a delete, `--no-overwrite-guard`, a copy with another profile, size or sharpening, or any option that never goes with a delete refuses the job before the token. A `--delete-skipped` on a lossy direction asks the same second confirmation as `[D]`, and a "no" there refuses the job.
+
+### Mode settings
+
+- **Modes 6/7:** the export marker (default: the wizard's, `_EXPORT`), then for mode 7 the subfolder inside it (empty = all subfolders, the same as mode 6).
+- **Modes 6/7, for a task that writes JXL, JPEG or PNG under the marker:** the output folder name under it (Enter = the last one of the same task, else the script's: `16B_JXL` for masters, `16B_JXL_small` for JXL copies). This is how one preset writes masters to `_EXPORT/16B_JXL` and another writes copies to `_EXPORT/16B_JXL_sRGB`. The script checks the name (one plain folder name, not the marker, not the input subfolder) and stops with exit 2 and the reason when it cannot use it.
+- **Mode 2:** the output folder (Enter = `output` next to the input folder).
+
+### Quality
+
+Archiving TIFFs shows a list with the typical size of each distance at 45, 24 and 12 MP:
+
+```
+┌────────────────────────────────────── Quality ──────────────────────────────────────┐
+│                                               JXL size from a 16-bit TIFF (typical) │
+│                                                              45 MP   24 MP   12 MP  │
+│  1  d=0    — lossless                                       173 MB   89 MB   43 MB  │
+│  2  d=0.05 — finest lossy available                          42 MB   21 MB  9.9 MB  │
+│  3  d=0.1  — near-lossless (recommended)                     31 MB   15 MB  7.2 MB  │
+│  4  d=0.5  — high-quality lossy (headroom for later edits)   11 MB  4.9 MB  2.4 MB  │
+│  5  d=0.7  — visually lossless (keeps the grain texture)    7.8 MB  3.7 MB  1.7 MB  │
+│  6  d=1    — visually lossless (JPEG XL's definition)       5.5 MB  2.7 MB  1.2 MB  │
+│  7  your distance (0-25) — shows every distance's size                              │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+  A photo can be half or twice these, depending on its detail and noise.
+  From an 8-bit TIFF: lossless is 43 / 21 / 10 MB (about the size of d=0.05), lossy about the same as above.
+```
+
+**Enter takes the distance chosen in Settings (menu 9 → 1); when none was chosen there, it is the encoder's own `CJXL_DISTANCE` (default `0.1`).** "Your distance" first shows every distance from 0 to 25 with its size, then asks the number, starting from the last one used for this task. Below the list, a note says when film scans or 8-bit TIFFs get another distance in this run (lossless, by default: the encoder's `SCAN_DISTANCE` and `EIGHT_BIT_DISTANCE`); the review has a row for each.
+
+The other tasks:
+
+- **JXL copies:** the same kind of list for copies: d=0.5, 0.7 and 1, then d=2 (about quality 79: phones, sharing), d=3 (about quality 68: web and social media) and d=5 (about quality 46: screens only). Enter = the recompressor's `CJXL_DISTANCE` (default `1.0`). Nothing above 5 in the list: from d=10 libjxl halves the resolution by itself, so a smaller copy is better made with a resize.
+- **Re-encode JPEGs lossy:** a distance (Enter: `0.5`, the wizard's own; the transcoder has no distance setting).
+- **Export JPEGs:** a quality, 1–100 (Enter = the transcoder's `JPEG_DEFAULT_QUALITY`, default `95`, unless chosen in Settings).
+- The other tasks ask nothing here.
+
+The effort works the same way: the one chosen in Settings, else the script's `CJXL_EFFORT` (default `7`). A value you never chose follows the script's setting when you change it there (menu 9 → 2).
+
+### The review screen
+
+Every job ends on one screen:
+
+```
+┌────────────────────────────────── Review — Archive TIFFs as JXL masters ──────────────────────────────────┐
+│ Folder    F:\Photos\2024\250118_山の写真 [FINAL]                                                           │
+│ Mode      6 — Marker _EXPORT (full)                                                                       │
+│ Multi-page TIFFs: split — one JXL per page (thumbnail pages kept, except Capture One previews)            │
+│                                                                                                           │
+│    #   Option               Value                                      From                               │
+│  ───────────────────────────────────────────────────────────────────────────────                          │
+│    1   Distance             0.1 — near-lossless                        you                                │
+│    2   Film scans           0 — lossless                               script                             │
+│    3   8-bit TIFFs          lossless up to d=0.1, then the Distance    script                             │
+│    4   Effort               7                                          last job                           │
+│    5   Existing outputs     sync (only newer)                          default                            │
+│    6   Delete the sources   no — to delete, go back [b] and pick [D]   fixed                              │
+│    7   Workers              8                                          last job                           │
+│    8   Staging folder       system default                             settings                           │
+│    9   PNG in RAM           yes                                        script                             │
+│   10   Overwrite guard      on                                         script                             │
+│   11   D50 patch            auto                                       script                             │
+│                                                                                                           │
+│ · Film scans: scanner software, an IR page, or a TIFF without camera EXIF.                                │
+│ · From: you · last job · settings (menu 9 → 1) · script (its own setting) · default (the wizard's) ·      │
+│ fixed (the mode step)                                                                                     │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+Change  [1-11] edit an option listed above   [a] show all options   [/text] search options
+See     [c] command line   [x] expert flags
+Run     [r] RUN   [d] dry run first   [s] save as preset
+Leave   [<] previous step   [b] back to the mode step   [q] cancel
+```
+
+- **The rows** are the essential options of the task: distance or quality, effort, workers, staging, existing outputs (sync or overwrite all), the overwrite guard, and what belongs to the direction (film scans and 8-bit TIFFs, PNG in RAM and the D50 patch for TIFF → JXL; the recompressor's policies and the copy's profile, size and sharpening; JPEG quality, sRGB conversion, PNG depth; TIFF compression, depth, preview and decode mode). A number changes one. A job started with `[r]` at once runs what Enter at every question gives.
+- **The From column:** `you` (changed in this job), `last job` (the last job of the same task), `settings` (menu 9 → 1), `script` (the script's own setting, or the value menu 9 → 2 gave it), `default` (the wizard's), `fixed` (decided in the mode step). The `[D]` answers start from the last job of the task that used `[D]`; a `[D]` left after a dry run leaves nothing behind. The staging folder, the workers, the folder and its exclusions are the last job's whatever its task: they describe the PC and the library.
+- **What is not offered says why:** no copy with another profile, size or sharpening in place (modes 0/8) or with `[D]`, because such a copy never deletes its source.
+- **`[a]` all options, `[/text]` search:** every option the job's script takes for this direction, grouped (existing outputs, deletion, multi-page, colour, metadata, copies, files, performance), with its value and its flag. A choice made of numbers is typed as the number (`1` = `--buffering 1`, `-` = the script's value). The delete rules are shown but chosen with `[D]`. An option that relaxes a safety check (`--allow-incomplete-groups`) asks first. Options that cannot go together are refused here and again before the run: `--restamp-then-sync` never with a delete or Overwrite, `--allow-incomplete-groups` only with a delete. What you set is listed on the review (`Options: --buffering 1, --scan-scope raw`) and saved with the job and its presets.
+- **`[c]`** prints the exact command line the run will start (a folder list prints each row's when it runs).
+- **`[x]` expert flags** are added last, so they win. They are checked against the script's own command line at once: a typo, another script's flag, a value outside its choices, a `--mode` (the mode is chosen in the mode step), a word without `--` (the script would take it as its output folder) and a maintenance switch (`--restamp-moved`, `--refresh-explorer-thumbnails`, `--repair-jbrd`, `--clear-icc-cache`: menus 5–8) are refused with the reason. A quoted value keeps its spaces (`--staging="D:\my temp"`). A recompressor policy set to `ask` (`--on-downgrade`, `--on-regeneration`, `--on-unknown`, `--on-scan`) is refused: under the wizard nobody can answer. Before the HHMM the whole command line is also parsed by the script, so a value it refuses stops the job with the script's own words.
+- **`[d]`** runs the job as a dry run and comes back to the review; **`[r]`** runs it. Both save it as the last job. **`[s]`** saves it as a preset (and as the last job) without running it. **`[<]`** goes back to the previous page, **`[b]`** to the mode step (for `[D]`, another mode or a folder list), **`[q]`** cancels.
+
+**Heavy settings and `--buffering 1`.** At effort 7 with distance 3 or more, effort 8–9 above distance 0.5, and effort 10, cjxl encodes the whole image at once and needs several times the memory, so the run lowers its workers. `--buffering 1` (on the `[a]` screen) keeps such a setting on the light path, saved with the preset: [Streaming vs whole-image](README_jxl_recompressor.md#streaming-vs-whole-image-what---buffering-1-costs-measured), [the whole-image threshold](README_jxl_tiff_encoder.md#exception-the-whole-image-threshold).
+
+**Ctrl+C while a job runs.** The first press lets the script finish the files in progress and print its summary, then the wizard ends (`Cancelled (Ctrl+C).`, exit 130); no source is deleted after it. A second press stops the script now: it ends the programs it started, and the wizard ends what is left after 15 s. A third press ends it at once. The codecs and ExifTool do not receive the press themselves, so the files in progress really finish after the first one. Ctrl+Break, or closing the window, stops everything at once. More: [stopping a run](guide_delete_safely.md#stopping-a-run).
+
+* * *
+
+## Repeat last job and presets
+
+**Repeat last job** (menu 2) shows the last job, then asks the folder (Enter = the same), existing outputs (`1` overwrite all, `2` sync; Enter = sync), "Run it as a dry run only?" (default no) and "Run this job?". A folder-list job skips the folder question and reads its CSV again.
+
+**Presets** (menu 3) keep several jobs side by side, each under its own name:
+
+```
+┌───────────────────────────────────────── Presets ─────────────────────────────────────────┐
+│   #   Name           Job                                                    Saved         │
+│   1   NIGHTLY SYNC   Archive TIFFs as JXL masters · mode 6 · workers 8 ·    2026-12-01    │
+│                      d=0.05 · F:\Photos                                                   │
+│   2   PHONE COPIES   Make smaller or resized JXL copies · mode 6 · ...      2026-11-28    │
+└───────────────────────────────────────────────────────────────────────────────────────────┘
+Run    [1-2] run a preset
+Save   [s] save the last job as a preset
+Leave  [d] delete a preset   [b] back
+```
+
+- `[s]` saves whatever ran last (a folder list included) under a name, so later jobs no longer change it; `[s]` on a review does the same without running.
+- A number runs the preset through the same questions as *Repeat last job*: sync or overwrite and dry run are asked every time, never taken from the stored job.
+- Presets live in the wizard's settings file ([Settings file location](#settings-file-location)).
+- A job saves what it ran: its export marker, its options, and none of what an earlier job had answered. A `--no-adopt-scan` answered in `[D]` is for that run only, never saved.
+
+### Running a preset unattended (Task Scheduler / cron)
+
+```powershell
+py jxl_photo.py --run-preset "NIGHTLY SYNC"
+```
+
+runs a preset with no menu and no question and exits: `0` it ran, `1` something failed or was refused, `2` no preset has that name. `--dry-run` and `--overwrite` go with it; `--list-presets` lists the names. A preset that deletes or replaces in place is refused unattended. Scheduling, batch files of several presets and the exit codes: [Run a preset without the menu](automation.md#run-a-preset-without-the-menu).
+
+#### Keep the window open — or a failed run goes unseen
+
+A scheduled run has nobody watching. Start it with `cmd /k`, not `cmd /c`: the window stays open after the run with its summary and every error, so a failure is in front of you the next morning instead of buried in a log. How, and what to know about it: [Keep the window open](automation.md#keep-the-window-open).
 
 * * *
 
 ## Running a list of folders (manifest)
 
-A manifest is a CSV where each row is one folder, processed as its own run. Auto
-Mode can generate one for you (`[P] Generate manifest CSV`), but you can also
-write it by hand and drop it in `manifests/` next to `jxl_photo.py` (name it
-`manifest_*.csv` so the picker lists it):
+A manifest is a CSV with one folder per row, each row run as its own job:
 
 ```csv
 Source,Destination,Mode,Direction
-G:\2024,,3,tiff2jxl
-G:\2025,,3,tiff2jxl
-G:\2026,,3,tiff2jxl
+F:\Photos\2024,,3,tiff2jxl
+F:\Photos\2025,,3,tiff2jxl
+F:\Photos\2026,,3,tiff2jxl
 ```
 
-Then: menu **4 (Folder list)** → pick the task → the CSV (or `[M]` in the mode
-step of a New job). The encoding settings you pick on the review
-(distance, effort, multi-page policy, ...) apply to every entry; the CSV
-carries what differs per folder. `Destination` is only honored by modes 0 and
-2, and an empty `Mode` cell auto-detects.
+Menu 4 asks the task, then lists the `manifest_*.csv` files in `manifests\` next to `jxl_photo.py` (Auto Mode's `[P]` writes one there; `[M]` in the mode step of a New job picks one too), then goes to the review. The options of the review apply to every row; the CSV carries what differs per folder, with optional columns for copies, export folders and exclusions.
 
-Beyond the four base columns, a manifest can carry **per-row optional
-columns** — the derivative recipe (`OutputICC`, `Resize`, `Sharpen`,
-`RenameFrom`/`RenameTo`, on `jxl2jxl`/`jxl2jpeg`/`jxl2png`), the export
-overrides (`ExportMarker`, `ExportSubfolder`, `ExportJxlFolder`), and the
-per-row folder exclusions (`ExcludeFolders`, `tiff2jxl`/`jxl2tiff` only) —
-each with rules for what may be omitted and what an empty cell means.
+Each row is a separate script run, so one failed folder does not stop the others; an unattended folder list with a failed row ends with exit 1. Before anything runs, the wizard refuses the whole list when two rows would write the same output, or one row's output is another row's source: a script sees only its own row, so that check lives here. A list with deleting rows asks once, and the HHMM is asked when it runs.
 
-→ **Full manifest reference: [README_manifest.md](README_manifest.md)** —
-every column, what can be omitted, the pre-run guards, deletion, the
-end-of-run recap, a recipe gallery, and the manifest → preset → Task
-Scheduler walkthrough.
+Save it from Excel as **CSV UTF-8 (comma delimited)**; a plain CSV is refused rather than read with a guessed encoding. Every column, the checks, deleting from a list and recipes: [README_manifest.md](README_manifest.md).
 
-Each row runs as a **separate child process**, so a failure in one folder does
-not kill the rest — a row whose script stops with exit 2 included (since
-2.31.1-dev8: it is that row's error, the next rows run; only a killed child or
-a Ctrl+C stops the list); an unattended manifest with a failed row ends with
-exit 1. Before anything runs, the wrapper refuses the whole manifest
-if files from *different* rows would land on the same output (a child can only
-see its own entry, so that check has to live here). A manifest containing
-**mode-8** rows is asked once whether to delete the originals — the answer
-applies to *every* row — and the `HHMM` token is still charged at execution
-time. A row of mode 1/3–8 whose Destination is its Source no longer passes
-that folder to the script (only modes 0 and 2 use it; the script used to log a
-warning per row).
+* * *
 
-**Editing a manifest in Excel:** generated manifests are UTF-8 **with BOM**, so
-Excel opens non-ASCII folder names (Japanese, accents) correctly instead of as
-mojibake. When you save, keep **`CSV UTF-8 (comma delimited)`** — plain `CSV`
-writes the system ANSI codepage, and the wrapper then refuses the file rather
-than guess an encoding and run against a wrongly-decoded path.
+## Maintenance menus
 
-If you just want a shell loop instead, the encoder takes one folder per call:
+Menus 5 to 8 fix or refresh files that already exist. Each starts with a short explanation, and 5, 6 and 7 run a dry run first by default.
 
-```powershell
-foreach ($y in "G:\2024","G:\2025","G:\2026") { py jxl_tiff_encoder.py $y --mode 3 }
-```
+**5 — Renamed or moved folders.** Each master records the path of the TIFF it was made from; after the folder was renamed or moved, the overwrite guard refuses to re-encode those masters. This rewrites the record of every master whose TIFF is unchanged: nothing is re-encoded, file dates are kept, and masters whose TIFF changed are listed and left alone. It asks the TIFF folder (the renamed one, or above it), the mode the masters were written with (Enter = the last TIFF job's mode, else 8), for modes 0/2 the masters' folder, for mode 7 the export subfolder, for modes 6/7 the masters' folder below the marker (Enter = the encoder's `EXPORT_JXL_FOLDER`), then "Dry run first?" (default yes) and, after it, "Rewrite the records the dry run listed (answer n if it said 0 would be rewritten)?" (default no). It runs `jxl_tiff_encoder.py <folder> --mode N --restamp-moved`. [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard).
 
-### Mode
-How output files are organized. Press `?` for detailed explanations with visual examples.
+**6 — Explorer thumbnails for existing JXLs.** Stores, renews or removes the small sRGB JPEG that [jxl-thumb](https://github.com/rsilvabr/jxl-thumb) shows in Windows Explorer. Nothing is re-encoded, each file keeps its modified date (a sync is not fooled), and lossless JPEG archives (jbrd) are never touched; in files written by v2.17.0 to v2.19.0 it also moves the EXIF where IrfanView reads it. It asks the folder, "Include subfolders?" (default yes), which files (`1` automatic: lossless files, every file when jxl-thumb is installed; `2` every file; `3` remove them) and "Dry run first (only list what would change)?" (default yes). It runs `jxl_recompressor.py --refresh-explorer-thumbnails`: [details](README_jxl_recompressor.md#explorer-thumbnails-for-existing-files---refresh-explorer-thumbnails).
 
-| Mode | Input | How it finds files | Name | Description |
-|------|-------|-------------------|------|-------------|
-| `0` | File or folder | Flat (non-recursive) — only files in the given folder | In-place (flat) | Same folder as source. If folder: non-recursive (flat) |
-| `1` | File or folder | Flat (non-recursive) — only files in the given folder | Subfolder | Creates `converted_jxl/` or `converted_tiff/` subfolder next to source |
-| `2` | Directory | Recursive — all subfolders | Flat → output folder | All files merged to single output folder (recursive) |
-| `3` | Directory | Recursive — all subfolders | Recursive subfolders | Each subfolder gets its own output subfolder |
-| `4` | Directory | Recursive — all subfolders | Folder rename (suffix swap) | Renames folder: `JXL_raw/` → `TIFF_raw/` (or appends `_TIFF`) |
-| `5` | Directory | Recursive — all subfolders | Sibling folder | Creates sibling: `JXL_16bits/`, `TIFF_16bits/` (by direction) |
-| `6` | Directory | Recursive, **only inside `EXPORT_MARKER`** (default: `_EXPORT`) | Marker _EXPORT (full) | ONLY files INSIDE `EXPORT_MARKER` — ignores everything outside. Marker name is configurable. |
-| `7` | Directory | Recursive, **only inside specific `EXPORT_MARKER` subfolder** (configurable) | Marker _EXPORT (subfolder) | Like mode 6 but only a specific subfolder of `EXPORT_MARKER`. Both the marker name and the subfolder are configurable. |
-| `8` | File or folder | Recursive — walks all subfolders | In-place recursive | Same folder as source, walks subfolders. Originals are KEPT — use `[D]` to delete them |
-| `D` | — | (follows the layout you pick) | **Convert and DELETE originals** ⚠️ | Not a layout: pick any mode `0`-`8`, then the sources are removed once each output is written to that mode's destination and verified — IRREVERSIBLE |
+**7 — JPEG archives (jbrd).** Audits lossless JPEG → JXL archives under a folder, or one `.jxl`, and repairs those that can no longer rebuild their JPEG (v2.0.0 to v2.0.3 wrote marks that break it) and those whose EXIF IrfanView cannot read (files written before v2.19.2). Every repair works on a copy and replaces a file only when the copy rebuilds the same JPEG; the cautious route is still to run it on a copy of the folder first. An archive with a `checksums.md5` line is OK only when it rebuilds the JPEG that line names. "Audit only (dry run, nothing written)?" defaults to yes. It runs `jxl_jpeg_transcoder.py <folder> --repair-jbrd`: [details](README_jxl_jpeg_transcoder.md#repairing-broken-jpeg-reconstruction---repair-jbrd).
 
-Items shown in **green** (like `_EXPORT`) are configurable in **Settings (menu 9 → 1)**.
-
-`[A]` Auto Mode recommends mode 1 only when the folder has files of its own
-(modes 0 and 1 never look into subfolders): files only in a subfolder get a
-recursive mode. Its preview counts what the run takes and names the folder
-the run writes (modes 6/7: `<marker>\16B_JXL`, ...), and a run that finds no
-file of its kind ends with "Nothing to convert", not "completed successfully".
-
-### `[D]` — convert, verify, then delete the originals
-
-Deleting is **not a layout**, so it is not a mode. `[D]` asks which layout you want
-(`0`-`8`) and arms the deletion alongside it — on the command line that is simply
-`--mode 3 --delete-source`. Mode `8` on its own is just "in-place recursive" and
-keeps your files.
-
-A source is removed only after its output **exists at the mode's destination**
-(after the staging move, and that move must have succeeded), and **passes the
-integrity check there**. If two inputs would map to the same output — mode 5 merges
-sibling folders, modes 6/7 drop one level under the marker, mode 2 flattens a whole
-tree — the run **aborts before writing anything** rather than spending two originals
-on one file.
-
-Three confirmations, each more specific than the last (rather than the same question
-twice, which trains you to answer it twice):
-
-1. a plain yes/no, so a mis-keyed `D` costs nothing;
-2. the concrete consequence — **how many files, from which folder, to where**. This
-   is the one that catches a wrong folder, because the count is visible;
-3. the **HHMM token** at execution time. A dry run never asks for it. It says
-   what the task deletes, once what is written (the original TIFFs once each
-   master is verified, the JXL archives once each JPEG is rebuilt bit for
-   bit, ...). Before the token of a TIFF → JXL job — a manifest's too — the
-   wizard notes which TIFFs the encoder will keep because their distance is
-   above its `MASTER_MAX_DISTANCE`.
-
-**Already-converted originals** (offered inside `[D]`): sources whose JXL already
-exists are reported as SKIP and normally **kept**, which means an archive
-interrupted between the encode and the delete can never be finished without
-re-encoding everything. Turning this on deletes them too — but never on the
-timestamp: the output must exist and be a valid, complete JXL, and with the
-round-trip check on, it must decode back to the source. That check matters *more*
-here than for a fresh conversion, because there is no "this run wrote it" to fall
-back on — it is the only thing tying that JXL to that photo.
-
-What backs that up depends on the direction, and `[D]` says which one you are in:
-
-| Direction | What backs a delete of an already-converted original |
-|---|---|
-| JPEG ↔ JXL lossless | **Provenance PROVEN** — `checksums.md5` holds the source's hash; it must match |
-| TIFF → JXL | Provenance marker naming THIS source + structural check, plus the round-trip pixel comparison (on by default since v2.18.0: `VERIFY_ROUNDTRIP` in `jxl_tiff_encoder.py`; `[D]` then says so instead of asking) |
-| JXL → TIFF | Provenance marker naming THIS source + structural check |
-| JXL → JXL (recompressor) | Provenance marker naming THIS source + structural check, plus the round-trip pixel comparison (on since 2.31.1-dev6 for a run that deletes or replaces in place: `VERIFY_ROUNDTRIP` in `jxl_recompressor.py`; since 2.31.1-dev8 `[D]` says so instead of asking, and the review shows "Pixel check before delete/replace: on (set in the script)"; with that setting off, `[D]` asks as before) |
-| Any lossy direction | ⚠️ Provenance marker naming THIS source + structural check — no checksum, no pixel comparison |
-
-> ### ⚠️ Lossy directions
->
-> A lossy conversion stores no checksum and its output cannot reproduce the
-> source. What ties the existing file to the original you are about to delete
-> is the provenance marker every toolkit output carries (an unrelated
-> same-named file has none, or another one, and keeps the original — the
-> transcoder requires it since the 2026-10-08 audit). The marker names the
-> source FILE, though, not its pixels, so `[D]` still charges a **separate
-> confirmation** (default **No**) before arming it there.
-
-**Matching an existing output to its source** (asked inside `[D]` for modes
-2/4/5/6/7): those modes drop folder structure, so two files with the same name in
-different folders land on the same output. Before overwriting an output that
-already exists — and deleting the file that made it — the run checks that the
-archive really came from this source:
-
-| Answer | What it compares | Cost | Available for |
-|---|---|---|---|
-| `path` (default) | the recorded **location** of the source | free | every direction |
-| `content` | also accepts matching source **bytes**, so it survives folders you MOVED since archiving | reads and hashes every source | every direction |
-| `adopt` | for an archive built **before this check existed**, which has no record at all: each unmarked output is decoded, compared against its source, and then stamped — a one-time healing pass | a full decode per unmarked output | **TIFF → JXL only** |
-
-A mismatch always fails closed: not converted, nothing overwritten, nothing
-deleted. `adopt` relaxes only "I cannot tell" — an output whose marker names a
-*different* source is still refused.
-
-> `adopt` is offered only for TIFF → JXL because only the encoder can prove the
-> pairing before trusting it. For JXL → TIFF and the JPEG↔JXL directions an
-> archive written before the markers existed has no migration path: use a
-> structure-preserving mode (0/1/3/8) for those folders.
-
-**Round-trip verification** (TIFF → JXL only, offered inside `[D]`): decodes each
-JXL and compares it with the source before deleting. With `--distance 0` the pixels
-must match **exactly**; on a lossy run it is a brightness + PSNR **sanity** check
-that catches a black or scrambled encode — not a quality check, since quality loss
-is what you asked for. It roughly doubles the run, which is why it is opt-in — but
-it is the only gate that looks at pixels rather than at file structure.
-
-### Modes 6 and 7
-
-**These modes ONLY process files inside `_EXPORT` folders. Everything outside is IGNORED.**
-
-```
-E:\sessao\
-├── foto1.jpg          ← NOT processed (outside _EXPORT)
-├── foto2.jpg          ← NOT processed (outside _EXPORT)
-└── _EXPORT\
-    ├── folder1\
-    │   └── img.tif    ← PROCESSED ✓
-    ├── folder2\
-    │   └── img.tif    ← PROCESSED ✓
-    └── folder3\sub\
-        └── img.tif    ← PROCESSED ✓
-```
-
-**Mode 6** — processes ALL files under ALL `_EXPORT` folders found recursively.
-
-**Mode 7** — like mode 6, but only files inside a SPECIFIC subfolder of `_EXPORT`.
-The wizard asks for the subfolder name in the mode settings (passed to the scripts as `--export-subfolder`). Empty (default) = processes all subfolders, same as mode 6.
-
-```
-_EXPORT/
-├── JXL\               ← PROCESSED ✓ (matches subfolder filter)
-│   └── img.jxl
-├── AdobeRGB\          ← IGNORED ✗ (doesn't match subfolder filter)
-│   └── img.jxl
-└── sRGB\              ← IGNORED ✗ (doesn't match subfolder filter)
-    └── img.jxl
-```
-
-### Mode settings
-- Modes 6/7: Confirm or change the `_EXPORT` marker name
-- Modes 6/7, TIFF→JXL and JXL→JXL: the **output folder name under the marker**
-  (default `16B_JXL` for TIFF→JXL, `16B_JXL_small` for JXL→JXL; passed as
-  `--export-jxl-folder`). This is what lets one preset write masters to
-  `_EXPORT/16B_JXL` and another write derivatives to `_EXPORT/16B_JXL_sRGB`.
-  The child validates the name (one plain component, not the marker, not the
-  input subfolder) and exits 2 with a clear message if it is unusable
-- Mode 2: Specify the output directory for merged files
-
-Folder exclusions are not asked again here: the question (and its default)
-comes with the folder, and the manifest's `ExcludeFolders` column overrides it per
-row ([manifest reference](README_manifest.md)).
-
-### The review screen
-
-After the quality, every job ends on one screen:
-
-```
-Review — Archive TIFFs as JXL masters
-Folder    F:\Photos\2024\250118_吾妻山公園 [FINAL]\01_Z7
-Mode      6 — below the export marker
-Multi-page TIFFs: split — one JXL per page (thumbnail pages excluded)
-  [ 1] PNG in RAM               yes                     last job
-  [ 2] Workers                  16                      last job
-  [ 3] Distance                 0.1                     you
-  [ 4] Effort                   7                       settings
-  [ 5] Staging folder           E:\staging_jxl          last job
-  [ 6] Existing outputs         sync (only newer)
-  [ 7] Delete the sources       no ([b] back to the mode step for [D])   (fixed)
-  [ 8] Overwrite guard          on                      script
-  [ 9] D50 patch                auto                    script
-[number] change  [a] all options  [/text] search  [c] command line  [x] expert flags
-[d] dry run  [r] RUN  [s] save as preset
-[<] previous step  [b] back to the mode step  [q] cancel
-```
-
-- **The rows** are the job's essential options, per direction: workers, RAM
-  (TIFF), distance and effort, the recompressor's policies (*already good
-  enough*, *recompressed before*, *film scans*: copy / skip / convert), the
-  JXL → JXL derivative (output colour space with its rename, resize and
-  sharpening), staging, JPEG quality, sRGB conversion and resize/sharpening
-  for JPEG/PNG exports, PNG bit depth, TIFF compression / bit depth / preview /
-  decode mode, existing outputs (sync or overwrite all), the overwrite guard
-  and the D50 patch. Each starts at the value the old wizard gave when every
-  question was answered with Enter — a job started with `[r]` right away runs
-  exactly that (a test compares the command lines of every task).
-- **The `from` column:** `you` (changed here or in the quality step), `last
-  job`, `settings` (Settings → wrapper defaults), `script` (the script's own
-  setting, or the script settings of menu 9 → 2); empty for a fixed default.
-  `last job` is the last job **of the same task** (since v2.31.0-rc5): an
-  8-bit PNG export no longer sets the depth of the next "Restore TIFFs", nor
-  the copies' folder the masters' folder. The `[D]` questions (delete
-  already-converted originals, how outputs are matched, the pixel check)
-  start from the task's last job that used `[D]` (a job without it in
-  between keeps them); a `[D]` you left after a dry run (`[d]`, then back)
-  leaves nothing. A value you left at the script's
-  setting follows that setting when it changes (menu 9 → 2). After the
-  update, the first new job of a task starts from the last job if it was the
-  same task, else from the Settings. The staging folder, the number of
-  workers, the folder and its exclusions stay the last job's, whatever its
-  task: they describe the PC and the library, not the task. *Repeat last job* and the
-  presets replay what the job ran, and nothing an earlier job had answered.
-- **What is not offered** says why: no derivative (colour, sRGB,
-  resize/sharpen) in place (modes 0/8) or with `[D]` — a derivative never
-  deletes its source, so the run could only be refused later. Resize and
-  sharpening start at `none` every time they are opened.
-- **`[a]` all options / `[/text]` search:** every option the job's script
-  takes, for this direction only, grouped (existing outputs, deletion,
-  multi-page, colour, metadata, derivative, files, performance), with its
-  current value and flag: everything the old Step 6A asked (strip, encode
-  record, modular, multi-page and thumbnail pages, film-scan distance, decode
-  modes, ICC cleanup, the recompressor's unknown/jbrd/re-derive policies,
-  MD5, validation, jbrd repair, output suffix) and the flags no question
-  asked: `--buffering`, `--no-preflight`, `--clean-staging` (with staging),
-  `--icc-png-strategy`, `--scan-scope`, `--warn-thumbnail-discard`,
-  `--restamp-then-sync`, `--explorer-thumbnail`, the recompressor's
-  `--encode-tag`, `--allow-incomplete-groups`, `--compress-metadata`,
-  `--jpeg-orientation` (JXL → JPEG), `--exiftool-ignore-minor` (JXL → TIFF),
-  `--output-name` (modes 1/3 of a JPEG/PNG conversion) and the sharpening
-  overrides. A number changes one; a choice made of numbers is typed as the
-  number (`1` = `--buffering 1`, `-` = the script's value). The delete rules
-  are shown but chosen with `[D]` in the mode step, where their checks are. An
-  option that relaxes a safety check (`--allow-incomplete-groups`) asks first.
-  The review then lists what you set (`Options: --buffering 1, --scan-scope
-  raw`), and the values are saved with the last job and the presets.
-- **`[c]`** prints the exact command line the run will start (a manifest
-  prints each row's when it runs). **`[x]`** sets the expert flags, applied
-  last: they are checked against the script's own command line at once — a
-  typo, another script's flag or a value outside its choices is refused with
-  the reason, and so is a `--mode` (the mode is chosen in the mode step or the
-  manifest's Mode column, and every check before the run uses that one), a
-  word without `--` (the script would take it as its output folder) and a
-  maintenance mode (`--restamp-moved`, `--refresh-explorer-thumbnails`,
-  `--repair-jbrd`, `--clear-icc-cache`: menus 5–8, with their dry run first).
-  A quoted value keeps its spaces (`--staging="D:\my temp"`). A
-  `--delete-source` typed there is a delete like `[D]` for every check before
-  the confirmation (v2.31.0-rc6): next to `--no-overwrite-guard`, a
-  derivative flag or an option that never goes with a delete, the run is
-  refused before the HHMM token; in a manifest whose rows cannot all delete
-  (a lossy JPEG export), use `[D]`, which the wizard leaves out of those rows.
-  So is `DELETE_SOURCE = True` at the top of the script (since
-  2.31.1-dev8): the HHMM is asked, the review says "(set in the script)", an
-  unattended preset is refused. A `--delete-skipped` of the flags or the
-  script on a lossy direction is asked about like `[D]`'s, and a "no" there
-  refuses the job (it cannot be taken out of the command line). Before the
-  HHMM the job's whole command line is also checked by the script's own
-  parser, so a value it refuses stops the job with the script's words. A
-  recompressor policy set to `ask` there (`--on-downgrade ask`,
-  `--on-regeneration`, `--on-unknown`, `--on-scan`) is refused like the
-  options screen's (since 2.31.1-dev12): under the wizard nobody can answer,
-  and the script skipped those files without a word.
-- **`[d]`** runs the job as a dry run and comes back to the review; **`[r]`**
-  runs it for real. Both save it as the last job. A run that deletes, or a
-  JXL → JXL run in place, still asks for the current time (HHMM) first; a
-  dry run never does. **`[s]`** saves the job as a preset (and as the last
-  job) without running it. **`[<]`** goes back to the previous step (the
-  quality, or the last page that asked something; see "Going back one step"
-  above); **`[b]`** goes back to the mode step (for `[D]`, another mode or a
-  manifest); **`[q]`** cancels.
-
-Options that cannot go together are refused on the options screen and again
-before the run, before any HHMM confirmation: `--restamp-then-sync` never with
-a delete or Overwrite, `--allow-incomplete-groups` only with Delete originals.
+**8 — Reset the ICC test cache.** The encoder remembers, per profile and cjxl version, whether a colour profile survives a lossy encode. Clearing it makes the next lossy run test each profile again, after a libjxl update or to check a profile again. "Clear the cache now?" defaults to no; it runs `jxl_tiff_encoder.py --clear-icc-cache`. [Scanner profiles and the cautious ICC test](design_notes.md#scanner-profiles-and-the-cautious-icc-test).
 
 * * *
 
 ## Settings (menu 9)
 
-Menu 9 → `1` (wrapper defaults):
+```
+┌───────────────────────── Settings ──────────────────────────┐
+│  1  Wrapper defaults (workers, staging, marker, distance…)  │
+│  2  Script settings (the four scripts' own defaults)        │
+│  3  Reset all settings                                      │
+│  4  Move the settings file                                  │
+│  0  Back                                                    │
+└─────────────────────────────────────────────────────────────┘
+```
 
-Persistent defaults saved to `~/.jxl_tools_config.json`.
+Which settings make a run faster, and what turning a check off costs: [speed and checks](speed_and_checks.md).
 
-> Changing **workers**, **quality**, **effort** or **distance** here also updates
-> what the next run uses, including *Repeat last job*. Values you leave
-> untouched keep whatever the last run used, and the screen tells you when a
-> saved session is currently overriding a default.
+### Wrapper defaults (menu 9 → 1)
 
-- **Staging directory** — output SSD path. A path pasted with "Copy as path"
-  loses its quotes, `%VAR%` and `~` are expanded, and a path that cannot be
-  used is refused here (the old value stays) instead of failing every job.
-- **Workers** — default thread count
-- **Quality** — JPEG quality for lossy workflows
-- **Effort** — cjxl effort level (1-10)
-- **Distance (TIFF→JXL)** — your preferred cjxl distance. It is
-  what `Enter` picks in the quality list of *Archive TIFFs*, so if you always
-  work at `0.05`, set it once here and accept it with `Enter` on every run. A
-  value that is not in the list (`0.2`, say) is offered as "your distance",
-  pre-filled. It is the next value of "Repeat last job" only when that job
-  archived TIFFs.
-- Quality, effort and distance show **the script's own setting** (marked
-  "the script's": `JPEG_DEFAULT_QUALITY`, `CJXL_EFFORT`, the encoder's
-  `CJXL_DISTANCE`, from the script or menu 9 → 2) until you type another
-  value here; only a changed value is saved. Since 2.31.1-dev8 a new job takes
-  the script's setting when nothing was chosen here (before, the wizard sent
-  its own 7 / 95 / 0.1). A settings file written by an older version that
-  holds exactly 7 / 95 / 0.1 is read as "not chosen"; any other value (0.05,
-  say) stays yours. A value you choose here stays chosen even when it is 7,
-  95 or 0.1 (since 2.31.1-dev12: the file remembers which ones you chose,
-  `chosen_defaults`; an older copy of the wizard that saves the same file
-  forgets it, and such a value is then read as "not chosen" again).
-- **Staging folder** — a new one (or `none`) is the next job's too.
-- **Export marker** — the folder name anchor for modes 6/7 (default: `_EXPORT`).
-  A mode-6/7 job saves the marker it ran with: its preset and "Repeat last
-  job" keep it when you change this later (v2.31.0-rc6).
-- (No "Confirm deletes" since v2.31.0-rc6: nothing read it — every delete asks
-  for its HHMM token.)
-- **Explorer thumbnail tip** — whether the menu shows the
-  [thumbnail tip](#explorer-thumbnail-tip-windows). Asked only while the tip
-  applies (no JXL thumbnail handler on this PC) or after you turned it off.
+```
+┌───────────────────────────────────────────── Wizard defaults ─────────────────────────────────────────────┐
+│   Setting                   Now                                                                           │
+│   Staging folder            system default                                                                │
+│   Workers                   4  (last run used 8 — editing this adopts the new value)                      │
+│   JPEG quality              95 (the script's)                                                             │
+│   Effort                    7 (the script's)                                                              │
+│   Distance for TIFF → JXL   0.1 (the script's)                                                            │
+│   Export marker             _EXPORT                                                                       │
+│   Recommend jxl-thumb       yes                                                                           │
+│   Check for new releases    yes                                                                           │
+│ · Enter keeps a value. These are the wizard's own defaults; the scripts' settings are under Settings → 2. │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
 
-**Set in the file only (for now):** `child_idle_timeout_minutes` (default
-`60`, at least `5`) — how long a script may print nothing before the wrapper
-stops it as hung ("No output for N min"). The scripts print a line per
-finished file and, during planning, one per slow exiftool batch
-("Provenance markers: 1200/8000 read …"); raise it only for a single file or
-batch slower than that (a huge drum scan at effort 10, a very slow network
-share). Edit the value in the config file while the wrapper is closed.
+Each is then asked in turn; Enter keeps it.
 
-**Ctrl+C while a job runs** — the first press lets the running script
-finish its files in progress and print its summary, then the wizard ends
-(`Cancelled (Ctrl+C).`, exit 130); a second press stops the script now (it
-gets 15 s to clean up), a third ends it at once. Since 2.31.1-dev2 the codecs
-do not receive the Ctrl+C: the files in progress really finish. Ctrl+Break,
-or closing the window, still stops everything at once.
+- **Staging folder:** a fast disk where outputs are written before they move to their folder (default: none). Quotes are taken off, `%VAR%` and `~` expanded, and a folder that cannot be used is refused here, keeping the old value. A new one is the next job's too.
+- **Workers** (default: `4`).
+- **JPEG quality, effort, distance for TIFF → JXL:** shown as "(the script's)" while they are the scripts' own settings (`JPEG_DEFAULT_QUALITY`, `CJXL_EFFORT`, the encoder's `CJXL_DISTANCE`). Only a value you type is saved, and it stays yours even when it equals the script's. The distance is what Enter picks in the quality list of *Archive TIFFs*; a value not in the list (`0.2`) is offered as "your distance". It is the next distance of *Repeat last job* only when that job archived TIFFs.
+- **Export marker** for modes 6 and 7 (default: `_EXPORT`). A mode-6/7 job saves the marker it ran with, so its preset keeps it when you change this later.
+- **Recommend jxl-thumb (Explorer thumbnails) at start?** (default: yes): the [thumbnail tip](#explorer-thumbnail-tip-windows). Asked on Windows.
+- **Check once a day whether a new release is out?** (default: yes): the [release notice](#new-release-notice).
 
-Alongside these defaults the config keeps the **last-run answers** the wizard
-offers back as defaults — among them `last_exclude_folders`, the raw
-`';'`-separated string of the last TIFF↔JXL run's folder-exclusion answer
-(`-`/empty stored as no exclusion). It is not editable here; the wizard's
-folder question offers it as the default, and `Repeat last job`/
-snapshots replay it as-is — but only in the TIFF↔JXL directions, where the
-flag actually exists; every other direction runs without it.
+"(last run used 8 — editing this adopts the new value)" means the last job used another value: changing it here changes the next run too, *Repeat last job* included.
 
-* * *
-
-## Settings file location
-
-The config file is stored at:
-- **Script folder** — `jxl_photo/.jxl_tools_config.json` (if existing there)
-- **User Profile** — `~/.jxl_tools_config.json` (portable, follows the user)
-
-Use **Settings (menu 9) → 4, move the settings file** to toggle between the two locations.
-
-* * *
-
-## What can be configured in the wizard vs scripts
-
-Some options are available directly in the wizard, others must be edited in the script files themselves.
-
-### ✅ Available in a New job (the review and its options screen)
-
-| Option | Location | Notes |
-|--------|----------|-------|
-| Workers | Review | All workflows |
-| Quality / Distance | Review | Context-aware |
-| Effort | Review | All workflows |
-| Staging directory | Review | TIFF→JXL, JXL→TIFF |
-| Existing outputs | Review | sync (default) or overwrite all |
-| ICC conversion (sRGB) | Review | JXL→JPEG/PNG |
-| TIFF compression | Review | zip/lzw/none |
-| Bit depth | Review | 8 or 16 for TIFF output |
-| JPEG Preview | Review | JXL→TIFF (default: yes) |
-| Dry run | Review `[d]` | All jobs: runs dry, then back to the review |
-| Strip metadata | Review `[a]` | TIFF→JXL |
-| D50 patch mode | Review | auto / on / off |
-| Encode record, visible copy | Review `[a]` | history (none, default) / comment / title / software / off |
-| Force Modular encoder (lossy) | Review `[a]` | TIFF→JXL; NOT for photos — screenshots/graphics only (default off: VarDCT) |
-| ICC matrix mode | Review `[a]` | JXL→TIFF |
-| Target ICC profile | Review `[a]` | JXL→TIFF |
-| Skip ICC cleanup | Review `[a]` | JXL→TIFF |
-| Skip MD5 verification | Review `[a]` | JPEG↔JXL |
-| Auto-repair broken JPEG recovery | Review `[a]` | JXL→JPEG only; repairs a copy and decodes from it, the JXL is never modified (default: off) |
-| Skip validation | Review `[a]` | JPEG↔JXL (risky) |
-| Output suffix | Review `[a]` | JPEG↔JXL |
-| Downgrade policy | Review | JXL→JXL: copy/skip/convert (`ask` is not offered: the script cannot ask under the wizard; a saved job with `ask` is refused) |
-| Re-derive when distance/effort change | Review `[a]` | JXL→JXL derivatives only (colour/resize/sharpen runs): default = the recompressor's `REDERIVE_ON_ENCODE_CHANGE` setting |
-| ...also on a lower effort (same distance) | Review `[a]` | Offered after a yes above: default = the recompressor's `REDERIVE_ON_LOWER_EFFORT` setting (no) |
-| Output folder under the marker | Mode settings | Modes 6/7, TIFF→JXL and JXL→JXL (`--export-jxl-folder`) |
-| Output colour space (derivative) | Review | JXL→JXL: keep/sRGB/AdobeRGB/.icc — 16-bit, never in place, never deletes (`--output-icc`) |
-| Rename in output file names | Review | JXL→JXL with an output colour space: e.g. ProPhoto→sRGB (`--rename-from`/`--rename-to`) |
-| Resize (derivative) | Review | JXL→JXL (modes 1–7) and JXL→JPEG/PNG: none/long/short/percent (`--resize-long`/`--resize-short`/`--resize-percent`, `--allow-upscale`) |
-| Output sharpening | Review | Same directions: none/screen/print after the resize (`--sharpen`); sigma/gain/threshold on the options screen (`a`) |
-| Expert flags | Review `[x]` | Any flag of the job's script, checked at once |
-
-### ⚙️ Available in Settings (menu 9 → 1)
-
-| Option | Notes |
-|--------|-------|
-| Staging directory | Persisted across sessions |
-| Default workers | Persisted |
-| Default quality | The transcoder's `JPEG_DEFAULT_QUALITY` until changed here (saved only then) |
-| Default effort | The scripts' `CJXL_EFFORT` until changed here (saved only then) |
-| Default distance (TIFF→JXL) | Drives the `Enter` choice of *Archive TIFFs*: the encoder's `CJXL_DISTANCE` until changed here |
-| Export marker | Default: `_EXPORT` |
-| Explorer thumbnail tip | On by default; asked only when it applies |
-
-### 🔧 The scripts' own settings (menu 9 → 2, or the script file)
-
-These are global variables at the top of each script. Change them in
-[Settings → script settings](#script-settings-menu-9-option-2) (an overlay file, the `.py` files stay as
-they are), or open the script and edit the variable at the top. The safety
-settings (`DELETE_CONFIRM`, `OVERWRITE_GUARD`, the verification thresholds,
-...) are not offered there: they are per-run choices, or a deliberate edit of the
-script.
-
-The wizard reads them too: its default for every option it passes to a script
-(multi-page and thumbnail mode, thumbnail suffix, D50 patch, encode tag, RAM
-for the PNG intermediate, TIFF compression, bit depth, JPEG preview, depth
-policy, multi-page reconstruction, provenance check, the recompressor's
-distance) is that script's setting, so an edit here shows up as the wizard's
-default. An answer the wizard remembers from an earlier run, or a preset's
-stored value, still comes first. The quality, the effort and the TIFF → JXL
-distance follow the script too unless chosen in Settings (menu 9 → 1); the
-workers and the export marker are the wrapper's own settings there.
-
-#### jxl_tiff_encoder.py
-| Variable | Default | What it does |
-|----------|---------|--------------|
-| `CONVERTED_JXL_FOLDER` | `"converted_jxl"` | Mode 1 subfolder name |
-| `JXL_FOLDER_NAME` | `"JXL_16bits"` | Mode 3/5 sibling folder |
-| `EXPORT_MARKER` | `"_EXPORT"` | Path anchor for modes 6/7 |
-| `EXPORT_JXL_FOLDER` | `"16B_JXL"` | Mode 6/7 output folder |
-| `TIFF_SUFFIX_TO_REPLACE` | `"TIFF"` | Mode 4 suffix match |
-| `JXL_SUFFIX_REPLACE` | `"JXL"` | Mode 4 suffix replacement |
-| `EMBED_ICC_IN_JXL` | `True` | Embed ICC in JXL metadata |
-| `ENCODE_TAG_MODE` | `"history"` | The d=/e= record is always in xmpMM:History; a visible copy: `comment`, `title`, `software` (also `--encode-tag`; `xmp` = `history`) |
-| `CJXL_MODULAR` | `False` | Force Modular encoder for lossy (`--modular=1`) |
-| `CJXL_BUFFERING` | `None` | [libjxl ≥ 0.12] `--buffering` for pixel encodes (also `--buffering` CLI); `None` = use cjxl default (fast); `0` = best compression, ~6× slower on large lossless TIFFs ([benchmark](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.8.0)) |
-| `USE_RAM_FOR_PNG` | `True` | Keep PNG intermediate in RAM |
-| `WORKER_MEMORY_FRACTION` | `1.0` | Caps `--workers` so the parallel cjxl processes fit in this share of the memory budget; `0` = no cap |
-| `WORKER_MEMORY_LIMIT` | `"both"` | The cap's budget: the smaller of commit (RAM + pagefile) and free physical RAM; `"commit"` or `"physical"` = only that one |
-| `DELETE_CONFIRM` | `True` | Require HHMM confirmation before deleting (`--delete-source` works in every mode) |
-| `OVERWRITE_GUARD` | `True` | `False` = overwrite an output whose provenance marker names another source path (renamed/moved folders; also `--no-overwrite-guard`); never combined with `--delete-source` (that run exits 2). [More](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
-
-**Encoder flags without a wizard question (the review's options screen, `a`):** `--icc-png-strategy` (scanner-profile workaround for lossy encodes), `--buffering` (libjxl ≥ 0.12: `--buffering 1` keeps a heavy setting on the fast, low-memory streaming path — see the recompressor note below; `--buffering 0` is the opposite, best compression at a large cost in RAM and time). `--clear-icc-cache` (reset the cautious ICC cache) is menu 8. Expert flags still work and are appended LAST, so they override earlier wizard choices.
-
-#### jxl_tiff_decoder.py
-| Variable | Default | What it does |
-|----------|---------|--------------|
-| `CONVERTED_TIFF_FOLDER` | `"converted_tiff"` | Mode 1 subfolder name |
-| `TIFF_FOLDER_NAME` | `"TIFF_16bits"` | Mode 3/5 sibling folder |
-| `EXPORT_MARKER` | `"_EXPORT"` | Path anchor for modes 6/7 |
-| `EXPORT_TIFF_FOLDER` | `"16B_TIFF"` | Mode 6/7 output folder |
-| `JXL_SUFFIX_TO_REPLACE` | `"JXL"` | Mode 4 suffix match |
-| `TIFF_SUFFIX_REPLACE` | `"TIFF"` | Mode 4 suffix replacement |
-| `ADD_JPEG_PREVIEW` | `True` | Embed JPEG preview in output TIFF |
-| `JPEG_PREVIEW_SIZE` | `256` | Max preview dimension |
-| `USE_MATRIX_MODE` | `False` | Force ICC matrix conversion |
-| `CLEANUP_XMP_ICC_MARKER` | `True` | Remove ICC base64 from XMP after extraction |
-| `OVERWRITE_GUARD` | `True` | `False` = overwrite a TIFF whose provenance marker names different JXLs (renamed/moved folders; also `--no-overwrite-guard`); never combined with `--delete-source` (that run exits 2); an original master is still kept. [More](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
-
-#### jxl_jpeg_transcoder.py
-| Variable | Default | What it does |
-|----------|---------|--------------|
-| `CONVERTED_JXL_FOLDER` | `"converted_jxl"` | Mode 1 subfolder name |
-| `EXPORT_MARKER` | `"_EXPORT"` | Path anchor for modes 6/7 |
-| `EXPORT_JXL_FOLDER` | `"JXL_jpeg"` | Mode 6/7 output folder for JXL |
-| `EXPORT_JPEG_FOLDER` | `"JPEG_recovered"` | Mode 6/7 output folder for JPEG |
-| `JPEG_DEFAULT_QUALITY` | `95` | Default JPEG quality |
-| `PNG_DEFAULT_BIT_DEPTH` | `16` | Default PNG bit depth |
-| `STORE_MD5` | `True` | Store MD5 for losslessness verification |
-| `DELETE_CONFIRM` | `True` | Require confirmation before deleting (`--delete-source` works in every mode) |
-| `FORCE_CONTAINER_FOR_LOSSY` | `True` | Always pass `--container=1` for lossy encode |
-| `CJXL_BUFFERING` | `None` | [libjxl ≥ 0.12] `--buffering` for lossy pixel encodes (setting only, no CLI flag); `None` = use cjxl default (fast); `0` = best compression, slower |
-| `OVERWRITE_GUARD` | `True` | `False` = overwrite an output whose provenance marker names another source path (renamed/moved folders; also `--no-overwrite-guard`); never combined with `--delete-source` (that run exits 2); a jbrd archive of another JPEG is still refused. [More](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
-
-#### jxl_recompressor.py
-| Variable | Default | What it does |
-|----------|---------|--------------|
-| `CJXL_DISTANCE` | `1.0` | Target distance for the new files |
-| `CONVERTED_JXL_FOLDER` | `"recompressed_jxl"` | Mode 1/2 default output folder |
-| `JXL_FOLDER_NAME` | `"JXL_recompressed"` | Mode 3/5 sibling folder |
-| `JXL_SUFFIX_TO_REPLACE` / `JXL_SUFFIX_REPLACE` | `"JXL"` / `"JXL_small"` | Mode 4 token replace |
-| `EXPORT_MARKER` | `"_EXPORT"` | Path anchor for modes 6/7 |
-| `EXPORT_JXL_FOLDER` | `"16B_JXL_small"` | Mode 6/7 output folder |
-| `ON_DOWNGRADE` | `"ask"` | Policy when the request cannot gain (also wizard/CLI) |
-| `ON_REGENERATION` | `"ask"` | Policy when the file already carries a lossy generation (`gen≥2` — files are born at `gen=1`, so a first recompression never fires the guard) and the request adds another (also wizard/CLI) |
-| `ON_UNKNOWN` | `"convert"` | Policy for files with no `cjxl d=/e=` record |
-| `JBRD_POLICY` | `"copy"` | Policy for JPEG-recoverable JXLs (jbrd box) |
-| `KEEP_SMALLER` | `True` | Verbatim copy when the re-encode is not smaller |
-| `REDERIVE_ON_ENCODE_CHANGE` | `True` | Derivatives: re-derive when the recorded distance/effort differ (also `--rederive-on-encode-change` / `--no-rederive-on-encode-change`) |
-| `REDERIVE_ON_LOWER_EFFORT` | `False` | Derivatives: at the same distance only a higher effort re-derives; `True` also re-derives on a lower one (also `--rederive-on-lower-effort` / `--no-rederive-on-lower-effort`; the wizard asks right after the question above) |
-| `ENCODE_TAG_MODE` | `"history"` | The new d=/e= is always in xmpMM:History; a visible copy: `comment`, `title`, `software` (`xmp` = `history`) |
-| `WORKER_MEMORY_FRACTION` | `1.0` | Caps how many cjxl run at once (and `--workers`) so the run fits in this share of the memory budget; extra workers prepare the next files with what is left; `0` = no cap |
-| `WORKER_MEMORY_LIMIT` | `"both"` | The cap's budget: the smaller of commit (RAM + pagefile) and free physical RAM; `"commit"` or `"physical"` = only that one |
-| `DELETE_CONFIRM` | `True` | Require HHMM confirmation before deleting |
-| `OVERWRITE_GUARD` | `True` | `False` = overwrite an output whose provenance markers name a different origin (renamed/moved folders; also `--no-overwrite-guard`); never combined with `--delete-source` (that run exits 2). [More](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
-
-**Heavy settings and `--buffering 1` (encoder and recompressor).** At
-**effort 7 with distance ≥ 3**, **effort 8–9 with distance > 0.5** and
-**effort 10**, cjxl (libjxl 0.12) stops streaming and encodes the whole image at
-once. Each worker then needs ~3.6 GB (effort 7) or ~12.4 GB (effort 8+) on a
-45 MP photo instead of ~1.5 GB, and the run lowers `--workers` to fit in memory
-— an e9 preset can drop to a handful of workers. Setting **`--buffering 1`** on the
-review's options screen (`a`, or in Expert flags) keeps those settings on the
-streaming path, with the memory and worker count of a light setting; it is
-saved with the preset.
-What it costs depends on the effort (measured with cjxl 0.12.0 on 45 MP
-photos, d=3):
-
-- **effort 7**: files ~1.5 % larger, the same image (identical SSIMULACRA2 and
-  Butteraugli) — a good trade whenever the memory cap lowers your workers;
-- **effort 8–9**: the file effort 7 would have produced — the extra effort is
-  simply not used while streaming. Pick **effort 7** for a light preset, or keep
-  effort 9 **without** `--buffering 1` for ~8 % smaller files at ~3× the CPU
-  and ~11.5 GB per worker.
-
-Measured throughput at effort 7 and d=3: 0.61 files/s with 8 workers, 0.68
-with 8 + `--buffering 1`, 0.73 with 16 + `--buffering 1`. Details:
-[Streaming vs whole-image](README_jxl_recompressor.md#streaming-vs-whole-image-what---buffering-1-costs-measured),
-[Memory and --workers](README_jxl_recompressor.md#memory-and---workers) and
-[the whole-image threshold](README_jxl_tiff_encoder.md#exception-the-whole-image-threshold).
+The file also holds `child_idle_timeout_minutes` (default `60`, at least `5`): how long a script may print nothing before the wizard stops it as hung ("No output for N min"). The scripts print a line per finished file and, while planning, one per slow ExifTool batch; raise it only for a single file slower than that. It is set in the file only, with the wizard closed. All the wizard's settings: [The wizard's own settings](settings.md#the-wizards-own-settings).
 
 ### Script settings (menu 9, option 2)
 
-**Settings (menu 9) → 2** edits the settings at the top of the four scripts without touching
-the `.py` files: pick a script, then a setting (`/text` filters), and type the
-new value; `-` puts it back to the script's own value. The list shows each
-setting's value, `(overlay)` where it was changed here, and the comment the
-script has under it.
+Changes the settings at the top of the four scripts without editing the `.py` files: pick a script, then a setting (`/text` filters the list), type the new value; `-` puts back the script's own. The list shows each setting's value, where it comes from (`script` or `overlay`) and the script's comment under it:
 
-The values go to a JSON file the scripts read when they start:
-
-1. the path in the `JXLPHOTO_SETTINGS` environment variable, if it is set
-   (set but **empty** turns the overlay off — the test suite and the
-   real-photo battery do this);
-2. else `.jxl_script_settings.json` next to the scripts (portable install,
-   like this program's own settings file);
-3. else `.jxl_script_settings.json` in your user profile (`%USERPROFILE%`).
-
-A `JXLPHOTO_SETTINGS` that names a file that does not exist is reported in the
-run's log (`Script settings overlay: JXLPHOTO_SETTINGS names a file that does
-not exist …`) and no setting changes.
-
-Each script checks every value again (type, range, the allowed choices,
-folder names without path separators) and takes only the settings this
-menu offers; anything else in the file is ignored with a warning in the run's
-log. Every run logs the file and the settings it changed, e.g.
-`Script settings overlay: C:\Users\me\.jxl_script_settings.json: 1 value(s): EXPLORER_THUMBNAIL_SIZE`.
-**Never** taken from it, in any script: deletion (`DELETE_SOURCE`,
-`DELETE_SKIPPED`, `DELETE_CONFIRM`, `DELETE_SOURCE_REQUIRE_MD5`,
-`STORE_MD5`), the guards and checks (`OVERWRITE_GUARD`, `PROVENANCE_CHECK`,
-`ADOPT_SCAN` and `ADOPT_MIN_PSNR`, `ALLOW_INCOMPLETE_GROUPS`,
-`VERIFY_ROUNDTRIP` and its thresholds), `OVERWRITE`, `STRIP_METADATA`, `AUTO_REPAIR_JBRD` and the
-encoder's copy of the original profile (`EMBED_ICC_IN_JXL`). Those stay
-per-run choices (the wizard, the flags) or a deliberate edit of the script.
-
-A change applies to the next run of that script. Jobs started from this
-wizard send their own workers and export marker (Settings → wrapper
-defaults); the effort, the JPEG quality and the TIFF → JXL distance are the
-script's (`CJXL_EFFORT`, `JPEG_DEFAULT_QUALITY`, `CJXL_DISTANCE`) unless
-chosen in Settings → wrapper defaults or the job's review (since
-2.31.1-dev8; before, the wizard sent its own 7 / 95 / 0.1). The
-recompressor's `ON_DOWNGRADE`, `ON_REGENERATION` and `ON_SCAN` are followed
-by the wizard (only `ask`, a silent skip on its pipe, becomes the wizard's
-own default). The wizard's other defaults, read from the scripts, show a
-change the next time this program starts.
-The file is plain JSON, one object per script:
-
-```json
-{"jxl_tiff_encoder": {"EXPLORER_THUMBNAIL_SIZE": 512, "SCANNER_SOFTWARE": ["SilverFast", "VueScan"]},
- "jxl_recompressor": {"ON_DOWNGRADE": "skip"}}
+```
+Script settings (the scripts' own defaults, without editing them)
+File: C:\Users\me\.jxl_script_settings.json
+┌─────────────────────────────────── TIFF → JXL (encoder) — its settings ───────────────────────────────────┐
+│    #   Setting                          Value                                                    From     │
+│    1   CJXL_EFFORT                      7                                                        script   │
+│    2   CJXL_DISTANCE                    0.1                                                      script   │
+│    3   CJXL_BUFFERING                   (none)                                                   script   │
+│   ...                                                                                                     │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-* * *
+The values go to a JSON file every script reads when it starts, and each script checks them again. A change applies to the next run of that script. A job started from the wizard still sends its own workers and export marker; the effort, the JPEG quality and the TIFF → JXL distance are the script's unless chosen in menu 9 → 1 or on the job's review. Deleting, confirmations, guards and verification are never taken from the file: a delete set at the top of a script counts as a delete here and is confirmed per run. Where the file is looked for, its format and the list of settings it never takes: [Three ways to change a setting](settings.md#three-ways-to-change-a-setting) and [Safety settings](settings.md#safety-settings).
 
-## Relationship with other scripts
+### Reset and move (menu 9 → 3, 4)
 
-`jxl_photo.py` is a **wrapper** — it invokes the individual scripts with the options you select:
+**3 — Reset all settings** says what goes: every saved setting, N presets and the memory of the last jobs. It keeps a copy of the file as `<file>.bak` (nothing is erased when the copy fails), asks "Erase all settings?" (default no), then starts from the defaults. **4 — Move the settings file** moves it between the two places below.
 
-| Script | Purpose | Called when... |
-|--------|---------|----------------|
-| `jxl_tiff_encoder.py` | TIFF → JXL | Source = TIFF |
-| `jxl_tiff_decoder.py` | JXL → TIFF | Source = JXL, Dest = TIFF |
-| `jxl_jpeg_transcoder.py` | JPEG ↔ JXL / JXL → JPEG/PNG | Source = JPEG, or Source = JXL + Dest = JPEG/PNG |
-| `jxl_recompressor.py` | JXL → JXL (smaller) | Source = JXL, Dest = JXL (smaller) |
+### Settings file location
 
-You can also run any of those scripts directly — `jxl_photo.py` is optional convenience.
+The wizard's settings, presets and last jobs are in `.jxl_tools_config.json`:
 
-The wrapper runs one of them for you too, with the names the Windows
-program (jxl-photo-exe) uses; the arguments go to the script unchanged, and
-its output and exit code are the script's own:
-
-```powershell
-py jxl_photo.py encode "F:\Photos\2024" --mode 7      # = py jxl_tiff_encoder.py "F:\Photos\2024" --mode 7
-py jxl_photo.py decode "photo.jxl"                       # jxl_tiff_decoder.py
-py jxl_photo.py recompress "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run
-py jxl_photo.py transcode "F:\Photos\2024" --to-srgb   # jxl_jpeg_transcoder.py
-py jxl_photo.py encode -h                                # that script's options
-```
-
-Flags are written in full: since v2.30.0 the scripts refuse a shortened
-one, which stops with "unrecognized arguments" (write `--workers 4`, not a
-start of it).
+- next to `jxl_photo.py`, when a file of that name is there (a portable install);
+- else in your user folder (`%USERPROFILE%` on Windows).
 
 * * *
 
 ## Dependency status bar
 
-The top bar shows which tools and libraries are available:
+The bar at the top says which tools the wizard found (`[✓]` or `[✗]`), and its title the version:
 
-| Item | Enables |
-|------|---------|
-| `cjxl/djxl` | All JXL encoding/decoding |
-| `exiftool` | Metadata preservation |
-| `magick` | ICC color conversion (JXL → JPEG/PNG) |
-| `tifffile` | TIFF workflows (TIFF ↔ JXL) |
-| `pillow` | JPEG preview embedding in TIFF, derivatives |
-| `imagecodecs` | Reading LZW/ZIP-compressed TIFFs; the round-trip check |
-| `rich` | Fancy UI with colors/panels |
+| Item | Needed for |
+|---|---|
+| `cjxl/djxl` | Every JXL encode and decode. Shown as a warning when `jxlinfo`, which ships beside them, is missing |
+| `exiftool` | Metadata, and the marks the checks read |
+| `magick` | ImageMagick: colour conversion, resize and sharpening of copies |
+| `tifffile` | TIFF jobs |
+| `imagecodecs` | LZW/ZIP-compressed TIFFs, and the round-trip check |
+| `pillow` | The JPEG preview in a decoded TIFF, copies |
+| `rich` | The coloured screens; without it the wizard runs in plain text |
 
-If `rich` is missing, the tool runs in plain-text mode with the same functionality.
-
-`D` in the main menu checks again, then asks **"Fix or change the tools on PATH
-and the Python packages (setup)?"** (default No): yes opens the setup below, and
-the bar is checked again when it ends.
+`D` in the main menu looks again, asks GitHub about a new release, then asks "Fix or change the tools on PATH and the Python packages (setup)?" (default no): yes opens the [setup](#setup-the-tools-on-path-and-the-python-packages), and the bar is checked again when it ends. At start the wizard also warns, without stopping, when a script in its folder carries another version than itself (a file forgotten in an update): copy all the scripts of one release together.
 
 ### Explorer thumbnail tip (Windows)
 
-Windows Explorer shows no thumbnail for a JXL file unless a thumbnail handler
-for `.jxl` is installed ([jxl-thumb](https://github.com/rsilvabr/jxl-thumb),
-or Microsoft's JPEG XL extension). When there is none, the menu prints one
-line under the status bar:
-
-```
-Tip: Windows Explorer shows no thumbnails for JXL files on this PC. jxl-thumb adds them: https://github.com/rsilvabr/jxl-thumb
-     (Hide this tip: 9 - Settings, then 1.)
-```
-
-It is shown on every start, not once: someone new to JXL usually meets the
-problem only later, in Explorer. It is never a question, it goes away by
-itself once any handler is installed, and Settings (menu 9 → 1) turns it off. It is never
-printed in `--run-preset` or `--list-presets` runs. The check is one registry
-read; nothing is installed or written. The environment variable
-`JXLPHOTO_THUMBNAIL_TIP` replaces the text (a packaged build names its own
-install command) and an empty value turns the tip off.
-
-* * *
+Windows Explorer shows no thumbnail for a JXL unless a thumbnail handler for `.jxl` is installed ([jxl-thumb](https://github.com/rsilvabr/jxl-thumb), or Microsoft's JPEG XL extension). When there is none, the menu prints one line under the bar, with the jxl-thumb link and "(Hide this tip: 9 - Settings, then 1.)". It is never a question, it goes away once any handler is installed, and it never appears in `--run-preset` or `--list-presets` runs. The check is one registry read; nothing is installed. The environment variable `JXLPHOTO_THUMBNAIL_TIP` replaces the text, and an empty value turns it off.
 
 ### New release notice
 
-When the menu starts, it asks GitHub whether a newer release is out — at most
-once a day (a day counts once GitHub answered), with a 3-second limit; without
-a network it says nothing and the next run asks again. The
-menu does not wait for the answer (half a second at most): the lookup runs in
-the background and keeps its answer in the settings file as soon as it is in,
-so a run that goes straight into a job still leaves it for the NEXT run, which
-shows it at once with its date (`Checked by an earlier run on 2026-11-06; D in
-the menu checks again.`). `D` in the menu checks the dependencies and asks
-GitHub again right away. A newer
-one adds a line at the top (`A new release is out: v2.23.0 (this copy is
-v2.22.0)`) and a `U` entry in the menu that opens the release page. Nothing is
-downloaded or installed. Pre-releases (betas) are ignored. The Windows program
-follows the jxl-photo-exe releases instead. `--run-preset` and
-`--list-presets` never ask. The request is a plain anonymous GitHub API call
-(`api.github.com/repos/rsilvabr/jxl-photo/releases/latest`). Turn it off with
-`"check_for_updates": false` in `.jxl_tools_config.json`, or the environment
-variable `JXLPHOTO_NO_UPDATE_CHECK=1`.
+When the menu starts, it asks GitHub whether a newer release is out, at most once a day, with a 3-second limit; without a network it says nothing and the next run asks again. The menu waits half a second at most: the answer is kept in the settings file as soon as it arrives, so the next start shows it at once with its date. A newer release adds a line at the top (`A new release is out: ...`) and a `U` entry that opens its page; nothing is downloaded or installed. Test releases are ignored. When jxl-thumb is installed, the same daily question compares its version with the latest one, and `T` opens its releases page. `--run-preset` and `--list-presets` never ask. It is one anonymous request to `api.github.com/repos/rsilvabr/jxl-photo/releases/latest`. Turn it off in menu 9 → 1, with `"check_for_updates": false` in the settings file, or with the environment variable `JXLPHOTO_NO_UPDATE_CHECK=1`.
 
-When [jxl-thumb](https://github.com/rsilvabr/jxl-thumb) is installed, the same
-daily ask also looks up its latest release and compares it with the installed
-DLL's version (read from the file, without loading it): an older one adds a
-line (`jxl-thumb 0.2.1 is installed; 0.2.2 is out`) and `T` opens its releases
-page. The same settings turn it off.
+* * *
 
 ## Setup: the tools on PATH and the Python packages
 
@@ -1215,81 +464,46 @@ python jxl_photo.py setup            # report, then fix / switch / download
 python jxl_photo.py setup --check    # report only
 ```
 
-The setup shows which copy of libjxl (`cjxl`, `djxl`, `jxlinfo`), ExifTool and
-ImageMagick a program started now would run (folder, version, user or system
-PATH), the Python packages and pip, and every problem it finds, with its fix:
-`[f]` fixes what it suggests; `[1]`–`[3]` open a tool (`[p]` another folder, also
-to switch versions on purpose; `[d]` the tested download; `[r]` take a copy off
-the PATH); `[p]` installs or upgrades the packages with pip; `[z]` undoes the last
-PATH change; `[r]` checks again. It writes the user PATH only (each change shown,
-asked and backed up in `%LOCALAPPDATA%\jxl-photo\path-backups\`); removing a
-system-PATH entry needs one administrator prompt. Details: [install.md](install.md).
-It is for the Python version: jxl-photo.exe carries its own tools and refuses it.
+The setup shows which copy of the libjxl tools, ExifTool and ImageMagick a program started now would run (folder, version, user or system PATH), the Python packages, and every problem it finds with its fix. It writes your user PATH only, each change shown, asked and backed up first; `[z]` undoes the last change. It is for the Python version (the Windows program carries its own tools). Step by step: [install.md](install.md#the-easy-way-python-jxl_photopy-setup).
 
 | Flag | What it does |
-|------|--------------|
-| `--check` | Report only: asks nothing, writes nothing (no backup, no settings). Exit 0, or 1 when a finding is an ERROR. |
-| `--tools-dir DIR` | Where `[d]` puts the tested downloads (default `%LOCALAPPDATA%\jxl-photo\tools`). A folder whose name Windows' code page cannot hold is replaced by its short name, else `%SystemDrive%\jxl-photo-tools` (asked first): ExifTool's launcher cannot run from such a folder. |
-| `--apply-system-path FILE` | Internal: used by the setup's own elevated step (the administrator copy that writes the system PATH from a plan file). |
-| `--sha256 HEX` | Internal: used by the setup's own elevated step (the plan file's SHA-256, checked before anything is written). |
+|---|---|
+| `--check` | Report only: asks nothing, writes nothing. Exit 0, or 1 when a finding is an ERROR |
+| `--tools-dir DIR` | Where the tested downloads go (default: `%LOCALAPPDATA%\jxl-photo\tools`) |
+| `--apply-system-path FILE` | Internal: used by the setup's own elevated step |
+| `--sha256 HEX` | Internal: used by the setup's own elevated step |
 
-`JXLPHOTO_SETUP_PATH_STORE` (an environment variable naming a JSON file) makes the
-setup read and write PATH values there instead of the registry: for tests and
-for trying it safely.
+* * *
+
+## Command line
+
+| Flag | What it does |
+|---|---|
+| (none) | The menu |
+| `--version` | Prints `jxl-photo X.Y.Z` and exits |
+| `--recheck` | Looks for the tools again and refreshes the status bar (after installing or moving one) |
+| `--list-presets` | Lists the saved presets and what each does, and exits. Read-only; works with no codecs installed |
+| `--run-preset NAME` | Runs a preset with no menu and no question, and exits ([above](#running-a-preset-unattended-task-scheduler--cron)) |
+| `--dry-run` | With `--run-preset`: a simulation (default: off) |
+| `--overwrite` | With `--run-preset`: redo every output (default: sync, only what is newer) |
+
+`--dry-run` and `--overwrite` without `--run-preset` are refused (exit 2), never ignored. The four setup flags are in the [setup](#setup-the-tools-on-path-and-the-python-packages) table.
+
+**One script through the wizard's file.** `jxl_photo.py encode|decode|recompress|transcode ARGS` runs `jxl_tiff_encoder.py`, `jxl_tiff_decoder.py`, `jxl_recompressor.py` or `jxl_jpeg_transcoder.py` with `ARGS`, exactly as if started directly: the same options, output and exit code. `jxl_photo.py encode -h` lists that script's options. `jxl_photo.py setup` is the setup above.
+
+```powershell
+py jxl_photo.py encode "F:\Photos\2024" --mode 7
+py jxl_photo.py recompress "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run
+```
+
+Flags are written in full: a shortened one (the first letters of `--workers`) stops with "unrecognized arguments". More: [Scripts as subcommands](automation.md#scripts-as-subcommands).
 
 * * *
 
 ## Logs
 
-Each underlying script writes its own log:
-```
-<script_folder>/Logs/<script_name>/YYYYMMDD_HHMMSS_<pid>.log
-```
-
-The log file holds the console's lines plus the `DEBUG` ones (why a file was
-kept by a delete gate, which ICC profile was used, why a stamp was skipped);
-the console shows only `INFO` and above. (Before v2.29.1 the `DEBUG` lines were
-written nowhere.)
-
-`jxl_photo.py` streams the selected script's output in real-time and only writes
-a log of its own for **manifest runs** — a combined summary across all entries:
-```
-Logs/jxl_photo/YYYYMMDD_HHMMSS_<pid>.log
-```
-
-Set the environment variable `JXLPHOTO_LOG_DIR` to move every log folder (the
-wrapper's and each script's, including `rejected_files.log`) elsewhere; the
-test suite and the real-photo battery use it so their runs never land in
-`Logs\`.
+Each script writes its own log, `Logs\<script name>\YYYYMMDD_HHMMSS_<pid>.log` next to the scripts, with the console's lines plus the `DEBUG` ones (why a file was kept, which profile was used). The wizard streams the script's output as it runs and writes a log of its own, `Logs\jxl_photo\...`, for folder-list runs only: one summary across the rows. `JXLPHOTO_LOG_DIR` moves every log folder elsewhere. More: [Logs](automation.md#logs).
 
 * * *
 
-## Disclaimer
-
-These tools were made for my personal workflow.
-Use at your own risk — I am not responsible for any issues you may encounter.
-
-However, if you find any bugs, feel free to report to me — I will gladly try my best to improve this project.
-
-Always test with a small batch before processing important archives.
-
-* * *
-
-## Version history
-
-Feature and fix history: [version_history.md](./version_history.md) · [bug_tracking_since_v1.0.md](./bug_tracking_since_v1.0.md) · [new_features_since_v1.0.md](./new_features_since_v1.0.md)
-
-* * *
-
-## License
-
-MIT License — feel free to use, modify, and distribute.
-
-* * *
-
-## Acknowledgments
-
-- [libjxl](https://github.com/libjxl/libjxl) team for JPEG XL implementation
-- [ExifTool](https://exiftool.org) by Phil Harvey for metadata handling
-- [tifffile](https://github.com/cgohlke/tifffile) by Christoph Gohlke for TIFF I/O
-- [Claude](https://www.anthropic.com/claude) (Anthropic) and [DeepSeek](https://www.deepseek.com), among other AI tools, for code assistance, reviews and technical discussion
+Part of [jxl-photo](../README.md) · [MIT License](../LICENSE)

@@ -7,13 +7,14 @@ compares:
   * a README link pointed at a heading that had been renamed (a dead anchor);
   * the README's Acknowledgments credited the current AI tools while all five
     script READMEs still credited the old ones;
-  * the wrapper README's per-script settings tables are hand-copied defaults.
+  * the wrapper README's per-script settings tables are hand-copied defaults
+    (those tables are gone: docs/settings.md and the script pages' tables
+    are checked against the code by tests/test_settings_doc.py).
 
 Links and anchors are checked the way GitHub renders them. The local release
 drafts (docs/RELEASE_*.md, gitignored) and deprecated/ are out of scope.
 """
 
-import ast
 import functools
 import re
 from pathlib import Path
@@ -89,45 +90,3 @@ def test_acknowledgments_credit_the_same_ai_tools():
         assert _ai_credit(REPO / "docs" / name) == want, (
             f"docs/{name} Acknowledgments differ from README.md's:\n  {want}")
 
-
-@functools.lru_cache(maxsize=None)
-def _settings(script):
-    tree = ast.parse((REPO / script).read_text(encoding="utf-8"))
-    out = {}
-    for node in tree.body:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id.isupper()):
-            try:
-                out[node.targets[0].id] = ast.literal_eval(node.value)
-            except ValueError:
-                pass
-    return out
-
-
-def test_wrapper_readme_settings_tables_match_the_code():
-    doc = REPO / "docs" / "README_jxl_tools.md"
-    script, wrong, checked = None, [], 0
-    for i, line in _prose_lines(doc):
-        m = re.match(r"^#{2,5}\s*`?(jxl_\w+\.py)`?\s*$", line)
-        if m:
-            script = m.group(1)
-            continue
-        m = re.match(r"^\|\s*`([A-Z][A-Z0-9_]{3,})`\s*\|\s*`([^`]+)`", line)
-        if not (m and script):
-            continue
-        name, shown = m.groups()
-        settings = _settings(script)
-        if name not in settings:
-            wrong.append(f"line {i}: {name} is not a setting of {script}")
-            continue
-        checked += 1
-        try:
-            value = ast.literal_eval(shown)
-        except (ValueError, SyntaxError):
-            value = shown
-        if value != settings[name]:
-            wrong.append(f"line {i}: {script} {name} = {settings[name]!r}, "
-                         f"the table says {shown}")
-    assert checked > 40, "the settings tables were not found"
-    assert not wrong, "README_jxl_tools.md settings tables:\n" + "\n".join(wrong)
