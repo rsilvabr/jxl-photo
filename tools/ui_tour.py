@@ -58,6 +58,13 @@ def _sessions(lib: Path):
         "20_job_restore": f"1\n2\n{lib}\n\n6\n\n\nq\n0\n",
         "21_job_dry_run": f"1\n1\n{lib}\n\n6\n\n\n\nd\nq\n0\n",
         "22_job_save_preset": f"1\n1\n{lib}\n\n6\n\n\n\ns\nNEW [x] 5%\nq\n3\nb\n0\n",
+        # The wizard's back: '<' at the 2nd mode question (the page again),
+        # then at the review (back to the quality).
+        "25_job_back_steps": f"1\n1\n{lib}\n\n6\n\n<\n\n\n\n<\n\nq\n0\n",
+        # '<' inside [D] (back at the mode list, nothing of [D] kept), mode 1.
+        "26_job_back_delete": f"1\n1\n{lib}\n\nD\ny\n6\ny\n<\n1\n\nq\n0\n",
+        # '<' outside a New job: refused, the question again.
+        "27_back_not_here": "<\n9\n<\n0\n0\n",
     }
 
 

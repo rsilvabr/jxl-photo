@@ -452,6 +452,37 @@ run is not carried into a JPEG/JXL workflow — no child there reads the flag,
 so the stale value can neither shrink a run nor raise the spammy "IGNORED"
 warning on a direction that never asked.
 
+### Going back one step (`<`)
+
+In a New job (menu 1, and menu 4's folder list), typing `<` alone at any
+question goes back one step. A job is made of pages: task → folder → mode →
+mode settings → quality → review. `<` at the first question of a page goes
+back to the previous page that asked something; `<` at a later question of a
+page starts that page again.
+
+| Page | Its questions | `<` at its first question | `<` at a later one |
+|---|---|---|---|
+| Task | the task | back to the main menu (like `0`) | — |
+| Folder | the folder, the folders to skip | the task | the folder again |
+| Mode | the mode list and all it leads to: `[?]`, Auto Mode, `[M]`, `[D]` and its questions, a folder list's questions | the folder (menu 4: the task) | the mode list again, with nothing of `[D]`, Auto Mode or the folder list kept |
+| Mode settings | marker, mode-7 subfolder, output folder name, mode-2 destination | the mode list | the first mode setting again |
+| Quality | the quality, your distance | the previous page that asked something | the quality again |
+| Review | the review's own prompt | the previous page that asked something (`[b]` still goes to the mode list) | inside a row, `[x]` or `[s]`: that question is cancelled and nothing changes; on the `[a]` screen, the options already changed stay changed, the one being asked stays as it was |
+
+- Going back never remembers what was typed further on: the pages after it
+  are asked again with their usual defaults, and nothing of the abandoned path
+  (a `[D]`, a mode, an answer) reaches the job.
+- `<` inside `[D]` goes back to the mode list, never one question back: its
+  answers depend on each other and two of them are confirmations.
+- A folder list written by Auto Mode's `[P]` stays on disk: it was asked for.
+- Outside a New job (the main menu, *Repeat last job*, presets, menus 5–9,
+  `setup`) `<` is refused with one line and the question is asked again.
+  While a job runs it is never a yes: at the HHMM time it is a wrong token,
+  and at "delete already-converted originals anyway?" the question comes back.
+- Only a bare `<` goes back (`<old>` is an answer). An answer that is only `<`
+  cannot be typed in the wizard; a setting or a flag with that value goes in
+  the settings file or on the command line.
+
 * * *
 
 ## Running a list of folders (manifest)
@@ -684,7 +715,8 @@ Multi-page TIFFs: split — one JXL per page (thumbnail pages excluded)
   [ 8] Overwrite guard          on                      script
   [ 9] D50 patch                auto                    script
 [number] change  [a] all options  [/text] search  [c] command line  [x] expert flags
-[d] dry run  [r] RUN  [s] save as preset  [b] back  [q] cancel
+[d] dry run  [r] RUN  [s] save as preset
+[<] previous step  [b] back to the mode step  [q] cancel
 ```
 
 - **The rows** are the job's essential options, per direction: workers, RAM
@@ -762,8 +794,10 @@ Multi-page TIFFs: split — one JXL per page (thumbnail pages excluded)
   runs it for real. Both save it as the last job. A run that deletes, or a
   JXL → JXL run in place, still asks for the current time (HHMM) first; a
   dry run never does. **`[s]`** saves the job as a preset (and as the last
-  job) without running it. **`[b]`** goes back to the mode step (for `[D]`,
-  another mode or a manifest); **`[q]`** cancels.
+  job) without running it. **`[<]`** goes back to the previous step (the
+  quality, or the last page that asked something; see "Going back one step"
+  above); **`[b]`** goes back to the mode step (for `[D]`, another mode or a
+  manifest); **`[q]`** cancels.
 
 Options that cannot go together are refused on the options screen and again
 before the run, before any HHMM confirmation: `--restamp-then-sync` never with

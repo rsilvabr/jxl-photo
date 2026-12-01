@@ -4526,6 +4526,77 @@ def _is_origin_file(f: Path, exts) -> bool:
 _KEEP = object()      # _ask_option_value: leave the option as it is
 
 
+# The wizard's back (AGENTS.md, "The wizard's back (`<`)"): in a New job the
+# answer '<' goes back one step. It is recognised ONCE, here in the UI layer
+# (_back_typed, called by every renderer's questions but ask_raw, the HHMM),
+# and only inside _back_scope(True), which new_job_flow alone enters: it then
+# raises _GoBack, a BaseException so that no `except Exception` between a
+# question and new_job_flow can read it as an answer. Anywhere else '<' is
+# refused with _BACK_OFF_NOTE and the question is asked again; EOF and Ctrl+C
+# are never "back".
+_BACK_TOKEN = "<"
+_BACK_OFF_NOTE = ("'<' goes back one step only while a New job is being set up (menu 1 "
+                  "or 4). Here, answer the question or use this screen's own back or "
+                  "cancel key.")
+_BACK_HINT = "At any question of a new job, < goes back one step."
+
+
+class _GoBack(BaseException):
+    """'<' typed while back is on: `qid` is the question it was typed at."""
+
+    def __init__(self, qid: Optional[str]):
+        super().__init__(qid)
+        self.qid = qid
+
+
+class _BackState:
+    """Module state, not the UI's (InteractiveMenu.ui makes a new renderer at
+    each access): `on`, the page asking (`page`), the ids asked since the
+    scope opened (`asked`, None outside a scope) and, for the tests, `trace`
+    ((page or None, qid) of every question when it is a list)."""
+
+    def __init__(self):
+        self.on = False
+        self.page: Optional[str] = None
+        self.asked: Optional[List[str]] = None
+        self.trace: Optional[List[Tuple[Optional[str], str]]] = None
+
+
+_BACK = _BackState()
+
+
+@contextmanager
+def _back_scope(on: bool, page: Optional[str] = None):
+    """Back on (a page of a New job) or off (a job running) for the block;
+    yields the list of the question ids asked in it. Everything is put back
+    as it was on the way out, however the block ends."""
+    saved = (_BACK.on, _BACK.page, _BACK.asked)
+    _BACK.on, _BACK.page, _BACK.asked = bool(on), page, []
+    try:
+        yield _BACK.asked
+    finally:
+        _BACK.on, _BACK.page, _BACK.asked = saved
+
+
+def _back_asking(qid: str) -> None:
+    """The first line of every question of the layer: notes its id."""
+    if isinstance(_BACK.asked, list):
+        _BACK.asked.append(qid)
+    if _BACK.trace is not None:
+        _BACK.trace.append((_BACK.page if _BACK.on else None, qid))
+
+
+def _back_typed(answer: Any) -> bool:
+    """False for any answer but the bare '<'. For '<': raises _GoBack while
+    back is on; otherwise True (the caller says _BACK_OFF_NOTE and asks
+    again)."""
+    if not isinstance(answer, str) or answer.strip() != _BACK_TOKEN:
+        return False
+    if _BACK.on:
+        raise _GoBack(_BACK.asked[-1] if _BACK.asked else None)
+    return True
+
+
 class UI:
     """The question/message interface. Subclasses render it."""
 
@@ -4674,23 +4745,35 @@ class PlainUI(UI):
     def line(self, text=""):
         print(text)
 
+    def _input(self, prompt):
+        """input(), with the bare '<' read once for every question (the
+        wizard's back): out of a New job it is refused and asked again."""
+        while True:
+            answer = input(prompt)
+            if not _back_typed(answer):
+                return answer
+            print(_BACK_OFF_NOTE)
+
     def ask_text(self, qid, prompt, default=""):
+        _back_asking(qid)
         shown = f" [{default}]" if default else ""
         print()
-        answer = input(f"{_plain_prompt(prompt)}{shown}: ").strip()
+        answer = self._input(f"{_plain_prompt(prompt)}{shown}: ").strip()
         return answer if answer else default
 
     def confirm(self, qid, prompt, default=False):
+        _back_asking(qid)
         while True:
             print()
-            answer = _yes_no(input(f"{_plain_prompt(prompt)} [{'Y/n' if default else 'y/N'}]: "),
-                             default)
+            answer = _yes_no(self._input(f"{_plain_prompt(prompt)} "
+                                         f"[{'Y/n' if default else 'y/N'}]: "), default)
             if answer is not None:
                 return answer
             print("Answer y or n.")
 
     def choose(self, qid, prompt, options, default=None, note=None, title=None,
                columns=None, columns_title=None):
+        _back_asking(qid)
         keys = [o[0] for o in options if o[0]]
         if title:
             print(f"\n--- {title} ---")
@@ -4709,7 +4792,8 @@ class PlainUI(UI):
             print(note)
         while True:
             print()
-            answer = input(f"{_plain_prompt(prompt)}{f' [{default}]' if default else ''}: ").strip()
+            answer = self._input(
+                f"{_plain_prompt(prompt)}{f' [{default}]' if default else ''}: ").strip()
             if not answer and default is not None:
                 return default
             if answer in keys:
@@ -4717,14 +4801,16 @@ class PlainUI(UI):
             print(f"Choose one of: {', '.join(keys)}")
 
     def ask_line(self, qid, rich, plain, default=None, choices=None):
+        _back_asking(qid)
         print()
-        answer = input(_plain_prompt(plain)).strip()
+        answer = self._input(_plain_prompt(plain)).strip()
         return answer if answer or default is None else default
 
     def ask_yes(self, qid, rich, plain, default=False):
+        _back_asking(qid)
         while True:
             print()
-            answer = _yes_no(input(_plain_prompt(plain)), default)
+            answer = _yes_no(self._input(_plain_prompt(plain)), default)
             if answer is not None:
                 return answer
             print("Answer y or n.")
@@ -4770,10 +4856,22 @@ if RICH_AVAILABLE:
         it does not take."""
 
         def process_response(self, value: str) -> bool:
+            if _back_typed(value):
+                raise InvalidResponse(f"[prompt.invalid]{_BACK_OFF_NOTE}")
             answer = _yes_no(value, None)
             if answer is None:
                 raise InvalidResponse(self.validate_error_message)
             return answer
+
+    class _BackPrompt(Prompt):
+        """Rich's Prompt reading the bare '<' first (the wizard's back), before
+        its own choices check refuses it: _GoBack in a New job, else the note
+        and the question again."""
+
+        def process_response(self, value: str):
+            if _back_typed(value):
+                raise InvalidResponse(f"[prompt.invalid]{_BACK_OFF_NOTE}")
+            return super().process_response(value)
 
 
 class RichUI(UI):
@@ -4799,16 +4897,19 @@ class RichUI(UI):
         return {"default": default}
 
     def ask_text(self, qid, prompt, default=""):
+        _back_asking(qid)
         console.print()
-        return (Prompt.ask(_rich_safe(_plain_prompt(prompt)), **self._default_kw(default))
+        return (_BackPrompt.ask(_rich_safe(_plain_prompt(prompt)), **self._default_kw(default))
                 or default or "").strip()
 
     def confirm(self, qid, prompt, default=False):
+        _back_asking(qid)
         console.print()
         return _YesNoConfirm.ask(_rich_safe(_plain_prompt(prompt)), default=default)
 
     def choose(self, qid, prompt, options, default=None, note=None, title=None,
                columns=None, columns_title=None):
+        _back_asking(qid)
         t = Table(show_header=bool(columns), header_style="bold cyan", box=None,
                   padding=(0, 1), title=_rich_safe(columns_title) if columns_title else None,
                   title_justify="right", title_style="cyan")
@@ -4823,10 +4924,11 @@ class RichUI(UI):
         if note:
             console.print(f"[grey70]{_rich_safe(note)}[/grey70]")
         console.print()
-        return Prompt.ask(_rich_safe(prompt), choices=[o[0] for o in options if o[0]],
-                          default=default)
+        return _BackPrompt.ask(_rich_safe(prompt), choices=[o[0] for o in options if o[0]],
+                               default=default)
 
     def ask_line(self, qid, rich, plain, default=None, choices=None):
+        _back_asking(qid)
         console.print()
         kw = self._default_kw(default)
         if choices:
@@ -4838,10 +4940,11 @@ class RichUI(UI):
                     shown.append(c)
             kw["choices"] = shown
             kw["case_sensitive"] = False
-        answer = Prompt.ask(_plain_prompt(rich), **kw)
+        answer = _BackPrompt.ask(_plain_prompt(rich), **kw)
         return (answer or "").strip()
 
     def ask_yes(self, qid, rich, plain, default=False):
+        _back_asking(qid)
         console.print()
         return _YesNoConfirm.ask(_plain_prompt(rich), default=default)
 
@@ -4900,6 +5003,16 @@ class ScriptedUI(UI):
             raise AssertionError(f"ScriptedUI: no answer for {qid!r}")
         return left.pop(0)
 
+    def _answer(self, qid):
+        """_next, with the bare '<' read like the renderers read it: back in
+        a New job; anywhere else an error of the test (the wizard would
+        refuse it), never a silent answer."""
+        _back_asking(qid)
+        v = self._next(qid)
+        if _back_typed(v):
+            raise AssertionError(f"ScriptedUI: '<' (back) is not available at {qid!r}")
+        return v
+
     def section(self, title):
         self.output.append(f"== {title}")
 
@@ -4910,11 +5023,11 @@ class ScriptedUI(UI):
         self.output.append(f"WARNING: {text}")
 
     def ask_text(self, qid, prompt, default=""):
-        v = self._next(qid)
+        v = self._answer(qid)
         return default if v is None else str(v)
 
     def confirm(self, qid, prompt, default=False):
-        v = self._next(qid)
+        v = self._answer(qid)
         return default if v is None else bool(v)
 
     def choose(self, qid, prompt, options, default=None, note=None, title=None,
@@ -4923,21 +5036,21 @@ class ScriptedUI(UI):
             self.output.append(f"== {title}")
         if note:
             self.output.append(note)
-        v = self._next(qid)
+        v = self._answer(qid)
         v = default if v is None else str(v)
         if v not in [o[0] for o in options if o[0]]:
             raise AssertionError(f"ScriptedUI: {v!r} is not an option of {qid!r}")
         return v
 
     def ask_line(self, qid, rich, plain, default=None, choices=None):
-        v = self._next(qid)
+        v = self._answer(qid)
         v = (default or "") if v is None else str(v)
         if choices and v not in choices:
             raise AssertionError(f"ScriptedUI: {v!r} is not an option of {qid!r}")
         return v
 
     def ask_yes(self, qid, rich, plain, default=False):
-        v = self._next(qid)
+        v = self._answer(qid)
         return default if v is None else bool(v)
 
     def ask_raw(self, qid, prompt="> "):
@@ -5225,6 +5338,34 @@ def _task_conversions(origin: Optional[str], dest: Optional[str]) -> frozenset:
 _CONVERSIONS_OF_TWO_TASKS = frozenset(
     conv for conv in {c for t in TASKS for c in t[4]}
     if sum(conv in t[4] for t in TASKS) > 1)
+
+
+# The pages of a New job, in order, with every question id each may ask
+# ("x.*" = any id with that prefix). new_job_flow runs them; '<' moves between
+# them (AGENTS.md, "The wizard's back"). A question id used in this file and
+# listed in none of the three tables fails tests/test_wizard_back.py.
+_JOB_PAGES = (
+    ("task", ("job.task",)),
+    ("folder", ("job.folder", "job.exclude")),
+    ("mode", ("mode.pick", "mode.details", "mode.manual",
+              "auto.what", "auto.after_manifest",
+              "manifest.pick", "manifest.proceed", "manifest.delete",
+              "delete.continue", "delete.layout", "delete.sure", "delete.verify",
+              "delete.skipped", "delete.lossy_skipped", "delete.provenance",
+              "delete.adopt_scan")),
+    ("mode_cfg", ("mode.cfg.marker", "mode.cfg.subfolder", "mode.cfg.jxl_folder",
+                  "mode.cfg.output_dir")),
+    ("quality", ("job.quality", "job.distance", "job.jpeg_quality")),
+    ("review", ("review.*", "opt.*")),
+)
+# Asked while a job RUNS (execute_workflow): back is off there, a '<' is
+# never a yes.
+_RUN_QUESTIONS = ("gate.hhmm", "delete.lossy_skipped",
+                  "manifest.run_anyway_subfolder", "manifest.run_anyway_overlap",
+                  "manifest.run_anyway_cross")
+# Screens without back: a '<' is refused and the question asked again.
+_BACK_OFF_PREFIXES = ("menu.", "presets.", "session.", "restamp.", "thumbs.",
+                      "jbrd.", "icccache.", "settings.", "deps.", "setup.")
 
 
 def _task_of(origin: Optional[str], dest: Optional[str], conv: Optional[str]) -> str:
@@ -6242,8 +6383,13 @@ class InteractiveMenu:
                      ["#", "Option", "Value", "Flag"], table_rows,
                      notes=["(!) relaxes a safety check: it asks before turning on."],
                      markup=True)
-            answer = ui.ask_text("opt.screen", "Number to change, /text to filter, "
-                                 "Enter or 0 to go back", "").strip()
+            # '<' (the wizard's back) leaves like Enter: the options already
+            # changed here stay changed.
+            try:
+                answer = ui.ask_text("opt.screen", "Number to change, /text to filter, "
+                                     "Enter or 0 to go back", "").strip()
+            except _GoBack:
+                return
             if not answer or answer.lower() in ("0", "b"):
                 return
             if answer.startswith("/"):
@@ -6256,13 +6402,18 @@ class InteractiveMenu:
             if not _screen_editable(o):
                 ui.warn(f"'{o.label}' is changed in the review (its own row) or the mode step.")
                 continue
-            before = _opt_value(o, ctx)
-            new = self._ask_option_value(o, before, module=ctx.module)
-            if new is _KEEP:
-                continue
-            if o.danger and new is not None and new is not False and not ui.confirm(
-                    "opt.danger", f"'{o.label}' relaxes a safety check. Turn it on?",
-                    False):
+            # '<' at its value or at the danger question: this option stays
+            # as it was.
+            try:
+                before = _opt_value(o, ctx)
+                new = self._ask_option_value(o, before, module=ctx.module)
+                if new is _KEEP:
+                    continue
+                if o.danger and new is not None and new is not False and not ui.confirm(
+                        "opt.danger", f"'{o.label}' relaxes a safety check. Turn it on?",
+                        False):
+                    continue
+            except _GoBack:
                 continue
             _slot_set(workflow, o.legacy_key, new)
             problem = _registry_rule_problem(workflow)
@@ -7032,7 +7183,8 @@ class InteractiveMenu:
             keys[str(i)] = (tid, why)
         options.append(("0", "back"))
         while True:
-            key = ui.choose("job.task", "Task", options, "1", title=title)
+            key = ui.choose("job.task", "Task", options, "1", title=title,
+                            note=f"  {_BACK_HINT}")
             if key == "0":
                 return None
             tid, why = keys[key]
@@ -7728,7 +7880,11 @@ class InteractiveMenu:
         """The review of a job: every essential option with where its value
         came from, [a]/[/] all options, [c] the command line, [x] expert
         flags, [d] a dry run (then back here), [r] run, [s] save as a preset,
-        [b] back. Returns "ran", "failed", "saved", "back" or "quit"."""
+        [b] back to the mode step, '<' the previous step. Returns "ran",
+        "failed", "saved", "back", "prev" or "quit". A '<' typed inside one of
+        its questions (a row, [x], [s], the [a] screen) cancels that question:
+        the job is put back as it was before the key."""
+        import copy
         ui = self.ui
         tid = workflow.get('_task')
         title = _TASK_BY_ID[tid][1] if tid in _TASK_BY_ID else (
@@ -7774,7 +7930,8 @@ class InteractiveMenu:
                             ("a", "show all options"), ("/text", "search options")]),
                 ("See", [("c", "command line"), ("x", "expert flags")]),
                 ("Run", [("r", "RUN"), ("d", "dry run first"), ("s", "save as preset")]),
-                ("Leave", [("b", "back"), ("q", "cancel")]),
+                ("Leave", [("<", "previous step"), ("b", "back to the mode step"),
+                           ("q", "cancel")]),
             ])
             if message:
                 # Shown under the review, where it stays on screen (printed
@@ -7782,9 +7939,12 @@ class InteractiveMenu:
                 ui.panel(_rich_safe(message[1]), title=message[0], style="cyan",
                          plain=f"{message[0]}: {message[1]}")
                 message = None
-            answer = ui.ask_text("review.action",
-                                 "Review — type a key, [r] to run "
-                                 "(Enter shows this screen again)", "").strip()
+            try:
+                answer = ui.ask_text("review.action",
+                                     "Review — type a key, [r] to run "
+                                     "(Enter shows this screen again)", "").strip()
+            except _GoBack:
+                return "prev"
             low = answer.lower()
             if low in ("", "?"):
                 continue
@@ -7792,61 +7952,74 @@ class InteractiveMenu:
                 return "quit"
             if low == "b":
                 return "back"
-            if low == "a":
-                self._all_options_screen(workflow)
-                continue
-            if answer.startswith("/"):
-                self._all_options_screen(workflow, flt=answer[1:].strip().lower())
-                continue
-            if low == "c":
-                cmd = self._review_command(workflow)
-                message = ("Command line",
-                           "A manifest builds one command per row; the run prints each one."
-                           if cmd is None else " ".join(_display_cmd(cmd)))
-                continue
-            if low == "x":
-                flags = ui.ask_text("review.expert", "Expert flags (applied last; empty = none)",
-                                    workflow.get('expert_flags') or "").strip()
-                problem = _expert_flags_problem(workflow['origin_format'],
-                                                workflow['dest_format'], flags)
-                if problem:
-                    message = ("Expert flags not changed", f"{problem}.")
-                else:
-                    workflow['expert_flags'] = flags
-                continue
-            if low == "s":
-                raw = ui.ask_text("review.preset_name", "Preset name", "")
-                name = self._clean_preset_name(raw)
-                if not name:
-                    ui.warn("Invalid name (empty, too long, or contains control characters).")
+            # A '<' in a question of the key below cancels it: the job as it
+            # was before the key (an editor may write before its second
+            # question). Restored in place: the caller holds this dict.
+            before = copy.deepcopy(workflow)
+            try:
+                if low == "a":
+                    self._all_options_screen(workflow)
                     continue
-                if name in (self.config.config.presets or {}) and not ui.confirm(
-                        "review.preset_overwrite", f"Preset '{name}' exists. Overwrite?", False):
+                if answer.startswith("/"):
+                    self._all_options_screen(workflow, flt=answer[1:].strip().lower())
                     continue
-                self._save_last_from_workflow(workflow)
-                self.config.save_preset(name, self.config.session_snapshot())
-                self._print_success(f"Preset '{name}' saved (also the last job).")
-                continue
-            if low in ("d", "r"):
-                self._save_last_from_workflow(workflow)
-                workflow['dry_run'] = (low == "d")
-                try:
-                    ok = bool(self.execute_workflow(workflow, status))
-                finally:
-                    dry = workflow['dry_run']
-                    workflow['dry_run'] = False
-                if dry:
+                if low == "c":
+                    cmd = self._review_command(workflow)
+                    message = ("Command line",
+                               "A manifest builds one command per row; the run prints each one."
+                               if cmd is None else " ".join(_display_cmd(cmd)))
                     continue
-                return "ran" if ok else "failed"
-            item = numbered.get(answer)
-            if item is None:
-                ui.warn(f"No option {answer!r}.")
+                if low == "x":
+                    flags = ui.ask_text("review.expert",
+                                        "Expert flags (applied last; empty = none)",
+                                        workflow.get('expert_flags') or "").strip()
+                    problem = _expert_flags_problem(workflow['origin_format'],
+                                                    workflow['dest_format'], flags)
+                    if problem:
+                        message = ("Expert flags not changed", f"{problem}.")
+                    else:
+                        workflow['expert_flags'] = flags
+                    continue
+                if low == "s":
+                    raw = ui.ask_text("review.preset_name", "Preset name", "")
+                    name = self._clean_preset_name(raw)
+                    if not name:
+                        ui.warn("Invalid name (empty, too long, or contains control characters).")
+                        continue
+                    if name in (self.config.config.presets or {}) and not ui.confirm(
+                            "review.preset_overwrite", f"Preset '{name}' exists. Overwrite?",
+                            False):
+                        continue
+                    self._save_last_from_workflow(workflow)
+                    self.config.save_preset(name, self.config.session_snapshot())
+                    self._print_success(f"Preset '{name}' saved (also the last job).")
+                    continue
+                if low in ("d", "r"):
+                    self._save_last_from_workflow(workflow)
+                    workflow['dry_run'] = (low == "d")
+                    try:
+                        # A job running: back is off (a '<' is never a yes).
+                        with _back_scope(False):
+                            ok = bool(self.execute_workflow(workflow, status))
+                    finally:
+                        dry = workflow['dry_run']
+                        workflow['dry_run'] = False
+                    if dry:
+                        continue
+                    return "ran" if ok else "failed"
+                item = numbered.get(answer)
+                if item is None:
+                    ui.warn(f"No option {answer!r}.")
+                    continue
+                key, label, editor = item
+                if editor is None:
+                    ui.warn(f"'{label}' cannot be changed here.")
+                    continue
+                editor()
+            except _GoBack:
+                workflow.clear()
+                workflow.update(before)
                 continue
-            key, label, editor = item
-            if editor is None:
-                ui.warn(f"'{label}' cannot be changed here.")
-                continue
-            editor()
 
     def _save_last_from_workflow(self, workflow: Dict) -> None:
         """Store this run as the last job (the old wizard did it before
@@ -7937,38 +8110,93 @@ class InteractiveMenu:
     def new_job_flow(self, status: Dict[str, bool], manifest: bool = False) -> bool:
         """Menu 1 (and 4 with manifest=True): the task, the folder (or the
         manifest), the mode with its [A]/[M]/[D], the quality, then the
-        review. [b] on the review goes back to the mode step."""
+        review — the pages of _JOB_PAGES, in that order. [b] on the review
+        goes back to the mode step. '<' goes back one step (AGENTS.md, "The
+        wizard's back"): at a page's first question to the previous page that
+        asked something, at a later one to the start of the same page; each
+        page starts again from the deep copy of the job taken when it was
+        entered, so nothing of the abandoned path is left."""
         import copy
-        tid = self._job_pick_task(
-            status, "Folder list (manifest) — which task do its rows run?" if manifest
-            else "New job — what do you want to do?")
-        if not tid:
-            return False
-        _tid, _label, origin, dest, convs = _TASK_BY_ID[tid]
-        workflow = self._new_workflow(tid)
-        workflow.update(origin_format=origin, dest_format=dest,
-                        conversion_type=convs[0], _task=tid)
-        if manifest:
-            workflow['input_dir'] = self.config.config.last_input_dir or os.getcwd()
-        elif not self._wizard_select_files(workflow):
-            return False
-        base = copy.deepcopy(workflow)
-        while True:
-            workflow = copy.deepcopy(base)
+
+        def _p_task(_wf):
+            tid = self._job_pick_task(
+                status, "Folder list (manifest) — which task do its rows run?" if manifest
+                else "New job — what do you want to do?")
+            if not tid:
+                return None
+            _tid, _label, origin, dest, convs = _TASK_BY_ID[tid]
+            wf = self._new_workflow(tid)
+            wf.update(origin_format=origin, dest_format=dest,
+                      conversion_type=convs[0], _task=tid)
+            return wf
+
+        def _p_folder(wf):
             if manifest:
-                if not self._wizard_run_from_manifest(workflow):
+                wf['input_dir'] = self.config.config.last_input_dir or os.getcwd()
+                return wf
+            return wf if self._wizard_select_files(wf) else None
+
+        def _p_mode(wf):
+            ok = (self._wizard_run_from_manifest(wf) if manifest
+                  else self._wizard_select_mode(wf))
+            return wf if ok else None
+
+        def _p_mode_cfg(wf):
+            return wf if self._wizard_mode_specific_config(wf) else None
+
+        def _p_quality(wf):
+            return wf if self._job_quality(wf) else None
+
+        def _p_review(wf):
+            self._review_init(wf, status)
+            return self._review_screen(wf, status)
+
+        run = {"task": _p_task, "folder": _p_folder, "mode": _p_mode,
+               "mode_cfg": _p_mode_cfg, "quality": _p_quality, "review": _p_review}
+        order = [page for page, _qids in _JOB_PAGES]
+        # The job (and the [D] panel's count, the one state a page keeps on
+        # self) as each page was entered, and the first question each page
+        # asked the last time it ran.
+        snaps: Dict[str, Tuple[Any, Any]] = {}
+        first: Dict[str, Optional[str]] = {}
+        workflow, i = None, 0
+
+        def _restore(page):
+            job, count = snaps[page]
+            self._delete_panel_count = count
+            return copy.deepcopy(job), order.index(page)
+
+        def _previous(page):
+            for p in reversed(order[:order.index(page)]):
+                if first.get(p):
+                    return p
+            return None
+
+        while True:
+            page = order[i]
+            snaps[page] = (copy.deepcopy(workflow), getattr(self, '_delete_panel_count', None))
+            with _back_scope(True, page=page) as asked:
+                try:
+                    out = run[page](workflow)
+                except _GoBack as back:
+                    target = page if (asked and back.qid != asked[0]) else _previous(page)
+                    if target is None:
+                        return False
+                    workflow, i = _restore(target)
+                    continue
+                first[page] = asked[0] if asked else None
+            if page != "review":
+                if out is None:
                     return False
-            elif not self._wizard_select_mode(workflow):
-                return False
-            if not self._wizard_mode_specific_config(workflow):
-                return False
-            if not self._job_quality(workflow):
-                return False
-            self._review_init(workflow, status)
-            result = self._review_screen(workflow, status)
-            if result == "back":
+                workflow, i = out, i + 1
                 continue
-            return result == "ran"
+            if out in ("back", "prev"):
+                target = "mode" if out == "back" else _previous(page)
+                if target is None:
+                    return False
+                workflow, i = _restore(target)
+                continue
+            return out == "ran"
 
     def _wizard_select_files(self, workflow: Dict) -> bool:
         """The folder ('job.folder') and, for TIFF <-> JXL, the folder names to

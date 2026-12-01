@@ -1604,6 +1604,48 @@ changes first.
   text, one qid); `markup(rich, plain)` prints per renderer (`rich=None` /
   `plain=_SILENT` = nothing there), and a hand-built Rich table is drawn
   only when `ui.is_rich`.
+- **The wizard's back (`<`).** In a New job (menus 1 and 4) the answer `<`
+  goes back one step; everywhere else it is refused with one line
+  (`_BACK_OFF_NOTE`) and the question is asked again. It is recognised ONCE,
+  in the UI layer (`_back_typed`: PlainUI's `_input`, Rich's `_BackPrompt` and
+  `_YesNoConfirm`, ScriptedUI's `_answer`; never in `ask_raw`, the HHMM),
+  only inside `_back_scope(True)` — and `new_job_flow` is the only place
+  that enters it. It raises `_GoBack`, a BaseException: an `except Exception`
+  between a question and the driver must not eat it. `new_job_flow` runs the
+  pages of `_JOB_PAGES` in order and keeps a deep copy of the job
+  (`workflow`, plus `_delete_panel_count`) taken as each page starts: `<` at
+  a page's first question restores the copy of the previous page that asked
+  something and runs it again; `<` at a later question runs the SAME page
+  again from its own copy — so a `<` anywhere in [D], Auto Mode or the
+  manifest questions is back at the mode list with nothing of them left
+  (never one question back there: its answers depend on each other and two
+  of them are confirmations). The review is a hub: `<` at `review.action` is
+  the previous page ([b] still goes to the mode step), `<` inside one of its
+  questions (a row, [x], [s]) cancels that question and restores the job as
+  it was, and the [a] screen keeps the options already changed. While a job
+  runs (`execute_workflow`, entered with `_back_scope(False)`) back is off: a
+  `<` is never a yes and never skips a confirmation. EOF and Ctrl+C are
+  never "back". Going back never remembers what was typed further on.
+  **Added without care:** a row or an `Opt` of the review; a question inside
+  an existing page function; a maintenance screen (back is off there by
+  itself). **What breaks it:** (1) a page that keeps state anywhere but in
+  `workflow` — an attribute on `self`, a module global, the config (nothing
+  is saved before the review's [s]/[d]/[r], #319f), a file: the copy cannot
+  take it back; (2) a value `copy.deepcopy` cannot copy put into `workflow`;
+  (3) a question asked around the layer, or a new UI question method that
+  does not call `_back_asking`; (4) a bare `except:` or `except
+  BaseException` around a question; (5) a step called from `new_job_flow`
+  outside `_JOB_PAGES`; (6) a confirmation asked at run time outside
+  `execute_workflow`. **A new question:** give it an id; list the id in
+  `_JOB_PAGES` (the page that asks it), `_RUN_QUESTIONS` (asked while a job
+  runs) or `_BACK_OFF_PREFIXES` (a screen without back); if it is a New job
+  question, give it an answer in the scenarios of
+  `tests/test_wizard_back.py`, which then tries a `<` at it by itself. **A
+  new page:** one entry in `_JOB_PAGES`, one function in `new_job_flow`'s
+  table, state in `workflow` only, one scenario. The tests fail on an
+  undeclared id, on a page function (or a menu method it calls, as far as
+  the calls go) that writes the config or sets an attribute, and when going
+  back and forth gives another job than going straight.
 - **The review** (`_review_init` + `_review_rows` + `_review_screen`) starts
   every job at the state the old Steps 6/6A left when every question was
   answered with Enter, so `[r]` at once runs exactly the old wizard's run:

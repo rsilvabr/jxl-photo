@@ -25,7 +25,8 @@ import jxl_photo as wp  # noqa: E402
 
 HOSTILE = "250118_吾妻山 [FINAL] 5% (2)"
 UI_CLASSES = {"UI", "PlainUI", "RichUI", "ScriptedUI"}
-RAW_PROMPTS = {"input", "Prompt.ask", "Confirm.ask", "IntPrompt.ask"}
+RAW_PROMPTS = {"input", "Prompt.ask", "Confirm.ask", "IntPrompt.ask",
+               "_BackPrompt.ask", "_YesNoConfirm.ask"}
 
 
 def test_no_prompt_outside_the_ui_layer():

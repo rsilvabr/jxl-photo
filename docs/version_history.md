@@ -161,6 +161,17 @@ a temp folder of 233-260 characters when ImageMagick is on the PATH, and
 tests that no longer fail on older Pythons or under load (#916-#931). The wizard's
 file count shows its progress while the transcoder proves recovered copies (#932).
 
+Wizard (same version, no conversion changes): `<` alone at any question of a
+New job (menus 1 and 4) goes back one step — at a page's first question to the
+previous page that asked something, at a later one to the start of the same
+page (inside `[D]`, Auto Mode or a folder list's questions: back to the mode
+list, with nothing of them kept). Each page starts again from a copy of the job
+taken when it was entered, so no answer of the abandoned path reaches the job.
+On the review `[<]` is the previous step and `[b]` still the mode step; inside
+one of its questions `<` cancels that question. Elsewhere, and while a job
+runs (the HHMM, "delete already-converted originals anyway?"), `<` is refused.
+No command line changes.
+
 ## v2.31.1-dev12
 
 **Not published: a development version** (2026-12-01), tagged in git with

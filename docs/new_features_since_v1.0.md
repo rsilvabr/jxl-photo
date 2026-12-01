@@ -15,6 +15,15 @@ installs the packages with pip and downloads the tested tool versions with a
 SHA-256 check. `--check` only reports. Menu `D` offers it after its check. See
 [install.md](install.md#the-easy-way-python-jxl_photopy-setup).
 
+### `<` goes back one step in a New job (wrapper)
+
+Typing `<` alone at any question of a New job (menus 1 and 4) goes back one
+step, so a wrong answer is corrected without cancelling the job. Nothing of the
+abandoned path is kept: a `<` inside `[D]` goes back to the mode list with no
+delete left. The review's `[<]` is the previous step, `[b]` still the mode
+step. Outside a New job, and while a job runs, `<` is refused. See
+[README_jxl_tools.md](README_jxl_tools.md#going-back-one-step-).
+
 ## v2.25.0 (2026-11-06)
 
 ### The TIFF's byte order is kept (encoder, recompressor, transcoder, decoder)
