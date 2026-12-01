@@ -79,6 +79,14 @@ writes nothing (on 3.13.0 too). That is Python's own command-line parser, fixed
 in 3.12.7 and 3.13.1; the
 wizard, its presets and its manifests always use the first form.
 
+**Python 3.9, one known limit.** On 2026-12-01 the whole test suite ran on 3.9,
+3.12 and 3.15 (the version-sensitive tests on 3.10, 3.11, 3.13 and 3.14). On 3.9 it
+found one problem, and only that one: a recursive TIFF → JXL run stops with an error
+when the library holds a folder that Windows cannot open by its name (a name ending
+in a dot, left by another system or a copy tool). 3.12 and 3.15 skip such a folder
+and say so. On 3.9, rename that folder, leave it out with `--exclude-folders`, or use
+a newer Python.
+
 ### 2. External tools (download the executables, not the source code)
 
 | Tool | Download URL | What to download | Extract to |
