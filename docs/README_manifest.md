@@ -45,9 +45,15 @@ A minimal manifest is four columns:
 ```csv
 Source,Destination,Mode,Direction
 D:\Photos\2024,,3,tiff2jxl
-D:\Photos\2025,,3,tiff2jxl
-D:\Photos\2026,,3,tiff2jxl
+D:\Photos\Maceió trip (2023),,3,tiff2jxl
+D:\Photos\São Luís beach,,3,tiff2jxl
+D:\Photos\2024 横浜 [final],,3,tiff2jxl
+D:\Photos\京都 嵐山 100% raw,,3,tiff2jxl
 ```
+
+Write folder names exactly as they are: accents, Japanese, `[ ]`, spaces,
+parentheses and `%` need no quotes and no escaping. Only a comma inside a path
+needs the cell in double quotes, as in any CSV.
 
 Rules that apply to the file itself:
 
@@ -228,8 +234,8 @@ converting immediately instead of walking three libraries first.
 
 ```csv
 Source,Destination,Mode,Direction
-D:\scans\old_project,,3,tiff2jxl
-E:\delivery\client_x,D:\client_x_jxl,2,tiff2jxl
+D:\Scans\Lençóis Maranhenses [film],,3,tiff2jxl
+E:\Delivery\Porto de Galinhas wedding,D:\Delivery\Porto de Galinhas JXL,2,tiff2jxl
 D:\Photos\2026,,6,tiff2jxl
 ```
 
@@ -252,8 +258,8 @@ column needs filling. (`ExportJxlFolder` exists for `tiff2jxl`, `jxl2jxl`, `jxl2
 
 ```csv
 Source,Destination,Mode,Direction,ExportSubfolder,ExportJxlFolder
-D:\Photos\session\_EXPORT\16bit,,7,tiff2jxl,16bit,JXL_16bit
-D:\Photos\session\_EXPORT\AdobeRGB,,7,tiff2jxl,AdobeRGB,JXL_AdobeRGB
+D:\Photos\2025 伏見稲荷 [final]\_EXPORT\16bit,,7,tiff2jxl,16bit,JXL_16bit
+D:\Photos\2025 伏見稲荷 [final]\_EXPORT\AdobeRGB,,7,tiff2jxl,AdobeRGB,JXL_AdobeRGB
 ```
 
 Hand-written mode 7: bake the subfolder into the Source **and** name it in the
