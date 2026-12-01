@@ -110,7 +110,7 @@ The mode decides where the JXL lands: [Output modes](#output-modes) below, and i
 | `ICC_PNG_STRATEGY` | `--icc-png-strategy` | `"cautious"` | Lossy encodes: whether the PNG handed to cjxl carries the profile. See [Scanner profiles](#scanner-profiles-and-lossy-encodes) | overlay · speed |
 | `ICC_PROBLEMATIC_SIZE_THRESHOLD` | none | `51200` | `"heuristic"`: profiles larger than this many bytes are not put in the PNG | overlay |
 | `ICC_CACHE_DIR_OVERRIDE` | `--icc-cache-dir` | `None` | Folder of the cautious test's cache; `None` is the per-user folder | script |
-| `D50_PATCH_MODE` | `--d50-patch` | `"auto"` | Rewrite a near-miss D50 illuminant in the profile before cjxl: `"on"`, `"off"` or `"auto"`. See [D50 Illuminant Patch](#d50-illuminant-patch) | overlay |
+| `D50_PATCH_MODE` | `--d50-patch` | `"off"` | Rewrite a near-miss D50 illuminant in the profile before cjxl: `"on"`, `"off"` or `"auto"`. See [D50 Illuminant Patch](#d50-illuminant-patch) | overlay |
 | `CLEANUP_XMP_ICC_MARKER` | none | `False` | `True` clears the XMP's legacy ICC fields (`xmp-icc`, `xmp-photoshop:ICCProfile`) | overlay |
 
 ### Multi-page TIFFs, thumbnails and scans
@@ -254,7 +254,7 @@ Renamed folders and the guard: [behavior_and_limitations.md](behavior_and_limita
 | `--icc-png-strategy S` | `ICC_PNG_STRATEGY` (cautious) | `cautious`, `heuristic`, `always` or `skip`. [Scanner profiles](#scanner-profiles-and-lossy-encodes) |
 | `--icc-cache-dir DIR` | `ICC_CACHE_DIR_OVERRIDE` | Where the cautious test keeps its verdicts. Without it: `%APPDATA%\jxl-photo\icc-cache` on Windows, `~/.config/jxl-photo/icc-cache` elsewhere |
 | `--clear-icc-cache` | off | Delete those verdicts and exit. Use it after replacing a profile the test has already judged |
-| `--d50-patch on\|off\|auto` | `D50_PATCH_MODE` (auto) | [D50 Illuminant Patch](#d50-illuminant-patch) |
+| `--d50-patch on\|off\|auto` | `D50_PATCH_MODE` (off) | [D50 Illuminant Patch](#d50-illuminant-patch) |
 | `--strip` | off | No EXIF, XMP, provenance or ICC copy; no multi-page or grayscale markers either, so split pages decode as plain files; no Explorer thumbnail. The encode record is still written to `xmpMM:History` |
 | `--encode-tag MODE` | `ENCODE_TAG_MODE` (history) | The record always goes to `xmpMM:History`; this adds a visible copy: `comment` (Explorer's Comments), `title` (dc:Description), `software` (EXIF Software). `off` records nothing and also strips any `gen=` / `cjxl d=` record the TIFF carries: the only way to discard the lineage on purpose |
 | `--explorer-thumbnail auto\|on\|off` | `EXPLORER_THUMBNAIL` (auto) | [Explorer thumbnails](#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail) |

@@ -96,7 +96,7 @@ How each mode uses these names is in [folder names per script](modes.md#folder-n
 | `EXPORT_JXL_FOLDER` | `"JXL_jpeg"` | none | overlay | Modes 6 and 7, encode: the folder made under the marker |
 | `EXPORT_JPEG_FOLDER` | `"JPEG_recovered"` | `--export-jpeg-folder` | overlay | Modes 6 and 7, decode: the folder made under the marker |
 | `EXPORT_JPEG_SUBFOLDER` | `""` | `--export-subfolder` | overlay | Mode 7: only files in this subfolder of the marker folder; empty means all |
-| `CONVERT_OUTPUT_FOLDER` | `"converted"` | `--output-name` | overlay | The `--output-name` value that means "not given": modes 1 and 3 of the lossy convert path then use the direction's own folder. It moves no output by itself ([output modes](#output-modes)) |
+| `CONVERT_OUTPUT_FOLDER` | `""` | `--output-name` | overlay | The `--output-name` value that means "not given": modes 1 and 3 of the lossy convert path then use the direction's own folder. It moves no output by itself ([output modes](#output-modes)) |
 | `CONVERT_OUTPUT_SUFFIX` | `""` | `--output-suffix` | overlay | Mode 2 of the lossy convert path: write to `<folder><suffix>` sibling folders; empty writes flat |
 
 ### Paths, staging, tools and timeouts
@@ -143,7 +143,7 @@ py jxl_jpeg_transcoder.py <input> [output] [options]
 | `--export-marker` | `EXPORT_MARKER` | Folder name that anchors modes 6 and 7; matched case-insensitively on names that start or end with it. An empty value exports nothing |
 | `--export-subfolder` | `EXPORT_JPEG_SUBFOLDER` | Mode 7: only this subfolder of the marker folder |
 | `--export-jpeg-folder` | `EXPORT_JPEG_FOLDER` | Modes 6 and 7, JXL to JPEG or PNG: the folder made under the marker. One plain folder name, not the marker or the subfolder |
-| `--output-name` | `CONVERT_OUTPUT_FOLDER` (`converted`) | Modes 1 and 3 of the convert path: the subfolder's name, used when it differs from the default; otherwise `converted_jxl/` or `recovered_jpeg/` ([output modes](#output-modes)) |
+| `--output-name` | `CONVERT_OUTPUT_FOLDER` (`""`) | Modes 1 and 3 of the convert path: the subfolder's name, used when it differs from the default; otherwise `converted_jxl/` or `recovered_jpeg/` ([output modes](#output-modes)) |
 | `--output-suffix` | `CONVERT_OUTPUT_SUFFIX` | Mode 2 of the convert path: `<folder><suffix>` sibling folders instead of flat output |
 | `--rename-from`, `--rename-to` | empty | Replace the first occurrence of a literal text in each output file's name (not the extension; not a pattern). Convert path only: the lossless transcode warns and ignores them |
 | `--overwrite` | off | Overwrite existing outputs. An existing file that is provably another source's is still refused |

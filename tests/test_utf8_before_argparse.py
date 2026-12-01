@@ -70,8 +70,8 @@ def test_an_early_error_naming_a_japanese_path_does_not_crash(tmp_path):
     missing = tmp_path / HOSTILE / "nada [x].jpg"
     rc, out, err = _run_redirected(tmp_path, "jxl_jpeg_transcoder.py", [missing])
     assert b"Traceback" not in err, err.decode("utf-8", "replace")[-2000:]
-    assert rc == 1
-    assert f"input path does not exist: {missing}" in out.decode("utf-8")
+    assert rc == 2          # a usage error, like the other three (261201)
+    assert f"input path does not exist: {missing}" in err.decode("utf-8")
 
 
 @pytest.mark.parametrize("script", SCRIPTS)

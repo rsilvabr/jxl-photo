@@ -891,7 +891,7 @@ DELETE_SOURCE = False
 # WARNING: irreversible
 
 DELETE_CONFIRM = True
-# Require interactive confirmation before deleting (MODE 8)
+# Require interactive confirmation before deleting, in every mode (DELETE_SOURCE or --delete-source; --delete-confirm-off turns it off for a run).
 
 PIL_MAX_IMAGE_PIXELS = None
 # PIL's decompression bomb protection limit (prevents DOS attacks with malicious images).
@@ -5602,7 +5602,8 @@ Examples:
     parser.add_argument("--dry-run", action="store_true",
                       help="Preview operations without converting")
     parser.add_argument("--summary-json", action="store_true",
-                        help=argparse.SUPPRESS)  # internal: machine-readable summary for jxl_photo.py
+                        help="Print one machine-readable line at the end, ##JXLSUM## {...}, "
+                             "for a program to read (the wizard's folder list reads it)")
     parser.add_argument("--serve", action="store_true",
                         help="Serve mode, for a program that converts many files one at "
                              "a time (photo-backup): read one job per line on stdin (JSON: "

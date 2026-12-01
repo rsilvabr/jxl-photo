@@ -55,7 +55,8 @@
   nothing cached; its folder is made in `TEMP_DIR`. A GRAY profile is probed
   on a grey image (#731: on an RGB
   one cjxl refused it and every grey profile was "skip"; the cache key's test
-  generation is `t=4` — bump it whenever the probe's verdicts may change). A
+  generation is `t=4` (A-047: cjxl's error exit is a verdict only when the
+  control without the profile works) — bump it whenever the probe's verdicts may change). A
   page with an extra sample and NO `ExtraSamples` tag (VueScan's RGBI) is
   recorded `jxlphoto-extrasamples:0` (#729, TIFF 6.0: unspecified): every
   reader takes "no marker" as alpha. `--provenance adopt` (#732) proves an

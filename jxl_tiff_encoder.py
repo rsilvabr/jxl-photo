@@ -631,16 +631,24 @@ ICC_CACHE_DIR_OVERRIDE: Optional[Path] = None
 # Override the default cross-platform ICC cache directory. None -> use the default
 # (%APPDATA%/jxl-photo/icc-cache on Windows, ~/.config/jxl-photo/icc-cache on Linux).
 
-D50_PATCH_MODE = "auto"
+D50_PATCH_MODE = "off"
 # Controls the D50 illuminant patch: rewrites the ICC header's illuminant field
 # (bytes 68-79) to the exact bytes of the ICC spec before cjxl sees the profile.
 # Kodak's ProPhoto.icm (the ProPhoto RGB Capture One exports with) stores Z as
-# 0xD32B instead of 0xD32D, 2/65536 off; no cjxl failure was ever traced to it.
-# "on"   -> Always apply D50 patch
-# "off"  -> Never apply D50 patch (use original ICC values)
+# 0xD32B instead of 0xD32D, 2/65536 off.
+# Measured 2026-12-01 (AI_tools/261201_Opus_analysis_d50-patch.md): the patch
+# touches only that header field, and no CMS reads it in a conversion
+# (littleCMS on 16.7 M colours x 3 intents, ImageMagick at 16 bits, libjxl
+# 0.11-0.13: 0 differences); libjxl accepts up to 0.01 of deviation there.
+# Left as is, the only effect is a libpng warning inside cjxl ("PCS
+# illuminant is not D50"). "off" keeps the TIFF's profile byte for byte in a
+# lossless master's codestream; "auto"/"on" stay for a reader that demands the
+# exact D50. In a v4 profile with a Profile ID the patch makes that ID invalid.
+# "off"  -> Never patch (the TIFF's profile as it is) — default
 # "auto" -> patch only a near-miss illuminant (e.g. Kodak's ProPhoto.icm,
 #           Z 0xD32B); exact profiles and far-off ones are left as they are.
 #           Decided from the ICC bytes; no extra exiftool call.
+# "on"   -> Always patch
 # Profiles that already carry the exact bytes come out unchanged in every mode.
 
 CLEANUP_XMP_ICC_MARKER = False
@@ -685,8 +693,8 @@ VERIFY_LOSSY_MIN_MEAN_RATIO = 0.7
 
 VERIFY_LOSSY_MIN_PSNR = 20.0
 # [VERIFY_ROUNDTRIP, distance > 0] dB floor. Deliberately permissive: real
-# photos land at 40-50 dB at d=1 and still 25-30 dB at d=15 (the highest
-# distance this script accepts), while a different image or a decode that
+# photos land at 40-50 dB at d=1 and still 25-30 dB at d=15 (the script accepts
+# up to d=25; above d=15 this was not measured), while a different image or a decode that
 # turned to noise sits at 5-15 dB. The gap is wide, so this rejects
 # catastrophes without ever second-guessing a legitimate lossy encode.
 
@@ -1196,7 +1204,7 @@ EXPORT_TIFF_SUBFOLDER = ""
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 DELETE_CONFIRM = True
-# Only relevant when DELETE_SOURCE = True (mode 8).
+# Only relevant when a run deletes (DELETE_SOURCE or --delete-source), in any mode.
 # True  (default) -> require interactive confirmation before deleting any source file.
 #   - Lossless conversion: type "yes" to confirm.
 #   - Lossy conversion: type the current time (HHMM) shown on screen. This cannot
@@ -1966,9 +1974,9 @@ def should_apply_d50_patch(icc_bytes):
     elif mode == "auto":
         return _d50_near_miss(icc_bytes)
     else:
-        # Invalid mode, default to auto
-        logger.warning(f"Invalid D50_PATCH_MODE '{D50_PATCH_MODE}', using 'auto'")
-        return _d50_near_miss(icc_bytes)
+        # Invalid mode: the faithful behaviour, never an older default's.
+        logger.warning(f"Invalid D50_PATCH_MODE '{D50_PATCH_MODE}': the profile is left as it is (as with 'off')")
+        return False
 
 def apply_d50_policy(icc_bytes, tiff_path):
     """Apply the D50 illuminant patch (if policy says so) and update stats.
@@ -2679,22 +2687,49 @@ _png_without_colour_chunks = _common._png_without_colour_chunks
 #   Getting pixel data failed.
 # BOTH lines are asked for (R6-S1): a cjxl that failed for another reason (a
 # full disk) with an iCCP warning beside it is not a refused profile.
+# The second form (measured 2026-12-01, cjxl v0.13.0 5a7da83, lossless, from a
+# file and from stdin; the libjxl analysis says 0.11-0.12 alike): a profile
+# whose header illuminant is far from D50 (sRGB with D65 in bytes 68-79, past
+# libjxl's 0.01 tolerance) is read by libpng with only a warning, and libjxl
+# itself refuses it:
+#   libpng warning: iCCP: profile 'ICC Profile': 0h: PCS illuminant is not D50
+#   Encoding [Modular, lossless, effort: 7]
+#   JxlEncoderSetICCProfile() failed.
+#   EncodeImageJXL() failed.
+# That one line is enough: it is the libjxl call that receives the profile,
+# and a full disk or any other failure never produces it (R6-S1's rule is
+# about "Getting pixel data failed", which is generic).
+# libpng's "PCS illuminant is not D50" is a warning it reads past (the
+# profile goes on to libjxl, which decides: the second form), so it is never
+# the first form's iCCP line. Since D50_PATCH_MODE ships "off" (261201) every
+# near-D50 profile (Kodak's ProPhoto.icm) prints it on every encode, and a
+# "Getting pixel data failed" beside it is another failure (measured
+# 2026-12-01, cjxl 0.13.0: a truncated PNG with such a profile prints those
+# two lines) — read as a refusal, the page went out without its profile.
 _ICCP_REFUSED_LINE = "iccp"
 _ICCP_NO_PIXELS_LINE = "getting pixel data failed"
+_ICCP_SET_FAILED_LINE = "jxlencoderseticcprofile"
+_ICCP_BENIGN_WARNING = "pcs illuminant is not d50"
 
 
 def _iccp_refused(r, lossy, png_icc_bytes, paths=()) -> bool:
-    """A-064: True when a LOSSLESS cjxl failed on the PNG's iCCP chunk (the
-    PNG reader refused the profile: 'libpng warning: iCCP: ...', then
-    'Getting pixel data failed.'), so the page is encoded once more without
-    it (convert_one). Judged without `paths` (the output and the PNG: an
-    "iccp" in a file name is not a refusal) and only when both lines are
-    there (R6-S1); an older cjxl that words it otherwise falls on the safe
-    side: the page is an error, as before A-064."""
+    """A-064: True when a LOSSLESS cjxl failed on the PNG's iCCP chunk, so the
+    page is encoded once more without it (convert_one). Two forms: the PNG
+    reader refused the profile ('libpng warning: iCCP: ...', then 'Getting
+    pixel data failed.' — both lines asked for, R6-S1; libpng's 'PCS
+    illuminant is not D50' warning is not such a line), or libjxl refused it
+    ('JxlEncoderSetICCProfile() failed.' — that line alone: the call that
+    takes the profile, e.g. a header illuminant far from D50). Judged without
+    `paths` (the output and the PNG: an "iccp" in a file name is not a
+    refusal); an older cjxl that words it otherwise falls on the safe side:
+    the page is an error, as before A-064."""
     if r.returncode == 0 or lossy or not png_icc_bytes:
         return False
     lines = _without_paths(r.stderr, *paths).lower().splitlines()
-    return (any(_ICCP_REFUSED_LINE in ln for ln in lines)
+    if any(_ICCP_SET_FAILED_LINE in ln and "failed" in ln for ln in lines):
+        return True
+    return (any(_ICCP_REFUSED_LINE in ln and _ICCP_BENIGN_WARNING not in ln
+                for ln in lines)
             and any(_ICCP_NO_PIXELS_LINE in ln for ln in lines))
 
 
@@ -7285,16 +7320,16 @@ def build_parser():
                              "matches this TIFF's bytes, rewrite jxlphoto-src to the new "
                              "path. Nothing is encoded, pixels and file date are kept. "
                              "Outputs whose content no longer matches are listed and left "
-                             "alone. Refused with --delete-source, --delete-skipped and "
-                             "--overwrite.")
+                             "alone. Refused with --delete-source (or DELETE_SOURCE = True "
+                             "in the script) and --overwrite.")
     parser.add_argument("--restamp-then-sync", action="store_true",
                         help="Like --restamp-moved (rewrite jxlphoto-src of masters whose "
                              "folder was renamed or moved, when jxlphoto-srcsum still "
                              "matches the TIFF), then continue as --sync in the same run: "
                              "unchanged photos stay up to date, newer TIFFs are re-encoded. "
                              "Reads the record of every existing master. Refused with "
-                             "--delete-source, --delete-skipped, --overwrite and "
-                             "--restamp-moved.")
+                             "--delete-source (or DELETE_SOURCE = True in the script), "
+                             "--overwrite and --restamp-moved.")
     parser.add_argument("--no-adopt-scan", action="store_true",
                         help="[with --provenance adopt] Skip the verification and TRUST "
                              "the existing pairing. Much faster on a large library, and "
@@ -7373,7 +7408,8 @@ def build_parser():
     parser.add_argument("--dry-run",         action="store_true",
                         help="Show what would be converted without converting")
     parser.add_argument("--summary-json",    action="store_true",
-                        help=argparse.SUPPRESS)  # internal: machine-readable summary for jxl_photo.py
+                        help="Print one machine-readable line at the end, ##JXLSUM## {...}, "
+                             "for a program to read (the wizard's folder list reads it)")
     parser.add_argument("--serve",           action="store_true",
                         help="Serve mode, for a program that converts many files one at "
                              "a time (photo-backup): read one job per line on stdin (JSON: "
@@ -7403,8 +7439,9 @@ def build_parser():
                              "history. 'off' records nothing AND strips any existing "
                              "gen=/cjxl d=/e= record — the lineage is deliberately discarded")
     parser.add_argument("--d50-patch",      type=str, default=None, choices=["on", "off", "auto"],
-                        help="D50 illuminant patch: on (always), off (never), auto (only a near-D50 "
-                             "illuminant, e.g. Kodak's ProPhoto.icm)")
+                        help="D50 illuminant patch of the ICC header before cjxl: off (never), "
+                             "auto (only a near-D50 illuminant, e.g. Kodak's ProPhoto.icm), "
+                             f"on (always). Default: D50_PATCH_MODE ({D50_PATCH_MODE})")
     parser.add_argument("--modular",        type=str, default=None, choices=["on", "off"],
                         help="Force the Modular encoder for LOSSY output (default off: cjxl's "
                              "VarDCT). For screenshots/graphics only — measured on real photos: "
@@ -7513,8 +7550,8 @@ def _configure_run(parser, args):
     # let a script set to delete restamp-then-sync with --delete-skipped.
     if args.restamp_then_sync and (args.delete_source or DELETE_SOURCE or args.overwrite
                                    or args.restamp_moved):
-        parser.error("--restamp-then-sync cannot be combined with --delete-source, "
-                     "--delete-skipped, --overwrite or --restamp-moved: a record "
+        parser.error("--restamp-then-sync cannot be combined with --delete-source "
+                     "(or DELETE_SOURCE = True), --overwrite or --restamp-moved: a record "
                      "rewritten in this run must not decide a deletion.")
     if args.restamp_then_sync:
         args.sync = True
@@ -7541,7 +7578,7 @@ def _configure_run(parser, args):
         OVERWRITE_GUARD = False
     if args.restamp_moved and (DELETE_SOURCE or args.overwrite):
         parser.error("--restamp-moved only rewrites provenance records: it cannot be "
-                     "combined with --delete-source, --delete-skipped or --overwrite.")
+                     "combined with --delete-source (or DELETE_SOURCE = True) or --overwrite.")
     if args.no_adopt_scan:
         ADOPT_SCAN = False
 
@@ -8781,7 +8818,7 @@ def main():
     if total_analyzed > 0:
         if D50_PATCH_MODE == "off":
             # For mode off, we still tracked correctness so user knows how many would have needed patch
-            logger.info(f"D50 patch: {already_correct} already correct | {skipped_needed} would have needed (mode: off)"
+            logger.info(f"D50 patch: {already_correct} already correct | {skipped_needed} near-D50 left as is (mode: off)"
                         + (f" | {other_illuminant} other illuminant (left as is)" if other_illuminant > 0 else ""))
         else:
             # Files that were actually patched (had wrong D50)

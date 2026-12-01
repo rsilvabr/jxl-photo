@@ -374,12 +374,15 @@ _LITERAL_FALLBACK = re.compile(
 _LITERAL_GET = re.compile(
     r"""\.get\('(compression|bit_depth|add_preview|d50_patch|encode_tag|effort|quality)',\s*['"0-9TF]"""
     r"""|\.get\('distance',\s*0\.1""")
+# The review's D50 row had `workflow.get('d50_patch') or 'auto'` (261201).
+_LITERAL_GET_OR = re.compile(r"""\.get\('d50_patch'\)\s+or\s+['"]""")
 
 
 def test_no_literal_default_for_a_child_option():
     src = (SCRIPTS / "jxl_photo.py").read_text(encoding="utf-8")
     hits = [f"{i}: {line.strip()}" for i, line in enumerate(src.splitlines(), 1)
-            if _LITERAL_FALLBACK.search(line) or _LITERAL_GET.search(line)]
+            if _LITERAL_FALLBACK.search(line) or _LITERAL_GET.search(line)
+            or _LITERAL_GET_OR.search(line)]
     assert hits == []
 
 

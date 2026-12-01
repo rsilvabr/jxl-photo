@@ -76,7 +76,7 @@ The folder names and suffixes the modes use, and what each mode anchors on. Ever
 | `CONVERTED_JXL_FOLDER` | — | R | `"recompressed_jxl"` | Mode 1: subfolder made inside the input folder | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `CONVERTED_TIFF_FOLDER` | — | D | `"converted_tiff"` | Mode 1: subfolder made inside each JXL folder for the TIFFs | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `RECOVERED_JPEG_FOLDER` | — | T | `"recovered_jpeg"` | Mode 1, JXL to JPEG: subfolder for the recovered JPEGs | overlay | [folder names per script](modes.md#folder-names-per-script) |
-| `CONVERT_OUTPUT_FOLDER` | `--output-name` | T | `"converted"` | Modes 1 and 3 of the lossy convert path: the output folder's name (`--output-name`) | overlay | [folder names per script](modes.md#folder-names-per-script) |
+| `CONVERT_OUTPUT_FOLDER` | `--output-name` | T | `""` | Modes 1 and 3 of the lossy convert path: the output folder's name (`--output-name`) | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `CONVERT_OUTPUT_SUFFIX` | `--output-suffix` | T | `""` | Mode 2 of the lossy convert path: put outputs in `<folder><suffix>` sibling folders; empty writes flat into the input root | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `JXL_FOLDER_NAME` | — | E | `"JXL_16bits"` | Modes 3 and 5: the folder made for the JXLs | overlay | [folder names per script](modes.md#folder-names-per-script) |
 | `JXL_FOLDER_NAME` | — | R | `"JXL_recompressed"` | Modes 3 and 5: the folder made for the recompressed JXLs | overlay | [folder names per script](modes.md#folder-names-per-script) |
@@ -155,7 +155,7 @@ How the ICC profile travels and how a decode or a copy converts colour.
 | `ICC_PNG_STRATEGY` | `--icc-png-strategy` | E | `"cautious"` | Lossy encodes only: whether the PNG handed to cjxl carries the ICC profile: `"cautious"` tests each new profile once and caches the verdict | overlay · speed | [scanner profiles](behavior_and_limitations.md#scanner-icc-profiles-and-lossy-encoding) |
 | `ICC_PROBLEMATIC_SIZE_THRESHOLD` | — | E | `51200` | With `"heuristic"`: profiles larger than this many bytes are not embedded in the PNG | overlay | [encoder settings](README_jxl_tiff_encoder.md#settings) |
 | `ICC_CACHE_DIR_OVERRIDE` | `--icc-cache-dir` | E | `None` | Folder of the cautious test's cache (`None` uses the per-user default) | script | [encoder options](README_jxl_tiff_encoder.md#options) |
-| `D50_PATCH_MODE` | `--d50-patch` | E | `"auto"` | Rewrite a near-miss D50 illuminant in the profile before cjxl: `"on"`, `"off"` or `"auto"` | overlay | [encoder options](README_jxl_tiff_encoder.md#options) |
+| `D50_PATCH_MODE` | `--d50-patch` | E | `"off"` | Rewrite a near-miss D50 illuminant in the profile before cjxl: `"on"`, `"off"` or `"auto"` | overlay | [encoder options](README_jxl_tiff_encoder.md#options) |
 | `EMBED_ICC_IN_JXL` | — | E | `True` | Keep the original ICC profile byte for byte in the JXL's XMP, so a decode can restore it | **safety** | [what is kept](guide_archive_tiffs.md#what-is-kept) |
 | `CLEANUP_XMP_ICC_MARKER` | — | E | `False` | Remove legacy ICC markers from the XMP | overlay | [encoder settings](README_jxl_tiff_encoder.md#settings) |
 | `CLEANUP_XMP_ICC_MARKER` | `--no-icc-cleanup` | D | `True` | Remove the ICC copy from the TIFF's XMP after the profile is restored (`--no-icc-cleanup` keeps it) | overlay | [decoder settings](README_jxl_tiff_decoder.md#settings) |

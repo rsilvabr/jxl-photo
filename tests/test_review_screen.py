@@ -8,6 +8,9 @@ was removed (regenerate only from such a commit, with
 JXLPHOTO_REGEN_REVIEW_GOLDEN=1). Then: [d] runs dry and comes back, [r] with
 a delete still charges the HHMM token, [s] saves a v2 preset, [b] goes back
 to the mode step, the rows reach the command line, the menu's new numbers.
+Edited by hand since (each value an owner's decision,
+AI_tools/261201_Opus_plan_small-code-round.md): `--d50-patch off`
+(D50_PATCH_MODE's default), `--on-regeneration copy` (item 3).
 
 The folder has Japanese characters, [ ], a space and % (AGENTS.md).
 """

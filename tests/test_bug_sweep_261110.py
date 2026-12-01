@@ -738,7 +738,7 @@ def test_625_control_factory_settings_keep_the_wizard_defaults(menu, monkeypatch
     monkeypatch.setattr(rec, "ON_SCAN", "copy")
     cmd = _recompress_command(menu)
     assert _flag(cmd, "--on-downgrade") == "copy", cmd
-    assert _flag(cmd, "--on-regeneration") == "convert", cmd
+    assert _flag(cmd, "--on-regeneration") == "copy", cmd   # the owner's call, 261201
     assert _flag(cmd, "--on-scan") == "copy", cmd
 
 

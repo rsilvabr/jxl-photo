@@ -3311,7 +3311,7 @@ _CHILD_OPTION_DEFAULTS = {
         'multipage_mode': ('MULTIPAGE_TIFF_MODE', 'split'),
         'thumbnail_mode': ('THUMBNAIL_MODE', 'auto'),
         'thumbnail_suffix': ('THUMBNAIL_SUFFIX', '_thumbnail'),
-        'd50_patch': ('D50_PATCH_MODE', 'auto'),
+        'd50_patch': ('D50_PATCH_MODE', 'off'),
         'encode_tag': ('ENCODE_TAG_MODE', 'history'),
         'use_ram': ('USE_RAM_FOR_PNG', True),
         'provenance': ('PROVENANCE_CHECK', 'path'),
@@ -4005,7 +4005,7 @@ REGISTRY: Tuple[Opt, ...] = (
     Opt("strip", "--strip", _TIFF2JXL, "flag", "metadata", "advanced",
         "Strip metadata", "Write no EXIF/XMP into the JXL.", legacy_key="advanced.strip"),
     Opt("d50_patch", "--d50-patch", _TIFF2JXL, "value", "colour", "expert",
-        "D50 patch", "ICC D50 white-point patch.", choices=('on', 'off', 'auto'),
+        "D50 patch", "Rewrite a near-D50 ICC header illuminant before cjxl (default: the encoder's D50_PATCH_MODE).", choices=('on', 'off', 'auto'),
         legacy_key="advanced.d50_patch"),
     Opt("modular", "--modular", _TIFF2JXL, "value", "performance", "expert",
         "Modular mode", "Force the Modular encoder for lossy output — screenshots and "
@@ -7346,7 +7346,10 @@ class InteractiveMenu:
         """The state the old Steps 6/6A left when every question was answered
         with Enter, so a run reviewed and started with [r] runs exactly what
         the old wizard ran by default. The review's rows and the options
-        screen then change it in place."""
+        screen then change it in place. Two values differ from the old
+        wizard by the owner's decision (261201): the generation guard starts
+        at 'copy' (not 'convert'), and --d50-patch is the encoder's
+        D50_PATCH_MODE, now 'off'."""
         conv = workflow['conversion_type']
         origin, dest = workflow['origin_format'], workflow['dest_format']
         adv = workflow.setdefault('advanced_options', {})
@@ -7355,7 +7358,7 @@ class InteractiveMenu:
         if conv == 'jxl_recompress':
             workflow.setdefault('distance', _child_default('jxl_recompressor', 'distance'))
             adv['on_downgrade'] = _wizard_policy('ON_DOWNGRADE', 'copy')
-            adv['on_regeneration'] = _wizard_policy('ON_REGENERATION', 'convert')
+            adv['on_regeneration'] = _wizard_policy('ON_REGENERATION', 'copy')
             if workflow.get('distance') and float(workflow['distance']) > 0:
                 adv['on_scan'] = _wizard_policy('ON_SCAN', 'copy')
             # Enter on the old colour question was "keep" and on resize/
@@ -7795,7 +7798,7 @@ class InteractiveMenu:
         if origin == 'tiff' and dest == 'jxl':
             def _d50():
                 v = ui.choose("review.d50", "D50 patch", [("auto", "auto"), ("on", "on"), ("off", "off")],
-                              workflow.get('d50_patch') or 'auto')
+                              workflow.get('d50_patch') or _child_default('jxl_tiff_encoder', 'd50_patch'))
                 workflow['d50_patch'] = v
                 adv['d50_patch'] = v
                 you('d50_patch')
@@ -9517,7 +9520,9 @@ class InteractiveMenu:
             explain = ("Decode each JXL and compare it with the source before deleting. "
                        "Lossless: the pixels must match exactly. Lossy: a brightness and "
                        "PSNR sanity check that catches a black or scrambled encode (not "
-                       "quality loss — that is what you asked for). Roughly doubles the run.")
+                       "quality loss — that is what you asked for). It costs one decode per "
+                       "output: about a fifth more time on a TIFF run, a quarter to two "
+                       "thirds more on a recompression (measured).")
             self.ui.markup(f"\n[grey70]{explain}[/grey70]", f"\n{explain}")
             verify = self.ui.ask_yes(
                 "delete.verify", "[cyan]Verify each output before deleting its source?[/cyan]",

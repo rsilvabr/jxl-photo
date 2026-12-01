@@ -1417,7 +1417,11 @@ EXPORT_JPEG_SUBFOLDER = ""
 # USER SETTINGS - CONVERT MODE CONFIGURATION
 # --------------------------------------------─
 
-CONVERT_OUTPUT_FOLDER = "converted"
+CONVERT_OUTPUT_FOLDER = ""
+# [Convert path, modes 1 and 3] The output subfolder's name. "" (default) =
+# the direction's own folder, the transcode path's: CONVERTED_JXL_FOLDER for a
+# JXL written, RECOVERED_JPEG_FOLDER for a JPEG/PNG written. --output-name
+# overrides it for one run.
 CONVERT_OUTPUT_SUFFIX = ""
 # [Convert mode 2] Folder suffix used ONLY when the user explicitly opts in
 # (non-empty here or via --output-suffix). Default "" = flat output to the
@@ -1507,7 +1511,7 @@ _OVERLAY_SETTINGS = {
     "EXPORT_JXL_FOLDER": ("name",),
     "EXPORT_JPEG_FOLDER": ("name",),
     "EXPORT_JPEG_SUBFOLDER": ("name?",),
-    "CONVERT_OUTPUT_FOLDER": ("name",),
+    "CONVERT_OUTPUT_FOLDER": ("name?",),
     "CONVERT_OUTPUT_SUFFIX": ("name?",),
     "FORCE_CONTAINER_FOR_LOSSY": ("bool",),
 }
@@ -2155,11 +2159,12 @@ def _decode_output_folder_names(args=None) -> frozenset:
     every run, nothing archived and exit 0 (the rc7 second review's R2). Mode
     4's folder is the token test of _is_tool_output_path.
 
-    In modes 1/3 CONVERT_OUTPUT_FOLDER is the EFFECTIVE one (2.31.1-dev12,
-    A-083: as the script or the settings overlay names it — only a
-    non-default --output-name was read, so a renamed setting's folder was
-    archived again; such a folder sits INSIDE each source folder, so it is
-    never the user's own). In modes 6/7 EXPORT_JPEG_FOLDER as the script or
+    In modes 1/3 CONVERT_OUTPUT_FOLDER, when set, is the folder modes 1/3
+    write (2.31.1-dev12, A-083: as the script or the settings overlay names
+    it — only a non-default --output-name was read, so a renamed setting's
+    folder was archived again; such a folder sits INSIDE each source folder,
+    so it is never the user's own; "" = the direction's own folders, already
+    named here). In modes 6/7 EXPORT_JPEG_FOLDER as the script or
     the overlay names it is NOT a name here: it may be the user's own JPEG
     folder (the symmetric setup again), so its files are judged one by one,
     by their content (_recovered_folder_by_setting, _drop_recovered_twins:
@@ -4887,7 +4892,7 @@ def _output_on_route(src: Path, args, lossless: bool, single_file: bool):
     _suffix = args.output_suffix if args.output_suffix is not None else (CONVERT_OUTPUT_SUFFIX or None)
     resolve_root = (args.output or (None if _suffix else _input_root)) if args.mode == 2 else output_root
     _eff_suffix = args.output_suffix if args.output_suffix is not None else (CONVERT_OUTPUT_SUFFIX or "")
-    return resolve_output_convert(src, args.mode, args.output_name, _eff_suffix,
+    return resolve_output_convert(src, args.mode, _convert_folder_name(args), _eff_suffix,
                                   _convert_ext(args) if decode else "jxl",
                                   args.rename_from, args.rename_to,
                                   resolve_root, decode=decode,
@@ -5250,10 +5255,23 @@ def cmd_transcode(args, auto_decode: bool = False):
 # CONVERT IMPLEMENTATION
 # --------------------------------------------─
 
+def _convert_folder_name(args) -> str:
+    """The convert path's mode 1/3 subfolder: --output-name when typed, else
+    CONVERT_OUTPUT_FOLDER; "" = the direction's own folder."""
+    name = getattr(args, "output_name", None)
+    if name is None:
+        name = CONVERT_OUTPUT_FOLDER
+    return str(name or "").strip()
+
+
 def resolve_output_convert(src_path: Path, mode: int, output_name: str, suffix: str,
                            ext: str, rename_from: str = "", rename_to: str = "",
                            output_root: Path = None, decode: bool = False,
                            single_file: bool = False) -> Path:
+    """Where the convert path writes src_path. output_name is the EFFECTIVE
+    mode 1/3 subfolder (_convert_folder_name: --output-name, else
+    CONVERT_OUTPUT_FOLDER); "" = the direction's own folder
+    (CONVERTED_JXL_FOLDER / RECOVERED_JPEG_FOLDER). Other modes ignore it."""
     stem = src_path.stem
     if rename_from and rename_from in stem:
         stem = stem.replace(rename_from, rename_to, 1)
@@ -5283,8 +5301,9 @@ def resolve_output_convert(src_path: Path, mode: int, output_name: str, suffix: 
         return src_path.parent / f"{stem}.{ext}"
     elif mode == 1:
         # Subfolder inside each source folder (aligned with transcode mode 1).
-        # A non-default --output-name still wins for explicit overrides.
-        folder = output_name if output_name != CONVERT_OUTPUT_FOLDER else conv_folder
+        # The effective name (--output-name, else CONVERT_OUTPUT_FOLDER);
+        # empty = the direction's own folder.
+        folder = output_name or conv_folder
         return src_path.parent / folder / f"{stem}.{ext}"
     elif mode == 2:
         if output_root:
@@ -5300,7 +5319,7 @@ def resolve_output_convert(src_path: Path, mode: int, output_name: str, suffix: 
         # transcode mode 3). Previously this flattened every recursively-found
         # file into a single <input>/converted/ folder, causing cross-folder
         # name collisions.
-        folder = output_name if output_name != CONVERT_OUTPUT_FOLDER else conv_folder
+        folder = output_name or conv_folder
         return src_path.parent / folder / f"{stem}.{ext}"
     elif mode == 4:
         # Folder suffix replacement (aligned with encoder/decoder mode 4)
@@ -9405,7 +9424,7 @@ Explicit flags (for directories or override):
 
 Examples:
   %(prog)s photo.jpg --mode 1                      # auto: transcode to converted_jxl/
-  %(prog)s photo.jxl --format png                  # auto: to PNG (16-bit default)
+  %(prog)s photo.jxl --format png                  # auto: to PNG (the master's depth)
   %(prog)s ./folder --force-transcode --mode 8     # explicit: batch transcoding
   %(prog)s photo.jxl --force-convert --format jpeg --quality 95
         """
@@ -9436,13 +9455,16 @@ Examples:
 
     # Format options (for convert/from_jxl)
     parser.add_argument("--format", type=str, choices=["jpeg", "jpg", "png"], default=None,
-                        help="Output format (for JXL decode). PNG defaults to 16-bit.")
+                        help="Output format (for a JXL decode; default jpeg). A PNG takes "
+                             "the master's depth unless --bit-depth says otherwise.")
     parser.add_argument("--quality", type=int, default=JPEG_DEFAULT_QUALITY,
                         help="JPEG quality 1-100")
     parser.add_argument("--distance", type=float, default=1.0,
                         help="JXL butteraugli distance for lossy encoding (0.0=lossless, 1.0=default, higher=smaller)")
     parser.add_argument("--bit-depth", type=int, choices=[8, 16], default=None,
-                        help="Output bit depth (PNG only, default: 16)")
+                        help="Output bit depth (PNG only). Default: the master's depth — "
+                             "8 bits for an 8-bit master, PNG_DEFAULT_BIT_DEPTH "
+                             f"({PNG_DEFAULT_BIT_DEPTH}) for the others")
     parser.add_argument("--icc-profile", type=str, default=None,
                         help="ICC profile for color conversion (requires ImageMagick). "
                              "A file path, or a built-in name: sRGB, AdobeRGB "
@@ -9527,15 +9549,21 @@ Examples:
     parser.add_argument("--no-ram", dest="ram", action="store_false", help="Accepted for CLI compatibility; no effect (see --ram)")
     parser.add_argument("--dry-run", action="store_true", help="Show what would happen")
     parser.add_argument("--summary-json", action="store_true",
-                        help=argparse.SUPPRESS)  # internal: machine-readable summary for jxl_photo.py
+                        help="Print one machine-readable line at the end, ##JXLSUM## {...}, "
+                             "for a program to read (the wizard's folder list reads it)")
     parser.add_argument("--serve", action="store_true",
                         help="Serve mode, for a program that converts many files one at "
                              "a time (photo-backup): read one job per line on stdin (JSON: "
                              "id, input, output), run each like a single call with the "
                              "other options of this command line, answer one JSON line per "
                              "job on stdout. Never deletes. See the README.")
-    parser.add_argument("--output-name", type=str, default=CONVERT_OUTPUT_FOLDER,
-                        help="Output folder name override for convert modes 1 and 3")
+    _shown_conv = repr(CONVERT_OUTPUT_FOLDER).replace("%", "%%")
+    parser.add_argument("--output-name", type=str, default=None,
+                        help="[Convert path, modes 1 and 3] The output subfolder's name "
+                             f"(default: CONVERT_OUTPUT_FOLDER, {_shown_conv}). Empty = "
+                             f"{str(CONVERTED_JXL_FOLDER).replace('%', '%%')} or "
+                             f"{str(RECOVERED_JPEG_FOLDER).replace('%', '%%')}, "
+                             "the transcode path's folders")
     parser.add_argument("output", nargs="?", type=Path, default=None,
                         help="Output directory (mode 0 single file)")
     parser.add_argument("--output-suffix", type=str, default=None,
@@ -9677,8 +9705,8 @@ def _configure_run(parser, args):
               "effect without --sharpen screen|print.")
 
     if not args.input.exists():
-        print(f"ERROR: input path does not exist: {args.input}")
-        sys.exit(1)
+        # exit 2 like the other three (usage error)
+        parser.error(f"input path does not exist: {args.input}")
 
     if args.workers < 1:
         # A usage error, exit 2 with argparse's usage, like every other
@@ -9921,8 +9949,9 @@ def _configure_run(parser, args):
         # the folder holds no JPEG/PNG. Say so rather than pick one.
         if cmd == "transcode":
             _folder = (RECOVERED_JPEG_FOLDER if auto_decode else CONVERTED_JXL_FOLDER) + "/"
-        elif args.output_name != CONVERT_OUTPUT_FOLDER:
-            _folder = args.output_name + "/"    # --output-name wins in convert 1/3
+        elif _convert_folder_name(args):
+            # --output-name, else CONVERT_OUTPUT_FOLDER, in convert 1/3
+            _folder = _convert_folder_name(args) + "/"
         elif args.input.is_file() or args.decode:
             _dec = args.decode or args.input.suffix.lower() == ".jxl"
             _folder = (RECOVERED_JPEG_FOLDER if _dec else CONVERTED_JXL_FOLDER) + "/"

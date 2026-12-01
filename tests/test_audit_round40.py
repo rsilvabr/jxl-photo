@@ -75,7 +75,7 @@ def _args(tmp_path, **kw):
         delete_source=False, no_md5=False, no_verify=False, decode=False,
         force_transcode=False, force_convert=False, format=None, quality=95,
         distance=1.0, bit_depth=None, icc_profile=None, ram=True,
-        output_name="converted", output_suffix="_converted",
+        output_name=None, output_suffix="_converted",   # the parser's default (261201)
         rename_from="", rename_to="",
     )
     base.update(kw)

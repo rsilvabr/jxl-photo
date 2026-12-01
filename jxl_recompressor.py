@@ -560,8 +560,10 @@ ON_DOWNGRADE = "ask"
 # "convert" -> re-encode anyway (you were warned)
 
 ON_REGENERATION = "ask"
-# What to do when the source file is ALREADY a lossy re-encode (gen >= 1 in
-# the encode record) and the request would add ANOTHER lossy generation.
+# What to do when the source file is ALREADY a lossy re-encode (gen >= 2 in
+# the encode record — an encoder output is born at gen=1, so a master's first
+# recompression never fires it; see _regeneration_action) and the request
+# would add ANOTHER lossy generation.
 # Measured on real files: each extra lossy generation costs ~0.2-0.6 dB of
 # PSNR on top of what the byte reduction alone costs (at a fixed file size,
 # and growing with the number of generations), and the recorded nominal d
@@ -6032,7 +6034,9 @@ def build_parser():
                              "the JXLs this --mode would take as sources, in place (with "
                              "--explorer-thumbnail off: remove them). The modified date of "
                              "each file is kept, so sync runs are not fooled")
-    parser.add_argument("--summary-json", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--summary-json", action="store_true",
+                        help="Print one machine-readable line at the end, ##JXLSUM## {...}, "
+                             "for a program to read (the wizard's folder list reads it)")
     return parser
 
 
