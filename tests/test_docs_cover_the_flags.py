@@ -58,8 +58,41 @@ def test_every_flag_is_documented(script: str, doc: str) -> None:
 def test_the_readme_does_not_invent_flags(script: str, doc: str) -> None:
     """The other direction: a flag documented but removed from the script leaves
     a README promising something that now exits 2 at argparse."""
-    import re
     text = (REPO / doc).read_text(encoding="utf-8", errors="replace")
+    invented = _invented_flags(text)
+    assert not invented, (
+        f"{doc} documents flags that no script in this repo accepts: "
+        f"{', '.join(invented)}"
+    )
+
+
+# The pages of the docs rewrite (plan 261201, section 12) that name flags of
+# several scripts: a flag invented there is the same defect. A page not
+# written yet is skipped.
+OTHER_PAGES = ["README.md", "docs/features.md", "docs/settings.md", "docs/modes.md",
+               "docs/automation.md", "docs/speed_and_checks.md",
+               "docs/troubleshooting.md", "docs/guide_archive_tiffs.md",
+               "docs/guide_jpeg_archive.md", "docs/guide_copies.md",
+               "docs/guide_delete_safely.md"]
+
+
+@pytest.mark.parametrize("doc", OTHER_PAGES)
+def test_the_other_pages_do_not_invent_flags(doc: str) -> None:
+    path = REPO / doc
+    if not path.exists():
+        pytest.skip(f"{doc} is not written yet")
+    # README.md names the battery's option and the abbreviation a script refuses.
+    others = {"--fixtures", "--work"}
+    invented = [f for f in _invented_flags(path.read_text(encoding="utf-8", errors="replace"))
+                if f not in others]
+    assert not invented, (
+        f"{doc} documents flags that no script in this repo accepts: "
+        f"{', '.join(invented)}"
+    )
+
+
+def _invented_flags(text: str) -> list[str]:
+    import re
     # The trailing [\w] matters: without it the pattern stops at the underscore
     # and reports `--lossless_jpeg=1` as a bogus `--lossless`, `--reconstruct_jpeg`
     # as `--reconstruct`, and so on. Every "invented flag" this test found on its
@@ -79,8 +112,4 @@ def test_the_readme_does_not_invent_flags(script: str, doc: str) -> None:
     # Named in prose ABOUT their own removal — a changelog cannot stop
     # mentioning a flag just because it no longer exists.
     historical = {"--resize"}
-    invented = sorted(documented - ours - external - historical)
-    assert not invented, (
-        f"{doc} documents flags that no script in this repo accepts: "
-        f"{', '.join(invented)}"
-    )
+    return sorted(documented - ours - external - historical)
