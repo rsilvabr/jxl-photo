@@ -3,6 +3,11 @@
 Deep dive into how JPEG XL handles color management internally — XYB vs non-XYB,
 ICC blobs vs native primaries, CICP encoding, and how to verify your files.
 
+This is background reading. If a viewer shows colours or metadata you did not
+expect, start with [troubleshooting.md](troubleshooting.md#colours-look-wrong);
+for the reasons behind the toolkit's choices, see
+[design_notes.md](design_notes.md).
+
 ---
 
 ## Table of Contents
@@ -122,23 +127,19 @@ TIFF:   Original ICC restored (ProPhoto RGB, 940 bytes)
 
 ### Why TRC Curves Matter
 
-**TRC (Tone Reproduction Curves)** define how digital values map to luminance:
+**TRC (Tone Reproduction Curves)** define how digital values map to luminance.
+A generic profile built from the primaries describes the same colours with a
+standard curve, which can differ slightly from the original's (the illustration
+below is not a measurement):
 
 ```
-Without precise TRC:
-  Digital value 16384 → "approximately 25% luminance"
-
-With original ICC TRC:
-  Digital value 16384 → "exactly 24.7% luminance per Kodak spec"
+Generic profile:   digital value 16384 → "approximately 25% luminance"
+Original profile:  digital value 16384 → the value its own curve gives
 ```
 
-For casual viewing: **no visible difference**.
-
-For professional editing:
-- Shadow recovery may have slightly different response
-- Color grading curves interact differently
-- Print profiles may have slight color shifts
-- Multi-conversion workflows accumulate drift
+For casual viewing there is no visible difference. For a calibrated or
+print-oriented workflow, the original profile is the right one to carry, which
+is why the toolkit keeps it ([why](design_notes.md#the-original-icc-travels-in-the-xmp)).
 
 ---
 
@@ -217,8 +218,7 @@ derivative paths: the intermediate is the float PFM with djxl's own profile
 assigned, and a "keep the source space" derivative is CONVERTED back to the
 original ICC rather than re-assigned linear sRGB. The encoder's cautious test
 checks the same condition and refuses "embed" for a lossy ICC blob whatever
-the brightness ratio (the icc_cache key gained `:t=2`, so every profile is
-retested once). Without ImageMagick on PATH the decode of such a file fails
+the brightness ratio. Without ImageMagick on PATH the decode of such a file fails
 closed with an error — a wrong-colour TIFF is never written. A grey master
 with a table-curve grey profile behaves the same (djxl returns linear grey):
 every path converts it back to the file's own grey profile, never to an RGB
@@ -287,16 +287,10 @@ In practice:
 
 ### How It Works
 
-- **`jxl_tiff_encoder.py`** reads the TIFF's ICC profile, byte for byte, and
-  writes it base64-encoded into the JXL's XMP as a `jxlphoto-iccprofile:<base64>`
-  item in `dc:Relation` (since v2.19.0). Up to v2.18.x it was appended to
-  `xmp:CreatorTool` as `ICC:<base64>`: that copy is still read, and a re-encode
-  moves it to the token.
-- **`jxl_tiff_decoder.py`** (Roundtrip mode) decodes the pixels, converts them
-  to the original profile when djxl returned them in another space (the float
-  path above), and writes the original ICC bytes into the TIFF. The token itself
-  is dropped from the TIFF's XMP (`CLEANUP_XMP_ICC_MARKER`).
-
+The encoder writes the TIFF's profile, byte for byte and base64-encoded, into
+the JXL's XMP; the decoder's Roundtrip mode puts it back (converting the pixels
+first when djxl returned them in another space: the float path above). Why it
+is built this way: [design_notes.md](design_notes.md#the-original-icc-travels-in-the-xmp).
 Every field, and what it reveals:
 [metadata_written.md](metadata_written.md#the-icc-copy-jxlphoto-iccprofile).
 
@@ -305,8 +299,8 @@ Every field, and what it reveals:
 | Location | Content | Visibility |
 |----------|---------|------------|
 | JXL codestream | Native primaries (lossy), or the ICC itself (lossless) | Internal |
-| XMP dc:Relation | `jxlphoto-iccprofile:<base64>` | exiftool; not shown in Explorer |
-| XMP xmpMM:History | The encode record (`gen=1 \| cjxl d=0.1 e=7`), since v2.24.0 | exiftool; `--encode-tag comment` or `title` adds a copy Explorer shows |
+| XMP dc:Relation | `jxlphoto-iccprofile:<base64>`, the original profile. Files written by v2.18.x or older keep it in `xmp:CreatorTool` as `ICC:<base64>`: still read, and a new encode moves it | exiftool; not shown in Explorer |
+| XMP xmpMM:History | The encode record (`gen=1 \| cjxl d=0.1 e=7`). Files written by v2.23.x or older keep it in `dc:Description` | exiftool; `--encode-tag comment` or `title` adds a copy Explorer shows |
 
 ---
 
@@ -398,70 +392,11 @@ exiftool -ProfileDescription -ProfileCopyright roundtrip.tif
 
 ## Troubleshooting Color Issues
 
-> **Golden rule:** When in doubt, test with a single photo or a small batch. Encode them, decode them back, and compare with the originals. If the round-trip files match, your workflow is safe — any difference you see in a viewer is simply how that viewer renders the file.
-
-### Issue: Colors look different after round-trip
-
-**Check 1:** Was ICC embedded?
-```powershell
-exiftool -XMP-dc:Relation photo.jxl | findstr "jxlphoto-iccprofile:"
-# Should show "jxlphoto-iccprofile:AAAD..."
-```
-
-**Check 2:** Is ICC the same size?
-```powershell
-# Original
-exiftool -ICC_Profile -b original.tif | wc -c
-
-# Round-trip
-exiftool -ICC_Profile -b roundtrip.tif | wc -c
-
-# Should be identical (e.g., both 940 bytes)
-```
-
-**Check 3:** Profile description match?
-```powershell
-exiftool -ProfileDescription original.tif roundtrip.tif
-```
-
-### Issue: XnView MP shows wrong colorspace
-
-**Normal behavior.** XnView MP's properties panel shows "sRGB" for all lossy JXL
-files, regardless of actual colorspace. This is a display bug, not a conversion issue.
-
-Verify with `jxlinfo` or open in GIMP/Darktable.
-
-### Issue: Wide-gamut JXL looks slightly muted in IrfanView / XnView MP on Adobe RGB monitors
-
-**What you see:** When opening a wide-gamut JXL (e.g. ProPhoto RGB) on an Adobe RGB calibrated monitor using IrfanView or XnView MP, the image may look slightly muted — comparable to the difference between viewing an original Adobe RGB file and the same file properly converted to sRGB on that same monitor. The most vibrant colors that extend beyond sRGB appear dulled, as if the viewer were limiting the gamut to sRGB for on-screen preview.
-
-> **Important distinction:** If the image looks *heavily* desaturated — as if ProPhoto RGB were being treated as sRGB — that is not this issue. Strong desaturation indicates a real conversion or color-management bug.
-
-**What is actually happening:** The JXL file still contains the full wide-gamut color data. IrfanView and XnView MP appear to render JXL on screen using a narrower gamut path, even when your monitor is capable of displaying a larger gamut. They are not showing you the full gamut that the file actually holds.
-
-**How to verify the file is really intact:**
-1. Decode the JXL back to TIFF with `jxl_tiff_decoder.py`
-2. Open the round-trip TIFF in an ICC-aware editor (Capture One, Photoshop, NX Studio)
-3. The colors will be fully vibrant again, identical to the original TIFF
-
-Alternatively, open the original JXL in a color-managed browser such as Waterfox (or Firefox). Browsers with proper color management may render the full gamut correctly on wide-gamut displays.
-
-> **The file is safe.** The subtle gamut reduction is only in how these viewers render the image on screen — the underlying pixel data and ICC profile remain fully preserved.
-
----
-
-### Issue: IrfanView shows wrong colors (calibrated monitor) — reported & fixed
-
-**Update:** This issue was reported to the IrfanView developer and an updated plugin DLL with correct ICC profile handling was received. It is recommended to download the latest JXL plugin from the IrfanView website to test if the fix has been publicly released.
-
-*Previous behavior (old plugin):
-IrfanView had issues with lossless JXL on color-calibrated systems.
-
-**Workarounds (if using old plugin):**
-- Update to latest IrfanView JXL plugin
-- Use lossy JXL at `d=0.1` (imperceptible difference)
-- Open in GIMP, Darktable, or browser instead
-- The file itself is correct; the issue was viewer-specific
+When colours look different after a round trip, a viewer shows "sRGB" for a
+wide-gamut file, or a calibrated monitor shows a muted image, the checks and
+the explanations of each viewer's behaviour are in
+[troubleshooting.md](troubleshooting.md#colours-look-wrong). The commands to
+check a file yourself are under [How to Verify Your Files](#how-to-verify-your-files).
 
 ---
 

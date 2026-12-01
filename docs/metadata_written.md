@@ -1,25 +1,28 @@
 # What jxl-photo writes into your photos
 
 Everything your source file carries — the EXIF and XMP from Capture One,
-Lightroom, the camera — is **copied** to the output. (IPTC IIM, the older
-keyword and caption block some programs still write, has no place in a JXL:
-what exists only there is not in the master. The lossless JPEG archive keeps
-everything.) On top of that, the
-toolkit adds the few fields below, almost all of them in XMP. This page lists
-every one: what it is, which script writes it, and when it is removed again.
+Lightroom, the camera — is **copied** to the output. So is a TIFF's IPTC
+block, the older keyword and caption block some programs still write: its
+fields go into the XMP and the whole block rides in a marker the decoder
+writes back ([IPTC copied into the XMP](#iptc-copied-into-the-xmp)). A JXL has
+no IPTC box of its own, so a JPEG converted lossy gets those fields copied
+into its XMP, and the lossless JPEG archive keeps everything. On top of that,
+the toolkit adds the few fields below, almost all of them in XMP. This page
+lists every one: what it is, which script writes it, and when it is removed
+again. What a JXL cannot hold at all:
+[behavior_and_limitations.md](behavior_and_limitations.md#what-a-jxl-cannot-hold).
 
 The EXIF keeps the source TIFF's byte order (little- or big-endian) in the
 master, in every copy made from it and in the TIFF the decoder writes back
-(since v2.25.0; until v2.24.x a master was always little-endian and a copy
-always big-endian).
+(files written by v2.24.x or older have a master always little-endian and a
+copy always big-endian).
 
-Since v2.17.0 the encoder, the decoder and the recompressor copy the XMP as
-**one block**, so it keeps namespaces exiftool can read but not write
-(SilverFast keeps its IR and dust-removal settings in one; a scan decoded
-without it is no longer recognised as having an IR channel). Before, the copy
-was field by field and dropped them. The transcoder's JPEG/PNG outputs still
-copy field by field: a block cannot be split across the 64 KB segments of a
-JPEG. Verbatim copies and the `jbrd` container keep every byte.
+The encoder, the decoder and the recompressor copy the XMP as **one block**, so
+it keeps namespaces ExifTool can read but not write (SilverFast keeps its IR
+and dust-removal settings in one; a scan decoded without it is no longer
+recognised as having an IR channel). The transcoder's JPEG/PNG outputs copy
+field by field: a block cannot be split across the 64 KB segments of a JPEG.
+Verbatim copies and the `jbrd` container keep every byte.
 
 No field the toolkit writes contains a readable file name, folder, user name
 or computer name. Two of them are hashes of the source's path, so they cover
@@ -31,14 +34,14 @@ cannot give away.
 
 | Field | What the toolkit puts there | Written by |
 |---|---|---|
-| `XMP-xmp:CreatorTool` | nothing since v2.19.0 — it keeps naming the program that made the photo. Files written up to v2.18.x carry the ICC copy there, as `ICC:<base64>` after the program name (`Capture One Windows \| ICC:…`); [see below](#the-icc-copy-jxlphoto-iccprofile) | encoder and recompressor up to v2.18.x |
-| `XMP-dc:Description` | your caption, untouched — also one that starts like an encode record (`cjxl d=1 e=7 …`, kept since 2.31.1-dev10; before it was cut). Filled from the IPTC caption when the XMP has none (a TIFF's master; since 2.31.1-dev10 also the transcoder's lossy JPEG → JXL, with the other `IPTC_TO_XMP_FILL` fields). Up to v2.23.x (and with `ENCODE_TAG_MODE = "title"`) also a copy of the encode record after it — Windows shows this field as the **Title** | encoder, recompressor (`"title"` only) |
+| `XMP-xmp:CreatorTool` | nothing — it keeps naming the program that made the photo. Files written by v2.18.x or older carry the ICC copy there, as `ICC:<base64>` after the program name (`Capture One Windows \| ICC:…`); [see below](#the-icc-copy-jxlphoto-iccprofile) | encoder and recompressor of v2.18.x or older |
+| `XMP-dc:Description` | your caption, untouched — also one that starts like an encode record (`cjxl d=1 e=7 …`; v2.31.0 and older cut it). Filled from the IPTC caption when the XMP has none (a TIFF's master, and the transcoder's lossy JPEG → JXL, with the other `IPTC_TO_XMP_FILL` fields). With `ENCODE_TAG_MODE = "title"` (and in every file written by v2.23.x or older) also a copy of the encode record after it — Windows shows this field as the **Title** | encoder, recompressor (`"title"` only) |
 | `XMP-exif:UserComment` | a copy of the encode record — Windows shows it as **Comments** | encoder, recompressor (`ENCODE_TAG_MODE = "comment"`) |
 | `EXIF:Software` | a copy of the encode record after the program name | encoder, recompressor (`ENCODE_TAG_MODE = "software"`) |
 | `XMP-dc:Relation` | `jxlphoto-*` tokens — see [the next table](#markers-in-xmp-dcrelation). Your own Relation values are kept | all four scripts |
-| `XMP-xmpMM:History` | one entry per output: `Action` (`converted`, or `derived` for a derivative), `When`, `SoftwareAgent` = `jxl-photo <version> (<github link>) with libjxl <version>` (the libjxl part since v2.30.0), `Parameters` = `<script>: from <type> to <type>`, and since v2.24.0 the **encode record** at its end (encoder, recompressor; since 2.31.1-dev10 also the transcoder's lossy JPEG/PNG → JXL). Earlier entries (Capture One, previous runs) are kept | all four scripts |
+| `XMP-xmpMM:History` | one entry per output: `Action` (`converted`, or `derived` for a derivative), `When`, `SoftwareAgent` = `jxl-photo <version> (<github link>) with libjxl <version>` (the libjxl part since v2.30.0), `Parameters` = `<script>: from <type> to <type>`, and at its end the **encode record** (encoder, recompressor and the transcoder's lossy JPEG/PNG → JXL; entries written by v2.23.x or older have none). Earlier entries (Capture One, previous runs) are kept | all four scripts |
 | `ExifImageWidth/Height`, `XMP-exif:PixelX/YDimension` | corrected to the new size | derivatives that were resized |
-| `ExifImageWidth/Height`, the EXIF thumbnail (IFD1) | an output whose pixels were turned upright by the JPEG's EXIF Orientation: the two sizes swapped for a quarter turn, the thumbnail (in the stored, lying order) removed. Since 2.31.1-dev10 | transcoder (PNG, upright JPEG), recompressor; the decoder's TIFF (sizes only) |
+| `ExifImageWidth/Height`, the EXIF thumbnail (IFD1) | an output whose pixels were turned upright by the JPEG's EXIF Orientation: the two sizes swapped for a quarter turn, the thumbnail (in the stored, lying order) removed | transcoder (PNG, upright JPEG), recompressor; the decoder's TIFF (sizes only) |
 | A thumbnail box (ISO BMFF `uuid` box, not a metadata field) | `jxlphoto-thumbnail:v1:<image data bytes>:<hash>` and a 768 px sRGB JPEG of the image, for [jxl-thumb](https://github.com/rsilvabr/jxl-thumb); the hash names the image data it was made from, so it is shown only while current ([details](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)). Reveals nothing the image does not, while it is current. A metadata edit keeps it, and it stays correct. A program that changes the pixels writes a new file without it (ImageMagick, cjxl, GIMP 3.2, darktable 5.4: measured). This matters only for privacy: a program could replace the image but copy this box, and none is known to. That file would still hold a small copy of the old version. If you edited a photo to hide something, export a new file before you share it ([known limits](behavior_and_limitations.md#known-limits-by-design)) | encoder and recompressor (`EXPLORER_THUMBNAIL = "auto"`: every output when jxl-thumb is installed, lossless outputs otherwise); the recompressor's `--refresh-explorer-thumbnails` on existing files. Never in a `jbrd` container; never copied to another file |
 
 ### The ICC copy (`jxlphoto-iccprofile`)
@@ -80,6 +83,16 @@ software that made this file" printed the whole block.
 
 ### The encode record
 
+Every JXL the toolkit writes also records how it was encoded, for example
+`gen=2 | cjxl d=0.05 e=7 | cjxl d=0.7 e=7`. Each `cjxl d= e=` entry is one
+encode, with its distance and effort, oldest first; `gen=` counts the lossy
+ones: how many times the photo has lost quality. A file re-encoded from
+another keeps the old entries and adds its own, so a copy made from a master
+still shows where it came from. The recompressor reads the record to decide
+what is worth doing: it asks before an encode that would only lose quality
+(the same or a finer distance than the file already has) and before a third
+lossy generation.
+
 ```
 gen=2 | cjxl d=0.05 e=9 | cjxl d=3.0 e=9
 ```
@@ -88,14 +101,14 @@ One `cjxl d= e=` entry per encode, appended, never rewritten; `gen` is the
 number of lossy generations. The recompressor reads it to refuse
 counterproductive re-encodes and to guard repeated lossy generations
 (`--on-regeneration`). The JPEG transcoder writes one for a lossy JPEG/PNG →
-JXL since 2.31.1-dev10 (`gen=1 | cjxl d=1.0 e=7`); its lossless archive never
-(no XMP in a `jbrd` container). A transcoder JXL of an older version has none:
-the recompressor counts it as one generation of unknown distance. The
-distance is written in fixed notation (`d=0.00001`, since 2.31.1-dev10; an
-older `d=1e-05` is still read). An entry is only ever a whole `|` segment:
-a caption "cjxl d=1 e=7 was my export setting" is your text.
+JXL (`gen=1 | cjxl d=1.0 e=7`); its lossless archive never (no XMP in a `jbrd`
+container). A transcoder JXL written by v2.31.0 or older has none: the
+recompressor counts it as one generation of unknown distance. The distance is
+written in fixed notation (`d=0.00001`; an older `d=1e-05` is still read). An
+entry is only ever a whole `|` segment: a caption "cjxl d=1 e=7 was my export
+setting" is your text.
 
-**Where it lives (v2.24.0):** at the end of the `Parameters` of the
+**Where it lives:** at the end of the `Parameters` of the
 `xmpMM:History` entry the write appends — the whole chain up to that write:
 
 ```
@@ -131,14 +144,14 @@ strips any record the source carries.
 | `jxlphoto-subfiletype:<n>` | the page's TIFF role (e.g. `4` = a scanner's IR/mask page) | encoder | decoder |
 | `jxlphoto-extrasamples:<n>` | what the extra channel is (`0` = e.g. IR, `1`/`2` = alpha) | encoder | decoder |
 | `jxlphoto-scan:raw` / `jxlphoto-scan:final` / `jxlphoto-scan:no` | the TIFF was a **film scan** (scanner software, an IR channel, or no Software tag and no camera EXIF), raw or final (see the encoder's `SCAN_SCOPE`); `no`: a TIFF with neither tag that the encoder took for a camera TIFF by its 160×120 thumbnail page. Read by the recompressor's `--on-scan` guard | encoder | decoder |
-| `jxlphoto-tifftag:<code>:<type>:<hex>` / `jxlphoto-tifftag:<code>:<type>:<hex>:<II\|MM>` | a **private TIFF tag** of the page that exiftool cannot copy (code 32768 and up, up to 4 KB each; none of a page's when one is larger), e.g. SilverFast's `35243`/`35244`. Byte-sized types (BYTE, ASCII, SBYTE, UNDEFINED) have three fields; since 2.31.1-dev9 the **numeric** types too (SHORT, LONG, RATIONAL, SSHORT, SLONG, SRATIONAL, FLOAT, DOUBLE, LONG8, SLONG8 — a program's own numeric tags; GeoTIFF's `33550`/`33922`/`34735` get a marker too, though exiftool copies those by itself and they came back before) with a fourth field, the byte order of the TIFF the bytes come from (`II` or `MM`); the decoder writes the values back in the order of the TIFF it writes (a LONG8/SLONG8, a BigTIFF type, is left out of its classic TIFF with a warning). A decoder before 2.31.1-dev9 skips such a four-field token (it takes only types 1/2/6/7). Never a tag that points to another place of the file (an IFD/IFD8 type, Kodak's IFD, Leaf's, Hasselblad's, Sony's SR2Private, Kodak's KDC IFD): the log names each one left out. Also the **IPTC block** (`33723`, see below): accepted whatever its declared type (exiftool writes it as a LONG array), stored with type `7` (UNDEFINED), **carried whole whatever its size** since 2.31.1-dev9 (before, a block over 4 KB was left out), and kept when another tag of the page is too large; and, since v2.28.0, the **Photoshop image resources** (`34377`), carried up to 4 KB (most are a 28-byte caption digest; a Lightroom or Photoshop TIFF's, which holds a preview, is over the limit and left out, said by a WARNING at the end of the run — and the IPTC stream inside such a block rides as the `33723` token when the page has no IPTC tag of its own). Not carried: the padding Windows Photos reserves (`59932`). Its bytes as stored, in hex. A JXL copy made by the recompressor keeps these tokens; a JPEG or PNG does not (v2.28.0) | encoder | decoder (written back as the tag itself) |
-| `jxlphoto-droppedpage:<index>:<W>x<H>:<bits>:<samples>:<SubfileType>` | a **thumbnail page the encoder left out** of the TIFF it archived (a Capture One export's preview, `THUMBNAIL_DROP_SOFTWARE`, or `--thumbnail-mode exclude`), on the JXL of the TIFF's main page, since 2.31.1-dev9 — a grey or RGB page that is not JPEG-compressed only, never the JPEG preview the decoder itself adds to a TIFF it writes (that page is not the original's, and the decoder makes it again). Nothing of the page itself is kept: the decoder rebuilds a page of that size, depth, colour samples and SubfileType from the main image, at that index, without a profile and in sRGB as Capture One's is (not identical to the original, which nothing compares): a colour page is converted to sRGB; a grey one keeps its values. The fields: the page's index in the TIFF (from 0), its width and height in pixels, its bits per sample (`8` or `16`), its samples per pixel (`1`–`4`) and its NewSubfileType (`1` = reduced image); a record with other values or another number of fields is skipped. A decoder before 2.31.1-dev9 does not know the record: its TIFF has one page less, as before, and the record stays in that TIFF's `dc:Relation`, where it does nothing (the encoder drops it at the next encode). Reveals nothing but the size of a preview. A JXL copy made by the recompressor keeps it; a JPEG or PNG does not | encoder | decoder (rebuilt as a page) |
+| `jxlphoto-tifftag:<code>:<type>:<hex>` / `jxlphoto-tifftag:<code>:<type>:<hex>:<II\|MM>` | a **private TIFF tag** of the page that exiftool cannot copy (code 32768 and up, up to 4 KB each; none of a page's when one is larger), e.g. SilverFast's `35243`/`35244`. Byte-sized types (BYTE, ASCII, SBYTE, UNDEFINED) have three fields; the **numeric** types too (SHORT, LONG, RATIONAL, SSHORT, SLONG, SRATIONAL, FLOAT, DOUBLE, LONG8, SLONG8 — a program's own numeric tags; GeoTIFF's `33550`/`33922`/`34735` get a marker too, though exiftool copies those by itself and they came back before) with a fourth field, the byte order of the TIFF the bytes come from (`II` or `MM`); the decoder writes the values back in the order of the TIFF it writes (a LONG8/SLONG8, a BigTIFF type, is left out of its classic TIFF with a warning). A decoder of v2.31.0 or older skips such a four-field token (it takes only types 1/2/6/7). Never a tag that points to another place of the file (an IFD/IFD8 type, Kodak's IFD, Leaf's, Hasselblad's, Sony's SR2Private, Kodak's KDC IFD): the log names each one left out. Also the **IPTC block** (`33723`, see below): accepted whatever its declared type (exiftool writes it as a LONG array), stored with type `7` (UNDEFINED), **carried whole whatever its size** (v2.31.0 and older left out a block over 4 KB), and kept when another tag of the page is too large; and, since v2.28.0, the **Photoshop image resources** (`34377`), carried up to 4 KB (most are a 28-byte caption digest; a Lightroom or Photoshop TIFF's, which holds a preview, is over the limit and left out, said by a WARNING at the end of the run — and the IPTC stream inside such a block rides as the `33723` token when the page has no IPTC tag of its own). Not carried: the padding Windows Photos reserves (`59932`). Its bytes as stored, in hex. A JXL copy made by the recompressor keeps these tokens; a JPEG or PNG does not (v2.28.0) | encoder | decoder (written back as the tag itself) |
+| `jxlphoto-droppedpage:<index>:<W>x<H>:<bits>:<samples>:<SubfileType>` | a **thumbnail page the encoder left out** of the TIFF it archived (a Capture One export's preview, `THUMBNAIL_DROP_SOFTWARE`, or `--thumbnail-mode exclude`), on the JXL of the TIFF's main page: a grey or RGB page that is not JPEG-compressed only, never the JPEG preview the decoder itself adds to a TIFF it writes (that page is not the original's, and the decoder makes it again). Nothing of the page itself is kept: the decoder rebuilds a page of that size, depth, colour samples and SubfileType from the main image, at that index, without a profile and in sRGB as Capture One's is (not identical to the original, which nothing compares): a colour page is converted to sRGB; a grey one keeps its values. The fields: the page's index in the TIFF (from 0), its width and height in pixels, its bits per sample (`8` or `16`), its samples per pixel (`1`–`4`) and its NewSubfileType (`1` = reduced image); a record with other values or another number of fields is skipped. A decoder of v2.31.0 or older does not know the record: its TIFF has one page less, and the record stays in that TIFF's `dc:Relation`, where it does nothing (the encoder drops it at the next encode). Reveals nothing but the size of a preview. A JXL copy made by the recompressor keeps it; a JPEG or PNG does not | encoder | decoder (rebuilt as a page) |
 | `jxlphoto-grayscale` | the page was single-channel grey | encoder | decoder |
 | `jxlphoto-thumb` | the page was the TIFF's embedded thumbnail | encoder | decoder |
 | `jxlphoto-icc:inherited` | the page had no ICC of its own and used page 0's | encoder | decoder, recompressor derivatives |
-| `jxlphoto-pixsum:<pages>:<md5>` / `jxlphoto-pixsum:c1:<md5>` | `<pages>:<md5>` on a TIFF the decoder wrote (a hash of its pixels); `c1:<md5>` on a JPEG/PNG the transcoder exported from a JXL (a hash of its coded image data, since 2.31.1-dev2) — so a file edited later is never overwritten. Reveals nothing (a hash) | decoder (on the TIFF), transcoder (on the JPEG/PNG) | the next decode / export; removed by the encoder and by a lossy JPEG/PNG → JXL. It can still ride inside a JXL, unread: a lossless JPEG archive (jbrd) keeps the JPEG's own XMP byte for byte, token included, and the recompressor's re-encode of such an archive (`--jbrd-policy convert`) carries that XMP into a normal JXL. No reader takes it from a JXL: the decoder and the transcoder drop an inherited one and write their own |
-| `jxlphoto-derived:<recipe>` | this file is a **derivative**, and how it was made: target profile (or `keep`; `grey` since 2.31.1-dev10 for a grey master a conversion was asked for — a grey image is never converted), `@long<px>`/`@short<px>`/`@pct<n>` (`+up` when upscaling was allowed), `+<sharpen>`, and in the recompressor `/d<d>e<e>` (`s` when cjxl streamed), in the transcoder's JPEG `/q<quality>` (since v2.25.0) and `/upright` (an upright JPEG), in its PNG `/b<depth>` (both since 2.31.1-dev10). Examples: `sRGB@long2048+screen/d3e9`, `sRGB@long2048+screen/q70` | recompressor, transcoder (derivatives only) | decoder |
-| `jxlphoto-reduced:<what>` | on a TIFF the decoder wrote that is **not a full copy** of its JXL (since 2.31.1-dev7), one token per reason: `depth8` (`--depth 8` of a deeper master), `matrix` (`--matrix`), `basic` (`--basic` replaced the profile the master carries), `a2b` (a scanner profile without a B2A table stored as a lossy ICC blob: the colours are an approximation), `target-icc` (converted to another profile). The TIFF keeps its `src`/`srcsum` (it is still the decoder's output), but a later `--delete-skipped` never deletes the JXL on its strength. Reveals nothing beyond the option used | decoder (on the TIFF) | the next decode; the encoder (never in a master made from that TIFF) |
+| `jxlphoto-pixsum:<pages>:<md5>` / `jxlphoto-pixsum:c1:<md5>` | `<pages>:<md5>` on a TIFF the decoder wrote (a hash of its pixels); `c1:<md5>` on a JPEG/PNG the transcoder exported from a JXL (a hash of its coded image data) — so a file edited later is never overwritten. Reveals nothing (a hash) | decoder (on the TIFF), transcoder (on the JPEG/PNG) | the next decode / export; removed by the encoder and by a lossy JPEG/PNG → JXL. It can still ride inside a JXL, unread: a lossless JPEG archive (jbrd) keeps the JPEG's own XMP byte for byte, token included, and the recompressor's re-encode of such an archive (`--jbrd-policy convert`) carries that XMP into a normal JXL. No reader takes it from a JXL: the decoder and the transcoder drop an inherited one and write their own |
+| `jxlphoto-derived:<recipe>` | this file is a **derivative**, and how it was made: target profile (or `keep`; `grey` for a grey master a conversion was asked for — a grey image is never converted), `@long<px>`/`@short<px>`/`@pct<n>` (`+up` when upscaling was allowed), `+<sharpen>`, and in the recompressor `/d<d>e<e>` (`s` when cjxl streamed), in the transcoder's JPEG `/q<quality>` and `/upright` (an upright JPEG), in its PNG `/b<depth>` (a part a file written by v2.31.0 or older lacks is never compared). Examples: `sRGB@long2048+screen/d3e9`, `sRGB@long2048+screen/q70` | recompressor, transcoder (derivatives only) | decoder |
+| `jxlphoto-reduced:<what>` | on a TIFF the decoder wrote that is **not a full copy** of its JXL, one token per reason: `depth8` (`--depth 8` of a deeper master), `matrix` (`--matrix`), `basic` (`--basic` replaced the profile the master carries), `a2b` (a scanner profile without a B2A table stored as a lossy ICC blob: the colours are an approximation), `target-icc` (converted to another profile). The TIFF keeps its `src`/`srcsum` (it is still the decoder's output), but a later `--delete-skipped` never deletes the JXL on its strength. Reveals nothing beyond the option used | decoder (on the TIFF) | the next decode; the encoder (never in a master made from that TIFF) |
 
 The decoder removes the tokens that describe the JXL (page structure, depth,
 the derivative recipe, the private tags it writes back), so a TIFF it writes
@@ -149,11 +162,12 @@ reads like an ordinary TIFF, plus its own `src`/`srcsum`/`pixsum` (and
 ## IPTC copied into the XMP
 
 A JXL has no IPTC box. When the source TIFF has an IPTC block (tag 33723), the
-encoder (v2.27.0) does two things: it copies these IPTC fields into the XMP, and
-it keeps the whole block in a `jxlphoto-tifftag:33723` marker so the decoder can
-write the identical bytes back. Since v2.28.0 an IPTC block that lives only
-inside the Photoshop image resources (tag 34377; Sony's Edit writes it there)
-is copied into the XMP the same way.
+encoder does two things: it copies these IPTC fields into the XMP, and it keeps
+the whole block in a `jxlphoto-tifftag:33723` marker so the decoder can write
+the identical bytes back. An IPTC block that lives only inside the Photoshop
+image resources (tag 34377; Sony's Edit writes it there) is copied into the XMP
+the same way. The transcoder's lossy JPEG to JXL copies the same fields into
+the XMP too, without the marker (a JPEG has no such tag).
 
 The copy only fills what the XMP lacks: a field (or a list, such as the
 keywords) the XMP already holds is never replaced, and nothing goes into the
@@ -171,21 +185,21 @@ EXIF (the IPTC has a date, not a time).
 | DateCreated | `photoshop:DateCreated` |
 
 Urgency, CodedCharacterSet, ApplicationRecordVersion, DigitalCreation* and
-TimeCreated are not copied. Since 2.31.1-dev9 the marker keeps the whole IPTC
-block whatever its size — 300 Japanese keywords make a block of 7 KB — so the
+TimeCreated are not copied into the XMP. The marker keeps the whole IPTC
+block whatever its size (300 Japanese keywords make a block of 7 KB), so the
 fields the table leaves out (Writer-Editor, By-lineTitle, ...) come back in
-the decoded TIFF; up to 2.31.1-dev8 a block larger than 4 KB was not kept as a
-marker and only the fields above survived. An IPTC block that lives only inside
+the decoded TIFF; masters written by v2.31.0 or older did not keep a block
+larger than 4 KB as a marker, and only the fields above survived. An IPTC block that lives only inside
 a Photoshop block too large to carry rides as the `33723` marker. The text is
 read with the block's own CodedCharacterSet, as exiftool does.
 
 Like the other private-tag markers, the IPTC marker travels with the XMP: a
 recompressed JXL copy carries it, and only the decoder turns it back into the
-tag. A JPEG or PNG the transcoder decodes does not carry it (since v2.28.0),
-so since v2.31.0-rc7 a 16-bit PNG never replaces (deletes) a master that
-carries such a marker: once the TIFF is gone, the master is its only copy. It holds what the TIFF's IPTC block
-held, nothing more; an export from Capture One has a block of about 100 bytes
-(a marker of some 200 characters).
+tag. A JPEG or PNG the transcoder decodes does not carry it, so a 16-bit PNG
+never replaces (deletes) a master that carries such a marker: once the TIFF is
+gone, the master is its only copy. It holds what the TIFF's IPTC block held,
+nothing more; an export from Capture One has a block of about 100 bytes (a
+marker of some 200 characters).
 
 ## Processing history (xmpMM:History)
 
@@ -230,11 +244,10 @@ exiftool -struct -XMP-xmpMM:History file.jxl
 ## Derivatives
 
 A derivative is a recompressor or transcoder output made with `--output-icc`,
-`--resize-*` or `--sharpen`, and since v2.31.0-rc5 a transcoder JPEG/PNG with
-its colour converted (`--to-srgb`, `--icc-profile`; before, such a file
-carried the master's `jxlphoto-src`/`srcsum`, #691). It keeps everything the master had — its EXIF
-in the master's byte order (since v2.25.0; before, a copy's EXIF was always
-big-endian) — except:
+`--resize-*` or `--sharpen`, and a transcoder JPEG/PNG with its colour
+converted (`--to-srgb`, `--icc-profile`; such a file written by v2.30.x or
+older carries the master's `jxlphoto-src`/`srcsum`). It keeps everything the
+master had, its EXIF in the master's byte order, except:
 
 - `jxlphoto-src` / `jxlphoto-srcsum` are **removed** — a 2048 px copy must
   never prove the master is archived;
@@ -247,7 +260,9 @@ big-endian) — except:
 
 - **JPEG → JXL lossless (the `jbrd` reconstruction container)**: no XMP at all.
   Adding any breaks `djxl --reconstruct_jpeg`, the bit-exact way back to your
-  JPEG. The proof of origin lives in `checksums.md5`, a file next to the
+  JPEG, so no script writes one there: the encoder's `--provenance adopt` and
+  `--restamp-moved` refuse a `jbrd` archive, and a file that cannot be read
+  is never taken for a non-archive. The proof of origin lives in `checksums.md5`, a file next to the
   outputs, instead. (`jxlphoto-lock` is not a mark of any photo either: it is
   the text inside `checksums.md5.lock`, the short-lived file that keeps two
   writers of that list apart, deleted after each line.)

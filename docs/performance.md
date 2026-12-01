@@ -219,6 +219,7 @@ unusual. → [How a speed change is checked](performance_details.md#how-a-speed-
 | `--buffering` | Leave it to cjxl. When the log says the memory cap lowered your workers on a whole-image setting, `--buffering 1` at effort 7 costs about 1.5 % in size and nothing measurable in quality ([measured](README_jxl_recompressor.md#streaming-vs-whole-image-what---buffering-1-costs-measured)); at effort 8–9 it gives effort 7's file, so use effort 7. |
 | Re-runs | Let the sync decide; `--overwrite` redoes everything. |
 | `USE_RAM_FOR_PNG` | Keep it on; `--no-ram` only on a machine short of memory. |
+| Checks you could turn off | What each one costs and what turning it off risks: [speed_and_checks.md](speed_and_checks.md). In a run that deletes, the pixel check weighs most, and it is the one check not to give up. |
 
 What was measured and left out on purpose:
 [Not done, on purpose](performance_details.md#not-done-on-purpose).

@@ -1,28 +1,7 @@
 # New Features Since v1.0
 
-## Next release (not released yet)
-
-### `python jxl_photo.py setup`: the tools on PATH and the Python packages (wrapper)
-
-Shows which libjxl, ExifTool and ImageMagick a new program runs (folder,
-version, user or system PATH) and the Python packages, finds what is wrong
-(missing, not running, a libjxl split across folders or versions, old or Q8
-builds, conflicting copies, stale or repeated PATH entries, an ExifTool in a
-folder the code page cannot hold) and fixes it: the user PATH only, each change
-shown, asked and backed up (`[z]` undoes it), a system-PATH entry through one
-administrator prompt. It also switches a tool to another folder on request,
-installs the packages with pip and downloads the tested tool versions with a
-SHA-256 check. `--check` only reports. Menu `D` offers it after its check. See
-[install.md](install.md#the-easy-way-python-jxl_photopy-setup).
-
-### `<` goes back one step in a New job (wrapper)
-
-Typing `<` alone at any question of a New job (menus 1 and 4) goes back one
-step, so a wrong answer is corrected without cancelling the job. Nothing of the
-abandoned path is kept: a `<` inside `[D]` goes back to the mode list with no
-delete left. The review's `[<]` is the previous step, `[b]` still the mode
-step. Outside a New job, and while a job runs, `<` is refused. See
-[README_jxl_tools.md](README_jxl_tools.md#going-back-one-step-).
+> This page has not been updated since v2.25.0. For later releases see
+> [whats_new.md](whats_new.md) and [version_history.md](version_history.md).
 
 ## v2.25.0 (2026-11-06)
 

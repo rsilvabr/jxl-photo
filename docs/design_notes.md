@@ -1,0 +1,179 @@
+# Design notes: why it works this way
+
+## Who this page is for
+
+This page is for the reader who wants the reason behind a rule: why the encoder never resizes, why the original colour profile is kept twice, why a setting that deletes files cannot be changed from the settings file. Each section takes one decision and says the same three things: the problem, what was chosen, and what it costs.
+
+You do not need any of it to use jxl-photo. The task guides and the script pages say what the programs do; this page says why. Where a number appears, it carries the date and the libjxl version it was measured with, and it has not been measured again for this page.
+
+- [The encoder writes masters only](#the-encoder-writes-masters-only)
+- [The original ICC travels in the XMP](#the-original-icc-travels-in-the-xmp)
+- [The D50 patch](#the-d50-patch)
+- [Scanner profiles and the cautious ICC test](#scanner-profiles-and-the-cautious-icc-test)
+- [A PNG between the TIFF and cjxl](#a-png-between-the-tiff-and-cjxl)
+- [Box order](#box-order)
+- [A master follows its TIFF, not the settings](#a-master-follows-its-tiff-not-the-settings)
+- [Copies are made from the master](#copies-are-made-from-the-master)
+- [Provenance](#provenance)
+- [Safety settings stay out of the settings file](#safety-settings-stay-out-of-the-settings-file)
+- [Paths](#paths)
+- [How it is tested](#how-it-is-tested)
+
+For how JPEG XL itself stores colour (XYB, native primaries, ICC blobs), see [jxl_color_internals.md](jxl_color_internals.md). For what a viewer shows and why, see [troubleshooting.md](troubleshooting.md#viewers).
+
+## The encoder writes masters only
+
+**The problem.** A photographer wants three things from one TIFF: an archive that can be turned back into that TIFF, a lighter copy in sRGB for the web, and a resized JPEG for a phone. If the encoder offered colour conversion, resizing and sharpening, a setting left on by mistake would turn the archive into a smaller, sharpened file that still looks like a master. Once the TIFF is deleted, that mistake cannot be undone.
+
+**What was chosen.** The encoder has no colour conversion, no resize and no sharpening, and will not get them. It writes the master: the same pixels as the TIFF (up to the distance), the same profile, the same metadata. Every master carries `jxlphoto-src` and `jxlphoto-srcsum`, the proof that "this JXL is this TIFF" on which `--delete-source` relies ([Provenance](#provenance)), and the decoder can only give the TIFF back from a file that is the TIFF. The lighter copies are made from the master by two other scripts, and they never carry that proof:
+
+| You want | Script |
+|---|---|
+| A lighter JXL in another colour space or size | `jxl_recompressor.py` |
+| A JPEG or PNG to share or print | `jxl_jpeg_transcoder.py` |
+| A TIFF in another colour space | `jxl_tiff_decoder.py --matrix --target-icc` |
+
+**What it costs.** One extra step: a copy is a second command (or a second row in a list of folders), run after the master exists. In return, no option of the encoder can change what a master is. The wizard and the presets run both steps for you; see [guide_copies.md](guide_copies.md).
+
+## The original ICC travels in the XMP
+
+**The problem.** A TIFF exported from Capture One carries a 940-byte ProPhoto profile with Kodak's tone curves and copyright. A lossy `cjxl` encode does not keep that profile: it reads the primaries and the white point and, when the curve is a standard one, stores only those ("native primaries"). On the way back, `djxl` builds a generic profile from the primaries. The colours display the same, but the profile has lost its curves, its copyright and its calibration details, and a calibrated workflow wants the original.
+
+```
+Plain cjxl/djxl, lossy:    TIFF (ProPhoto, Kodak TRC) -> JXL (native primaries)  -> TIFF with a generic profile
+Plain cjxl/djxl, lossless: TIFF (ProPhoto, Kodak TRC) -> JXL (the ICC itself)    -> TIFF with the ORIGINAL profile
+With this toolkit, both:   TIFF (ProPhoto, Kodak TRC) -> JXL (+ the ICC in XMP)  -> TIFF with the ORIGINAL profile
+```
+
+A lossless JXL does keep the whole profile in its codestream, and a plain `djxl` gives it back byte for byte (measured with libjxl 0.13.0 on Capture One ProPhoto and SilverFast profiles, 2026-11-27). A lossy one keeps only the primaries and a standard curve; for a profile with a table curve it keeps the whole profile but returns the pixels in linear sRGB ([measured 2026-09-25](jxl_color_internals.md#lossy-jxl-with-an-icc-blob-what-djxl-returns-measured-2026-09-25)).
+
+**What was chosen.** The encoder reads the profile from the TIFF byte for byte and stores it, base64-encoded, as a `jxlphoto-iccprofile:<base64>` item in the XMP `dc:Relation` of the JXL (`EMBED_ICC_IN_JXL`). The decoder's Roundtrip mode attaches that profile to the decoded pixels, so the TIFF comes back with the original. Putting it in the XMP, and not trying to coax `cjxl` into keeping it, means the same route works for lossy and lossless, for every profile, and does not depend on what a given `cjxl` does with a profile. Files written by v2.18.x or older kept it in the XMP `CreatorTool` as `ICC:<base64>`; those are still read, and a new encode moves the copy to the token ([metadata_written.md](metadata_written.md#the-icc-copy-jxlphoto-iccprofile)).
+
+**What it costs.** The JXL grows by the size of the profile in base64 (a third more than the profile itself: about 1.3 KB for a camera profile, a few hundred KB for a large scanner profile). A program that does not know the token ignores it: an older version (before v2.19.0) decoding a newer file gets the right pixel numbers and no ICC tag, which a viewer then shows as sRGB (measured 2026-11-02). That is why the setting is a safety setting: switching it off makes lossy files decode with a generic profile.
+
+## The D50 patch
+
+**The problem.** Every ICC profile has a 128-byte header, and bytes 68 to 79 hold the illuminant of the profile connection space. The ICC specification requires D50 there for every profile, including sRGB and Adobe RGB (whose own white point is D65), so that colour-management software has a fixed reference to convert between profiles. The exact bytes are `0000f6d6 00010000 0000d32d`. Kodak's `ProPhoto.icm`, the ProPhoto RGB profile that Windows ships and that Capture One embeds in a ProPhoto export, stores the last value 2/65536 off (`d32b`). Photoshop, IrfanView and browsers ignore it. `cjxl` and ExifTool validate profiles strictly, and when this was first found the error read `Invalid ICC profile (bad connection space)`, with the JXL then reporting an uncalibrated colour space.
+
+**What was chosen.** Before `cjxl` sees the profile, the encoder rewrites those 12 bytes to the exact value, when the profile is a near miss (`D50_PATCH_MODE = "auto"`: each of X, Y and Z within 4/65536 of the specification, decided from the header alone, with no extra ExifTool call). The colour matrices, primaries and curves are not touched, so colour accuracy is unaffected. A profile with exact bytes is unchanged in every mode. A profile far from D50 (Capture One's `PhaseOne RGB(Trinitron G18 D50).icm`, for one) is not a D50 attempt, and `auto` leaves it alone. The copy stored in the XMP is always the original, unpatched, so the decoder gives back the profile the TIFF had.
+
+**What it costs.** Nothing measurable. The early notes recorded the error above; later checks did not trace any `cjxl` failure to the near miss, so the patch is a precaution against a strict reader, and a patch that is not needed changes nothing. `on` and `off` exist for the cases where you want the opposite. The setting and its summary line: [README_jxl_tiff_encoder.md](README_jxl_tiff_encoder.md#d50-illuminant-patch).
+
+## Scanner profiles and the cautious ICC test
+
+**The problem.** A film scanner's profile (SilverFast `SFprofT` on an Epson, VueScan's) is an input-device profile with a large lookup table (an `A2B0` of about 217 KB in the case that was measured). In a lossy encode `cjxl` has to convert the pixels to its internal XYB space, and to do that it reads them through the profile. With such a profile the pixel range collapsed: the maximum of a 16-bit scan went from 24,974 to 4,889, about a fifth, and the decoded image was almost black. The lossless path, which stores the pixels and the profile as they are, was correct. The same came out with libjxl 0.11.2 and 0.12.0; changing the curves in the profile did not help, which points at the table; LittleCMS (Pillow) reads the same profile without the darkening, so the profile is not broken, it is how `cjxl` applies it. `djxl` does not darken a file encoded without the profile, so the damage happens in the encode. (Found while building the first version, before v1.0; the early notes do not give a clean mean-value table, so none is repeated here.)
+
+**What was chosen.** For a lossy encode, the encoder may leave the profile out of the `iCCP` chunk of the intermediate PNG. `cjxl` then codes the pixels as plain RGB and does not apply the table; the original profile is still stored in the XMP, so the decoder restores it. Whether to leave it out is the setting `ICC_PNG_STRATEGY`, and the default is `cautious`:
+
+- Each profile not seen before is test-encoded once, at 64 by 64 pixels, in 8 and in 16 bits, and decoded. If the result is not the input, the profile is skipped.
+- The verdict is cached per profile, per distance, per `cjxl` version and per test generation (a change in how the test judges, such as testing a grey profile on a grey image, retests every profile once).
+- A test that cannot run (`cjxl` killed, a timeout, a `cjxl` that fails on the same image without the profile too, as a full temp disk does) gives no verdict: that file keeps its profile in the XMP only, and nothing is cached.
+- A lossy file whose profile would come back as an ICC blob is never embedded, whatever the brightness ratio of the test says.
+
+The simpler strategies (`heuristic`: skip above 50 KB or for a `scnr` profile; `always`; `skip`) are in [the encoder page](README_jxl_tiff_encoder.md#scanner-profiles-and-lossy-encodes).
+
+**What it costs.** A short test the first time a profile appears, then a lookup. And a limit that is not hidden: a JXL made with the profile left out is tagged sRGB, so some viewers show shifted colours until it is decoded to a TIFF. For scans, the JXL is the archive and the decoded TIFF is the image. The decoder can also read the older kind of file, where such a profile was embedded as a blob: it detects that from `djxl`'s two profile outputs, decodes to float and converts to the original profile with ImageMagick, and keeps the JXL (never deletes it) when the profile has no way back ([the decoder page](README_jxl_tiff_decoder.md#a-lossy-icc-blob-of-a-scanner-profile-is-decoded-but-never-deleted)). Why a float decode, in plain words: [jxl_color_internals.md](jxl_color_internals.md#why-the-fix-goes-through-a-float-decode-the-plain-version).
+
+## A PNG between the TIFF and cjxl
+
+**The problem.** `cjxl` does not read TIFF; given one it answers `Getting pixel data failed`, which does not say why. The obvious detour, ImageMagick, was worse: with Capture One TIFFs it produced a valid-looking file that had silently become 8-bit sRGB. The cause traced then was malformed EXIF tags (`PixelXDimension` and `GainControl` stored as 2-byte SHORT where the standard says 4-byte LONG): ImageMagick tried to recover, lost the profile and the bit depth, and warned about nothing.
+
+**What was chosen.** `tifffile` reads the TIFF (it tolerates such tags), and the toolkit writes the pixels to a 16-bit PNG itself, in pure Python, with no image library that could alter them, and pipes it to `cjxl` on its standard input. With `USE_RAM_FOR_PNG = True` (the default) the PNG never touches the disk. The PNG's compression is zlib level 0: 16-bit photographic data barely compresses, and level 0 took the Python time per 43 MP file from 6.55 s to 0.40 s (measured on a 43 MP file).
+
+**What it costs.** The PNG for one page is held in memory while `cjxl` reads it, which is part of the "RAM per worker" figure ([README_jxl_tiff_encoder.md](README_jxl_tiff_encoder.md#ram-per-worker)). A PNG written by hand has to be exactly right, so the encoder's round-trip check (decode the JXL and compare it with the TIFF's pixels) is the proof that nothing changed on the way.
+
+## Box order
+
+**The problem.** A JXL file is a container of named boxes, like a zip of sections. The metadata can sit before or after the image data (`jxlc`, or several `jxlp` boxes in a lossy file). IrfanView reads the boxes in order and stops when it reaches the image data, assuming that everything important comes first. After ExifTool injected the EXIF, the box order was `ftyp`, `jxll`, `jxlc`, `Exif`, `xml `: the EXIF was in the file and confirmed with `exiftool -v3`, and IrfanView showed no metadata at all. Lightroom's own files put `Exif` and `xml ` before the codestream. A second trap sat in the first fix: a lossy file has many `jxlp` boxes, and a reorder that keyed boxes by name in a dictionary collapsed them into one and silently cut the image. And cjxl's default for the EXIF and XMP it copies from a JPEG is a Brotli-compressed `brob` box, which IrfanView cannot read.
+
+**What was chosen.** One rule, written once (`_ordered_box_parts` in the common module) and used by every script that writes boxes. The order:
+
+1. the structure boxes (`JXL `, `ftyp`, `jxll`);
+2. the metadata, with the `Exif` box before the XMP (`jbrd` and `brob` go here too);
+3. any other box that stood before the codestream (the Explorer thumbnail);
+4. the codestream boxes, in their original order (the lists keep every `jxlp`);
+5. the rest.
+
+Lossy output is made with `--container=1`, so there is a container for ExifTool to write into; lossless output already has one, and forcing it there changes how the profile is stored. The transcoder asks `cjxl` for plain metadata boxes, never `brob`. The encoder assembles the finished master in one pass with this rule, and the maintenance modes that rewrite existing files (the Explorer thumbnail refresh, `--repair-jbrd`) keep the same order.
+
+**What it costs.** One more rule that every path writing boxes must keep. A JPEG's lossless archive (a `jbrd` container) is the exception to rewriting: it is never edited, because its boxes must rebuild the JPEG byte for byte. What each viewer shows is in [troubleshooting.md](troubleshooting.md#viewers).
+
+## A master follows its TIFF, not the settings
+
+**The problem.** After a library has been archived, a distance or an effort in a preset is changed, or tried once and saved by accident (`d=3`). If a re-run reacted to that, one wrong value would quietly re-encode every master, a rebuild that takes hours on a large library, and once the TIFFs are gone there is no way back.
+
+**What was chosen.**
+
+- The encoder's sync compares dates: a master is encoded again when its TIFF is newer. A new distance or effort applies to new TIFFs, and to existing ones only with `--overwrite`, which is a deliberate rebuild.
+- One content check sits beside the date. A TIFF newer than its master but with exactly the bytes the master was made from (a backup restored with a new date) is a skip: the master records a digest of its TIFF, and the run compares. Where the digest cannot be read, the date alone decides. The master's own date is never moved to make a run skip, because the copies compare their dates with the master's.
+- Copies behave the other way on purpose: a copy follows its master and its recipe (`jxlphoto-derived:<recipe>`), so a newer master or a changed recipe makes it again.
+
+The table of what a re-run redoes: [behavior_and_limitations.md](behavior_and_limitations.md#what-a-re-run-redoes).
+
+**What it costs.** Changing the quality of a library you already archived is explicit work: one `--overwrite` run. Reading every master's encode record on every sync would also have slowed every run for a question the date answers.
+
+## Copies are made from the master
+
+**The problem.** A lighter copy (sRGB, 2048 px) could come from the TIFF or from the master. A path from the TIFF would add a second way of producing output pixels to the encoder, whose outputs the delete gates trust.
+
+**What was chosen.** Copies come from the master JXL. The extra generation costs almost nothing: on a 16 MP ProPhoto export, a master at `d=0.05` converted to sRGB at `d=1.0` measured 38.086 dB against 38.102 dB for a direct encode of the TIFF at the same size, a difference of 0.017 dB. So the two routes tie, and the master route needs no code path from the TIFF to a derivative.
+
+**What it costs.** The master has to exist first. A copy is a derivative: it records its recipe in `jxlphoto-derived`, drops `jxlphoto-src` and `jxlphoto-srcsum` (so it can never prove that a TIFF is archived), is never made in place, never deletes anything, and refuses to overwrite a file that is not one of its own derivatives, even with `--overwrite`. The rules in full: [README_jxl_recompressor.md](README_jxl_recompressor.md#derivatives-colour-conversion-resize-and-sharpening). What a copy never replaces: [guide_copies.md](guide_copies.md#a-copy-never-replaces-a-master).
+
+## Provenance
+
+**The problem.** `--delete-source` must be able to say "this TIFF is safely archived", and a file name proves nothing: `photo.jxl` can be another photo's, a copy, an older version or the user's edit.
+
+**What was chosen.**
+
+- Every output records what it came from, in `dc:Relation` of its XMP (the full list: [metadata_written.md](metadata_written.md#markers-in-xmp-dcrelation)).
+- A master carries `jxlphoto-src` (the source) and `jxlphoto-srcsum` (a short digest of the source's content), plus the page, page count and group for multi-page TIFFs. The delete gates read them: only a file whose marker names this source, and whose content then checks out, counts.
+- The decoder's TIFFs carry their own marker and a digest of their pixels, so an original TIFF is never overwritten by a decode, and an edited decode is not decoded over without `--overwrite`.
+- Copies never carry the master's proof.
+- A JPEG's lossless archive carries no markers at all: any extra XMP box in a `jbrd` container breaks `djxl --reconstruct_jpeg`. For those the proof is the MD5 line in `checksums.md5` and a real reconstruction before the JPEG is deleted.
+
+**What it costs.** A file with no marker (made by another program, or by an old version) cannot vouch for anything: the delete gates keep the source. A marker that cannot be read is "cannot tell", never "no marker", and the gates fail closed on it. What each conversion proves before it deletes: [guide_delete_safely.md](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes).
+
+## Safety settings stay out of the settings file
+
+**The problem.** Every script's settings can be changed in a JSON file that the wizard edits (the overlay). That is convenient, and it is a risk: a file left in a user folder is read by every later run of every script, from any program that starts them. A deletion switched on, a confirmation switched off or a check relaxed there would apply to a run nobody looked at.
+
+**What was chosen.** Twenty-two names are never taken from the file, the same in all four scripts: the deletion settings and their confirmation, the guards on existing outputs, the verification thresholds, what is written or repaired (`STRIP_METADATA`, `EMBED_ICC_IN_JXL`, `AUTO_REPAIR_JBRD`) and the recompressor's policies against a lossy re-encode. If the file names one anyway, the script ignores it and logs a warning. These are chosen per run, with a flag, or by a deliberate edit of the script. The same reasoning keeps marker constants and values computed at import out of the file. The list, with each name's meaning: [settings.md](settings.md#safety-settings).
+
+**What it costs.** A safety setting without a flag (such as `VERIFY_ROUNDTRIP`) is changed only by editing the script. That is intended. What the checks cost, which ones can be turned off and the risk of each: [speed_and_checks.md](speed_and_checks.md#checks-the-settings-file-cannot-turn-off).
+
+## Paths
+
+**The problem.** A real library has names such as `D:\Photos\2025 spring [FINAL]\京都\photo (2).tif`: Japanese, brackets, spaces, parentheses, a `%`, depth, another drive than the temp folder. Each tool the scripts start reads such a name in its own way, and each way failed at least once:
+
+- **ExifTool treats `[` and `]` as wildcards**, so a folder named `[FINAL]` gave "Wildcards don't work in the directory specification" and "No matching files". It also reads its command line in the ANSI code page, so Japanese arrived mangled, and it expands `%` in a name given to `-tagsFromFile` or `<=` (`5%.tif`: a warning, exit code 0, no metadata copied).
+- **ImageMagick globs `[ ]`** and formats the name it writes like `printf` (`100%off` became `1000ff`).
+- **`cjxl` and `djxl` cannot open a path of 260 characters or more** on Windows without the `\\?\` prefix, which ImageMagick must never get (`?` is a wildcard there).
+- **Windows is case-insensitive**: searching for both `*.tif` and `*.TIF` finds every file twice. A folder of 90 TIFFs once looked like 180, and each was converted twice, with no error.
+- **A folder name ending in a space or a dot** is cut by Windows, and its files are not seen.
+
+**What was chosen.**
+
+- Every ExifTool call goes through an argument file read with `-@`, where wildcard processing is off, with the character set stated as UTF-8. An argument file whose own path the code page cannot hold goes to ExifTool on standard input.
+- A source whose path has a `%` is first dumped into a temporary container file, and ExifTool copies from that, because it does not expand the source operand there.
+- Every path ImageMagick writes goes through one function that escapes it; its inputs are given as they are.
+- Paths of 260 characters or more get the `\\?\` prefix, for `cjxl` and `djxl` only.
+- File discovery filters by extension in one pass and removes duplicates by resolved path.
+- A temp folder with a `%` in it, or a `TMP` of 261 characters or more, is refused at the start of a run, before any file is touched, with the reason on stderr (the second makes Windows hang inside the call that returns the temp folder).
+- A folder ending in a space or a dot gets one warning per run.
+
+**What it costs.** An extra hop (a small file, a copy) for the paths that need it, and a rule for every new tool call: a path goes through the helper, never straight onto a command line. The checks are in [How it is tested](#how-it-is-tested).
+
+## How it is tested
+
+The test suite (`pytest tests/`, parallel with `-n 16`) is mostly synthetic files and fake tools; it also holds real-codec tests that run `cjxl`, `djxl` and ExifTool and skip when one is missing. They exist because the mocked tests alone missed the bugs that matter: bugs in what ExifTool or a codec actually writes (a profile, a bit depth, a multi-page file, a channel count) only show on real files.
+
+Three habits come from earlier bugs:
+
+- **Every path test is hostile.** A test that touches a path uses a fixture folder with Japanese characters, brackets and a space (and, where it applies, a `%`), on another drive than the temp folder. A plain ASCII folder proves nothing.
+- **A bug fix is proven to fail before it passes.** The new test is run against the code before the fix, and must fail there.
+- **A run is repeated and fed its own output.** The second run over files the toolkit wrote itself is where the sync, the skip and the delete bugs live.
+
+[tools/real_photo_battery.py](../tools/real_photo_battery.py) runs the four scripts end to end, as separate processes, on copies of your own photos (`py tools/real_photo_battery.py --fixtures <folder>`; the fixture layout is in the script's docstring): 16-bit exports, a film scan with an infrared channel, JPEGs, PNGs and some broken files. It checks the files on disk: delete gates, markers, exclusions, the colour profile and the pixels against an independent decode, multi-page split and rebuild, JPEG round trips, and that no run ends in a traceback. It runs inside a hostile folder, and it kills runs in the middle and runs them again. It is run before every release and after any change to what the codecs or ExifTool read or write, a delete gate or an in-place path.
+
+Your own check of a round trip, with the commands: [guide_archive_tiffs.md](guide_archive_tiffs.md#check-a-round-trip-yourself).

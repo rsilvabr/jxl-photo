@@ -2,8 +2,8 @@
 
 A manifest is a CSV where **each row is one folder, processed as its own run** —
 its own child process, its own log, its own failure domain. It is how you
-convert `G:\2024`, `G:\2025` and `G:\2026` in one session, give each folder its
-own mode, or (since v2.3.0/v2.4.0) its own output recipe.
+convert `D:\Photos\2024`, `D:\Photos\2025` and `D:\Photos\2026` in one session, give each folder its
+own mode, or its own output recipe.
 
 The CSV is **re-read on every run**: add a row in Excel in the morning and that
 night's scheduled run already picks it up. That is the main reason to schedule a
@@ -14,7 +14,7 @@ Two ways to run one:
 - **Interactively:** menu `4` (Folder list) → pick the task → the CSV → the
   review (or `[M]` in the mode step of a New job).
 - **Unattended:** inside a preset (`--run-preset`), which is what Task Scheduler
-  runs — see [Manifest → preset → Task Scheduler](#manifest--preset--task-scheduler-end-to-end).
+  runs: see [Manifest → preset → Task Scheduler](#manifest--preset--task-scheduler-end-to-end).
 
 * * *
 
@@ -44,9 +44,9 @@ A minimal manifest is four columns:
 
 ```csv
 Source,Destination,Mode,Direction
-G:\2024,,3,tiff2jxl
-G:\2025,,3,tiff2jxl
-G:\2026,,3,tiff2jxl
+D:\Photos\2024,,3,tiff2jxl
+D:\Photos\2025,,3,tiff2jxl
+D:\Photos\2026,,3,tiff2jxl
 ```
 
 Rules that apply to the file itself:
@@ -55,12 +55,15 @@ Rules that apply to the file itself:
   `manifest_*.csv` and live in `manifests\` next to `jxl_photo.py` — the picker
   lists them newest first.
 - **Encoding: UTF-8.** Generated files carry a BOM; hand-written ones load with
-  or without it. In Excel, save as **`CSV UTF-8 (comma delimited)`** — plain
-  `CSV` writes the system ANSI codepage, and the wrapper *refuses* such a file
-  rather than guess an encoding and run against a wrongly-decoded path (these
-  paths drive a converter that can delete sources). The columns are separated
-  by **commas**: a file Excel saved with `;` (it does in some languages) is
-  refused when it loads, with a message that says so (v2.31.0-rc6).
+  or without it. In Excel, save as **`CSV UTF-8 (comma delimited)`**. Plain
+  `CSV` writes the system ANSI codepage and `Unicode Text` writes UTF-16: the
+  wrapper *refuses* both, and says which one it met, rather than guess an
+  encoding and run against a wrongly-decoded path (these paths drive a
+  converter that can delete sources).
+- **Separator: commas.** A file Excel saved with `;` (it does in some
+  languages) or with tabs (`Text (Tab delimited)`) is refused when it loads,
+  with a message that names the separator. Excel's own first line, `sep=,` (or
+  `sep=;`), is ignored.
 - **Comments:** a row whose `Source` is empty or starts with `#` is ignored.
 - **Relative paths** resolve against the CSV's own folder, not against wherever
   the wrapper happened to start (a scheduled run starts in
@@ -80,9 +83,9 @@ Rules that apply to the file itself:
 | Column | Can it be empty? | Meaning |
 |--------|------------------|---------|
 | `Source` | **No** — an empty cell turns the row into a comment | Input folder (a file also works in the flat modes 0/1). |
-| `Destination` | Yes — empty falls back to `Source` | Only honored by modes **0** and **2**; every other mode computes its own output location, and a value here is ignored (the wrapper warns; since 2.31.1-dev8 a Destination equal to the Source is not passed to the script in those modes at all). Mode 2 wants a real destination: empty ⇒ Destination = Source, which flattens the tree next to the originals (for `jxl2jxl` the wrapper refuses the manifest before the first row; the recompressor refuses it too). A **file** Source with an empty Destination writes where its script's mode puts a single file — in mode 2, `converted_jxl\` next to it for TIFF → JXL and JXL → JXL, next to it for JXL → TIFF and the JPEG/PNG directions. |
-| `Mode` | Yes — empty = auto-detect (legacy behaviour) | 0–8, per row; different folders can use different modes (see the [mode table](README_jxl_tools.md#mode)). Excel's `7.0` is accepted; a fraction like `7.5` is refused, not truncated. |
-| `Direction` | Yes, per row — but if *no* row fills it, the file is legacy and only assumed to match, with a warning | `tiff2jxl`, `jxl2tiff`, `jpeg2jxl`, `jxl2jpeg`, `jxl2png` or `jxl2jxl`. Every filled cell must equal the workflow you start — a TIFF→JXL manifest can never be replayed by a JXL→TIFF session, and one file never mixes two directions. |
+| `Destination` | Yes — empty falls back to `Source` | Only honored by modes **0** and **2**; every other mode computes its own output location, and a value here is ignored (the wrapper warns, and a Destination equal to the Source is not passed to the script in those modes at all). Mode 2 wants a real destination: empty ⇒ Destination = Source, which flattens the tree next to the originals (for `jxl2jxl` the wrapper refuses the manifest before the first row; the recompressor refuses it too). A **file** Source with an empty Destination writes where its script's mode puts a single file — in mode 2, `converted_jxl\` next to it for TIFF → JXL and JXL → JXL, next to it for JXL → TIFF and the JPEG/PNG directions. |
+| `Mode` | Yes — empty = auto-detect (legacy behaviour) | 0–8, per row; different folders can use different modes (see [the modes](modes.md#the-modes-at-a-glance)). Excel's `7.0` is accepted; a fraction like `7.5` is refused, not truncated. |
+| `Direction` | Yes, per row — but if *no* row fills it, the file is legacy and only assumed to match, with a warning | `tiff2jxl`, `jxl2tiff`, `jpeg2jxl`, `jxl2jpeg`, `jxl2png` or `jxl2jxl`, in any capitalisation (`JXL2JPEG` is read as `jxl2jpeg`). Every filled cell must equal the workflow you start: a TIFF→JXL manifest can never be replayed by a JXL→TIFF session, and one file never mixes two directions. |
 
 * * *
 
@@ -100,7 +103,7 @@ same three states — but what an **empty cell** means depends on the family:
 Any invalid value refuses the **whole manifest before anything runs**, with the
 row and column named — a typo must never become a silent "option not applied".
 So do a column named twice in the header and a value in a column that has no
-name in the header (since 2.31.1-dev8: both used to be ignored without a word).
+name in the header.
 The confirmation preview lists each row's recipe next to it
 (`sRGB · long:2048 · screen`).
 
@@ -114,7 +117,7 @@ writes these columns in these three directions.
 | `OutputICC` | `sRGB`, `AdobeRGB`, or a path to a `.icc`/`.icm` file (relative anchors to the CSV folder) | Colour-converted 16-bit derivative, converted from the source's own profile. |
 | `Resize` | `long:2048`, `short:1024`, `50%` — add `+up` to allow upscaling (`long:3000+up`) | Resize the output, aspect ratio kept. |
 | `Sharpen` | `none`, `screen`, `print` | Output sharpening after the resize. |
-| `RenameFrom` / `RenameTo` | Literal text — no path characters, no `..` | The first occurrence of `RenameFrom` in the output **file name** becomes `RenameTo` (case-sensitive). `RenameTo` requires `RenameFrom` on the same row. The two columns go together: a manifest with one of them and not the other is refused when it is read (since 2.31.1-dev8; an empty cell = no rename on that row). Refused on a bit-exact `jxl2jpeg` recovery row (the recovered JPEG keeps the original file name). |
+| `RenameFrom` / `RenameTo` | Literal text — no path characters, no `..` | The first occurrence of `RenameFrom` in the output **file name** becomes `RenameTo` (case-sensitive). `RenameTo` requires `RenameFrom` on the same row. The two columns go together: a manifest with one of them and not the other is refused when it is read (an empty cell = no rename on that row). Refused on a bit-exact `jxl2jpeg` recovery row (the recovered JPEG keeps the original file name). |
 
 The safety rules of a direct run apply per row:
 
@@ -125,8 +128,9 @@ The safety rules of a direct run apply per row:
   up front, for the same reason (the recovered JPEG keeps its original name).
   An `OutputICC` cell on such a row is **ignored with a warning** instead of
   refused: there is no pixel to convert, and the recovered JPEG keeps the
-  original bytes, colour included. Pick the lossy JXL→JPEG conversion for
-  those rows.
+  original bytes, colour included. A row with an `OutputICC` cell counts as a
+  colour conversion all the same, so its source is not deleted either.
+  Pick the lossy JXL→JPEG conversion for those rows.
 - An **`OutputICC`-only** row keeps its conversion but receives no
   `--delete-source`, while the plain rows keep it.
 - In `jxl2jxl`, **rename** rows also cannot run in place.
@@ -143,12 +147,14 @@ applies to every derivative row of a run.
 |--------|------------|--------------------|
 | `ExportMarker` | All six | Detect and scan that row under this export marker instead of the run's. |
 | `ExportSubfolder` | All six (only mode 7 uses it) | Passed to the child as `--export-subfolder`. A filled cell on a row whose `Mode` is present and not 7 refuses the manifest (mode 6 processes every subfolder by design); a legacy row without a Mode cell is accepted. |
-| `ExportJxlFolder` | `tiff2jxl`, `jxl2jxl`, `jxl2jpeg`, `jxl2png` | Names the modes-6/7 output folder for that row: `--export-jxl-folder` for the encoder and the recompressor, `--export-jpeg-folder` for a JXL → JPEG/PNG row (since v2.23.0; e.g. `JPG_mobile` instead of the transcoder's `JPEG_recovered`). The decoder has no such flag — a value on a `jxl2tiff` or `jpeg2jxl` row refuses the manifest. |
+| `ExportJxlFolder` | `tiff2jxl`, `jxl2jxl`, `jxl2jpeg`, `jxl2png` | Names the modes-6/7 output folder for that row: `--export-jxl-folder` for the encoder and the recompressor, `--export-jpeg-folder` for a JXL → JPEG/PNG row (e.g. `JPG_mobile` instead of the transcoder's `JPEG_recovered`). The decoder has no such flag — a value on a `jxl2tiff` or `jpeg2jxl` row refuses the manifest. |
 
 Values must be **one plain folder name** — no path separators, no `..`, not
-blank. The wrapper validates the effective name (against the row's own marker
-and input subfolder, with the child's default included) before any child
-starts. To ask for the script's own default on a single row, write its name
+blank. The wrapper validates the name of every mode 6/7 row before the first
+row runs, against the row's own marker and input subfolder: for `tiff2jxl` and
+`jxl2jxl` rows the child's default name is checked too, for `jxl2jpeg` and
+`jxl2png` rows only a filled `ExportJxlFolder` cell (the child checks its own
+setting when it starts). To ask for the script's own default on a single row, write its name
 (e.g. `16B_JXL`); to process every subfolder, put mode **6** on that row.
 
 `ExportSubfolder` is also the fix for the mode-7 warning: a hand-written mode-7
@@ -209,9 +215,9 @@ Per-row: `Source`, `Destination`, `Mode`, and the nine optional columns.
 
 ```csv
 Source,Destination,Mode,Direction
-G:\2024,,6,tiff2jxl
-G:\2025,,6,tiff2jxl
-G:\2026,,6,tiff2jxl
+D:\Photos\2024,,6,tiff2jxl
+D:\Photos\2025,,6,tiff2jxl
+D:\Photos\2026,,6,tiff2jxl
 ```
 
 Mode 6 processes only what sits inside `_EXPORT` folders; Destination is
@@ -222,9 +228,9 @@ converting immediately instead of walking three libraries first.
 
 ```csv
 Source,Destination,Mode,Direction
-D:\scans\projeto_antigo,,3,tiff2jxl
-E:\entregas\cliente_x,D:\cliente_x_jxl,2,tiff2jxl
-G:\2026,,6,tiff2jxl
+D:\scans\old_project,,3,tiff2jxl
+E:\delivery\client_x,D:\client_x_jxl,2,tiff2jxl
+D:\Photos\2026,,6,tiff2jxl
 ```
 
 Row 1 keeps the tree (each subfolder gets its own output subfolder), row 2
@@ -235,19 +241,19 @@ one of the two modes that honor it), row 3 follows the marker.
 
 ```csv
 Source,Destination,Mode,Direction,ExportJxlFolder
-G:\fotos\_EXPORT\A,,6,tiff2jxl,PRINT_JXL
-G:\fotos\_EXPORT\B,,6,tiff2jxl,SCREEN_JXL
+D:\Photos\_EXPORT\A,,6,tiff2jxl,PRINT_JXL
+D:\Photos\_EXPORT\B,,6,tiff2jxl,SCREEN_JXL
 ```
 
 Empty cells in the export family keep the run's value, so only the differing
 column needs filling. (`ExportJxlFolder` exists for `tiff2jxl`, `jxl2jxl`, `jxl2jpeg` and `jxl2png`.)
 
-### 4. Capture One tree: one row per output subfolder (mode 7)
+### 4. Capture One tree: one row per export subfolder (mode 7)
 
 ```csv
-Source,Destination,Mode,Direction,ExportSubfolder
-E:\sessao\_EXPORT\16bit,,7,tiff2jxl,16bit
-E:\sessao\_EXPORT\AdobeRGB,,7,tiff2jxl,AdobeRGB
+Source,Destination,Mode,Direction,ExportSubfolder,ExportJxlFolder
+D:\Photos\session\_EXPORT\16bit,,7,tiff2jxl,16bit,JXL_16bit
+D:\Photos\session\_EXPORT\AdobeRGB,,7,tiff2jxl,AdobeRGB,JXL_AdobeRGB
 ```
 
 Hand-written mode 7: bake the subfolder into the Source **and** name it in the
@@ -255,15 +261,23 @@ column. Either one alone works, but the explicit column protects the row if the
 child's `EXPORT_*_SUBFOLDER` default is ever edited, and a Source above the
 marker with neither degrades to mode 6 (see the warning above).
 
+Give each row its own `ExportJxlFolder`. Mode 7 drops the subfolder level, so
+both rows would otherwise write into the same `_EXPORT\16B_JXL`, and a photo
+exported in both recipes would land twice on one file: the wrapper refuses
+such a manifest before anything is written.
+
 ### 5. Web derivatives from JXL masters (sRGB, 2048 px, sharpened)
 
 ```csv
 Source,Destination,Mode,Direction,OutputICC,Resize,Sharpen,RenameFrom,RenameTo
-G:\2026\_EXPORT\site,G:\2026\_EXPORT\site_web,2,jxl2jpeg,sRGB,long:2048,screen,ProPhoto,sRGB
-G:\2026\_EXPORT\blog,G:\2026\_EXPORT\blog_web,2,jxl2jpeg,sRGB,long:1024,screen,,
+D:\Photos\2026\_EXPORT\site,D:\Photos\2026\_EXPORT\site_web,2,jxl2jpeg,sRGB,long:2048,screen,ProPhoto-g22,sRGB
+D:\Photos\2026\_EXPORT\blog,D:\Photos\2026\_EXPORT\blog_web,2,jxl2jpeg,sRGB,long:1024,screen,,
 ```
 
-Row 2 leaves the rename columns empty: not applied on that row. Pick the
+The rename replaces the first occurrence of `RenameFrom` in the output file
+name: `DSC_0001_ProPhoto-g22_v1` becomes `DSC_0001_sRGB_v1`, whereas `ProPhoto`
+alone would give `DSC_0001_sRGB-g22_v1`. Row 2 leaves the rename columns
+empty: not applied on that row. Pick the
 **lossy** JXL→JPEG conversion when the wizard asks — a bit-exact recovery
 cannot be resized. Derivative rows never delete their sources; a manifest that
 answers "delete originals" is refused up front while they are present.
@@ -272,8 +286,8 @@ answers "delete originals" is refused up front while they are present.
 
 ```csv
 Source,Destination,Mode,Direction
-G:\2024,,8,jxl2jxl
-G:\2025,,8,jxl2jxl
+D:\Photos\2024,,8,jxl2jxl
+D:\Photos\2025,,8,jxl2jxl
 ```
 
 Mode 8 in `jxl2jxl` **replaces the masters** (nothing stays side by side): the
@@ -283,8 +297,8 @@ refused unattended. To schedule a recompression, use a non-replacing mode
 
 ### 7. A whole library, end to end: masters, a 16-bit sRGB copy, phone JPEGs
 
-The author's own setup: three manifests over the same year folders, each saved
-as a preset and run in this order. Capture One exports 16-bit ProPhoto TIFFs
+Three manifests over the same year folders, each saved as a preset and run in
+this order. Capture One exports 16-bit ProPhoto TIFFs
 into each event's `_EXPORT` folder; everything else is made from them.
 
 **Masters** (`tiff2jxl`; preset at `d=0.05`, effort 7) — every TIFF under an
@@ -293,9 +307,9 @@ TIFFs are left out:
 
 ```csv
 Source,Destination,Mode,Direction,ExcludeFolders
-G:\2024,G:\2024,6,tiff2jxl,OLD_TIFFs;OLD_PADDED
-G:\2025,G:\2025,6,tiff2jxl,OLD_TIFFs;OLD_PADDED
-G:\2026,G:\2026,6,tiff2jxl,OLD_TIFFs;OLD_PADDED
+D:\Photos\2024,D:\Photos\2024,6,tiff2jxl,OLD_TIFFs;OLD_PADDED
+D:\Photos\2025,D:\Photos\2025,6,tiff2jxl,OLD_TIFFs;OLD_PADDED
+D:\Photos\2026,D:\Photos\2026,6,tiff2jxl,OLD_TIFFs;OLD_PADDED
 ```
 
 **A light 16-bit sRGB copy** (`jxl2jxl`; preset at `d=0.7`, effort 7) — read
@@ -304,9 +318,9 @@ the file name (`DSC_0001_ProPhoto-g22_v1.jxl` → `DSC_0001_sRGB_v1.jxl`):
 
 ```csv
 Source,Destination,Mode,Direction,OutputICC,Resize,Sharpen,RenameFrom,RenameTo,ExportSubfolder,ExportJxlFolder
-G:\2024,G:\2024,7,jxl2jxl,sRGB,,,ProPhoto-g22,sRGB,16B_JXL,sRGB
-G:\2025,G:\2025,7,jxl2jxl,sRGB,,,ProPhoto-g22,sRGB,16B_JXL,sRGB
-G:\2026,G:\2026,7,jxl2jxl,sRGB,,,ProPhoto-g22,sRGB,16B_JXL,sRGB
+D:\Photos\2024,D:\Photos\2024,7,jxl2jxl,sRGB,,,ProPhoto-g22,sRGB,16B_JXL,sRGB
+D:\Photos\2025,D:\Photos\2025,7,jxl2jxl,sRGB,,,ProPhoto-g22,sRGB,16B_JXL,sRGB
+D:\Photos\2026,D:\Photos\2026,7,jxl2jxl,sRGB,,,ProPhoto-g22,sRGB,16B_JXL,sRGB
 ```
 
 **JPEGs for the phone** (`jxl2jpeg`, the lossy conversion; preset at quality
@@ -315,9 +329,9 @@ sharpening, into `_EXPORT\JPG_mobile`:
 
 ```csv
 Source,Destination,Mode,Direction,OutputICC,Resize,Sharpen,RenameFrom,RenameTo,ExportSubfolder,ExportJxlFolder
-G:\2024,G:\2024,7,jxl2jpeg,sRGB,long:2048,screen,ProPhoto-g22,sRGB,16B_JXL,JPG_mobile
-G:\2025,G:\2025,7,jxl2jpeg,sRGB,long:2048,screen,ProPhoto-g22,sRGB,16B_JXL,JPG_mobile
-G:\2026,G:\2026,7,jxl2jpeg,sRGB,long:2048,screen,ProPhoto-g22,sRGB,16B_JXL,JPG_mobile
+D:\Photos\2024,D:\Photos\2024,7,jxl2jpeg,sRGB,long:2048,screen,ProPhoto-g22,sRGB,16B_JXL,JPG_mobile
+D:\Photos\2025,D:\Photos\2025,7,jxl2jpeg,sRGB,long:2048,screen,ProPhoto-g22,sRGB,16B_JXL,JPG_mobile
+D:\Photos\2026,D:\Photos\2026,7,jxl2jpeg,sRGB,long:2048,screen,ProPhoto-g22,sRGB,16B_JXL,JPG_mobile
 ```
 
 One event folder then looks like this:
@@ -334,7 +348,7 @@ On a 45 MP event (64 photos, medians): TIFF 249 MB, master 37 MB, sRGB copy
 6.2 MB, phone JPEG 0.4 MB.
 
 - **Order matters:** the copies are made from the masters, so the masters run
-  first ([one scheduled `.cmd` for all three](README_jxl_tools.md#several-presets-in-one-scheduled-run-a-cmd-file)).
+  first ([one scheduled `.cmd` for all three](automation.md#several-presets-in-one-run)).
 - **The re-runs are cheap.** Each preset syncs: only a TIFF newer than its
   master is encoded again, and only a master newer than its copy is converted
   again. A copy whose recipe (colour, size, sharpening, distance) changed is
@@ -342,8 +356,8 @@ On a 45 MP event (64 photos, medians): TIFF 249 MB, master 37 MB, sRGB copy
 - **Mode 7 with `ExportSubfolder` = `16B_JXL`** is what keeps the copies from
   reading each other: the sRGB and JPEG runs read only the masters' folder.
 - The presets carry the run-wide settings (distance, effort, JPEG quality,
-  workers, sync, overwrite guard off because the author renames event folders —
-  see [Renamed folders](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard));
+  workers, sync, and the overwrite guard off if you rename event folders: see
+  [Renamed folders](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard));
   the manifests carry what differs per row.
 
 * * *
@@ -354,8 +368,8 @@ Each row runs as a **separate child process**, and a child can only see its own
 entry — so everything that spans two rows is checked by the wrapper first:
 
 **Load-time** (each refuses the whole manifest, naming the row/column):
-encoding; unknown column names; a column named twice; a value under no column
-name; `RenameFrom` without `RenameTo` (or the reverse); Direction mismatch;
+encoding and separator; unknown column names; a column named twice; a value
+under no column name; `RenameFrom` without `RenameTo` (or the reverse); Direction mismatch;
 Mode out of range or fractional; `..` in a path; invalid option values;
 `ExportSubfolder` on an explicit mode ≠ 7.
 
@@ -371,13 +385,13 @@ Mode out of range or fractional; `..` in a path; invalid option values;
   collision is impossible: rows that write inside their own Source tree (modes
   1/3/8, mode 0 in place, 6/7 whose marker sits below the Source) with
   non-overlapping Sources — a **file** Source counts as its folder, so two
-  file rows of one folder (`a.tif`, `a.tiff`) always scan (v2.31.0-rc6).
+  file rows of one folder (`a.tif`, `a.tiff`) always scan.
   Modes 2/4/5 always scan; mode 0 with a real
   Destination scans; 6/7 rows sharing a marker dir scan; nested per-row
   markers scan. For TIFF → JXL the scan also knows the split pages: with the
   run's multi-page mode `foto.tif`'s second page writes `foto_page1.jxl`, so a
   `foto_page1.tif` in another row landing in the same folder is a collision
-  (only those page-shaped names get their TIFF header read, v2.8.1).
+  (only those page-shaped names get their TIFF header read).
 - **Output vs Source** — an entry whose Source *is* another entry's (future)
   output folder would process files the other entry just wrote: refused/warned
   like the other guards.
@@ -386,24 +400,23 @@ Mode out of range or fractional; `..` in a path; invalid option values;
 - **Mode 7 above the marker** — the warning/refusal listed with
   `ExportSubfolder`.
 - **In place** — a JXL → JXL row that replaces its sources (mode 0/8 without
-  a Destination, and since v2.31.0-rc6 a mode-2 row whose Destination is a
-  folder inside its Source that already holds JXLs: the run puts them back on
-  themselves) asks the in-place confirmation up front; unattended, refused.
-
+  a Destination, and a mode-2 row whose Destination is a folder inside its
+  Source that already holds JXLs: the run puts them back on themselves) asks
+  the in-place confirmation up front; unattended, refused.
 - **Output folder names** — a mode 6/7 row's output folder name is checked
-  as its script checks it at start (for `jxl2jpeg`/`jxl2png` too since
-  2.31.1-dev8), and a `jxl2jxl` mode-2 row whose Destination is its Source is
-  refused (the recompressor refuses it).
+  as its script checks it at start (see the export columns), and a `jxl2jxl`
+  mode-2 row whose Destination is its Source is refused (the recompressor
+  refuses it).
 
 **Run-time:** a row whose Source is not there (a drive not plugged in, a
 renamed folder) is an error of that row: the other rows run, and the
-manifest ends with an error (v2.31.0-rc6; it used to stop every row). Since
-2.31.1-dev8 the same holds for a row whose script stops with exit 2 (it
-refused its command line, or a safety check stopped it): that row's error,
-the next rows run. Only a script that was killed (no output for too long) or
-a Ctrl+C stops the list. An unattended manifest with a failed row, or with a
-row cancelled by its script's own question, ends with an error (exit 1 of
-`--run-preset`).
+manifest ends with an error. The same holds for a row whose script stops
+with exit 2 (it refused its command line, or a safety check stopped it):
+that row's error, and the next rows run; the cases the wrapper can foresee
+are refused for the whole manifest before the first row. Only a script that
+was killed (no output for too long) or a Ctrl+C stops the list. An unattended
+manifest with a failed row, or with a row cancelled by its script's own
+question, ends with an error (exit 1 of `--run-preset`).
 
 * * *
 
@@ -446,7 +459,7 @@ Manifest complete: 3 entries - 2 ok, 1 with failures, 0 cancelled
   #  mode folder                           OK    ovw   skip corrupt    err
   1  6    D:\2026\260318_Rio             2003      0      0       0      2
   2  6    E:\2026\260425_Nara            3001      2      4       0      0
-  3  6    G:\2026\260512_Recife           758      0      0       1      0
+  3  6    F:\2026\260512_Recife           758      0      0       1      0
 ---------------------------------------------------------------------------
   TOTAL files                            5762      2      4       1      2
 ---------------------------------------------------------------------------
@@ -460,7 +473,7 @@ Manifest complete: 3 entries - 2 ok, 1 with failures, 0 cancelled
 ---------------------------------------------------------------------------
   CORRUPT / UNREADABLE (1):
   These were NOT converted. The source files are damaged.
-    [3] G:\2026\260512_Recife\_EXPORT\scan_099.tif
+    [3] F:\2026\260512_Recife\_EXPORT\scan_099.tif
         -> no readable pages (corrupt or truncated TIFF)
 ===========================================================================
 ```
@@ -501,47 +514,32 @@ paths too.
 
 ## Manifest → preset → Task Scheduler (end to end)
 
-1. **Create the CSV** — generated (`[P]`) or by hand — and prove it once
-   interactively: `[M] Run from manifest`, as a dry run first if you like.
-2. **Save the preset.** Back at the main menu: `7` Presets → `[S]` snapshots
-   the run you just did (mode 99 + the manifest path) under a name, e.g.
-   `nightly-sync`.
+1. **Create the CSV** (generated with `[P]`, or by hand) and prove it once
+   interactively: menu `4` (Folder list), as a dry run first if you like.
+2. **Save the run as a preset.** Back at the main menu, `3` Presets, then `[s]`
+   saves the run you just did (the manifest's path, not a copy of its rows)
+   under a name, for example `NIGHTLY SYNC`.
 3. **Check it without the menu:**
    ```powershell
    py jxl_photo.py --list-presets
-   py jxl_photo.py --run-preset nightly-sync --dry-run
+   py jxl_photo.py --run-preset "NIGHTLY SYNC" --dry-run
    ```
-4. **Schedule it** — one line, in `cmd` or PowerShell:
-   ```text
-   schtasks /Create /TN "jxl-photo nightly" /SC DAILY /ST 03:00 /RL LIMITED /TR "cmd /k cd /d C:\tools\jxl-photo && py jxl_photo.py --run-preset nightly-sync"
-   ```
-   The `cd /d` matters — `py jxl_photo.py` is looked up in that folder (a task
-   started elsewhere fails with exit code 2). In the task
-   editor: **Program** `cmd`, **arguments** `/k py jxl_photo.py --run-preset
-   nightly-sync`, **Start in** the folder where `jxl_photo.py` lives (never
-   blank). **Keep the `/k`**: it leaves the window open after the run, so a
-   night that failed is on your screen in the morning instead of only in a log
-   nobody opens — see
-   [Keep the window open](README_jxl_tools.md#keep-the-window-open--or-a-failed-run-goes-unseen).
-   To start the task right away instead of waiting for 03:00 (to test it, or
-   to catch up a skipped night): `schtasks /Run /TN "jxl-photo nightly"`. See
-   [Run it now](README_jxl_tools.md#run-it-now-without-waiting-for-the-schedule).
+4. **Schedule it** with Task Scheduler, keeping the window open (`cmd /k`) so a
+   night that failed is on your screen in the morning:
+   [scheduling on Windows](automation.md#scheduling-on-windows),
+   [run it now](automation.md#run-it-now),
+   [keep the window open](automation.md#keep-the-window-open).
 5. **Several manifests?** One manifest holds one direction (TIFF→JXL, JXL→JXL,
-   JPEG→JXL... never mixed), so a library with several workflows has one
-   preset per manifest — and one scheduled task can run them all, in order,
-   from a small `.cmd` file: see
-   [Several presets in one scheduled run](README_jxl_tools.md#several-presets-in-one-scheduled-run-a-cmd-file).
+   JPEG→JXL, never mixed), so a library with several workflows has one preset
+   per manifest, run in order from one `.cmd` file:
+   [several presets in one run](automation.md#several-presets-in-one-run).
 
-What the scheduled run does: **sync** by default (reconvert only what is
-newer); `--overwrite` redoes everything; `--dry-run` simulates — and neither is
-ever inherited from the saved run. Exit codes: `0` ran, `1` failed or refused,
-`2` no such preset. A preset that deletes sources is refused unattended, in
-any mode. Full unattended reference:
-[Running a preset unattended](README_jxl_tools.md#running-a-preset-unattended-task-scheduler--cron).
-
-Because the CSV is re-read on every run, the scheduled job follows your Excel
-edits with no preset changes — the preset points at the file, not at a
-snapshot of its rows.
+The scheduled run syncs by default (it converts again only what is newer);
+`--overwrite` redoes everything and `--dry-run` simulates, and neither is ever
+taken from the saved run. A preset that deletes sources is refused unattended,
+in any mode. Exit codes: [automation.md](automation.md#exit-codes). Because
+the CSV is re-read on every run, the scheduled job follows your Excel edits
+with no change to the preset.
 
 * * *
 

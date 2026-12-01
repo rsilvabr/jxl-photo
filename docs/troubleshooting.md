@@ -1,0 +1,152 @@
+# Troubleshooting: what you see, why, and what to do
+
+Something looked strange: a viewer, a colour, a refused file, a message at the start of a run. Each entry gives the symptom in bold, the cause, and what to do. The settings named here, with their defaults, are in [settings.md](settings.md); the rules behind the refusals are in [behavior_and_limitations.md](behavior_and_limitations.md).
+
+## Viewers
+
+Most viewer surprises are not data loss: the file is right and the viewer reads it differently.
+
+Why a plain `cjxl` file fails in some of them, and what jxl-photo writes instead. cjxl's own default is to Brotli-compress the EXIF and XMP it copies from a JPEG (`brob` boxes), and it leaves them after the codestream. Some viewers read neither. jxl-photo writes the EXIF and XMP as **plain boxes, the Exif first, before the image data** in every script, and it can add a small thumbnail box for Windows Explorer. The original ICC profile also travels in the XMP, so a decode gives it back exactly ([what is written](metadata_written.md#the-fields-at-a-glance)).
+
+| Viewer | What you see | Why |
+|---|---|---|
+| **Windows Explorer** | Thumbnails are slow (about 1.5 s for a 24 MP file, whatever the distance) and not colour-managed: ProPhoto and Adobe RGB images look washed out. Once made they come from Windows' thumbnail cache | Limitation of Microsoft's JXL WIC codec, which decodes the whole image |
+| **IrfanView** | Shows a JXL's EXIF only from a plain `Exif` box before the XMP and the image data; otherwise only the file name, or nothing | See "IrfanView shows no EXIF" below |
+| **IrfanView, XnView MP** | A wide-gamut JXL may look slightly muted on a calibrated monitor | Viewer rendering: the file keeps the full gamut |
+| **XnView MP** | `Color Profile: sRGB` for a lossy JXL, whatever the real space | The label is wrong, not the colours |
+
+For reliable EXIF and colour, use **XnView MP** or **digiKam**. If an image looks *heavily* desaturated, that is not a viewer quirk: it is a real problem, please report it.
+
+**Explorer thumbnails are slow, or washed out.**
+Explorer asks Microsoft's codec to decode the whole file for every thumbnail and does not manage colour. [jxl-thumb](https://github.com/rsilvabr/jxl-thumb) replaces the thumbnail handler (and with it the preview pane): about 40 times faster thumbnails on 25 to 45 MP masters (the preview pane about 14 times), converted to sRGB. A **lossless** JXL has no small preview inside, so even jxl-thumb decodes the whole file (about 1.8 s per 45 MP photo on a hard disk). The encoder therefore stores a 768 px thumbnail inside lossless outputs, and inside every output when jxl-thumb is installed (`EXPLORER_THUMBNAIL`, default: `"auto"`); jxl-thumb 0.2.0 and later shows it in about 2 ms. For files that already exist, menu 6 of `jxl_photo.py` adds it without re-encoding ([details](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)). What the thumbnail box can reveal after an edit: [known limits](behavior_and_limitations.md#known-limits-by-design).
+
+**IrfanView shows no EXIF for a JXL made from a JPEG.**
+The EXIF is in the file (ExifTool, XnView MP and digiKam read it, and the JPEG rebuilt from the JXL is byte-identical), but IrfanView cannot read a Brotli-compressed `brob` box. The transcoder writes plain boxes with the Exif first (`COMPRESS_METADATA_BOXES`, default: `False`), so a file from this version shows its EXIF. Compressing would save little: a median of 2.3 KB per photo, 0.19 % over 23 varied JPEGs (0.03 % to 0.6 % on camera JPEGs of several MB); if you want it anyway, `--compress-metadata`. Files from older versions: a JPEG archive written before v2.19.2 (compressed EXIF) is put right by menu 7 or `--repair-jbrd`; a TIFF master written by v2.17.0 to v2.19.0 (the Exif after the XMP) by menu 6 ([the transcoder's note](README_jxl_jpeg_transcoder.md#irfanview-and-the-exif)). A TIFF to JXL master shows its EXIF from the start.
+
+**XnView MP says the colour profile is sRGB for a lossy JXL.**
+It is a display error in XnView's properties panel, not a conversion. A lossy JXL signals the original colour space as compact numeric primaries rather than an ICC blob; XnView reads the blob field, finds nothing and shows "sRGB" as a fallback label. The colours are right in every conforming viewer. To check, run `jxlinfo photo.jxl` and read the white point and the red primary: ProPhoto has a D50 white point (x about 0.3457) and a red primary near x 0.7347, sRGB has D65 (x about 0.3127) and red at x 0.6400 ([how JXL stores colour](jxl_color_internals.md)).
+
+**IrfanView shows wrong colours on a calibrated monitor.**
+This was reported to IrfanView's developer and fixed in an updated JXL plugin; download the latest plugin from IrfanView's site. With the old plugin a lossless JXL (which embeds the profile as a blob) was colour-managed twice on a calibrated system, while a lossy one looked right. The files are correct: check them in XnView MP, GIMP, darktable or a browser, or use lossy at `d=0.1` (an imperceptible difference) until the plugin is updated.
+
+## Colours look wrong
+
+Golden rule: test with one photo or a small batch. Encode it, decode it back, compare with the original. If the round trip matches, any difference you see in a viewer is how that viewer renders the file.
+
+**The colours differ after a round trip.**
+Check in this order:
+
+```powershell
+exiftool -XMP-dc:Relation photo.jxl | findstr "jxlphoto-iccprofile:"   # the ICC copy is there
+exiftool -ICC_Profile -b original.tif | wc -c                           # same byte count as ...
+exiftool -ICC_Profile -b roundtrip.tif | wc -c                          # ... the decoded TIFF
+exiftool -ProfileDescription original.tif roundtrip.tif                 # same description
+```
+
+If the token is missing, the master was written without the ICC copy (`EMBED_ICC_IN_JXL`, default: `True`, never changed by the settings file) or by a version before v2.19.0, which kept it elsewhere ([the ICC copy](metadata_written.md#the-icc-copy-jxlphoto-iccprofile)). A file written by v2.19.0 or later decoded with v2.18.x or older loses the exact profile: decode with the version that wrote it, or newer.
+
+**A wide-gamut JXL looks slightly muted in IrfanView or XnView MP.**
+Comparable to viewing an Adobe RGB file next to the same file converted to sRGB on an Adobe RGB monitor: the most vibrant colours are dulled, because these viewers appear to render JXL through a narrower gamut path. The file holds the full data. To confirm, decode it with `jxl_tiff_decoder.py` and open the TIFF in a colour-aware editor (Capture One, Photoshop, NX Studio): the colours are vibrant again. A colour-managed browser such as Firefox or Waterfox may also show the full gamut. If the picture looks *heavily* desaturated, as if ProPhoto were treated as sRGB, that is not this: report it.
+
+**A scanner or table-curve profile looks wrong in a viewer, but the decoded TIFF is right.**
+Profiles whose tone curve is a table (eciRGB v2, scanner profiles) have no native JXL form; the encoder's `cautious` strategy encodes such a JXL tagged sRGB and keeps the real profile in the XMP. The JXL then shows other colours in a viewer, and the TIFF decoded from it is right: treat the JXL as the container and the TIFF as the image ([why](behavior_and_limitations.md#scans-and-colour-profiles)).
+
+## A file was refused
+
+A refusal protects a file that could be the only copy. The log line says which rule; the usual ones:
+
+**"its provenance markers could not be read", or an output that "names another source".**
+Every output records the path of the file that made it. A refusal because of another path usually means the folder was renamed or moved, or a different photo with the same name now lands on that output. The first needs `--restamp-moved` once (menu 5 of `jxl_photo.py`), or the guard off if you never delete with the toolkit; "could not be read" means ExifTool could not read the record (a busy disk, a locked file, a damaged XMP packet): re-run when the disk is quiet. [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard).
+
+**The decoder says `refusing to overwrite photo.tif` (no `jxlphoto-src` marker).**
+`photo.tif` is an original, not a decode: the encoder leaves it beside `photo.jxl`, and the JXL is newer. The TIFF and its JXL are left as they are. Decode into another folder (`--mode 1` or `3`), or pass `--overwrite` if replacing the TIFF is what you want (never with a delete). [The decoder's page](README_jxl_tiff_decoder.md#original-tiff-masters-are-never-overwritten).
+
+**`this TIFF was EDITED after this tool decoded it`, or the same for a JPEG or PNG export.**
+You retouched a file the toolkit wrote, and a re-run would replace your edit. It is refused. `--overwrite` replaces it and says so in a warning ([decode](README_jxl_tiff_decoder.md#a-decode-you-edited-afterwards-is-not-decoded-over), [export](README_jxl_jpeg_transcoder.md#an-export-you-edited-is-not-written-over)). A metadata-only edit does not count.
+
+**A JPEG or PNG beside the master is not replaced by `--sync`.**
+A lossy JXL to JPEG or PNG run refuses a file with no `jxlphoto-src` marker: it is not a file the tool converted, typically the camera's own JPEG. `--overwrite` replaces it.
+
+**`Duplicate output destination`, then `Aborting: multiple inputs map to the same output file`.**
+Two sources would write the same file (the same name in two folders in a flattening mode, two manifest rows on one folder). Nothing is written. Use a mode that keeps the tree, or separate output folders: [two files on one output](modes.md#two-files-on-one-output).
+
+**Exit code 2 with `--no-overwrite-guard` and a delete.**
+The two are refused together by design. Delete in a run with the guard on.
+
+## A file was kept
+
+A source that is kept is not an error: the delete gate did not have the proof it needs. The line says `KEEP` or `KEPT` and the reason.
+
+**A TIFF was not deleted after `--delete-source`.**
+The usual reasons: its JXL is above `MASTER_MAX_DISTANCE` (0.1), a page was dropped, the TIFF has layers or a private tag too large to carry, the round-trip check failed, or the TIFF changed during the run. [What each conversion proves, and what is never deleted](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes).
+
+**A JPEG was not deleted.**
+A JPEG with an HDR gain map, a Motion Photo or data after the picture is kept after a lossy conversion (the JXL does not hold that part). A lossless archive is kept until the rebuilt JPEG matches its `checksums.md5` line in the same run. [What is never deleted](guide_delete_safely.md#what-is-never-deleted).
+
+**A JXL was not deleted after a decode.**
+A JPEG or 8-bit PNG made from a JXL never deletes it; neither does a float, animated or deeper-than-16-bit JXL, a reduced decode (`--depth 8`, `--matrix`), or one page of a multi-page TIFF decoded to PNG. [Deleting](behavior_and_limitations.md#deleting).
+
+## Errors at the start of a run
+
+These stop a run before the first file (exit code 2, nothing touched) and say why on screen.
+
+**`the temp folder has a '%' in its path`.**
+ExifTool reads a `%` in a file name as a format code. Set `TEMP_DIR` at the top of the script (or the TEMP and TMP variables) to a folder without a `%`. Photos in folders with a `%` are fine.
+
+**`the TMP variable is N characters long`.**
+On Windows, a process whose TMP is 261 characters or longer hangs when it starts another program. Point TMP and TEMP to a shorter folder. A temp folder of 233 to 260 characters only gives a warning when ImageMagick is on the PATH.
+
+**`... is inside the input folder`.**
+The staging folder (`--staging`, `TEMP2_DIR`) or `TEMP_DIR` is inside the folder being converted: what a stopped run leaves there would be taken as a source by the next run. Choose a folder outside the input.
+
+**`cjxl not found in PATH`, `exiftool not found in PATH`.**
+The tool is missing or its folder is not on PATH (exit code 1). [Installation](#installation). The wizard's first line shows what it found, and `py jxl_photo.py setup --check` diagnoses the PATH without writing anything.
+
+**`jxl_photo_common.py is missing next to ...` or `is version ...`.**
+Files of two releases were mixed, or only some were copied. Keep the five scripts and `jxl_photo_common.py` of one release together in one folder.
+
+**A usage error after `script INPUT --mode 2 OUTPUT`.**
+Python before 3.12.7 does not take the output folder after an option. Write `script INPUT OUTPUT --mode 2`, or update Python ([which Python](install.md#which-python)).
+
+## A run seems stuck or slow
+
+**Nothing happens for minutes after the run starts.**
+Before the first file the script plans the whole run: it reads each source's record, checks existing outputs and, for JXLs, looks for a `jbrd` box. On a hard disk this costs about 0.15 to 0.25 s per file, so a folder of 3 000 files can plan for 10 minutes or more. The log counts the records as it goes with an estimate of the time left ([the recompressor's note](README_jxl_recompressor.md#planning-takes-a-while-on-a-hard-disk)). It is not stuck while those lines advance.
+
+**The wizard stopped a script with `No output for N min`.**
+The wrapper stops a script that prints nothing for `child_idle_timeout_minutes` (default: `60`, at least `5`, set in the wrapper's configuration file while the wrapper is closed). Raise it only for a single file or batch slower than that (a huge drum scan at a high effort, a very slow network share).
+
+**A file is an error with `timeout`.**
+One tool call took longer than its limit: `CJXL_TIMEOUT` (default: `900` seconds; `CODEC_TIMEOUT` in the transcoder, `DJXL_TIMEOUT` in the decoder) and `EXIFTOOL_TIMEOUT`. The file is an error and nothing is deleted; run it again, with fewer workers if the machine was short of memory, or raise the setting for a very large file. ExifTool's planning reads have their own limits (`EXIFTOOL_BATCH_STALL`, `EXIFTOOL_BATCH_TIMEOUT`).
+
+**The run is slower than expected.**
+Effort is the biggest lever, then workers and where the staging folder lives. Checks cost little unless the run deletes: [what can be turned off, and the risk](speed_and_checks.md#what-is-worth-changing).
+
+## Skipped when you wanted it redone
+
+**`SKIP (exists)` or `SKIP (up to date)`.**
+The output exists. `SKIP (up to date)` in sync mode means it is newer than the source. `--overwrite` redoes everything; `--sync` redoes what is newer. The TIFF encoder and decoder default to sync, the JPEG transcoder to skipping existing outputs.
+
+**I changed the distance or the effort and nothing was redone.**
+A master follows its TIFF, not the settings: a new distance applies to new TIFFs, and to existing ones only with `--overwrite`. A JXL copy made by the recompressor is redone when its recipe changes. [What a re-run redoes](behavior_and_limitations.md#what-a-re-run-redoes).
+
+**A copy was made again when I changed nothing in it.**
+Its master is newer, or its recipe (colour, size, sharpening, distance or quality) changed. After a rebuild of the masters, every copy is redone once.
+
+## JPEG archives
+
+**`cjxl did not transcode it losslessly` on a `.jpg`.**
+The file is not a JPEG that cjxl can rebuild bit for bit, usually another format with a `.jpg` name (a PNG saved as `.jpg`). No JXL is written and the file is kept. Rename it to its real extension, or use `--force-convert` to encode its pixels at the distance you choose. A real JPEG that cjxl cannot transcode (CMYK, arithmetic coding) fails in cjxl itself.
+
+**`MD5 FAIL` on decode.**
+The JXL was modified after encoding, or it was not made by the lossless transcode (a JXL from another program has no such proof). The recovered JPEG does not match the stored checksum, so it is deleted and the JXL kept.
+
+**`REBUILDS ANOTHER JPEG` or `COULD NOT BE READ` from `--repair-jbrd` (menu 7).**
+The archive does not give back its JPEG (an archive written by v2.0.0 to v2.0.3, which carried marks that break the rebuild), or the file could not be opened (locked by another program). Both are errors. Run `--repair-jbrd` once more after closing the other program; the audit tells which files need it ([the transcoder's page](README_jxl_jpeg_transcoder.md#repairing-broken-jpeg-reconstruction---repair-jbrd)).
+
+**An archive was not deleted after a decode.**
+Its JPEG is deleted only when the recovered JPEG matched the archive's `checksums.md5` line in that run. An archive with no line is kept: [JPEG archives](guide_jpeg_archive.md#get-the-original-jpeg-back).
+
+## Installation
+
+The installation steps, the PATH setup and the table of install problems (`cjxl` not recognized, `exiftool` returns nothing, `ModuleNotFoundError`, the setup's `NOT_AN_EXE` and `PYTHON_FOLDER_COPY` findings) are in [install.md](install.md#troubleshooting).
