@@ -554,6 +554,8 @@ def test_beside_final_temps_end_in_tmp(monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
     monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: True)
+    # Round 114: the fake JPEG would be refused as damaged before cjxl runs.
+    monkeypatch.setattr(tr, "_image_damage", lambda p: None)
     tr.setup_logger()
 
     # 1) transcode encode

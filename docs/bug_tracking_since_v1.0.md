@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #942.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #946.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-114 — damaged JPEGs and PNGs in the transcoder, and the pixels before its deletes](#round-114--damaged-jpegs-and-pngs-in-the-transcoder-and-the-pixels-before-its-deletes-2026-12-07) | 2026-12-07 | v2.31.1-dev15 (not published) | #942–#945 (4) |
 | [Round-113 — damaged TIFFs at the encoder's input and the decoder's output](#round-113--damaged-tiffs-at-the-encoders-input-and-the-decoders-output-2026-12-07) | 2026-12-07 | v2.31.1-dev14 (not published) | #937–#941 (5) |
 | [Round-112 — a profile libjxl refuses, a missing transcoder input, the convert folder's setting (no new version)](#round-112--a-profile-libjxl-refuses-a-missing-transcoder-input-the-convert-folders-setting-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #934–#936 (3) |
 | [Round-111 — the wizard's task memory keeps nothing of a delete step left after a dry run (no new version)](#round-111--the-wizards-task-memory-keeps-nothing-of-a-delete-step-left-after-a-dry-run-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #933 (1) |
@@ -131,6 +132,28 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-114 — damaged JPEGs and PNGs in the transcoder, and the pixels before its deletes (2026-12-07)
+
+Round 114 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, items U-02, U-03,
+U-06, U-07; decisions D-2 and D-14). cjxl 0.13 encodes a cut JPEG or a PNG
+whose checksum fails with exit 0, and the transcoder's delete gate never
+looked at the pixels of a pixel encode. The fix is a PNG reader and a JPEG
+check in `jxl_photo_common.py` (`_png_structure_problem`,
+`_jpeg_structure_problem`, `_image_damage`) and two comparisons in the
+transcoder's gate (`_converted_pixels_keep_reason`,
+`_exported_png_keep_reason`). Pinned by
+`tests/test_crossfix_r114_transcoder_integrity.py` (hostile folders, real
+codecs, the owner's fixtures), which fails on 9e0fa73 but for its four
+controls (sound files that must be deleted).
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 942 | U-02 (C-8a): `--force-convert` of a cut JPEG (60 % of the file, with or without an end marker; a part of its image data cut out or zeroed) was "OK": cjxl's JPEG decoder fills what is missing with grey and exits 0, the integrity check of the JXL passed, and `--delete-source` deleted the JPEG. Before a pixel encode the JPEG is now checked: the end of its main image, cjxl's strict parser (`--lossless_jpeg=1`, effort 1, in a temporary folder) and, with ImageMagick, libjpeg's read (zeros in the image data parse in cjxl without a word; libjpeg says "Corrupt JPEG data"); CMYK, 12-bit, arithmetic and 4:1:1 JPEGs by ImageMagick only. Damage is an `ERROR` (decision D-2), nothing written, the source kept, exit 1. Checker corrections before the tag (B-1 to B-4): the probe stores no reconstruction data (a Motion Photo's 5 MB tail was "too much tail data"); a path of 260 characters or more reaches ImageMagick through stdin; libjpeg's "Invalid SOS parameters for sequential JPEG" is benign; a 4:1:1 JPEG (cjxl cannot rebuild it) goes to ImageMagick; a JPEG cjxl's reader refuses says "cannot be proven whole" (a sound progressive JPEG with a restart marker every row is one). A bit flipped, or a few bytes removed, inside the image data that every decoder accepts is not found (documented). Present in every released version. | jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
+| 943 | U-03 (C-8b): a PNG with a flipped bit, an IDAT chunk removed or its middle zeroed was converted and deleted: libpng prints `IDAT: ADLER32 checksum mismatch` and cjxl exits 0, and the transcoder's integrity check of a PNG only looked for `IEND` in the last 64 KB. The PNG is now read whole before a pixel encode (every chunk's CRC-32, IHDR first, PLTE for a palette, IDATs together, the zlib stream inflated to its Adler-32 and to exactly the bytes IHDR asks for, Adam7 included); a damage warning in cjxl's stderr with exit 0 (`ADLER32`, `CRC error`, `Premature end of JPEG`, `Corrupt JPEG data`) is an error too; `_verify_file_integrity` uses the same reader. Present in every released version. | jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
+| 944 | U-07: after a pixel encode (`--force-convert`, any distance but a JPEG at 0) the delete gate checked the files, never the picture, so a JXL of the wrong picture (a cut source read as grey, a codec fault) deleted its source (`guide_delete_safely.md`: "No pixel comparison"). The JXL is now decoded (djxl) and compared with the source (imagecodecs), the source turned by the JXL's orientation: pixel-identical when the JXL is lossless, `VERIFY_LOSSY_MIN_MEAN_RATIO` / `VERIFY_LOSSY_MIN_PSNR` otherwise (colour under alpha 0 not compared). What cannot be compared keeps the source with its reason: numpy or imagecodecs missing (decision D-14), a CMYK JPEG, a profile kept as a lossy ICC blob (djxl returns linear sRGB; 3 of 80 test files). Checker corrections (M-2, M-3): an animated PNG is compared frame by frame; a PNG whose `sBIT` says it holds fewer bits is compared at that precision, one step allowed (cjxl keeps those bits only). Present in every released version. | jxl_jpeg_transcoder.py | Fixed |
+| 945 | U-06 (C-8c): a 16-bit PNG export deleted its JXL when the PNG had `IEND` in its last 64 KB, so a bit flip, 4 KB zeroed, IDATs removed or a PNG cut with its tail pasted back passed the gate. The gate now proves the PNG whole (the reader of #943), its image data the one the run recorded when it wrote it (`jxlphoto-pixsum`), and its pixels identical to the JXL's decode (an animation frame by frame, through APNG); anything else keeps the JXL. Present in every released version. | jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-113 — damaged TIFFs at the encoder's input and the decoder's output (2026-12-07)
 

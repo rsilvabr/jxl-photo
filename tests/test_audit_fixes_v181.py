@@ -120,10 +120,25 @@ def test_marker_batch_uses_argfile(monkeypatch, tmp_path):
 # --container=1 only for lossy
 # ---------------------------------------------------------------------------
 
+def _real_png() -> bytes:
+    """A whole 1x1 PNG (round 114: the integrity check proves every chunk's
+    CRC and the image data, so a signature followed by zeros is damaged)."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00\x10\x20\x30"))
+            + chunk(b"IEND", b""))
+
+
 def _run_encode(monkeypatch, tmp_path, distance):
     tr.setup_logger()
     src = tmp_path / "a.png"
-    src.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8)
+    src.write_bytes(_real_png())
     write = tmp_path / "out" / "a.jxl"
     calls = []
     monkeypatch.setattr(tr.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or _FakeRun())

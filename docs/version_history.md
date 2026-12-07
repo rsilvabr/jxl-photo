@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev15](#v2311-dev15) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short JPEG or PNG converted with `--force-convert` is an error and is never converted nor deleted; before a JPEG or PNG is deleted its JXL is decoded and compared with it; a 16-bit PNG export is proven whole and pixel-identical to its JXL before the JXL is deleted (#942–#945). |
 | [v2.31.1-dev14](#v2311-dev14) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short TIFF (a strip missing or past the end of the file, a Deflate strip that does not inflate whole, a chain of pages cut) is an error and is never converted nor deleted: tifffile filled the missing part with zeros. The decoder deletes a JXL only when the TIFF it wrote reads back with the same pixels; a float TIFF is never called pixel-identical (#937–#941). |
 | [v2.31.1-dev13](#v2311-dev13) | 2026-12-01 | Development version, not published (tag only). In modes 6/7 of the transcoder, a JPEG in a renamed `EXPORT_JPEG_FOLDER` is taken for a recovered copy only when its content proves it; another photo of the same name stops the run on the duplicate output (exit 2), as before dev12 (#915). |
 | [v2.31.1-dev12](#v2311-dev12) | 2026-12-01 | Development version, not published (tag only). A relative input works in every mode (modes 6/7 found nothing, a name starting with `#`, `-` or a space failed); a long temp folder no longer fails the decodes; a folder whose name ends in a space or a dot is named; the tools' own folders renamed in the settings file are skipped; the transcoder's `--workers 0` exits 2; the decoder's summary counts the original TIFFs it refused; the wizard refuses a policy 'ask' typed in the expert flags and keeps a value chosen in Settings (#897–#914). |
@@ -134,6 +135,48 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev15
+
+**Not published: a development version** (2026-12-07), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev15` in
+its `xmpMM:History`. Since v2.31.1-dev14 — round 114 of the cross-review
+fixes, damaged JPEGs and PNGs in the transcoder and the pixels before its
+deletes:
+
+- cjxl encodes a cut JPEG (the missing part grey) or a PNG with a changed
+  byte (libpng only warns about the checksum) with exit 0, and the
+  transcoder called it OK and, with `--delete-source`, deleted the source.
+  Before a pixel encode (`--force-convert`; a JPEG at `--distance 0` is its
+  own bytes and keeps its reconstruction proof) the source is now checked:
+  a PNG's every chunk CRC and its image data inflated to exactly what its
+  header asks for (standard library only); a JPEG's end marker, cjxl's
+  strict JPEG parser and, with ImageMagick on the PATH, libjpeg's own read;
+  a CMYK, 12-bit or arithmetic-coded JPEG by ImageMagick (without it, an
+  error: it cannot be checked). A damage warning cjxl prints while it
+  encodes is damage too. Damage is an `ERROR` ("the image is damaged or cut
+  short", with the reason), nothing is written, the source stays, exit 1.
+- Before a JPEG or PNG is deleted after a pixel encode, its JXL is decoded
+  and compared with it, turned upright by its EXIF orientation: pixel-identical
+  for a lossless JXL, the encoder's brightness and PSNR floors for a lossy one.
+  Without numpy and imagecodecs, for a CMYK JPEG, or when cjxl keeps the
+  profile as a lossy ICC blob (djxl returns linear sRGB), the source is kept
+  with the reason (3 files of the 80 in the test set).
+- A 16-bit PNG export deletes its JXL only when the PNG is whole (CRCs and
+  image data), its image data is the one recorded when it was written, and
+  its pixels are the JXL's (an animation frame by frame). Before, a PNG with
+  `IEND` in its last 64 KB passed.
+- After the review: a Motion Photo's video, a path of 260 characters or
+  more, libjpeg's benign "Invalid SOS parameters" line and a 4:1:1 JPEG
+  no longer make a sound JPEG an error; a PNG with `sBIT` is compared at
+  its significant bits, an animated PNG frame by frame. Still refused
+  though sound: zeros as padding before a JPEG's end marker, a
+  progressive JPEG with a restart marker every row ("cannot be proven
+  whole"), a PNG whose image data inflates to more than its header asks.
+- Not detectable: a bit changed, or a few bytes removed, inside a JPEG's
+  image data that every decoder accepts; without ImageMagick, zeros
+  inside a JPEG's image data
+  ([limits](behavior_and_limitations.md#a-damaged-jpeg-or-png-is-an-error-never-converted-or-deleted)).
 
 ## v2.31.1-dev14
 

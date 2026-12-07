@@ -2284,13 +2284,20 @@ def jpeg_checks(jpegs):
                                            "--delete-skipped", "--delete-confirm-off"])
         left = {p.name for p in ll.iterdir() if p.suffix.lower() in (".jpg", ".jpeg")}
         ro = {n for n in left if not os.access(ll / n, os.W_OK)}
+        # Round 114 (#944): a JPEG whose profile cjxl keeps as a lossy ICC blob
+        # cannot be compared with its JXL (djxl returns linear sRGB): kept, and
+        # only with that reason.
+        blob = {n for n in left
+                if re.search(r"KEEP \(the picture could not be compared with its JXL: the JXL "
+                             r"is lossy and keeps an ICC profile[^\n]*\| " + re.escape(n), out)}
         wrong = [s.name for s in valid if s.stem in made_l and s.name not in ro
-                 and (s.name in left) != (s.name in hdr)]
+                 and s.name not in blob and (s.name in left) != (s.name in hdr)]
         check("JPEGs: the deleting lossy run keeps exactly the JPEGs with an HDR "
-              "gain map and deletes the other converted ones (#641)",
-              not wrong and "Traceback" not in out
+              "gain map (and those it cannot compare) and deletes the other converted ones (#641)",
+              not wrong and "Traceback" not in out and not (blob & hdr)
               and len(re.findall(r"KEEP \(the JPEG carries an HDR gain map", out)) == len(hdr),
-              f"rc={rc} {len(hdr)} with a gain map, wrong={wrong[:4]} read-only={sorted(ro)[:3]}")
+              f"rc={rc} {len(hdr)} with a gain map, wrong={wrong[:4]} read-only={sorted(ro)[:3]} "
+              f"not comparable (ICC blob)={sorted(blob)[:4]}")
 
     # v2.26.0: a JPEG shot upright-by-tag comes back as the camera wrote it.
     rot = B / "jpg_rot"

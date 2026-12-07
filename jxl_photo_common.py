@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev14"
+TOOLKIT_VERSION = "2.31.1-dev15"
 
 
 class Script:
@@ -7651,12 +7651,15 @@ def _decode_jxl_for_verify(g, jxl_path: Path, tmp_dir: Path,
             return arr
     icc_args, out_icc, orig_icc = (g._djxl_icc_args(tmp_dir) if require_original_space
                                    else ([], None, None))
+    # The encoder's and the recompressor's codec timeout; the transcoder's has
+    # another name (round 114: its delete gate decodes too).
+    timeout = _script_get(g, "CJXL_TIMEOUT") or _script_get(g, "CODEC_TIMEOUT")
     r = g._run_to_memory(["djxl", str(jxl_path), "-", "--output_format=pam"] + icc_args,
-                         g.CJXL_TIMEOUT)
+                         timeout)
     arr = g._pam_array(r.stdout) if r.returncode == 0 and r.stdout else None
     if arr is None:
         png_path = tmp_dir / "verify.png"
-        r = g._run_captured(["djxl", str(jxl_path), str(png_path)] + icc_args, g.CJXL_TIMEOUT)
+        r = g._run_captured(["djxl", str(jxl_path), str(png_path)] + icc_args, timeout)
         if r.returncode != 0 or not png_path.exists():
             raise RuntimeError(f"djxl: {g._stderr_tail(r.stderr)}")
     if require_original_space and g._decoded_in_original_space(out_icc, orig_icc) is False:
@@ -7688,12 +7691,19 @@ def _canon_for_compare(g, a):
     callers run this inside the try that turns a failure into "could not
     verify" (no verdict: the source is kept, the JXL is never renamed).
     """
-    if a.dtype not in (g.np.uint8, g.np.uint16):
+    return _canon_pixels(a)
+
+
+def _canon_pixels(a):
+    """_canon_for_compare without the script (round 114: the transcoder, which
+    imports numpy only for its delete gate, compares with it too)."""
+    import numpy as np
+    if a.dtype not in (np.uint8, np.uint16):
         raise TypeError(f"cannot compare {a.dtype} samples (uint8 or uint16 only)")
     if a.ndim == 3 and a.shape[2] == 1:
         a = a[:, :, 0]
-    if a.dtype == g.np.uint8:
-        return a.astype(g.np.uint16) * 257
+    if a.dtype == np.uint8:
+        return a.astype(np.uint16) * 257
     return a
 
 
@@ -8180,13 +8190,543 @@ def _page_array_strict(tif, page_idx, compression=None):
     return arr
 
 
+# ---------------------------------------------------------------------------
+# A JPEG or PNG proven whole before a pixel encode (round 114: U-02, U-03, U-06)
+# ---------------------------------------------------------------------------
+# cjxl reads a damaged JPEG or PNG for a pixel encode and says nothing, or
+# only warns (measured with cjxl 0.13.0 on the cross-review's files): a JPEG
+# cut at 60 %, one with 64 KB of zeros in its scan, one with 200 KB cut out of
+# it -- exit 0, not a word on stderr; a PNG whose IDAT fails its Adler-32 --
+# exit 0 and "libpng warning: IDAT: ADLER32 checksum mismatch". The picture is
+# then grey or garbled from the damage on, and --force-convert --delete-source
+# deleted the source. A PNG is proven by its own checksums, read here (every
+# chunk's CRC-32, the image data inflated whole, Adler-32 included, to exactly
+# the bytes its header asks for). A JPEG has no checksum: a decoder that
+# REFUSES damage decides -- cjxl's lossless JPEG transcode, which rebuilds the
+# JPEG bit for bit and stops at the first broken Huffman code or missing
+# marker (4 of the 5 damaged JPEGs; the 70 JPEGs of the owner's JPEG_varied,
+# MPOs, Ultra HDR, progressive, restart markers and broken EXIF included, all
+# pass it, at about 0.1 s for 24 MP). The kinds it cannot rebuild (arithmetic
+# coding, 12 bits, 4 components) are decoded by ImageMagick, and any word it
+# prints is damage. A bit flipped in a JPEG's scan that every decoder accepts
+# cannot be found: a JPEG has no checksum (the fifth file).
+
+
+def _jpeg_main_eoi_end(file_path: Path):
+    """Where the EOI of this JPEG's MAIN image ends (the offset just after it),
+    or None when the file does not reach it (rc8: _jpeg_trailer_reason reads
+    what follows; _jpeg_main_eoi is the yes/no).
+
+    Walks the marker chain from the SOI: segments with a length (APPn -- where
+    an EXIF thumbnail with its own SOI/EOI lives --, DQT, DHT, SOFn, COM, ...)
+    are skipped by that length; after each SOS the entropy-coded data is
+    scanned for the next real marker (FF00 stuffing, RSTn and fill bytes are
+    part of the data). An offset only on reaching EOI; a file that ends first, or
+    whose structure breaks, is truncated or broken. Bytes after the EOI
+    (Motion Photo payloads, appended data) are fine: they are never read.
+    Moved here from the transcoder in round 114 (the JPEG check uses it)."""
+    import mmap
+    try:
+        if Path(file_path).stat().st_size < 4:
+            return None
+        with open(file_path, "rb") as f, \
+                mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            n = len(m)
+            if m[0:2] != b"\xff\xd8":
+                return None
+            i = 2
+            while True:
+                if i >= n:
+                    return None
+                if m[i] != 0xFF:
+                    # Extraneous bytes between segments: decoders skip them
+                    # to the next 0xFF ("Corrupt JPEG data: N extraneous
+                    # bytes before marker"), and a bit-exact reconstruction
+                    # carries them over -- resync instead of refusing.
+                    i = m.find(b"\xff", i)
+                    if i < 0:
+                        return None
+                while i < n and m[i] == 0xFF:      # fill bytes before a marker
+                    i += 1
+                if i >= n:
+                    return None
+                marker = m[i]
+                i += 1
+                if marker == 0x00:                 # not a marker: keep resyncing
+                    continue
+                if marker == 0xD9:                 # EOI of the main image
+                    return i
+                if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+                    continue                       # TEM / RSTn: no length
+                if i + 2 > n:
+                    return None
+                seglen = (m[i] << 8) | m[i + 1]
+                if seglen < 2:
+                    return None
+                i += seglen
+                if i > n:
+                    return None
+                if marker != 0xDA:                 # not SOS: next segment
+                    continue
+                while True:                        # entropy-coded data
+                    j = m.find(b"\xff", i)
+                    if j < 0 or j + 1 >= n:
+                        return None
+                    nxt = m[j + 1]
+                    if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
+                        i = j + 2                  # stuffing / restart marker
+                        continue
+                    if nxt == 0xFF:
+                        i = j + 1                  # fill byte: look again
+                        continue
+                    i = j                          # a real marker ends the scan
+                    break
+    except (OSError, ValueError):
+        return None
+
+
+def _jpeg_main_eoi(file_path: Path) -> bool:
+    """Does this JPEG reach the EOI of its MAIN image? (_jpeg_main_eoi_end)"""
+    return _jpeg_main_eoi_end(file_path) is not None
+
+
+# Start-of-frame markers (ITU T.81 B.1.1.3): baseline, extended, progressive,
+# lossless, their differential forms, and the arithmetic-coded ones.
+_JPEG_SOF_MARKERS = frozenset((0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                               0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF))
+
+
+def _jpeg_frame(path):
+    """(SOF marker, sample precision, number of components) of a JPEG's main
+    image -- the first frame header before its first scan --, or None when
+    there is none (a file cut before it, or not a JPEG). Raises OSError when
+    the file cannot be read."""
+    with open(path, "rb") as f:
+        if f.read(2) != b"\xff\xd8":
+            return None
+        while True:
+            seg = f.read(4)
+            if len(seg) < 4 or seg[0] != 0xFF:
+                return None
+            marker = seg[1]
+            if marker == 0xFF:                      # a fill byte
+                f.seek(-3, 1)
+                continue
+            if marker == 0x01 or 0xD0 <= marker <= 0xD8:
+                f.seek(-2, 1)
+                continue
+            if marker in (0xD9, 0xDA):
+                return None
+            size = struct.unpack(">H", seg[2:4])[0]
+            if size < 2:
+                return None
+            if marker in _JPEG_SOF_MARKERS:
+                data = f.read(size - 2)
+                if len(data) < 6:
+                    return None
+                return marker, data[0], data[5]
+            f.seek(size - 2, 1)
+
+
+# What a codec prints, with exit 0, when the image it read was damaged: libpng
+# through cjxl ("IDAT: ADLER32 checksum mismatch", "CRC error") and libjpeg
+# ("Premature end of JPEG file", "Corrupt JPEG data: ..."). Never "iCCP: known
+# incorrect sRGB profile", which libpng prints for a sound file.
+_CODEC_DAMAGE_WARNINGS = tuple(re.compile(p, re.IGNORECASE) for p in (
+    r"ADLER32", r"CRC error", r"Premature end of JPEG", r"Corrupt JPEG data"))
+
+
+def _codec_damage_warning(stderr):
+    """The first line of a codec's stderr that says its input was damaged
+    (_CODEC_DAMAGE_WARNINGS), or None."""
+    if not stderr:
+        return None
+    text = (stderr.decode("utf-8", "replace") if isinstance(stderr, (bytes, bytearray))
+            else str(stderr))
+    for line in text.splitlines():
+        if any(p.search(line) for p in _CODEC_DAMAGE_WARNINGS):
+            return line.strip()[:300]
+    return None
+
+
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Channels and the bit depths the PNG specification allows, by colour type.
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+_PNG_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+# Adam7 passes: (first column, first row, column step, row step).
+_PNG_ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+              (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+_PNG_PIECE = 1 << 20
+
+
+def _png_image_bytes(width, height, depth, ctype, interlace) -> int:
+    """The bytes a PNG's IDAT stream inflates to: every row of every pass,
+    with its filter byte (a pass with no column or no row has none)."""
+    ch = _PNG_CHANNELS[ctype]
+
+    def rows(w, h):
+        return h * (1 + (w * ch * depth + 7) // 8) if w and h else 0
+
+    if not interlace:
+        return rows(width, height)
+    total = 0
+    for x0, y0, dx, dy in _PNG_ADAM7:
+        pw = (width - x0 + dx - 1) // dx if width > x0 else 0
+        ph = (height - y0 + dy - 1) // dy if height > y0 else 0
+        total += rows(pw, ph)
+    return total
+
+
+class _PngProblem(Exception):
+    """A PNG that is damaged: the message is the phrase."""
+
+
+def _png_head_chunks(path) -> dict:
+    """{chunk type: data} of the chunks of a PNG before its first IDAT (only
+    the first of each type), read with the standard library; {} for a file
+    that is not a PNG or cannot be walked. For the comparison of round 114:
+    sBIT (significant bits) and acTL (an animation)."""
+    out = {}
+    try:
+        with open(path, "rb") as f:
+            if f.read(8) != _PNG_SIGNATURE:
+                return {}
+            while True:
+                head = f.read(8)
+                if len(head) < 8:
+                    return out
+                size, kind = struct.unpack(">I4s", head)
+                if kind in (b"IDAT", b"IEND") or size > (1 << 24):
+                    return out
+                data = f.read(size)
+                f.seek(4, 1)
+                out.setdefault(kind.decode("latin-1"), data)
+    except OSError:
+        return out
+
+
+def _png_structure_problem(path):
+    """None when the PNG at `path` is whole, else a phrase that says what is
+    wrong (round 114, U-03/U-06). Read in Python, in pieces, without libpng:
+    the signature; every chunk inside the file with its CRC-32; IHDR first
+    and valid, a PLTE before the image data of a palette image, the IDAT
+    chunks in one run, IEND after them (bytes after IEND are not read); the
+    IDAT stream inflated to its end -- zlib checks its Adler-32 -- giving
+    exactly the bytes IHDR asks for, Adam7 passes included. Fails closed:
+    a file that cannot be read is a phrase too, never None."""
+    try:
+        return _png_structure_walk(Path(path))
+    except _PngProblem as e:
+        return str(e)
+    except MemoryError:
+        return "the PNG could not be checked (out of memory)"
+    except Exception as e:
+        return f"the PNG could not be read ({type(e).__name__}: {e})"
+
+
+def _png_structure_walk(path: Path):
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        if f.read(8) != _PNG_SIGNATURE:
+            return "not a PNG (no PNG signature)"
+        pos = 8
+        ihdr = None
+        expected = None
+        have_plte = False
+        idat_state = 0          # 0 none yet, 1 in the run of IDATs, 2 after it
+        inflater = zlib.decompressobj()
+        out_len = 0
+
+        def feed(data):
+            # In pieces of at most _PNG_PIECE bytes out: a small IDAT may
+            # inflate to a great deal. Bytes after the end of the zlib stream
+            # are not image data (libpng only warns) and are not counted.
+            nonlocal out_len
+            buf = data
+            while not inflater.eof:
+                try:
+                    got = inflater.decompress(buf, _PNG_PIECE)
+                except zlib.error as e:
+                    raise _PngProblem(f"the PNG's image data does not inflate "
+                                      f"({e}): it is damaged") from None
+                out_len += len(got)
+                if out_len > expected:
+                    raise _PngProblem(f"the PNG's image data inflates to more than the "
+                                      f"{expected} bytes its header asks for")
+                buf = inflater.unconsumed_tail
+                if not buf and len(got) < _PNG_PIECE:
+                    break               # all in, nothing left waiting inside zlib
+
+        while True:
+            head = f.read(8)
+            if not head:
+                return "the PNG is cut short (it ends without an IEND chunk)"
+            if len(head) < 8:
+                return f"the PNG is cut short (a chunk header at byte {pos} is incomplete)"
+            n, kind = struct.unpack(">I4s", head)
+            if not all(65 <= c <= 90 or 97 <= c <= 122 for c in kind):
+                return f"the PNG is broken (no valid chunk at byte {pos})"
+            if n > 0x7FFFFFFF or pos + 12 + n > size:
+                return (f"the PNG is cut short (its {kind.decode('ascii')} chunk at byte "
+                        f"{pos} runs past the end of the file)")
+            if ihdr is None and kind != b"IHDR":
+                return "the PNG is broken (its first chunk is not IHDR)"
+            if kind == b"IDAT":
+                if idat_state == 2:
+                    return "the PNG is broken (its IDAT chunks are not in one run)"
+                if ihdr[3] == 3 and not have_plte:
+                    return "the PNG is broken (a palette image without a PLTE chunk)"
+                idat_state = 1
+            elif idat_state == 1:
+                idat_state = 2
+            crc = zlib.crc32(kind)
+            keep = kind in (b"IHDR",)
+            kept = b""
+            left = n
+            while left:
+                block = f.read(min(left, _PNG_PIECE))
+                if not block:
+                    return (f"the PNG is cut short (its {kind.decode('ascii')} chunk at "
+                            f"byte {pos} runs past the end of the file)")
+                crc = zlib.crc32(block, crc)
+                if keep:
+                    kept += block
+                if kind == b"IDAT":
+                    feed(block)
+                left -= len(block)
+            stored = f.read(4)
+            if len(stored) < 4:
+                return (f"the PNG is cut short (its {kind.decode('ascii')} chunk at byte "
+                        f"{pos} has no CRC)")
+            if struct.unpack(">I", stored)[0] != (crc & 0xFFFFFFFF):
+                return (f"the PNG is damaged (its {kind.decode('ascii')} chunk at byte "
+                        f"{pos} fails its CRC-32)")
+            if kind == b"IHDR":
+                if ihdr is not None:
+                    return "the PNG is broken (it has two IHDR chunks)"
+                if n != 13:
+                    return "the PNG is broken (its IHDR chunk is not 13 bytes)"
+                width, height, depth, ctype, comp, filt, inter = struct.unpack(
+                    ">IIBBBBB", kept)
+                if (not width or not height or ctype not in _PNG_DEPTHS
+                        or depth not in _PNG_DEPTHS[ctype] or comp or filt
+                        or inter not in (0, 1)):
+                    return "the PNG is broken (its IHDR chunk is not valid)"
+                ihdr = (width, height, depth, ctype, inter)
+                expected = _png_image_bytes(width, height, depth, ctype, inter)
+            elif kind == b"PLTE":
+                have_plte = True
+            elif kind == b"IEND":
+                break
+            pos += 12 + n
+    if idat_state == 0:
+        return "the PNG is broken (it has no image data)"
+    if not inflater.eof:
+        return (f"the PNG's image data is cut short ({out_len} of the {expected} "
+                f"bytes its header asks for, and the compressed stream does not end)")
+    if out_len != expected:
+        return (f"the PNG's image data is cut short ({out_len} of the {expected} "
+                f"bytes its header asks for)")
+    return None
+
+
+def _jpeg_kind_words(marker, precision, comps) -> str:
+    """'an arithmetic-coded JPEG', 'a 12-bit JPEG', ... for a message."""
+    if marker in (0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+        return "an arithmetic-coded JPEG"
+    if marker in (0xC3, 0xC7, 0xCB, 0xCF):
+        return "a lossless JPEG"
+    if precision != 8:
+        return f"a {precision}-bit JPEG"
+    if comps == 4:
+        return "a 4-component (CMYK) JPEG"
+    if marker in (0xC5, 0xC6, 0xC7):
+        return "a hierarchical JPEG"
+    return f"a JPEG of {comps} components"
+
+
+def _jpeg_odd_sampling(path) -> bool:
+    """Does the main frame of this JPEG use a sampling factor other than 1 or
+    2 (4:1:1, 4:1:0)? cjxl decodes such a JPEG but cannot rebuild it bit for
+    bit, so its lossless transcode is no judge of it (checker B-4)."""
+    with open(path, "rb") as f:
+        if f.read(2) != b"\xff\xd8":
+            return False
+        while True:
+            seg = f.read(4)
+            if len(seg) < 4 or seg[0] != 0xFF:
+                return False
+            marker = seg[1]
+            if marker == 0xFF:
+                f.seek(-3, 1)
+                continue
+            if marker == 0x01 or 0xD0 <= marker <= 0xD8:
+                f.seek(-2, 1)
+                continue
+            if marker in (0xD9, 0xDA):
+                return False
+            size = struct.unpack(">H", seg[2:4])[0]
+            if size < 2:
+                return False
+            if marker in _JPEG_SOF_MARKERS:
+                data = f.read(size - 2)
+                n = data[5] if len(data) >= 6 else 0
+                return any((data[7 + 3 * c] >> 4) not in (1, 2)
+                           or (data[7 + 3 * c] & 15) not in (1, 2)
+                           for c in range(n) if 7 + 3 * c < len(data))
+            f.seek(size - 2, 1)
+
+
+# What libjpeg prints, through ImageMagick, for a JPEG whose picture is whole:
+# a scan header naming a spectral range a sequential JPEG does not use (many
+# phone cameras write it; checker B-3). Matched per line; any other line is
+# damage. NOT here: "Corrupt JPEG data: N extraneous bytes before marker",
+# which zeros inside the scan also give (a sound JPEG with zero padding
+# before its EOI is refused too: a documented limit).
+_LIBJPEG_BENIGN = (re.compile(r"Invalid SOS parameters for sequential JPEG"),)
+
+
+def _magick_jpeg_words(g, p):
+    """What `magick <jpeg> null:` says -- its exit code and the stderr lines
+    that are not benign. A path Windows' MAX_PATH would cut is fed through
+    stdin: ImageMagick cannot open it and takes no extended-length prefix
+    (checker B-2)."""
+    if os.name == "nt" and len(os.path.abspath(str(p))) >= _LONG_PATH_THRESHOLD:
+        r = g._run_captured(["magick", "jpeg:-", "null:"], g.CODEC_TIMEOUT,
+                            input=Path(p).read_bytes())
+    else:
+        r = g._run_captured(["magick", str(p), "null:"], g.CODEC_TIMEOUT)
+    err = r.stderr.decode("utf-8", "replace") if isinstance(r.stderr, bytes) else (r.stderr or "")
+    lines = [ln.strip() for ln in err.splitlines()
+             if ln.strip() and not any(b.search(ln) for b in _LIBJPEG_BENIGN)]
+    return r.returncode, lines
+
+
+# The start of the phrase for a JPEG cjxl's strict reader refuses: damaged,
+# or a sound JPEG cjxl cannot rebuild bit for bit (a progressive JPEG with a
+# restart marker every row, checker B-4) -- the two give the same words, so
+# the file cannot be proven whole. The transcoder's error says so.
+_JPEG_UNPROVEN = "cjxl's strict JPEG reader refuses it"
+
+
+def _jpeg_structure_problem(g, path):
+    """None when the JPEG at `path` decodes whole, else a phrase (round 114,
+    U-02). The end of its main image must be there (_jpeg_main_eoi, read
+    through g so a test double reaches it); then a decoder that refuses
+    damage reads it: cjxl's lossless JPEG transcode (--lossless_jpeg=1,
+    effort 1, into a temporary folder under TEMP_DIR) for an 8-bit
+    baseline/extended/progressive JPEG of 1 or 3 components -- a non-zero
+    exit, or a damage warning (_CODEC_DAMAGE_WARNINGS), is damage --, and
+    ImageMagick for every other kind, where any text on stderr is damage;
+    without magick such a JPEG "cannot be checked". A sampling factor other
+    than 1 or 2 (4:1:1) counts as another kind: cjxl cannot rebuild it. The
+    probe stores no reconstruction data (--allow_jpeg_reconstruction=0): a
+    Motion Photo's 5 MB tail is "too much tail data" for a jbrd (checker
+    B-1). A refusal by cjxl starts with _JPEG_UNPROVEN: a sound
+    progressive JPEG with a restart marker every row is refused too (the
+    documented limit). The 8-bit kind passes ImageMagick too when it is in
+    PATH (libjpeg's benign lines, _LIBJPEG_BENIGN, aside): cjxl keeps a scan's bytes as they
+    are, so 8 KB zeroed in the middle of the scan parse and encode without
+    a word, and only libjpeg says "Corrupt JPEG data: N extraneous bytes"
+    (measured; 0.02-0.5 s a file). Without magick that damage is not seen
+    (the documented limit, like a flipped bit). Fails closed: a check that
+    cannot run is a phrase, never None."""
+    p = Path(path)
+    try:
+        if not g._jpeg_main_eoi(p):
+            return "the JPEG is cut short or broken (the end of its main image is missing)"
+        frame = _jpeg_frame(p)
+    except MemoryError:
+        return "the JPEG could not be checked (out of memory)"
+    except Exception as e:
+        return f"the JPEG could not be read ({type(e).__name__}: {e})"
+    if frame is None:
+        return "the JPEG is broken (no frame header before its image data)"
+    marker, precision, comps = frame
+    try:
+        if (marker in (0xC0, 0xC1, 0xC2) and precision == 8 and comps in (1, 3)
+                and not _jpeg_odd_sampling(p)):
+            with tempfile.TemporaryDirectory(prefix="jxl_jpegcheck_", dir=g.TEMP_DIR) as tmp:
+                r = g._run_captured(["cjxl", str(p), str(Path(tmp) / "check.jxl"),
+                                     "--lossless_jpeg=1", "--allow_jpeg_reconstruction=0",
+                                     "--effort", "1"],
+                                    g.CODEC_TIMEOUT)
+            if r.returncode != 0:
+                return (f"{_JPEG_UNPROVEN} ({g._stderr_tail(r.stderr)}): the JPEG is "
+                        f"damaged, or is a sound JPEG cjxl cannot rebuild bit for bit "
+                        f"(a progressive JPEG with a restart marker every row is one)")
+            said = _codec_damage_warning(r.stderr)
+            if said:
+                return f"the JPEG does not decode cleanly ({said})"
+            if not g.MAGICK_AVAILABLE:
+                return None
+            what = "the JPEG"
+        else:
+            what = _jpeg_kind_words(marker, precision, comps)
+            if not g.MAGICK_AVAILABLE:
+                return (f"{what} cannot be checked for damage without ImageMagick "
+                        f"(magick), which is not in PATH")
+        code, lines = _magick_jpeg_words(g, p)
+        if code != 0 or lines:
+            return f"{what} does not decode cleanly ({' | '.join(lines)[:400] or code})"
+        return None
+    except MemoryError:
+        return "the JPEG could not be checked (out of memory)"
+    except Exception as e:
+        return f"the JPEG could not be checked ({type(e).__name__}: {e})"
+
+
+def _image_damage(g, path):
+    """_jpeg_structure_problem or _png_structure_problem, chosen by the
+    file's CONTENT (a JPEG named .png is a JPEG); None for anything else (the
+    codec decides). A file that cannot be read is a phrase."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+    except OSError as e:
+        return f"the file could not be read ({e})"
+    if head[:2] == b"\xff\xd8":
+        return _jpeg_structure_problem(g, path)
+    if head == _PNG_SIGNATURE:
+        return _png_structure_problem(path)
+    return None
+
+
+def _orient_upright(a, orientation):
+    """The array of a picture stored in EXIF `orientation` order (1-8), turned
+    the way a viewer shows it -- what djxl returns for a JXL whose codestream
+    carries that orientation (measured: 6 and 8 swap width and height)."""
+    import numpy as np
+    if orientation == 2:
+        return a[:, ::-1]
+    if orientation == 3:
+        return a[::-1, ::-1]
+    if orientation == 4:
+        return a[::-1]
+    if orientation == 5:
+        return np.swapaxes(a, 0, 1)
+    if orientation == 6:
+        return np.rot90(a, -1)
+    if orientation == 7:
+        return np.swapaxes(a[::-1, ::-1], 0, 1)
+    if orientation == 8:
+        return np.rot90(a, 1)
+    return a
+
+
 def _compare_stats(g, src, dec):
     """(source mean, decoded mean, MSE), accumulated over row blocks."""
+    return _pixel_stats(src, dec, g._VERIFY_CHUNK_ROWS)
+
+
+def _pixel_stats(src, dec, rows=512):
+    """_compare_stats without the script (round 114, the transcoder's gate)."""
+    import numpy as np
     total = src.size
     s_sum = d_sum = sq = 0.0
-    for y in range(0, src.shape[0], g._VERIFY_CHUNK_ROWS):
-        a = src[y:y + g._VERIFY_CHUNK_ROWS].astype(g.np.float64)
-        b = dec[y:y + g._VERIFY_CHUNK_ROWS].astype(g.np.float64)
+    for y in range(0, src.shape[0], rows):
+        a = src[y:y + rows].astype(np.float64)
+        b = dec[y:y + rows].astype(np.float64)
         s_sum += float(a.sum())
         d_sum += float(b.sum())
         diff = a - b

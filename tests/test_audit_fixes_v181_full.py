@@ -944,9 +944,24 @@ def test_integrity_rejects_truncated_jpeg(tmp_path):
     assert tr._verify_file_integrity(stub) is False
 
 
+def _real_png() -> bytes:
+    """A whole 1x1 PNG (round 114: the integrity check proves every chunk's
+    CRC and the image data, so a signature followed by zeros is damaged)."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00\x10\x20\x30"))
+            + chunk(b"IEND", b""))
+
+
 def test_integrity_rejects_truncated_png(tmp_path):
     good = tmp_path / "good.png"
-    good.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20 + (12).to_bytes(4, "big") + b"IEND" + b"\x00" * 4)
+    good.write_bytes(_real_png())
     assert tr._verify_file_integrity(good) is True
     truncated = tmp_path / "half.png"
     truncated.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20)
@@ -2154,10 +2169,8 @@ def test_integrity_jfif_extension_accepted(tmp_path):
 
 
 def test_integrity_png_with_trailing_data_passes(tmp_path):
-    sig = b"\x89PNG\r\n\x1a\n"
-    iend = b"\x00\x00\x00\x00IEND\xaeB`\x82"
     p = tmp_path / "x.png"
-    p.write_bytes(sig + b"\x00" * 20 + iend + b"APPENDED")
+    p.write_bytes(_real_png() + b"APPENDED")
     assert tr._verify_file_integrity(p) is True
 
 

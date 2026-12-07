@@ -101,12 +101,17 @@ These are the settings marked **safety** in [settings and options](settings.md#s
 - Cost: about 0.3 s per JPEG (about 40 s per GB): 5.0 s against 2.2 to 2.5 s for 10 JPEGs, so it more than doubles the transcode.
 - If you do: there is no way to; the reconstruction is what proves the original can come back.
 
+**A damaged JPEG or PNG, and its pixels before it is deleted** (T): no setting.
+- Off: there is no way to. The check before the encode runs only on a pixel encode (`--force-convert`, not a JPEG at `--distance 0`); the comparison only before a delete.
+- Cost, measured on 8 real JPEGs of 7 to 45 MP (one at a time, cjxl on 32 threads): the check before the encode about 0.03 s per MP (0.54 s at 20 MP, against 1.3 s for its encode at distance 1); the comparison before the delete about 0.045 s per MP (0.86 s at 20 MP). A 16-bit PNG of 24 MP: 0.55 s for its structure.
+- If you could: a cut JPEG would become a JXL half grey, and its JPEG would be deleted.
+
 **Guards on existing outputs** (E D T R): `OVERWRITE_GUARD`, `PROVENANCE_CHECK`.
 - Off: `--no-overwrite-guard` and `--provenance` exist, but they are not speed options.
 - Cost: one batch read while planning; a re-run of 8 up-to-date masters with the guard off was within noise (under 0.5 s).
 - If you do: `--no-overwrite-guard` with `--delete-source` exits with 2.
 
-**Thresholds and policies**: `VERIFY_LOSSY_MIN_PSNR`, `VERIFY_LOSSY_MIN_MEAN_RATIO`, `ADOPT_MIN_PSNR`, `MASTER_MAX_DISTANCE` (E R), and the recompressor's `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY`, `KEEP_SMALLER`. None of them changes the time. The thresholds decide what counts as the same picture and which TIFFs a JXL may replace; the policies decide what happens to a file a lossy re-encode would worsen, and have their own flags.
+**Thresholds and policies**: `VERIFY_LOSSY_MIN_PSNR`, `VERIFY_LOSSY_MIN_MEAN_RATIO` (E T R), `ADOPT_MIN_PSNR`, `MASTER_MAX_DISTANCE` (E R), and the recompressor's `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY`, `KEEP_SMALLER`. None of them changes the time. The thresholds decide what counts as the same picture and which TIFFs a JXL may replace; the policies decide what happens to a file a lossy re-encode would worsen, and have their own flags.
 
 ## Do not turn these off
 

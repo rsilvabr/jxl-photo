@@ -30,6 +30,7 @@ import logging
 import tempfile
 import threading
 import hashlib
+import math
 import argparse
 import json
 import re
@@ -48,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev14"
+TOOLKIT_VERSION = "2.31.1-dev15"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -103,82 +104,9 @@ GUARD_DOC_URL = (f"{TOOLKIT_URL}/blob/main/docs/behavior_and_limitations.md"
 _HISTORY_MIME = _common._HISTORY_MIME
 
 
-def _jpeg_main_eoi_end(file_path: Path):
-    """Where the EOI of this JPEG's MAIN image ends (the offset just after it),
-    or None when the file does not reach it (rc8: _jpeg_trailer_reason reads
-    what follows; _jpeg_main_eoi is the yes/no).
-
-    Walks the marker chain from the SOI: segments with a length (APPn — where
-    an EXIF thumbnail with its own SOI/EOI lives —, DQT, DHT, SOFn, COM, ...)
-    are skipped by that length; after each SOS the entropy-coded data is
-    scanned for the next real marker (FF00 stuffing, RSTn and fill bytes are
-    part of the data). An offset only on reaching EOI; a file that ends first, or
-    whose structure breaks, is truncated or broken. Bytes after the EOI
-    (Motion Photo payloads, appended data) are fine: they are never read.
-    """
-    import mmap
-    try:
-        if file_path.stat().st_size < 4:
-            return None
-        with open(file_path, "rb") as f, \
-                mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            n = len(m)
-            if m[0:2] != b"\xff\xd8":
-                return None
-            i = 2
-            while True:
-                if i >= n:
-                    return None
-                if m[i] != 0xFF:
-                    # Extraneous bytes between segments: decoders skip them
-                    # to the next 0xFF ("Corrupt JPEG data: N extraneous
-                    # bytes before marker"), and a bit-exact reconstruction
-                    # carries them over — resync instead of refusing.
-                    i = m.find(b"\xff", i)
-                    if i < 0:
-                        return None
-                while i < n and m[i] == 0xFF:      # fill bytes before a marker
-                    i += 1
-                if i >= n:
-                    return None
-                marker = m[i]
-                i += 1
-                if marker == 0x00:                 # not a marker: keep resyncing
-                    continue
-                if marker == 0xD9:                 # EOI of the main image
-                    return i
-                if marker == 0x01 or 0xD0 <= marker <= 0xD7:
-                    continue                       # TEM / RSTn: no length
-                if i + 2 > n:
-                    return None
-                seglen = (m[i] << 8) | m[i + 1]
-                if seglen < 2:
-                    return None
-                i += seglen
-                if i > n:
-                    return None
-                if marker != 0xDA:                 # not SOS: next segment
-                    continue
-                while True:                        # entropy-coded data
-                    j = m.find(b"\xff", i)
-                    if j < 0 or j + 1 >= n:
-                        return None
-                    nxt = m[j + 1]
-                    if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
-                        i = j + 2                  # stuffing / restart marker
-                        continue
-                    if nxt == 0xFF:
-                        i = j + 1                  # fill byte: look again
-                        continue
-                    i = j                          # a real marker ends the scan
-                    break
-    except (OSError, ValueError):
-        return None
-
-
-def _jpeg_main_eoi(file_path: Path) -> bool:
-    """Does this JPEG reach the EOI of its MAIN image? (_jpeg_main_eoi_end)"""
-    return _jpeg_main_eoi_end(file_path) is not None
+# Moved to the common module in round 114 (its JPEG check reads it too).
+_jpeg_main_eoi_end = _common._jpeg_main_eoi_end
+_jpeg_main_eoi = _common._jpeg_main_eoi
 
 
 def _verify_file_integrity(file_path: Path) -> bool:
@@ -193,7 +121,8 @@ def _verify_file_integrity(file_path: Path) -> bool:
     - JPEG: Valid SOI + the EOI that closes the MAIN image, found by walking
       the segment chain (an EXIF thumbnail's EOI does not count;
       trailer-after-EOI is OK)
-    - PNG: Valid PNG signature + IEND in the tail
+    - PNG: Valid PNG signature + every chunk's CRC-32 + the image data
+      inflated whole (round 114, _png_structure_problem)
     - TIFF: Valid TIFF header + readable last pixel
     """
     if not file_path.exists():
@@ -316,15 +245,14 @@ def _verify_file_integrity(file_path: Path) -> bool:
             return _jpeg_main_eoi(file_path)
 
         elif _is_png:
-            # PNG signature AND the IEND chunk closing the stream (search the
-            # tail: PNGs with appended data are valid too).
+            # Round 114 (U-06): every chunk's CRC-32 and the image data
+            # inflated whole to the bytes IHDR asks for (_png_structure_problem,
+            # Python, no libpng). "IEND somewhere in the last 64 KB" passed a
+            # PNG with a bit flipped in its IDAT, one with half its IDATs gone
+            # and one cut at 60 % with its tail pasted back.
             if header[0:8] != b'\x89PNG\r\n\x1a\n':
                 return False
-            if stat.st_size < 20:
-                return False
-            with open(file_path, 'rb') as f:
-                f.seek(max(0, stat.st_size - 65536))
-                return b'IEND' in f.read()
+            return _png_structure_problem(file_path) is None
 
         elif _is_tiff:
             # TIFF: signature, then force a real read of the last page's last
@@ -361,6 +289,26 @@ def _verify_file_integrity(file_path: Path) -> bool:
 
 
 _tiff_structure_problem = _common._tiff_structure_problem   # round 113
+# Round 114 (U-02, U-03, U-06): a JPEG or PNG proven whole by a reader that is
+# not the encoder's (see the common module).
+_png_structure_problem = _common._png_structure_problem
+_codec_damage_warning = _common._codec_damage_warning
+_png_head_chunks = _common._png_head_chunks
+_JPEG_UNPROVEN = _common._JPEG_UNPROVEN
+_jpeg_frame = _common._jpeg_frame
+_orient_upright = _common._orient_upright
+_canon_pixels = _common._canon_pixels
+_pam_array = _common._pam_array
+_pixel_stats = _common._pixel_stats
+
+
+def _jpeg_structure_problem(*a, **k): return _common._jpeg_structure_problem(_G, *a, **k)
+
+
+def _image_damage(*a, **k): return _common._image_damage(_G, *a, **k)
+
+
+def _decode_jxl_for_verify(*a, **k): return _common._decode_jxl_for_verify(_G, *a, **k)
 _is_relative_to = _common._is_relative_to
 _is_error_output = _common._is_error_output
 
@@ -774,6 +722,18 @@ DELETE_SOURCE_REQUIRE_MD5 = True
 # original JPEG) always needs the line: there the rebuilt JPEG has nothing
 # else to be compared with (rc7, T1).
 DELETE_CONFIRM = True
+
+VERIFY_LOSSY_MIN_MEAN_RATIO = 0.7
+VERIFY_LOSSY_MIN_PSNR = 20.0
+# [delete gate, JPEG/PNG -> lossy JXL] Round 114 (U-07): before a JPEG or PNG
+# is deleted, its JXL is decoded and compared with it -- a lossless JXL must
+# give the same pixels, a lossy one the decoded mean within this factor of the
+# source's in both directions and at least this PSNR (dB). The same two floors
+# as the encoder's and the recompressor's delete gates (see VERIFY_LOSSY_MIN_PSNR
+# there for why 20 dB): they tell a decode of ANOTHER picture, or a half-grey
+# one, from a faithful lossy copy. Needs numpy and imagecodecs (the owner's
+# decision D-14): without them, or when the two cannot be compared (a CMYK
+# JPEG, a JXL djxl does not return in the source's colours), the source is kept.
 
 # Paths
 TEMP_DIR = None
@@ -5460,10 +5420,33 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         # [libjxl >= 0.12] optional --buffering (off by default; see CJXL_BUFFERING)
         cmd += _cjxl_buffering_flag()
 
+        # Round 114 (U-02, U-03; the owner's decision D-2): a PIXEL encode of a
+        # damaged JPEG or PNG is an error, nothing written, the source kept.
+        # cjxl reads both and exits 0 -- a cut JPEG comes out grey from the
+        # cut on, a PNG whose IDAT fails its checksum garbled. Proven before
+        # cjxl runs, by content (_image_damage). A JPEG at d=0 is a jbrd
+        # archive of its very bytes (the lossless route, unchanged).
+        _pixel_encode = not (is_jpeg_input and distance == 0)
+        if _pixel_encode:
+            _damage = _image_damage(src_path)
+            if _damage:
+                # A JPEG cjxl's strict reader refuses may be sound (checker
+                # B-4): say "cannot be proven whole", not "damaged".
+                _lead = ("the image cannot be proven whole"
+                         if _damage.startswith(_JPEG_UNPROVEN)
+                         else "the image is damaged or cut short")
+                raise RuntimeError(f"{_lead} ({_damage}) -- not converted")
+
         output_dirty = True
         r = _run_captured(cmd, CODEC_TIMEOUT)
         if r.returncode != 0:
             raise RuntimeError(f"cjxl: {_stderr_tail(r.stderr)}")
+        # A library warning with exit 0 (libpng's ADLER32, libjpeg's
+        # "Corrupt JPEG data"): the picture read was not the file's whole.
+        _said = _codec_damage_warning(r.stderr) if _pixel_encode else None
+        if _said:
+            raise RuntimeError(f"the image is damaged or cut short (cjxl: {_said}) -- "
+                               f"not converted")
 
         src_md5 = md5_of_file(src_path) if STORE_MD5 else None
         # Preserve EXIF/XMP/IPTC metadata that cjxl may drop in lossy mode —
@@ -5527,6 +5510,10 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
                 r = _run_captured(cmd + _CJXL_STRIP_EXIF, CODEC_TIMEOUT)
                 if r.returncode != 0:
                     raise RuntimeError(f"cjxl: {_stderr_tail(r.stderr)}")
+                _said = _codec_damage_warning(r.stderr)
+                if _said:
+                    raise RuntimeError(f"the image is damaged or cut short (cjxl: "
+                                       f"{_said}) -- not converted")
                 try:
                     _write_converted_metadata(src_path, write_path, distance, effort)
                     _verify_exif_kept(src_path, write_path)
@@ -6685,6 +6672,229 @@ def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
         if _extrasamples_not_alpha(_relation):
             return ("KEEP (its extra channel is a scanner's infrared, which a PNG holds "
                     "as alpha — only the decoder writes it back as it was)")
+    return None
+
+
+_CANNOT_COMPARE = "KEEP (the picture could not be compared with its JXL: {})"
+_NOT_THE_PICTURE = "KEEP (the JXL is not this picture: {})"
+_PNG_CANNOT_COMPARE = "KEEP (the PNG could not be compared with its JXL: {})"
+_PNG_NOT_THE_PICTURE = "KEEP (the PNG is not the picture this JXL holds: {})"
+
+
+def _compare_failure_words(e) -> str:
+    """Why a pixel comparison could not run, in the transcoder's words: the
+    common decode names the encoder's ICC_PNG_STRATEGY for a lossy ICC blob."""
+    if str(e).startswith("lossy ICC blob"):
+        return ("the JXL is lossy and keeps an ICC profile, and djxl returns its pixels in "
+                "linear sRGB, not in the colours of that profile")
+    return str(e)
+
+
+def _jxl_says_lossless(jxl_path: Path):
+    """jxlinfo's word on a JXL: True "(possibly) lossless", False "lossy",
+    None when it cannot tell (no jxlinfo, an error, no such line)."""
+    m = re.search(r"^JPEG XL (?:image|animation),[^\n]*", _jxlinfo_text(jxl_path) or "",
+                  re.M)
+    if not m:
+        return None
+    if "lossless" in m.group(0):
+        return True
+    if "lossy" in m.group(0):
+        return False
+    return None
+
+
+def _image_pixels(path: Path):
+    """The pixels of a JPEG or PNG as stored (imagecodecs; never PIL, which
+    quantises 16-bit RGB PNGs to 8 bits), chosen by content. Raises on any
+    failure, and for a JPEG of other than 1 or 3 components (CMYK: not the
+    RGB the JXL holds)."""
+    import imagecodecs
+    data = path.read_bytes()
+    if data[:2] == b"\xff\xd8":
+        frame = _jpeg_frame(path)
+        if frame is not None and frame[2] not in (1, 3):
+            raise RuntimeError(f"a JPEG of {frame[2]} components (CMYK?) is not "
+                               f"compared with the RGB a JXL holds")
+        return imagecodecs.jpeg_decode(data)
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return imagecodecs.png_decode(data)
+    raise RuntimeError("the source is neither a JPEG nor a PNG by its content")
+
+
+def _significant_bits_reason(a, b, sbit, src_dtype):
+    """A lossless JXL whose pixels are not the source's (`a`, `b`: canonical
+    16-bit arrays): None when the source PNG's sBIT says it holds fewer bits
+    than it stores and the two agree at that precision, within 1 (checker
+    M-2: cjxl keeps the significant bits only -- "12-bit RGB" for a 16-bit
+    PNG with sBIT 12 -- and its conversion of a value padded with zeros
+    rounds the last of those bits; measured: 1 at most), else the KEEP."""
+    import numpy as np
+    full = 16 if src_dtype == np.uint16 else 8
+    sig = list(sbit or b"")
+    if not sig or min(sig) < 1 or min(sig) >= full:
+        return _NOT_THE_PICTURE.format("a lossless JXL that does not decode to the same pixels")
+    chans = a.shape[-1] if a.ndim >= 3 and a.shape[-1] in (2, 3, 4) else 1
+    bits = sig if len(sig) == chans else [min(sig)] * chans
+    worst = 0
+    for c, s in enumerate(bits):
+        sa = a[..., c] if chans > 1 else a
+        sb = b[..., c] if chans > 1 else b
+        scale = ((1 << min(s, 16)) - 1) / 65535.0
+        qa = np.rint(sa.astype(np.float64) * scale)
+        qb = np.rint(sb.astype(np.float64) * scale)
+        worst = max(worst, int(np.abs(qa - qb).max()))
+    if worst <= 1:
+        return None
+    return _NOT_THE_PICTURE.format(
+        f"a lossless JXL that does not decode to the same pixels, not even at the "
+        f"{min(bits)} significant bits the PNG's sBIT gives (off by {worst})")
+
+
+def _converted_pixels_keep_reason(src_path: Path, final_file: Path):
+    """Round 114 (U-07): why a JPEG or PNG whose JXL is a PIXEL encode (no
+    jbrd box) must not be deleted, or None. The JXL is decoded (djxl, in the
+    source's own colours) and compared with the source decoded by another
+    reader (imagecodecs), turned by the JXL's orientation (djxl returns it
+    upright): a lossless JXL must give the same pixels, a lossy one the mean
+    within VERIFY_LOSSY_MIN_MEAN_RATIO and VERIFY_LOSSY_MIN_PSNR (the colour
+    of fully transparent pixels is not counted: a lossy encode may change
+    it). Before, the gate read the JXL's boxes only: a JXL of a grey half of
+    the picture deleted its JPEG. Anything that prevents the comparison
+    keeps the source (no numpy/imagecodecs: the owner's decision D-14; a
+    CMYK JPEG; a JXL djxl decodes to other colours, a lossy ICC blob)."""
+    if final_file is None or final_file.suffix.lower() != ".jxl":
+        return None
+    if src_path.suffix.lower() in JXL_EXTS:
+        return None
+    _jb = _jbrd_box_state(final_file)
+    if _jb is None or _jb:
+        return None         # the gate's own branches: A-041's keep, the reconstruction
+    try:
+        import numpy as np
+        import imagecodecs  # noqa: F401
+    except ImportError as e:
+        return _CANNOT_COMPARE.format(f"numpy and imagecodecs are needed for the check ({e})")
+    try:
+        head = _png_head_chunks(src_path)       # {} for a JPEG
+        anim = _jxl_is_animation(final_file)
+        if anim != ("acTL" in head):
+            raise RuntimeError("one of the source and the JXL is an animation and the other "
+                               "is not")
+        orientation = _jxl_orientation(final_file)
+        if orientation is None:
+            raise RuntimeError("the JXL's orientation could not be read")
+        with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
+            if anim:
+                # Checker M-3: an APNG's JXL is an animation; every frame is
+                # compared (imagecodecs composes the APNG's frames, djxl
+                # writes the JXL's as an APNG of the source's depth).
+                src = imagecodecs.apng_decode(src_path.read_bytes())
+                src = np.stack([_orient_upright(fr, orientation) for fr in src])
+                bits = 16 if src.dtype == np.uint16 else 8
+                again = Path(tmp) / "verify_frames.png"
+                icc_args, out_icc, orig_icc = _djxl_icc_args(Path(tmp))
+                r = _run_captured(["djxl", str(final_file), str(again),
+                                   f"--bits_per_sample={bits}"] + icc_args, CODEC_TIMEOUT)
+                if r.returncode != 0 or not again.exists():
+                    raise RuntimeError(f"djxl: {_stderr_tail(r.stderr)}")
+                if _decoded_in_original_space(out_icc, orig_icc) is False:
+                    raise RuntimeError("lossy ICC blob: djxl decodes it to linear sRGB")
+                dec = imagecodecs.apng_decode(again.read_bytes())
+            else:
+                src = _orient_upright(_image_pixels(src_path), orientation)
+                dec = _decode_jxl_for_verify(final_file, Path(tmp), require_original_space=True)
+        a, b = _canon_pixels(src), _canon_pixels(dec)
+    except Exception as e:
+        return _CANNOT_COMPARE.format(_compare_failure_words(e))
+    if a.shape != b.shape:
+        return _CANNOT_COMPARE.format(f"the source is {a.shape}, the JXL decodes to {b.shape}")
+    if np.array_equal(a, b):
+        return None
+    lossless = _jxl_says_lossless(final_file)
+    if lossless is True:
+        return _significant_bits_reason(a, b, head.get("sBIT"), src.dtype)
+    if lossless is None:
+        return _CANNOT_COMPARE.format("its pixels are not the same and jxlinfo could not tell "
+                                      "whether it is lossless")
+    if a.ndim == (4 if anim else 3) and a.shape[-1] in (2, 4):
+        # A lossy encode may give the colour under alpha 0 any value.
+        clear = (a[..., -1] == 0) & (b[..., -1] == 0)
+        if clear.any():
+            a = a.copy()
+            b = b.copy()
+            a[clear] = 0
+            b[clear] = 0
+    s_mean, d_mean, mse = _pixel_stats(a, b)
+    ratio = (d_mean / s_mean) if s_mean > 0 else (1.0 if d_mean == 0 else 0.0)
+    psnr = float("inf") if mse <= 0 else 10.0 * math.log10((65535.0 ** 2) / mse)
+    lo = VERIFY_LOSSY_MIN_MEAN_RATIO
+    hi = 1.0 / lo if lo > 0 else float("inf")
+    detail = f"mean ratio {ratio:.3f}, PSNR {psnr:.1f} dB"
+    if not (lo <= ratio <= hi):
+        return _NOT_THE_PICTURE.format(f"{detail} -- brightness is not the source's")
+    if psnr < VERIFY_LOSSY_MIN_PSNR:
+        return _NOT_THE_PICTURE.format(f"{detail} -- below the {VERIFY_LOSSY_MIN_PSNR} dB floor")
+    return None
+
+
+def _exported_png_keep_reason(src_path: Path, final_file: Path):
+    """Round 114 (U-06): why a JXL whose 16-bit PNG this run wrote must not be
+    deleted, or None -- after _verify_file_integrity (every chunk's CRC, the
+    image data inflated whole). (a) The PNG's coded image is still the one
+    its jxlphoto-pixsum records (_export_recorded_sum, written as the
+    export's last metadata write); (b) its pixels, read by imagecodecs, are
+    the JXL's own, decoded again by djxl at the PNG's depth. Before, the
+    gate looked for "IEND" in the last 64 KB. Anything that prevents either
+    check keeps the JXL."""
+    if (final_file is None or src_path.suffix.lower() not in JXL_EXTS
+            or final_file.suffix.lower() not in PNG_EXTS):
+        return None
+    recorded = _export_recorded_sum(final_file)
+    if recorded is False:
+        return _PNG_CANNOT_COMPARE.format("its pixel record could not be read")
+    if recorded is None:
+        return _PNG_CANNOT_COMPARE.format("it carries no pixel record (jxlphoto-pixsum)")
+    now = _coded_image_sum(final_file)
+    if now is None:
+        return _PNG_CANNOT_COMPARE.format("its image data could not be read")
+    if now != recorded:
+        return _PNG_NOT_THE_PICTURE.format("its image data is not what was written")
+    try:
+        import numpy as np
+        import imagecodecs
+    except ImportError as e:
+        return _PNG_CANNOT_COMPARE.format(f"numpy and imagecodecs are needed for the check ({e})")
+    try:
+        # #622: an animation's 16-bit PNG keeps every frame (an APNG):
+        # compared frame by frame.
+        anim = _jxl_is_animation(src_path)
+        read = imagecodecs.apng_decode if anim else imagecodecs.png_decode
+        png = read(final_file.read_bytes())
+        with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
+            dec = (None if anim else
+                   _decode_jxl_for_verify(src_path, Path(tmp), require_original_space=True))
+            if dec is None or dec.dtype != png.dtype:
+                # djxl's PAM keeps the file's depth (an 8-bit master) and
+                # holds one frame; the export asked djxl for a PNG of the
+                # PNG's depth: decoded again that way.
+                bits = 16 if png.dtype == np.uint16 else 8
+                again = Path(tmp) / "verify_depth.png"
+                icc_args, out_icc, orig_icc = _djxl_icc_args(Path(tmp))
+                r = _run_captured(["djxl", str(src_path), str(again),
+                                   f"--bits_per_sample={bits}"] + icc_args, CODEC_TIMEOUT)
+                if r.returncode != 0 or not again.exists():
+                    raise RuntimeError(f"djxl: {_stderr_tail(r.stderr)}")
+                if _decoded_in_original_space(out_icc, orig_icc) is False:
+                    raise RuntimeError("lossy ICC blob: djxl decodes it to linear sRGB")
+                dec = read(again.read_bytes())
+        a, b = _canon_pixels(png), _canon_pixels(dec)
+    except Exception as e:
+        return _PNG_CANNOT_COMPARE.format(_compare_failure_words(e))
+    if a.shape != b.shape:
+        return _PNG_NOT_THE_PICTURE.format(f"the PNG is {a.shape}, the JXL decodes to {b.shape}")
+    if not np.array_equal(a, b):
+        return _PNG_NOT_THE_PICTURE.format("its pixels differ from the JXL's")
     return None
 
 
@@ -8549,6 +8759,20 @@ def _delete_converted_sources(results, pairs, moved_finals):
         if was_skipped and _lossy_skip_unproven(src_path, final_file, _skip_marks):
             _delete_stats["kept"] += 1
             logger.warning(f" {_LOSSY_SKIP_KEEP} | {src_path.name}")
+            continue
+        # Round 114: the pixels, after every cheaper reason above (a decode of
+        # each side costs about a second for 24 MP). A JPEG/PNG's pixel JXL is
+        # decoded and compared with it (U-07); a 16-bit PNG export is proven
+        # against its record and its JXL (U-06). Part of the gate's chain of
+        # keep reasons: a check that raises keeps its own source.
+        try:
+            _why_keep = (_converted_pixels_keep_reason(src_path, final_file)
+                         or _exported_png_keep_reason(src_path, final_file))
+        except Exception as e:
+            _why_keep = f"KEEP (the check itself failed: {type(e).__name__}: {e})"
+        if _why_keep:
+            _delete_stats["kept"] += 1
+            logger.warning(f" {_why_keep} | {src_path.name}")
             continue
         if _source_changed_since_read(src_path):
             _delete_stats["kept"] += 1

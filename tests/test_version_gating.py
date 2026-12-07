@@ -135,6 +135,8 @@ def test_encode_to_jxl_cmd_includes_buffering(monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "CJXL_BUFFERING", 0)
 
     monkeypatch.setattr(tr, "_tool_version", lambda exe: (0, 12, 0))
+    # Round 114: the fake JPEG would be refused as damaged before cjxl runs.
+    monkeypatch.setattr(tr, "_image_damage", lambda p: None)
     res = tr.encode_to_jxl(src, write, final, effort=7, distance=1.0,
                            reconvert_val=True, smart=False)
     assert res[1] == "ok"

@@ -269,8 +269,10 @@ def test_639_an_unreadable_orientation_is_not_taken_for_upright(tmp_path, monkey
     monkeypatch.setattr(m, "_jxl_orientation", lambda p: None)
     cjxl_runs = []
     real_run = m._run_captured
+    # Round 114: the damage check's cjxl (--lossless_jpeg=1) is not an encode.
     monkeypatch.setattr(m, "_run_captured",
                         lambda cmd, *a, **k: (cjxl_runs.append(cmd) if "cjxl" in str(cmd[0])
+                                              and "--lossless_jpeg=1" not in cmd
                                               else None, real_run(cmd, *a, **k))[1])
     result, final = _encode(m, jpg)
     assert result[1] == "error", result
@@ -392,7 +394,9 @@ def test_639_a_healthy_jpeg_never_reaches_the_retry(tmp_path, monkeypatch):
     res, final = _encode(m, jpg)
     assert res[1] == "ok", res
     assert not calls, calls
-    assert len([c for c in cjxl_cmds if c and c[0] == "cjxl"]) == 1, cjxl_cmds
+    # Round 114: the damage check's cjxl (--lossless_jpeg=1) is not an encode.
+    assert len([c for c in cjxl_cmds if c and c[0] == "cjxl"
+                and "--lossless_jpeg=1" not in c]) == 1, cjxl_cmds
     assert not any("strip=exif" in c for cmd in cjxl_cmds for c in cmd)
     assert _tags(final, "IFD0:Make").get("IFD0:Make") == "Nikon"
 
