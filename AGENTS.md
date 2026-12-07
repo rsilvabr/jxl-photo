@@ -636,6 +636,118 @@ changes first.
   Stub JXLs in tests take `@pytest.mark.usefixtures("codesum_unchecked")`.
 
 ## Architecture gotchas
+- **Every output is read back: the metadata verifier (round 117, 2.31.1-dev18,
+  U-29 base; REPORT MODE).** `_metadata_diff(g, src, dst, route, src_page=0,
+  dst_page=0)` (common) compares an output with its source by READING both
+  files, never by trusting the writer's exit code, and returns a list of
+  `(group, key, kind, detail)`, kind `lost`/`changed`/`added`/`unread`, and
+  `bytes` (a maker note whose bytes differ, said next to ExifTool's reading of
+  it: ExifTool reads no unknown tag nor what a binary value holds, and it
+  legitimately moves a maker note's data and corrects its offsets when it
+  rewrites a file): (a) the EXIF directories raw (`_exif_dirs`: a TIFF page,
+  a JXL `Exif` box -- a `brob` one through `exiftool -b -Exif`, there is no
+  brotli module --, a JPEG APP1, a PNG eXIf), IFD0/ExifIFD/GPS/Interop tag by
+  tag, type, count and canonical bytes, BOTH ways (a tag added is a
+  difference); (b) ONE ExifTool reading of both sides (`_exiftool_readings`:
+  `-q -q -j -n -G0:1 -a -struct -api StructFormat=JSONQ`, every value as TEXT,
+  groups `_DIFF_GROUPS`, keys through `_diff_keys`, which keeps a two-part key
+  such as `IPTC:Keywords` whole, and a second record's `IPTC:IPTC2:...` --
+  cutting it made the tiff-workflow's comparator blind to IPTC and Photoshop,
+  its B-1); an XMP key is compared as exact text, and the XMP packets are
+  ALSO read as stored, in Python (`_xmp_packets`, `_xmp_text_map`): a value
+  ExifTool converts on reading (`10/2500` and `1/250` are both 0.004 to it, a
+  date) is compared as the file writes it (simple properties and arrays; a
+  struct only through the reading); (c) an inventory: `jxlphoto-tifftag`
+  tokens, the IPTC 33723 and Photoshop 34377 blocks, the ICC bytes (a profile
+  only in a JXL's codestream: its enum colour encoding read from the header,
+  `_header_fields(...)["colour"]`, no profile = sRGB; an ICC blob there is
+  `unread`, `_codestream_icc_diff`), the page count, and round 116's
+  `_jpeg_left_out`/`_png_left_out` (transcoder only); (d) the structure
+  tokens: against the TIFF page in `tiff->jxl` and `jxl->tiff`
+  (`_structure_token_problems`, which holds the encoder's rules BY HAND;
+  `_STRUCTURE_TOKENS` is documentation only and no code reads it -- to add a
+  structure token, change `_structure_token_problems` and add a mutator), and
+  every `jxlphoto-*` of the source kept with its values in `jxl->jxl`, except
+  those in `_TOKENS_ELSEWHERE`, `codesum` on a recode (`_RECODE_MAY_CHANGE`)
+  and the derived list (`_DERIVED_TOKENS_MAY_CHANGE`) (a token the output adds
+  is the writer's own mark, not compared). `_metadata_check(g,
+  src, dst, route, pairs=None, name=None)` wraps it for the scripts: ONE INFO
+  line `metadata check: N difference(s) (<route>)` per output, each
+  difference at DEBUG, `metadata check: could not run (...)` when the diff
+  itself raises. While `_METADATA_ENFORCE[route]` is False (every route
+  today; round 124 turns them on) it must NEVER raise, never change an exit
+  code and never keep or delete a file: the call sits after the output's last
+  metadata write and before its verdict, and everything passed to it must be
+  computed without raising. Not called for: the transcoder's lossless `jbrd`
+  route, the encoder under `STRIP_METADATA`, the decoder in `none` mode or
+  after a failed metadata copy.
+  The rules that keep it from going blind:
+  - **Its lists live in ONE place** (common, next to the function):
+    `_TIFF_STRUCTURAL_TAGS` (layout tags never compared), `_MAY_CHANGE[route]`
+    (`(group, key) -> (reason, condition)`: what the route changes on
+    purpose, the tokens a route rewrites among them, group `tokens`),
+    `_OWN_KEYS` + `_OWN_RAW` (what the toolkit itself writes and how each is
+    read; its `jxlphoto-`, `IFD1`, `EXIF:Software` and `route` entries are
+    labels the doc test reads, the code decides by exact key),
+    `_STRUCTURE_KEYS` (keys that describe a container's storage; it only
+    grows with a test), `_TOKENS_ELSEWHERE`,
+    `_MAKER_NOTE_OFFSETS` (compared by presence) and
+    `_METADATA_ENFORCE[route]` (same keys as `_MAY_CHANGE`). There is no
+    `_REPORTED` yet: round 117 had an empty one nothing read; round 124 adds
+    it WITH its reader. Never exclude a key anywhere else, and never add an
+    entry to make a count go to zero: an entry needs a reason in its text and
+    a test that the SAME key still shows when it changes for another reason.
+    A field added to the table "The fields at a glance" of
+    `docs/metadata_written.md` must be in `_OWN_KEYS`
+    (`test_every_field_the_doc_says_the_toolkit_writes_is_an_own_key`).
+  - **A new thing compared is a new unit:** add it to `_VERIFIER_UNITS` AND
+    give it a mutator in `MUTATORS` of
+    `tests/test_crossfix_r117_metadata_verifier.py` that changes ONLY that
+    unit in an output and wants a difference in its group
+    (`test_every_unit_has_a_mutator` fails on a unit without one). Nothing
+    ties `_VERIFIER_UNITS` to the code: listing the unit is the coder's job.
+  - **A route is a key of `_MAY_CHANGE`** (which gives it its
+    `_METADATA_ENFORCE` key) and a case in the wiring test (`WIRING`); a
+    route name that is not there is an `unread` difference, and
+    `test_n9_every_route_a_script_passes_is_known...` reads the routes the
+    scripts pass. `tiff->tiff` and `jpeg->jpeg` exist for the tests only.
+  - **A side that cannot be read is an `unread` difference, never "the
+    same".** Every new reader follows this; returning an empty value for
+    something unreadable is the bug to avoid (round 117's check found three:
+    an XMP ExifTool cannot parse, a profile only in a codestream, a tag too
+    large to load; and a file that cannot be opened was `unread` with a
+    misleading message).
+  - **Never change `-G0:1`, `StructFormat=JSONQ`, `_DIFF_GROUPS` or
+    `_diff_keys` without running the key-format tests on a real reading**
+    (`test_a_real_reading_names_iptc_and_photoshop_keys`,
+    `test_n10_a_maker_note_is_read_under_its_brand_without_the_owner_s_files`,
+    and `test_a_real_maker_note_is_read_under_its_brand` with the owner's
+    fixtures present).
+  - **The cross-review's findings are `xfail(strict=True,
+    raises=AssertionError)` tests** (`test_finding_A_2a...` to `C_4c`): each
+    asserts the finding's differences are NOT there, so it fails today. The
+    round that fixes one sees it XPASS (a failure under `strict`), removes
+    the mark, and replaces the assert with a positive one (no difference in
+    that group, or the exact list left) -- a bare `assert not finding` also
+    passes when the verifier stops seeing. Never remove a mark because the
+    count changed for another reason.
+  - **Known blind spots at 2.31.1-dev18** (after round 117's check; remove
+    each here when closed): not compared at all: IFD1, SubIFDs (330), a
+    JXL's other boxes (`jumb`, `uuid`, `jhgm`), and whether an export's IPTC
+    fields really reached its XMP; an ICC blob held only in a JXL's
+    codestream is `unread`, never compared; a maker note whose bytes differ
+    is said (`bytes`) but its unknown tags and binary values are not
+    compared one by one; a value ExifTool converts on reading inside an XMP
+    struct; of two XMP packets in one JPEG only the first; in `tiff->jxl`,
+    the removal of `jxlphoto-scan`, `-thumb`, `-mpg`, `-subfiletype:1` and
+    the provenance tokens (`origin`, `src`, `srcsum`, `codesum`), and on
+    `jxl->tiff` every `lost` token (the depth and page tokens are the
+    decoder's choice); an XMP key of a tag ExifTool renames on reading
+    (`exif:PixelXDimension` read as `XMP-exif:ExifImageWidth`): the derived
+    route's allowance never matches it and its change is said twice; a valid
+    but empty XMP packet is reported `unread`; only the first ExifTool
+    warning is read; a hung ExifTool holds a worker up to `EXIFTOOL_TIMEOUT`
+    before it is `unread`.
 - **djxl returns a lossy ICC-blob file in LINEAR sRGB**: never paste/assign the
   original ICC without checking `--icc_out` == `--orig_icc_out`
   (`_djxl_icc_args`/`_decoded_in_original_space`, parity-pinned in all four

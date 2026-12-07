@@ -92,6 +92,12 @@ A JPEG with an HDR gain map, a Motion Photo or data after the picture is kept af
 **A JXL was not deleted after a decode.**
 A JPEG or 8-bit PNG made from a JXL never deletes it; neither does a float, animated or deeper-than-16-bit JXL, a reduced decode (`--depth 8`, `--matrix`), or one page of a multi-page TIFF decoded to PNG. [Deleting](behavior_and_limitations.md#deleting).
 
+## "metadata check: N difference(s)" in the log
+
+A conversion compares the file it wrote with its source, tag by tag, and says how many differences it found. It is a report: no file is refused, kept or deleted because of it. The log file's DEBUG lines name each difference (`>metadata lost: ExifIFD 39321 ...`, `>metadata changed: ExifIFD 33434: type 5 x1 ["10/2500"] -> type 5 x1 ["1/250"]`). Most of them come from how ExifTool copies EXIF values and are being fixed. `unread` means one side could not be read or compared (an XMP ExifTool cannot parse, a profile that lives only in a JXL's codestream); `bytes` means a maker note's bytes differ, which ExifTool's own rewrite of a file can cause on its own. `could not run` means the check itself failed; the conversion is not affected.
+
+Not every conversion has the line: a lossless JPEG archive (its JPEG comes back bit for bit, checked otherwise), an encode with `--strip`, a decode in `none` mode, or a file whose metadata copy already failed (an error of its own).
+
 ## Errors at the start of a run
 
 These stop a run before the first file (exit code 2, nothing touched) and say why on screen.

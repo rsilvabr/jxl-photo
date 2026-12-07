@@ -134,6 +134,23 @@ The table of what a re-run redoes: [behavior_and_limitations.md](behavior_and_li
 
 **What it costs.** A file with no marker (made by another program, or by an old version) cannot vouch for anything: the delete gates keep the source. A marker that cannot be read is "cannot tell", never "no marker", and the gates fail closed on it. What each conversion proves before it deletes: [guide_delete_safely.md](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes).
 
+## Each output is read back
+
+**The problem.** A conversion writes metadata with ExifTool and cjxl, and a write counted as done when the program's exit code said so. ExifTool rewrites the values it copies (a fraction reduced, a string's trailing spaces cut, a LONG written as SHORT), adds the tags the EXIF standard calls mandatory and leaves out the ones it does not know -- none of it changes the exit code. A cross-review found a dozen such differences, each on a route no test looked at.
+
+**What was chosen.** One function (`_metadata_diff`, in the common module) compares an output with its source after a conversion, by reading both files, never the command that wrote them:
+
+- the EXIF directories as stored, tag by tag (type, count and bytes) in both directions, so a tag added shows as well as a tag lost;
+- the XMP, IPTC, Photoshop and maker-note fields, in one ExifTool reading of both files, every value as text; the XMP is also read as the file stores it, so a value ExifTool converts on reading (`10/2500` and `1/250` are the same number to it) is still compared as written;
+- a maker note's bytes: when they differ, that is a difference of its own, next to what ExifTool reads of it (ExifTool shows neither an unknown tag nor what a binary value holds). ExifTool moves a maker note's data and corrects its offsets whenever it rewrites a file, so a good copy can differ there too;
+- the TIFF tags the toolkit carries as tokens, the ICC profile byte for byte (a profile that lives only in a JXL's codestream: its colour encoding, or "cannot compare"), the page count, the toolkit's structure tokens (bit depth, grey, SubfileType, extra samples, page index and count) against the TIFF page they describe or from one JXL to the next, and the JPEG segments and PNG chunks a lossy conversion leaves out.
+
+A file one of the readers cannot read, an XMP packet ExifTool cannot parse among them, is a difference of its own ("unread"), never "the same". What the toolkit writes itself (its markers, its History entry, the encode record) and what a route is meant to change (the orientation of an upright copy, the sizes of a resized one) are listed in one place each, per route; a route the list does not name is itself an "unread" difference. Every group it compares has a test that changes only that group and wants a difference: a comparator that quietly stops looking at one group is the failure this guards against.
+
+Not compared yet: the EXIF thumbnail directory (IFD1), a TIFF's SubIFDs and a JXL's other boxes; of two XMP packets in one JPEG, the first only (as ExifTool reads it); the structure tokens of a scan (`jxlphoto-scan`) and of a thumbnail page (`jxlphoto-thumb`) against the TIFF, which are the encoder's judgement of a page, not its tags. Some conversions run no check at all: the lossless JPEG archive (its JPEG comes back bit for bit, checked otherwise), an encode with `--strip`, the decoder's `none` mode, and a file whose metadata copy already failed.
+
+**What it costs.** One more ExifTool reading per output (0.04-0.12 s with ExifTool kept open). For now it only reports -- one log line per output, the detail at DEBUG; each route becomes a verdict once its differences are fixed.
+
 ## Safety settings stay out of the settings file
 
 **The problem.** Every script's settings can be changed in a JSON file that the wizard edits (the overlay). That is convenient, and it is a risk: a file left in a user folder is read by every later run of every script, from any program that starts them. A deletion switched on, a confirmation switched off or a check relaxed there would apply to a run nobody looked at.

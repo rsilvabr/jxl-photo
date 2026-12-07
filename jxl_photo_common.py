@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-rc1"
+TOOLKIT_VERSION = "2.31.1-dev18"
 
 
 class Script:
@@ -783,7 +783,7 @@ def _header_image_info(jxl_path):
     info = _header_fields(jxl_path)
     if info is None:
         return None
-    return {k: v for k, v in info.items() if k not in ("xyb", "icc")}
+    return {k: v for k, v in info.items() if k not in ("xyb", "icc", "colour")}
 
 
 def _header_lossy_icc_blob(jxl_path):
@@ -798,10 +798,12 @@ def _header_lossy_icc_blob(jxl_path):
 
 
 def _header_fields(jxl_path):
-    """_header_image_info's dict plus "xyb" (xyb_encoded: a lossy file) and
-    "icc" (the colour encoding is an ICC blob), each None when the header
-    cannot be read that far; None when the fields of _header_image_info
-    cannot be read."""
+    """_header_image_info's dict plus "xyb" (xyb_encoded: a lossy file),
+    "icc" (the colour encoding is an ICC blob) and "colour" (the enum colour
+    encoding, for the metadata verifier), each None when the header cannot
+    be read that far; None when the fields of _header_image_info cannot be
+    read. _header_image_info leaves the three out: its answer keeps its
+    shape."""
     data = _codestream_head(jxl_path, 1024)
     if not data or data[:2] != b"\xff\x0a":
         return None
@@ -850,6 +852,7 @@ def _header_fields(jxl_path):
                 "preview": False}
         if take(1):                                  # all_default: XYB, sRGB
             info["xyb"], info["icc"] = True, False
+            info["colour"] = _JXL_SRGB_COLOUR
             return info
         if take(1):                                  # extra_fields
             take(3)                                  # orientation - 1
@@ -901,11 +904,53 @@ def _header_fields(jxl_path):
     # cannot read leaves them None ("cannot tell") and the rest stands.
     try:
         xyb = bool(take(1))
-        icc = False if take(1) else bool(take(1))
+        all_default = take(1)
+        icc = False if all_default else bool(take(1))
         info["xyb"], info["icc"] = xyb, icc
     except ValueError:
         info["xyb"] = info["icc"] = None
+        return info
+    # Round 117 (M-3): the colour encoding itself when it is not an ICC blob,
+    # (space, white point, primaries, transfer) as the spec's ColourEncoding
+    # bundle writes them; None when it cannot be read that far.
+    info["colour"] = None
+    try:
+        if all_default:
+            info["colour"] = _JXL_SRGB_COLOUR
+        else:
+            def enum():
+                return u32(("val", 0), ("val", 1), ("bits", 4, 2), ("bits", 6, 18))
+
+            def xy():
+                return tuple(u32(("bits", 19, 0), ("bits", 19, 524288),
+                                 ("bits", 20, 1048576), ("bits", 21, 2097152))
+                             for _ in range(2))
+
+            space = enum()
+            if not icc:
+                white = primaries = transfer = None
+                if space != 2:                       # not XYB
+                    white = enum()
+                    if white == 2:                   # custom
+                        white = ("custom", xy())
+                if space not in (1, 2):              # RGB: primaries
+                    primaries = enum()
+                    if primaries == 2:
+                        primaries = ("custom", xy(), xy(), xy())
+                if space != 2:
+                    transfer = ("gamma", take(24)) if take(1) else ("tf", enum())
+                enum()                               # rendering intent: not colour
+                info["colour"] = (space, white, primaries, transfer)
+    except ValueError:
+        info["colour"] = None
     return info
+
+
+# The colour encoding of an image with no profile (JPEG, PNG, TIFF without
+# one: sRGB), as _header_fields names a JXL's: RGB, D65, sRGB primaries, the
+# sRGB curve. A grey one has no primaries.
+_JXL_SRGB_COLOUR = (0, 1, 1, ("tf", 13))
+_JXL_SRGB_GREY = (1, 1, None, ("tf", 13))
 
 
 def _reduced_by_header(info, frames_kept: bool):
@@ -7962,15 +8007,22 @@ def _raw_tiff(path):
         raise _RawTiffError(f"cannot parse the file ({type(e).__name__}: {e})") from e
 
 
-def _raw_ifd(f, bo, bigtiff, offset, pointer_at, file_size):
+def _raw_ifd(f, bo, bigtiff, offset, pointer_at, file_size, check_next=True,
+             allow_empty=False):
     """One IFD at `offset` of the open file `f` as a _RawPage (also the reader
-    of an ExifIFD, GPS or Interop IFD). _RawTiffError when it does not parse."""
+    of an ExifIFD, GPS or Interop IFD). _RawTiffError when it does not parse.
+    `check_next` False: the next-IFD pointer is not checked (an EXIF block's
+    IFD1, which the metadata verifier never reads); `allow_empty`: an IFD of
+    no entry is an empty one, not an error (an ExifIFD a program left
+    empty)."""
     if bigtiff:
         n = struct.unpack(bo + "Q", _raw_read_at(f, offset, 8, file_size))[0]
         entry_size, head_size, ptr_size = 20, 8, 8
     else:
         n = struct.unpack(bo + "H", _raw_read_at(f, offset, 2, file_size))[0]
         entry_size, head_size, ptr_size = 12, 2, 4
+    if n == 0 and allow_empty:
+        return _RawPage(offset, pointer_at, {}, 0)
     if n == 0 or n > 4096:
         raise _RawTiffError(f"the IFD at byte {offset} has {n} entries")
     raw = _raw_read_at(f, offset + head_size, n * entry_size + ptr_size, file_size)
@@ -8003,7 +8055,7 @@ def _raw_ifd(f, bo, bigtiff, offset, pointer_at, file_size):
             raise _RawTiffError(f"tag {code} twice in the IFD at byte {offset}")
         tags[code] = _RawTag(typ, count, value, at, size)
     nxt = struct.unpack(bo + ("Q" if bigtiff else "I"), raw[n * entry_size:])[0]
-    if nxt and nxt + head_size > file_size:
+    if check_next and nxt and nxt + head_size > file_size:
         raise _RawTiffError(f"the next page's IFD offset ({nxt}) lies outside the file "
                             f"({file_size} bytes): the chain of pages is cut")
     return _RawPage(offset, pointer_at, tags, nxt)
@@ -8898,6 +8950,1508 @@ def _pixel_stats(src, dec, rows=512):
         diff = a - b
         sq += float((diff * diff).sum())
     return s_sum / total, d_sum / total, sq / total
+
+
+# === The metadata verifier (round 117, U-29; report mode) ===
+#
+# What went into a conversion against what came out, tag by tag, on every
+# route, read by readers that are not the writer (the lesson of the
+# tiff-workflow's round 36-39 comparator, ported here):
+#
+# a. the EXIF directories RAW, in Python (_exif_dirs: a TIFF page, a JXL's
+#    Exif box, a JPEG's APP1, a PNG's eXIf or raw-profile text): every tag of
+#    the source in IFD0, ExifIFD, GPS and Interop is in the output with the
+#    same type, count and bytes (in a canonical byte order), and NO tag in
+#    the output that the source lacks (the tags a writer invents); the
+#    pointers are not compared; the maker note (37500) is the same bytes OR
+#    the same reading (b);
+# b. ONE ExifTool reading of both files (-j -n -G0:1 -a -struct) for the
+#    groups _DIFF_GROUPS: XMP field by field (structs field by field, numbers
+#    of a real type to _VERIFY_TOLERANCE), IPTC, Photoshop, and the maker
+#    notes when their bytes differ (the file offsets of _MAKER_NOTE_OFFSETS by
+#    presence); the History is the source's entries, then entries of this
+#    toolkit only;
+# c. an inventory: the number of pages, the private TIFF tags and the IPTC
+#    and Photoshop blocks the toolkit carries as jxlphoto-tifftag tokens (the
+#    same bytes), the ICC profile (bytes), and on a JPEG/PNG route the
+#    segments/chunks round 116's tables leave out.
+#
+# d. the toolkit's own structure tokens (jxlphoto-depth, -grayscale, ...):
+#    against the TIFF page they describe (tiff->jxl, jxl->tiff), and kept with
+#    their values from one JXL to the next (jxl->jxl).
+#
+# A difference is (group, key, kind, detail) with kind "lost", "changed",
+# "added", "bytes" (a maker note whose bytes differ, said next to what
+# ExifTool reads of it) or "unread" (a file one of the readers could not
+# read: never "the same", fail closed). _MAY_CHANGE says, per route, what a
+# conversion changes on purpose and why. Round 117 changes no verdict:
+# _metadata_check logs ONE INFO line per output and the differences at DEBUG;
+# _METADATA_ENFORCE turns a route into a verdict (round 124).
+
+# The TIFF tags that describe the image's layout, never metadata: never
+# compared in IFD0. The value names the jxlphoto-* token a master carries for
+# it when it has one.
+_TIFF_STRUCTURAL_TAGS = {
+    254: "jxlphoto-subfiletype", 255: None, 256: None, 257: None,
+    258: "jxlphoto-depth", 259: None, 262: None, 266: None, 273: None,
+    277: None, 278: None, 279: None, 284: None, 317: None, 320: None,
+    322: None, 323: None, 324: None, 325: None,
+    338: "jxlphoto-extrasamples", 339: None, 347: None,
+}
+# The pointers of IFD0/ExifIFD to the EXIF directories, and the other
+# pointer tags (SubIFDs; the JPEG thumbnail of IFD1): never compared.
+_VERIFY_EXIF_POINTERS = {34665: "ExifIFD", 34853: "GPS", 40965: "Interop"}
+_VERIFY_OTHER_POINTERS = frozenset({330, 513, 514})
+# Tags of a TIFF page compared elsewhere: the XMP packet (b), the profile,
+# the IPTC and Photoshop blocks (c).
+_VERIFY_TIFF_ELSEWHERE = {700: "XMP", 34675: "ICC", 33723: "IPTC", 34377: "Photoshop"}
+_VERIFY_MAKER_NOTE = 37500
+_VERIFY_TIFFTAG = "jxlphoto-tifftag:"
+_VERIFY_PAGES = "jxlphoto-pages:"
+_VERIFY_DROPPED = "jxlphoto-droppedpage:"
+_VERIFY_ICC_INHERITED = "jxlphoto-icc:inherited"
+
+# The groups of ExifTool's reading the verifier holds the output to (b).
+_DIFF_GROUPS = ("XMP-", "IPTC:", "Photoshop:", "MakerNotes:")
+# Every unit the verifier compares, each with its own test that changes only
+# that unit in an output and wants a difference in that group
+# (tests/test_crossfix_r117_metadata_verifier.py): a unit that stops being
+# compared fails its test (the tiff-workflow's B-1: a comparator blind to
+# IPTC and Photoshop for a whole round). The XMP families are the ones the
+# fixtures use; any other family is compared the same way.
+_VERIFIER_UNITS = (
+    "IFD0", "ExifIFD", "GPS", "Interop", "MakerNotes",
+    "XMP-dc", "XMP-xmp", "XMP-crs", "XMP-photoshop", "XMP-exif", "XMP-tiff",
+    "XMP-aux", "XMP-xmpMM", "XMP-iptcCore", "XMP-unknown",
+    "IPTC", "Photoshop", "ICC", "tifftag", "pages", "tokens",
+    "JPEG segment", "PNG chunk",
+)
+
+# What the toolkit itself writes (docs/metadata_written.md: a field that page
+# lists is here, tests/test_crossfix_r117_metadata_verifier.py): how the
+# verifier reads it. "tokens": the jxlphoto-* items of a list are left out;
+# "history": the source's entries, then this toolkit's; "ignored": never
+# compared; "icc": compared without an old ICC:<base64> copy; "record":
+# compared without the toolkit's encode record (_strip_encode_params);
+# "route": a change only the route's _MAY_CHANGE allows (a derivative's size,
+# a quarter turn). The code reads the handling by the exact key of a reading
+# (and _OWN_RAW for a raw tag): "jxlphoto-", "IFD1", "EXIF:Software" and the
+# "route" names document what the toolkit writes (the doc's table is checked
+# against them) and decide nothing by themselves.
+_OWN_KEYS = {
+    "jxlphoto-": "tokens",
+    "XMP-dc:Relation": "tokens",
+    "XMP-xmpMM:History": "history",
+    "XMP-x:XMPToolkit": "ignored",
+    "XMP-xmp:CreatorTool": "icc",
+    "XMP-dc:Description": "record",
+    "XMP-exif:UserComment": "record",
+    "EXIF:Software": "record",
+    "ExifImageWidth": "route",
+    "ExifImageHeight": "route",
+    "XMP-exif:PixelXDimension": "route",
+    "XMP-exif:PixelYDimension": "route",
+    "IFD1": "ignored",
+}
+_OWN_RAW = {(0, 305): "EXIF:Software", ("ExifIFD", 40962): "ExifImageWidth",
+            ("ExifIFD", 40963): "ExifImageHeight"}
+
+# A quarter-turned JXL made from a JPEG (#623): every output made from it is
+# upright, its Orientation reset to 1 and its EXIF sizes swapped. Allowed
+# only when the source's codestream orientation is not 1 ("if_turned").
+_TURN_MAY_CHANGE = {
+    ("IFD0", "274"): ("the pixels were turned upright: Orientation reset to 1 (#623)",
+                      "if_turned"),
+    ("XMP-tiff", "XMP-tiff:Orientation"): ("the pixels were turned upright (#623)",
+                                           "if_turned"),
+    ("ExifIFD", "40962"): ("the sizes swapped for a quarter turn (A-036)", "if_turned"),
+    ("ExifIFD", "40963"): ("the sizes swapped for a quarter turn (A-036)", "if_turned"),
+}
+# A derivative (resize, sharpen, colour conversion): its own size and profile.
+_DERIVED_MAY_CHANGE = {
+    ("ExifIFD", "40962"): ("a resized derivative writes its own size", None),
+    ("ExifIFD", "40963"): ("a resized derivative writes its own size", None),
+    ("XMP-exif", "XMP-exif:PixelXDimension"): ("a resized derivative writes its own size",
+                                              None),
+    ("XMP-exif", "XMP-exif:PixelYDimension"): ("a resized derivative writes its own size",
+                                              None),
+    ("ICC", "profile"): ("a colour derivative carries its target profile", None),
+    ("Interop", "1"): ("a converted colour space clears the source's DCF index (#637)",
+                       None),
+    ("Interop", "2"): ("a converted colour space clears the source's DCF index (#637)",
+                       None),
+}
+# A JPEG/PNG holds no TIFF tag (#646): the IPTC fields go into its XMP.
+_EXPORT_MAY_CHANGE = {
+    ("tifftag", "*"): ("a JPEG/PNG holds no private TIFF tag (#646)", None),
+    ("IPTC", "33723"): ("a JPEG/PNG export carries the IPTC fields in its XMP (#646)",
+                        None),
+    ("Photoshop", "34377"): ("a JPEG/PNG holds no TIFF Photoshop block (#646)", None),
+}
+# The decoder's JPEG preview: one more page, a reduced image, after page 0.
+_PREVIEW_MAY_CHANGE = {
+    ("pages", "preview"): ("the decoder's JPEG preview page (ADD_JPEG_PREVIEW)", None),
+}
+# A JXL written from a JXL names its own codestream (round 115).
+_RECODE_MAY_CHANGE = {
+    ("tokens", "jxlphoto-codesum"): ("the output's own integrity record (round 115)", None),
+}
+# A derivative drops what would make it pass for the master
+# (_derivative_metadata_args).
+_DERIVED_TOKENS_MAY_CHANGE = {
+    ("tokens", "jxlphoto-src"): ("a derivative never proves the master archived (A7)", None),
+    ("tokens", "jxlphoto-srcsum"): ("a derivative never proves the master archived (A7)",
+                                    None),
+    ("tokens", "jxlphoto-derived"): ("the derivative's own recipe", None),
+    ("tokens", "jxlphoto-icc"): ("a page-level icc:inherited flag is not a derivative's",
+                                 None),
+    ("tokens", "jxlphoto-extrasamples"): ("a derivative leaves a scanner's IR channel out "
+                                          "(#695)", "if_ir"),
+}
+
+# Per route: (group, key) -> (reason, condition). A key "*" covers the group.
+_MAY_CHANGE = {
+    "tiff->jxl": {},
+    "tiff->tiff": {},
+    "jxl->tiff": {**_TURN_MAY_CHANGE, **_PREVIEW_MAY_CHANGE},
+    "jxl->jxl": {**_TURN_MAY_CHANGE, **_RECODE_MAY_CHANGE},
+    "jxl->jxl:derived": {**_TURN_MAY_CHANGE, **_DERIVED_MAY_CHANGE, **_RECODE_MAY_CHANGE,
+                         **_DERIVED_TOKENS_MAY_CHANGE},
+    "jpeg->jxl": {},
+    "png->jxl": {},
+    "jxl->jpeg": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE},
+    "jxl->png": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE},
+    "jxl->jpeg:derived": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE, **_DERIVED_MAY_CHANGE},
+    "jxl->png:derived": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE, **_DERIVED_MAY_CHANGE},
+    # Two files of one kind: no script takes these routes; the tests compare
+    # a file with a changed copy of it (one unit at a time).
+    "jpeg->jpeg": {},
+}
+# A route name that is not a key here is an "unread" difference (N-9 of the
+# round's check): it would run with no allowance and never be enforced.
+# What a route cannot carry and says per file (the source kept) is round
+# 124's list, with its reader; round 117 had an empty _REPORTED nobody read,
+# taken out at its check (N-11): every difference is counted.
+# Per route: True = a difference that is neither declared nor reported is the
+# file's error (round 124). Round 117: report only.
+_METADATA_ENFORCE = {route: False for route in _MAY_CHANGE}
+
+# Maker-note tags whose value is a FILE OFFSET (a preview's start): ExifTool
+# moves the data on any rewrite and corrects the offset, so they are compared
+# by presence only (the tiff-workflow's decision 7 of round 39).
+# Keys of a reading that describe how a container stores the metadata, not
+# the photo: never a difference on their own. The IPTC datasets of the record
+# itself; a JPEG's extended-XMP pointer (a JXL holds the XMP whole, so the
+# pointer has no place there -- the fields it pointed to are compared).
+_STRUCTURE_KEYS = frozenset({"IPTC:ApplicationRecordVersion", "IPTC:CodedCharacterSet",
+                             "IPTC:EnvelopeRecordVersion", "XMP-xmpNote:HasExtendedXMP"})
+_MAKER_NOTE_OFFSETS = frozenset({"PreviewImageStart", "ThumbnailOffset", "JpgFromRawStart",
+                                 "OtherImageStart"})
+# The toolkit's tokens that describe the image's structure (d). Compared by
+# name, all the values of a name together: tifftag and iccprofile are
+# compared elsewhere (c), codesum is each file's own.
+_STRUCTURE_TOKENS = ("jxlphoto-depth", "jxlphoto-grayscale", "jxlphoto-subfiletype",
+                     "jxlphoto-thumb", "jxlphoto-page", "jxlphoto-pages", "jxlphoto-mpg",
+                     "jxlphoto-scan", "jxlphoto-extrasamples", "jxlphoto-droppedpage")
+_TOKENS_ELSEWHERE = ("jxlphoto-tifftag", "jxlphoto-iccprofile")
+# Relative tolerance of a real number (RATIONAL, FLOAT) ExifTool reads back.
+_VERIFY_TOLERANCE = 1e-6
+_VERIFY_WHOLE = re.compile(r"[+-]?\d+$")
+# Bytes per element when a value is put in the canonical (big-endian) order.
+_RAW_SWAP_UNIT = {3: 2, 8: 2, 4: 4, 9: 4, 11: 4, 13: 4, 5: 4, 10: 4,
+                  12: 8, 16: 8, 17: 8, 18: 8}
+_VERIFY_DETAIL_MAX = 160
+
+
+def _file_kind(path):
+    """'tiff', 'jpeg', 'png' or 'jxl' by the file's first bytes, else None."""
+    return _file_kind_why(path)[0]
+
+
+def _file_kind_why(path):
+    """(_file_kind's answer, None) or (None, why): the file cannot be opened
+    (the OSError's words) or is none of the four (N-8 of round 117's
+    check: a locked file was "not a TIFF, JPEG, PNG or JXL")."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except OSError as e:
+        return None, f"cannot open the file ({type(e).__name__}: {e})"
+    kind = _file_kind_of_head(head)
+    return kind, (None if kind else "not a TIFF, JPEG, PNG or JXL")
+
+
+def _file_kind_of_head(head):
+    if head[:4] in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+"):
+        return "tiff"
+    if head[:2] == b"\xff\xd8":
+        return "jpeg"
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if head[:2] == b"\xff\x0a" or head == b"\x00\x00\x00\x0cJXL \r\n\x87\n":
+        return "jxl"
+    return None
+
+
+def _raw_canonical(typ, value, bo):
+    """`value` (bytes of TIFF type `typ` in byte order `bo`) in big-endian
+    order, element by element (a RATIONAL's two halves each)."""
+    unit = _RAW_SWAP_UNIT.get(typ)
+    if value is None or unit is None or bo == ">":
+        return None if value is None else bytes(value)
+    return b"".join(value[i:i + unit][::-1] for i in range(0, len(value), unit))
+
+
+def _exif_subdirs(f, bo, bigtiff, ifd0_tags, size):
+    """{'IFD0', 'ExifIFD', 'GPS', 'Interop'} -> {code: _RawTag} from IFD0's
+    tags and the directories its pointers name. _RawTiffError when a pointer
+    does not lead to a directory."""
+    dirs = {"IFD0": dict(ifd0_tags), "ExifIFD": {}, "GPS": {}, "Interop": {}}
+
+    def follow(tags, code):
+        t = tags.get(code)
+        if t is None:
+            return {}
+        vals = _raw_numbers(t, bo)
+        if not vals:
+            raise _RawTiffError(f"the pointer {code} is not a number")
+        return _raw_ifd(f, bo, bigtiff, int(vals[0]), 0, size, check_next=False,
+                        allow_empty=True).tags
+
+    dirs["ExifIFD"] = follow(ifd0_tags, 34665)
+    dirs["GPS"] = follow(ifd0_tags, 34853)
+    dirs["Interop"] = follow(dirs["ExifIFD"], 40965)
+    return dirs
+
+
+def _exif_blob_dirs(blob):
+    """(byte order, dirs) of an EXIF block (a TIFF header and its IFDs, as a
+    JXL's Exif box, a JPEG's APP1 or a PNG's eXIf hold it). _RawTiffError
+    when it does not parse."""
+    try:
+        blob = bytes(blob)
+        if len(blob) < 8 or blob[:2] not in (b"II", b"MM"):
+            raise _RawTiffError("the EXIF block has no TIFF header")
+        bo = "<" if blob[:2] == b"II" else ">"
+        if struct.unpack(bo + "H", blob[2:4])[0] != 42:
+            raise _RawTiffError("the EXIF block's header is not a TIFF one")
+        first = struct.unpack(bo + "I", blob[4:8])[0]
+        f = io.BytesIO(blob)
+        ifd0 = _raw_ifd(f, bo, False, first, 0, len(blob), check_next=False,
+                        allow_empty=True)
+        return bo, _exif_subdirs(f, bo, False, ifd0.tags, len(blob))
+    except _RawTiffError:
+        raise
+    except Exception as e:
+        raise _RawTiffError(f"cannot parse the EXIF block ({type(e).__name__}: {e})") from e
+
+
+def _jpeg_app_segments(path):
+    """[(marker, payload)] of a JPEG's segments up to its first SOS."""
+    out = []
+    with open(path, "rb") as f:
+        if f.read(2) != b"\xff\xd8":
+            raise _RawTiffError("not a JPEG")
+        while True:
+            b = f.read(1)
+            if not b:
+                raise _RawTiffError("the JPEG ends before its image")
+            if b != b"\xff":
+                raise _RawTiffError("a JPEG segment without its marker")
+            m = f.read(1)
+            while m == b"\xff":
+                m = f.read(1)
+            if not m:
+                raise _RawTiffError("the JPEG ends before its image")
+            marker = m[0]
+            if marker in (0xD9, 0xDA):
+                return out
+            if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+                continue
+            ln = f.read(2)
+            if len(ln) < 2:
+                raise _RawTiffError("a JPEG segment cut short")
+            n = struct.unpack(">H", ln)[0] - 2
+            payload = f.read(n)
+            if n < 0 or len(payload) != n:
+                raise _RawTiffError("a JPEG segment cut short")
+            out.append((marker, payload))
+
+
+def _png_chunks_of(path):
+    """[(type, data)] of a PNG's chunks up to IEND."""
+    out = []
+    with open(path, "rb") as f:
+        if f.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise _RawTiffError("not a PNG")
+        while True:
+            head = f.read(8)
+            if len(head) < 8:
+                raise _RawTiffError("the PNG ends before IEND")
+            n, t = struct.unpack(">I4s", head)
+            if t == b"IDAT":
+                f.seek(n + 4, 1)
+                out.append((t, b""))
+                continue
+            data = f.read(n)
+            if len(data) != n or len(f.read(4)) != 4:
+                raise _RawTiffError("a PNG chunk cut short")
+            out.append((t, data))
+            if t == b"IEND":
+                return out
+
+
+def _png_text_chunk(t, data):
+    """(keyword, text bytes) of a tEXt/zTXt/iTXt chunk, or None."""
+    try:
+        key, rest = data.split(b"\x00", 1)
+        if t == b"tEXt":
+            return key, rest
+        if t == b"zTXt":
+            return key, zlib.decompress(rest[1:])
+        if t == b"iTXt":
+            flag, _method = rest[0], rest[1]
+            _lang, rest = rest[2:].split(b"\x00", 1)
+            _tkey, text = rest.split(b"\x00", 1)
+            return key, (zlib.decompress(text) if flag else text)
+    except (ValueError, IndexError, zlib.error):
+        return None
+    return None
+
+
+def _raw_profile_bytes(text):
+    """The bytes of an ImageMagick 'Raw profile type' text: "\\n<name>\\n
+    <length>\\n<hex>"."""
+    lines = text.decode("latin-1").strip().split("\n", 2)
+    if len(lines) < 3:
+        raise ValueError("a raw profile without its length")
+    data = bytes.fromhex("".join(lines[2].split()))
+    if len(data) != int(lines[1].strip()):
+        raise ValueError("a raw profile of another length than it says")
+    return data
+
+
+def _exif_blob_of(g, path, kind):
+    """The EXIF block (TIFF header first) a JXL, JPEG or PNG holds, None when
+    it holds none. _RawTiffError when it cannot be read. A JXL's Brotli
+    ('brob') Exif box is read through ExifTool (`-b -Exif`): no brotli module
+    is shipped, and no reader = an error (fail closed)."""
+    if kind == "jpeg":
+        for marker, payload in _jpeg_app_segments(path):
+            if marker == 0xE1 and payload[:6] == b"Exif\x00\x00":
+                return payload[6:]
+        return None
+    if kind == "png":
+        for t, data in _png_chunks_of(path):
+            if t == b"eXIf":
+                return data
+            if t in (b"tEXt", b"zTXt", b"iTXt"):
+                kt = _png_text_chunk(t, data)
+                if kt and kt[0].lower() in (b"raw profile type exif",
+                                            b"raw profile type app1"):
+                    try:
+                        blob = _raw_profile_bytes(kt[1])
+                    except ValueError as e:
+                        raise _RawTiffError(f"the PNG's EXIF text cannot be read ({e})")
+                    return blob[6:] if blob[:6] == b"Exif\x00\x00" else blob
+        return None
+    if kind != "jxl":
+        raise _RawTiffError("not a file with an EXIF block")
+    with open(path, "rb") as f:
+        end = f.seek(0, 2)
+        f.seek(0)
+        if f.read(2) == b"\xff\x0a":
+            return None                          # a bare codestream holds none
+        for typ, pos, hdr, size in _jxl_boxes(f, end):
+            f.seek(pos + hdr)
+            if typ == b"Exif":
+                payload = f.read(size - hdr)
+                if len(payload) < 4:
+                    raise _RawTiffError("the Exif box is cut short")
+                off = struct.unpack(">I", payload[:4])[0]
+                return payload[4 + off:]
+            if typ == b"brob" and f.read(4) == b"Exif":
+                return _exif_blob_via_exiftool(g, path)
+    return None
+
+
+def _exif_blob_via_exiftool(g, path, tag="Exif"):
+    """A JXL's Brotli-compressed Exif (or XMP) box, through `exiftool -b
+    -<tag>`."""
+    if g is None:
+        raise _RawTiffError(f"a Brotli {tag} box and no ExifTool to read it")
+    fd, argfile = tempfile.mkstemp(suffix=".args", dir=g.TEMP_DIR or None)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as af:
+            af.write(g._ARGFILE_CHARSET)
+            af.write(f"-b\n-{tag}\n" + str(path) + "\n")
+        r = _run_exiftool_file(g, argfile, g.EXIFTOOL_TIMEOUT, text=False)
+    finally:
+        try:
+            os.unlink(argfile)
+        except OSError:
+            pass
+    data = r.stdout or b""
+    if r.returncode != 0 or not data or (tag == "Exif" and data[:2] not in (b"II", b"MM")):
+        raise _RawTiffError(f"the Brotli {tag} box could not be read by ExifTool")
+    return data
+
+
+def _exif_dirs(path, page=0, g=None):
+    """(byte order, {'IFD0', 'ExifIFD', 'GPS', 'Interop'} -> {code:
+    _RawTag}) of the file at `path`, read RAW: the page `page` of a TIFF
+    (its IFD0 holds the structural tags too), the Exif box of a JXL, the
+    APP1 of a JPEG, the eXIf (or raw-profile text) of a PNG. A file without
+    EXIF: byte order None and four empty directories. _RawTiffError on
+    anything that cannot be read (fail closed)."""
+    empty = {"IFD0": {}, "ExifIFD": {}, "GPS": {}, "Interop": {}}
+    try:
+        kind = _file_kind(path)
+        if kind == "tiff":
+            raw = _raw_tiff(path)
+            if page >= len(raw.pages):
+                raise _RawTiffError(f"the TIFF has no page {page}")
+            with open(path, "rb") as f:
+                return raw.byteorder, _exif_subdirs(f, raw.byteorder, raw.bigtiff,
+                                                    raw.pages[page].tags, raw.file_size)
+        if kind is None:
+            raise _RawTiffError("not a TIFF, JPEG, PNG or JXL")
+        blob = _exif_blob_of(g, path, kind)
+        if blob is None:
+            return None, empty
+        return _exif_blob_dirs(blob)
+    except (_RawTiffError, MemoryError):
+        raise
+    except OSError as e:
+        raise _RawTiffError(f"cannot read the file ({e})") from e
+    except Exception as e:
+        raise _RawTiffError(f"cannot read the EXIF ({type(e).__name__}: {e})") from e
+
+
+def _tiff_page_tags(path, page):
+    """{code: _RawTag} of page `page` of a TIFF, plus its byte order and the
+    number of pages."""
+    raw = _raw_tiff(path)
+    if page >= len(raw.pages):
+        raise _RawTiffError(f"the TIFF has no page {page}")
+    return raw.pages[page].tags, raw.byteorder, len(raw.pages)
+
+
+def _tifftag_tokens(tokens):
+    """{code: (type, canonical bytes)} of the jxlphoto-tifftag tokens in
+    `tokens` (a byte type's bytes as they are; a numeric type's in the order
+    its token names). A token that does not parse: code None -> its text."""
+    out = {}
+    for tok in tokens or ():
+        tok = str(tok)
+        if not tok.startswith(_VERIFY_TIFFTAG):
+            continue
+        try:
+            parts = tok[len(_VERIFY_TIFFTAG):].split(":")
+            code, typ = int(parts[0]), int(parts[1])
+            raw = bytes.fromhex(parts[2])
+            bo = ">" if len(parts) > 3 and parts[3] == "MM" else "<"
+            out[code] = (typ, _raw_canonical(typ, raw, bo))
+        except (ValueError, IndexError):
+            out.setdefault(None, []).append(tok)
+    return out
+
+
+def _short_value(value, n=_VERIFY_DETAIL_MAX):
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=True,
+                                                           default=str)
+    return text if len(text) <= n else text[:n - 3] + "..."
+
+
+def _raw_tag_text(typ, value, bo):
+    """A raw tag's value for a detail line: numbers, or the text/bytes."""
+    if value is None:
+        return "(not loaded)"
+    value = bytes(value)
+    if typ == 2:
+        return _short_value(repr(value), 80)
+    if typ in (5, 10):
+        fmt = "I" if typ == 5 else "i"
+        vals = struct.unpack(bo + fmt * (len(value) // 4), value[:len(value) // 4 * 4])
+        return _short_value([f"{vals[i]}/{vals[i + 1]}"
+                             for i in range(0, len(vals) - 1, 2)], 80)
+    code = _RAW_TIFF_STRUCT.get(typ)
+    if code is not None and typ not in (1, 6, 7):
+        size = _RAW_TIFF_TYPE_SIZES[typ]
+        return _short_value(list(struct.unpack(bo + code * (len(value) // size),
+                                               value[:len(value) // size * size])), 80)
+    return value[:24].hex() + ("..." if len(value) > 24 else "")
+
+
+def _same_number(a, b):
+    return a == b or abs(a - b) <= _VERIFY_TOLERANCE * max(abs(a), abs(b))
+
+
+def _same_reading(a, b, exact=False):
+    """ExifTool's reading of a value in the source (`a`) and the output
+    (`b`): the same text, the same numbers (a real one to _VERIFY_TOLERANCE,
+    also inside a space-separated list; two WHOLE numbers only when equal),
+    and a struct or list with every field of `a` and the same value in each,
+    and no field `a` lacks (a field whose value is empty carries nothing and
+    may be missing on either side: N-3 of round 117's check). The
+    tiff-workflow's _same_value. `exact`: the text only, never as numbers
+    (an XMP value is text: "15.10" is not "15.1", M-4)."""
+    if isinstance(a, dict):
+        return isinstance(b, dict) and all(
+            _same_reading(v, b[k], exact) if k in b else v in ("", [], {})
+            for k, v in a.items()) and all(
+            v in ("", [], {}) for k, v in b.items() if k not in a)
+    if isinstance(a, list):
+        return isinstance(b, list) and len(a) == len(b) and all(
+            _same_reading(x, y, exact) for x, y in zip(a, b))
+    if a == b:
+        return True
+    if exact:
+        return str(a) == str(b) and type(a) is type(b)
+    num = (int, float)
+    if isinstance(a, num) and isinstance(b, num) and not isinstance(a, bool) \
+            and not isinstance(b, bool):
+        if isinstance(a, int) and isinstance(b, int):
+            return False
+        return _same_number(float(a), float(b))
+    ta, tb = str(a).split(), str(b).split()
+    if len(ta) != len(tb) or not ta or str(a) != " ".join(ta) or str(b) != " ".join(tb):
+        return False
+    try:        # numbers only: a text that differs, also in its spaces, is another text
+        pairs = [(x, y, float(x), float(y)) for x, y in zip(ta, tb)]
+    except ValueError:
+        return False
+    return all(int(x) == int(y) if _VERIFY_WHOLE.match(x) and _VERIFY_WHOLE.match(y)
+               else _same_number(fx, fy) for x, y, fx, fy in pairs)
+
+
+def _diff_keys(answer):
+    """ExifTool's -G0:1 reading as the verifier names it: the family-1 group
+    ("XMP-dc:...", "ExifIFD:..."), and a maker note's
+    "MakerNotes:<maker>:<tag>" (its family-1 group is the maker's name, kept
+    under its family 0). ExifTool writes ONE group when both families have
+    the same name ("IPTC:Keywords", "Photoshop:XResolution", never
+    "IPTC:IPTC:Keywords"): such a key is already the family-1 name and stays
+    as it is -- cutting its first part left "Keywords", outside _DIFF_GROUPS,
+    and made the tiff-workflow's gate blind to IPTC and Photoshop (its round
+    39 checker, B-1). A second IPTC record ("IPTC:IPTC2:Keywords") keeps its
+    family 0 the same way (N-4a of round 117's check)."""
+    out = {}
+    for key, value in (answer or {}).items():
+        parts = key.split(":")
+        whole = parts[0] in _DIFF_KEYS_WHOLE or len(parts) < 3
+        out[key if whole else ":".join(parts[1:])] = value
+    return out
+
+
+_DIFF_KEYS_WHOLE = ("MakerNotes", "IPTC", "Photoshop")
+
+
+def _as_list(value):
+    if value is None:
+        return []
+    return list(value) if isinstance(value, list) else [value]
+
+
+def _user_relation(value):
+    """dc:Relation without the toolkit's jxlphoto-* tokens, sorted (a Bag)."""
+    return sorted(str(v) for v in _as_list(value)
+                  if not str(v).startswith(_TOOLKIT_MARKER_NAMESPACE))
+
+
+def _without_record(value):
+    """A text field without the toolkit's encode record block."""
+    if isinstance(value, str):
+        return _strip_encode_params(value)[0]
+    return value
+
+
+def _without_legacy_icc(value):
+    """CreatorTool without an old ICC:<base64> copy (v2.18.x and older)."""
+    if not isinstance(value, str) or "ICC:" not in value:
+        return value
+    kept = [s.strip() for s in value.split("|") if not s.strip().startswith("ICC:")]
+    return " | ".join(s for s in kept if s)
+
+
+def _side_icc(kind, path, page_tags, tokens, creator):
+    """The ICC profile bytes of one side, None for none, or the string
+    'codestream' for a JXL whose profile lives in its codestream only (no
+    carried copy: not comparable byte for byte without a decode)."""
+    if kind == "tiff":
+        t = page_tags.get(34675)
+        if t is not None and t.value is None:
+            raise _RawTiffError(f"the page's profile ({t.size} bytes) is too large to read")
+        return None if t is None else bytes(t.value)
+    if kind == "jpeg":
+        parts = []
+        for marker, payload in _jpeg_app_segments(path):
+            if marker == 0xE2 and payload[:12] == b"ICC_PROFILE\x00" and len(payload) >= 14:
+                parts.append((payload[12], payload[14:]))
+        return b"".join(p for _n, p in sorted(parts, key=lambda x: x[0])) if parts else None
+    if kind == "png":
+        for t, data in _png_chunks_of(path):
+            if t == b"iCCP":
+                sep = data.index(b"\x00")
+                return zlib.decompress(data[sep + 2:])
+        return None
+    carried = _carried_icc(creator, tokens)
+    return carried if carried is not None else "codestream"
+
+
+# The namespaces whose ExifTool group is not the prefix a file gives them
+# (ExifTool names a known namespace by ITS prefix): the XMP text pass (M-4)
+# names a property as the reading does.
+_XMP_GROUP_OF_URI = {
+    "http://purl.org/dc/elements/1.1/": "dc",
+    "http://ns.adobe.com/xap/1.0/": "xmp",
+    "http://ns.adobe.com/xap/1.0/mm/": "xmpMM",
+    "http://ns.adobe.com/xap/1.0/rights/": "xmpRights",
+    "http://ns.adobe.com/exif/1.0/": "exif",
+    "http://ns.adobe.com/exif/1.0/aux/": "aux",
+    "http://cipa.jp/exif/1.0/": "exifEX",
+    "http://ns.adobe.com/tiff/1.0/": "tiff",
+    "http://ns.adobe.com/camera-raw-settings/1.0/": "crs",
+    "http://ns.adobe.com/photoshop/1.0/": "photoshop",
+    "http://ns.adobe.com/lightroom/1.0/": "lr",
+    "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/": "iptcCore",
+    "http://iptc.org/std/Iptc4xmpExt/2008-02-29/": "iptcExt",
+    "http://ns.adobe.com/xmp/note/": "xmpNote",
+}
+_RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
+_XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+_XMP_STD = b"http://ns.adobe.com/xap/1.0/\x00"
+_XMP_EXT = b"http://ns.adobe.com/xmp/extension/\x00"
+
+
+def _xmp_packets(g, kind, path, page_tags):
+    """The XMP packets of one side, as stored: a TIFF page's tag 700, a
+    JXL's `xml ` box (a Brotli one through `exiftool -b -XMP`), a JPEG's
+    APP1 packet and its extended XMP put together, a PNG's
+    XML:com.adobe.xmp text. [] for none; _RawTiffError when one cannot be
+    read (a tag 700 too large to load: N-1)."""
+    if kind == "tiff":
+        t = page_tags.get(700)
+        if t is None:
+            return []
+        if t.value is None:
+            raise _RawTiffError(f"the page's XMP ({t.size} bytes) is too large to read")
+        return [bytes(t.value)] if t.value else []
+    if kind == "jpeg":
+        out, ext = [], {}
+        for marker, payload in _jpeg_app_segments(path):
+            if marker != 0xE1:
+                continue
+            if payload.startswith(_XMP_STD):
+                out.append(payload[len(_XMP_STD):])
+            elif payload.startswith(_XMP_EXT) and len(payload) >= len(_XMP_EXT) + 40:
+                head = payload[len(_XMP_EXT):len(_XMP_EXT) + 40]
+                total, off = struct.unpack(">II", head[32:40])
+                part = ext.setdefault(head[:32], [total, {}])
+                part[1][off] = payload[len(_XMP_EXT) + 40:]
+        for total, parts in ext.values():
+            data = b"".join(parts[k] for k in sorted(parts))
+            if len(data) != total:
+                raise _RawTiffError("an extended XMP whose parts do not add up")
+            out.append(data)
+        return out
+    if kind == "png":
+        out = []
+        for t, data in _png_chunks_of(path):
+            if t in (b"tEXt", b"zTXt", b"iTXt"):
+                kt = _png_text_chunk(t, data)
+                if kt is None and data.startswith(b"XML:com.adobe.xmp\x00"):
+                    raise _RawTiffError("the PNG's XMP chunk cannot be read")
+                if kt and kt[0] == b"XML:com.adobe.xmp":
+                    out.append(kt[1])
+        return out
+    with open(path, "rb") as f:
+        end = f.seek(0, 2)
+        f.seek(0)
+        if f.read(2) == b"\xff\x0a":
+            return []
+        out = []
+        for typ, pos, hdr, size in _jxl_boxes(f, end):
+            f.seek(pos + hdr)
+            if typ == b"xml ":
+                out.append(f.read(size - hdr))
+            elif typ == b"brob" and f.read(4) == b"xml ":
+                out.append(_exif_blob_via_exiftool(g, path, "XMP"))
+        return out
+
+
+def _xmp_text_map(packets):
+    """{(namespace URI, property): its text as stored} of the XMP packets:
+    a simple property as its text, an array as a tuple of its items (an
+    rdf:Alt item as "lang=text"); a struct, or an array of structs, is left
+    to the reading. The first packet wins, as in ExifTool's reading. Also
+    {uri: prefix} as the packets write them. ValueError when a packet is
+    not XML (an XMP that cannot be parsed: never "no XMP", M-1)."""
+    import xml.etree.ElementTree as ET
+    values, prefixes = {}, {}
+    for packet in packets:
+        data = bytes(packet).rstrip(b"\x00 \t\r\n")
+        if not data.strip():
+            continue
+        for m in re.finditer(rb'xmlns:([\w.-]+)\s*=\s*["\']([^"\']*)["\']', data):
+            prefixes.setdefault(m.group(2).decode("utf-8", "replace"),
+                                m.group(1).decode("ascii", "replace"))
+        try:
+            root = ET.fromstring(data)
+        except ET.ParseError as e:
+            raise ValueError(f"the XMP packet is not XML ({e})") from e
+        rdfs = [root] if root.tag == _RDF + "RDF" else list(root.iter(_RDF + "RDF"))
+        for rdf in rdfs:
+            for desc in rdf.findall(_RDF + "Description"):
+                for name, text in desc.attrib.items():
+                    if name.startswith("{") and not name.startswith((_RDF, "{http://www.w3.org/XML/")):
+                        values.setdefault(tuple(name[1:].split("}", 1)), text)
+                for prop in desc:
+                    if not prop.tag.startswith("{") or prop.tag.startswith(_RDF):
+                        continue
+                    key = tuple(prop.tag[1:].split("}", 1))
+                    values.setdefault(key, _xmp_text_value(prop))
+    return {k: v for k, v in values.items() if v is not None}, prefixes
+
+
+def _xmp_text_value(prop):
+    """One property's text (see _xmp_text_map), None for a struct."""
+    if prop.get(_RDF + "resource") is not None:
+        return prop.get(_RDF + "resource")
+    kids = list(prop)
+    if prop.get(_RDF + "parseType") == "Resource" or (
+            kids and kids[0].tag == _RDF + "Description"):
+        return None
+    if not kids:
+        return prop.text or ""
+    if kids[0].tag not in (_RDF + "Bag", _RDF + "Seq", _RDF + "Alt"):
+        return None
+    items = []
+    for li in kids[0]:
+        if len(li) or li.get(_RDF + "parseType") or li.get(_RDF + "resource") is not None:
+            return None
+        lang = li.get(_XML_LANG)
+        items.append((li.text or "") if lang is None else f"{lang}={li.text or ''}")
+    return tuple(items)
+
+
+def _xmp_text_key(uri, name, prefixes):
+    """The reading's key of an XMP property ("XMP-exif:ExposureTime")."""
+    group = _XMP_GROUP_OF_URI.get(uri) or prefixes.get(uri) or "unknown"
+    return f"XMP-{group}:{name[:1].upper()}{name[1:]}"
+
+
+def _token_values(tokens):
+    """{name: sorted tokens} of the toolkit's jxlphoto-* tokens; the name
+    is the part before the first ":" (jxlphoto-icc:inherited ->
+    jxlphoto-icc)."""
+    out = {}
+    for t in tokens or ():
+        t = str(t)
+        if t.startswith(_TOOLKIT_MARKER_NAMESPACE):
+            out.setdefault(t.split(":", 1)[0], []).append(t)
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def _token_numbers(values, name):
+    """The comma-separated numbers after `name:` of a token list, or None."""
+    for t in values or ():
+        try:
+            return tuple(int(x) for x in t[len(name) + 1:].split(":")[0].split(","))
+        except ValueError:
+            return None
+    return None
+
+
+def _structure_token_problems(tokens, tags, bo, page):
+    """What the structure tokens of a JXL page (`tokens`) say against the
+    TIFF page they belong to (`tags`, byte order `bo`, page index `page`):
+    a list of (token name, kind, detail), kind as the TIFF side sees it
+    ("lost": the TIFF has it, the JXL says nothing; "added": the reverse).
+    The rules are the encoder's (convert_one): a depth on every page (8 for
+    a page of 8 bits, else 16), grayscale for a MINISWHITE/MINISBLACK page,
+    the SubfileType when it is not 0 (a 1 may go without: a thumbnail is
+    restored as one), the ExtraSamples of a 2nd/4th sample ("0" when the
+    page has none, #729), the page index on a page after the first, and the
+    page count in a group (jxlphoto-mpg). Not here: jxlphoto-scan and
+    jxlphoto-thumb (the encoder's judgement of a page, not its tags), and
+    the page count against the TIFF (_metadata_diff's pages)."""
+    tv = _token_values(tokens)
+    out = []
+
+    def nums(code):
+        t = tags.get(code)
+        vals = _raw_numbers(t, bo) if t is not None else None
+        return None if vals is None else [int(v) for v in vals]
+
+    bits = nums(258)
+    if bits:
+        want = 8 if bits[0] <= 8 else 16
+        got = _token_numbers(tv.get("jxlphoto-depth"), "jxlphoto-depth")
+        if got is None:
+            out.append(("jxlphoto-depth", "lost", f"BitsPerSample {bits[0]}, no token"))
+        elif got != (want,):
+            out.append(("jxlphoto-depth", "changed", f"BitsPerSample {bits[0]} -> "
+                                                       f"{tv['jxlphoto-depth']}"))
+    photometric = nums(262)
+    grey = bool(photometric) and photometric[0] in (0, 1)
+    if grey != ("jxlphoto-grayscale" in tv):
+        out.append(("jxlphoto-grayscale", "lost" if grey else "added",
+                    f"PhotometricInterpretation {photometric}"))
+    sub = (nums(254) or [0])[0]
+    got = _token_numbers(tv.get("jxlphoto-subfiletype"), "jxlphoto-subfiletype")
+    if got is not None and got != (sub,):
+        out.append(("jxlphoto-subfiletype", "changed", f"SubfileType {sub} -> {got}"))
+    elif got is None and sub not in (0, 1):
+        out.append(("jxlphoto-subfiletype", "lost", f"SubfileType {sub}, no token"))
+    spp = (nums(277) or [1])[0]
+    extra = nums(338)
+    want = tuple(extra) if extra else ((0,) if spp in (2, 4) else None)
+    if spp not in (2, 4):
+        want = None
+    got = _token_numbers(tv.get("jxlphoto-extrasamples"), "jxlphoto-extrasamples")
+    if want != got:
+        out.append(("jxlphoto-extrasamples",
+                    "lost" if got is None else "added" if want is None else "changed",
+                    f"ExtraSamples {extra} ({spp} samples) -> {got}"))
+    got = _token_numbers(tv.get("jxlphoto-page"), "jxlphoto-page")
+    if (page > 0 or got is not None) and got != (page,):
+        out.append(("jxlphoto-page", "lost" if got is None else "changed",
+                    f"page {page} -> {got}"))
+    if "jxlphoto-mpg" in tv and "jxlphoto-pages" not in tv:
+        out.append(("jxlphoto-pages", "lost", "a page of a group without its count"))
+    return out
+
+
+def _exiftool_readings(g, sides):
+    """ONE ExifTool reading (-j -n -G0:1 -a -struct) of every file of
+    `sides` (a list of lists of paths, one list per side); per side the
+    answers merged in the order given. Every value comes as TEXT
+    (StructFormat=JSONQ: "15.10" stays "15.10", M-4). RuntimeError when
+    ExifTool does not answer for each file."""
+    files = [p for paths in sides for p in paths]
+    out = [{} for _ in sides]
+    if not files:
+        return out
+    r = g._run_exiftool_argfile(["-j", "-n", "-G0:1", "-a", "-struct", "-q", "-q",
+                                 "-api", "StructFormat=JSONQ"]
+                                + [str(p) for p in files], timeout=g.EXIFTOOL_TIMEOUT)
+    try:
+        data = json.loads(r.stdout or "[]")
+    except ValueError as e:
+        raise RuntimeError(f"ExifTool's answer is not JSON ({e})")
+    if not isinstance(data, list) or len(data) != len(files):
+        raise RuntimeError(f"ExifTool answered for {len(data) if isinstance(data, list) else 0}"
+                           f" of {len(files)} file(s) (rc={r.returncode}: "
+                           f"{_stderr_tail(r.stderr or '')})")
+    i = 0
+    for n, paths in enumerate(sides):
+        for p in paths:
+            entry = data[i]
+            i += 1
+            if not isinstance(entry, dict):
+                raise RuntimeError("ExifTool's answer for a file is not an object")
+            err = entry.get("ExifTool:Error") or entry.get("Error")
+            if err:
+                raise RuntimeError(f"ExifTool cannot read {Path(p).name}: {err}")
+            out[n][str(p)] = _diff_keys(entry)
+    return out
+
+
+def _xmp_map_text(value, f):
+    """`f` on the text of an XMP value of _xmp_text_map (an rdf:Alt item's
+    text after its "lang=")."""
+    if isinstance(value, tuple):
+        return tuple(_xmp_map_text(v, f) for v in value)
+    if isinstance(value, str) and "=" in value[:12] and re.match(r"[\w-]+=", value):
+        lang, text = value.split("=", 1)
+        return f"{lang}={f(text)}"
+    return f(value) if isinstance(value, str) else value
+
+
+def _maker_note_bytes_detail(a, b):
+    """How two maker notes' bytes differ: their sizes, the first byte that
+    differs."""
+    va = None if a.value is None else bytes(a.value)
+    vb = None if b.value is None else bytes(b.value)
+    if va is None or vb is None:
+        return f"{a.size} -> {b.size} bytes (too large to load)"
+    first = next((i for i, (x, y) in enumerate(zip(va, vb)) if x != y), min(len(va), len(vb)))
+    return f"{len(va)} -> {len(vb)} bytes, the first difference at byte {first}"
+
+
+def _codestream_icc_diff(src, dst, s_icc, d_icc, add):
+    """The profile when one side is a JXL with its colour in the codestream
+    only (_side_icc's "codestream"), M-3. Against bytes: an enum colour
+    encoding is "changed" (the bytes are gone), an ICC blob "unread" (no
+    copy to compare). Against no profile or another such JXL: the enum
+    encodings compared (no profile = sRGB); an ICC blob, or a header that
+    cannot be read, is "unread" -- never "the same"."""
+    def colour(path):
+        try:
+            f = _header_fields(path) or {}
+        except (OSError, ValueError):
+            f = {}
+        return f.get("icc"), f.get("colour")
+
+    sides = [(s_icc, src), (d_icc, dst)]
+    if any(v not in (None, "codestream") for v, _p in sides):
+        jxl_side = dst if d_icc == "codestream" else src
+        as_blob = colour(jxl_side)[0]
+        if as_blob is False:                     # an enum colour encoding
+            add("ICC", "profile", "changed", "the profile's bytes -> a colour encoding "
+                                             "in the JXL's codestream (no copy of them)")
+        else:
+            add("ICC", "profile", "unread", "a JXL's profile is in its codestream only "
+                                            "(no carried copy to compare byte for byte)")
+        return
+    enc = []
+    for v, path in sides:
+        if v is None:
+            enc.append("none")
+            continue
+        blob, col = colour(path)
+        if blob is not False or col is None:
+            add("ICC", "profile", "unread",
+                f"the {'source' if path is src else 'output'}'s profile is "
+                + ("an ICC profile in its codestream only (no copy to compare)"
+                   if blob else "in a codestream header that cannot be read"))
+            return
+        enc.append(col)
+    a, b = enc
+    if a == b or {a, b} <= {"none", _JXL_SRGB_COLOUR} or {a, b} <= {"none", _JXL_SRGB_GREY}:
+        return
+    add("ICC", "profile", "changed", f"{_colour_text(a)} -> {_colour_text(b)}")
+
+
+def _colour_text(colour):
+    if colour == "none":
+        return "no profile"
+    if colour in (_JXL_SRGB_COLOUR, _JXL_SRGB_GREY):
+        return "sRGB (a colour encoding)"
+    return f"a colour encoding {colour}"
+
+
+def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
+    """What `dst` (the output of `route`, e.g. "tiff->jxl", "jxl->jpeg:derived")
+    does not carry of `src`, and what it holds that `src` did not: a list of
+    (group, key, kind, detail), kind "lost", "changed", "added" or "unread";
+    [] when the output carries it all. `src_page`/`dst_page`: the TIFF page
+    compared. What the route's _MAY_CHANGE allows is left out. Reads only,
+    writes nothing (temp files in TEMP_DIR). Never raises for a file it
+    cannot read: that is an "unread" difference (fail closed)."""
+    diffs = []
+    if route not in _MAY_CHANGE:                 # N-9: never a route with no rules
+        return [("route", str(route), "unread", "a route the verifier does not know: "
+                 "nothing would be allowed or ever enforced (spell it as _MAY_CHANGE)")]
+    may = _MAY_CHANGE[route]
+    (skind, swhy), (dkind, dwhy) = _file_kind_why(src), _file_kind_why(dst)
+    if skind is None or dkind is None:
+        return [("read", str(Path(src if skind is None else dst).name), "unread",
+                 swhy if skind is None else dwhy)]
+
+    # --- the TIFF pages (the structural tags, XMP, ICC, IPTC, Photoshop live
+    # in their IFD), read once.
+    pages = {}
+    for side, path, kind, page in (("src", src, skind, src_page),
+                                   ("dst", dst, dkind, dst_page)):
+        if kind == "tiff":
+            try:
+                pages[side] = _tiff_page_tags(path, page)
+            except _RawTiffError as e:
+                return [("read", side, "unread", f"the TIFF page cannot be read ({e})")]
+
+    # The XMP packets as stored, read in Python (M-1, M-4): the text of each
+    # property, and whether a side holds XMP at all.
+    xmp_text, xmp_unread = {}, {}
+    for side, path, kind in (("src", src, skind), ("dst", dst, dkind)):
+        try:
+            packets = _xmp_packets(g, kind, path, pages.get(side, ({},))[0])
+            values, prefixes = _xmp_text_map(packets)
+            xmp_text[side] = (values, prefixes, any(bytes(p).strip(b"\x00 \t\r\n")
+                                                     for p in packets))
+        except (_RawTiffError, OSError, ValueError, zlib.error,
+                subprocess.TimeoutExpired) as e:
+            xmp_unread[side] = _short_value(str(e))
+
+    # --- b. ONE ExifTool reading (and the tokens, from it).
+    with tempfile.TemporaryDirectory(prefix="jxlverify_", dir=g.TEMP_DIR or None) as tmp:
+        sides = []
+        for side, path, kind, page in (("src", src, skind, src_page),
+                                       ("dst", dst, dkind, dst_page)):
+            paths = []
+            if kind == "tiff":
+                xmp = pages[side][0].get(700)
+                if xmp is not None and xmp.value and side not in xmp_unread:
+                    xp = Path(tmp) / f"{side}.xmp"
+                    xp.write_bytes(bytes(xmp.value))
+                    paths.append(xp)
+                if page == 0:
+                    paths.append(Path(path))       # its maker notes (page 0 only)
+            else:
+                paths.append(Path(path))
+            sides.append(paths)
+        try:
+            readings = _exiftool_readings(g, sides)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            return [("read", "ExifTool", "unread", _short_value(str(e)))]
+    reading = []
+    siptc = {}                                   # a TIFF source's IPTC, as read
+    for (side, path, kind), paths, answers in zip(
+            (("src", src, skind), ("dst", dst, dkind)), sides, readings):
+        merged = {}
+        for p in paths:
+            ans = answers.get(str(p), {})
+            bad = _exiftool_unreadable(ans.get("ExifTool:Warning"))
+            if bad and "xmp" in bad.lower():
+                xmp_unread.setdefault(side, _short_value(bad))
+            elif bad:
+                diffs.append(("read", side, "unread", _short_value(bad)))
+            if kind == "tiff" and p.suffix != ".xmp":
+                if side == "src":                # the IPTC fill's twins only
+                    siptc.update({k: v for k, v in ans.items() if k.startswith("IPTC:")})
+                ans = {k: v for k, v in ans.items() if k.startswith("MakerNotes:")}
+            elif kind == "tiff":
+                ans = {k: v for k, v in ans.items() if k.startswith("XMP-")}
+            merged.update(ans)
+        reading.append(merged)
+    sread, dread = reading
+    for side, read in (("src", sread), ("dst", dread)):
+        if side not in xmp_unread and xmp_text.get(side, ({}, {}, False))[2] \
+                and not any(k.startswith("XMP-") for k in read):
+            # M-1: a packet is there and ExifTool reads nothing of it.
+            xmp_unread[side] = "ExifTool reads no XMP in the packet the file holds"
+    stokens = [str(t) for t in _as_list(sread.get("XMP-dc:Relation"))]
+    dtokens = [str(t) for t in _as_list(dread.get("XMP-dc:Relation"))]
+    for side in sorted(xmp_unread):
+        diffs.append(("XMP", {"src": "source", "dst": "output"}[side], "unread",
+                      f"its XMP cannot be read ({xmp_unread[side]})"))
+
+    def allowed(group, key, conditions=None):
+        rule = may.get((group, str(key))) or may.get((group, "*"))
+        if rule is None:
+            return False
+        cond = rule[1]
+        return cond is None or bool((conditions or {}).get(cond))
+
+    turned = False
+    if skind == "jxl" and any(v[1] == "if_turned" for v in may.values()):
+        orient = getattr(g, "_jxl_orientation", None)
+        try:
+            turned = orient is not None and orient(src) not in (None, 1)
+        except Exception:
+            turned = False
+    stv = _token_values(stokens)
+    conds = {"if_turned": turned,
+             "if_ir": 0 in (_token_numbers(stv.get("jxlphoto-extrasamples"),
+                                           "jxlphoto-extrasamples") or ())}
+
+    def add(group, key, kind, detail):
+        if kind != "unread" and allowed(group, key, conds):
+            return
+        diffs.append((group, str(key), kind, detail))
+
+    # --- a. the EXIF directories, raw.
+    mn_state, mn_bytes = "absent", ""
+    try:
+        sbo, sdirs = _exif_dirs(src, src_page, g)
+    except _RawTiffError as e:
+        sbo, sdirs = None, None
+        add("EXIF", "source", "unread", f"the source's EXIF cannot be read ({e})")
+    try:
+        dbo, ddirs = _exif_dirs(dst, dst_page, g)
+    except _RawTiffError as e:
+        dbo, ddirs = None, None
+        add("EXIF", "output", "unread", f"the output's EXIF cannot be read ({e})")
+    stt = _tifftag_tokens(stokens) if skind == "jxl" else {}
+    dtt = _tifftag_tokens(dtokens) if dkind == "jxl" else {}
+    for bad in (stt.pop(None, []) + dtt.pop(None, [])):
+        add("tifftag", bad[:40], "unread", "a jxlphoto-tifftag token that does not parse")
+
+    def comparable_ifd0(dirs, kind):
+        out = {}
+        for code, t in dirs["IFD0"].items():
+            if code in _VERIFY_EXIF_POINTERS or code in _VERIFY_OTHER_POINTERS:
+                continue
+            if kind == "tiff" and (code in _TIFF_STRUCTURAL_TAGS
+                                   or code in _VERIFY_TIFF_ELSEWHERE):
+                continue
+            out[code] = t
+        return out
+
+    def same_raw(a, abo, b, bbo):
+        return (a.type == b.type and a.count == b.count and a.value is not None
+                and b.value is not None
+                and _raw_canonical(a.type, a.value, abo) == _raw_canonical(b.type, b.value, bbo))
+
+    def own_record_equal(group_key, a, abo, b, bbo):
+        """Software with the toolkit's record (ENCODE_TAG_MODE software)."""
+        if _OWN_KEYS.get(_OWN_RAW.get(group_key, ""), "") != "record":
+            return False
+        if a.type != 2 or b.type != 2 or a.value is None or b.value is None:
+            return False
+        ta = bytes(a.value).rstrip(b"\x00").decode("utf-8", "replace")
+        tb = bytes(b.value).rstrip(b"\x00").decode("utf-8", "replace")
+        return _without_record(ta) == _without_record(tb)
+
+    if sdirs is not None and ddirs is not None:
+        s_ifd0 = comparable_ifd0(sdirs, skind)
+        d_ifd0 = comparable_ifd0(ddirs, dkind)
+        for name in ("IFD0", "ExifIFD", "GPS", "Interop"):
+            a_tags = s_ifd0 if name == "IFD0" else {
+                c: t for c, t in sdirs[name].items() if c not in _VERIFY_EXIF_POINTERS}
+            b_tags = d_ifd0 if name == "IFD0" else {
+                c: t for c, t in ddirs[name].items() if c not in _VERIFY_EXIF_POINTERS}
+            for code in sorted(a_tags):
+                a = a_tags[code]
+                b = b_tags.get(code)
+                if name == "ExifIFD" and code == _VERIFY_MAKER_NOTE:
+                    if b is None:
+                        add("MakerNotes", code, "lost", "the maker note is not in the output")
+                        mn_state = "lost"
+                    elif same_raw(a, sbo, b, dbo):
+                        mn_state = "equal"
+                    else:
+                        mn_state = "differ"
+                        mn_bytes = _maker_note_bytes_detail(a, b)
+                    continue
+                if b is None:
+                    tok = dtt.get(code) if name == "IFD0" else None
+                    if tok is not None and tok == (a.type, _raw_canonical(a.type, a.value, sbo)):
+                        continue                       # carried as a token
+                    group = ("tifftag" if name == "IFD0" and code >= 32768 and skind == "tiff"
+                             else name)
+                    add(group, code, "lost", f"{_raw_tag_text(a.type, a.value, sbo)} "
+                                             f"(type {a.type})")
+                elif not same_raw(a, sbo, b, dbo) and not own_record_equal(
+                        (0 if name == "IFD0" else name, code), a, sbo, b, dbo):
+                    add(name, code, "changed",
+                        f"type {a.type} x{a.count} {_raw_tag_text(a.type, a.value, sbo)} -> "
+                        f"type {b.type} x{b.count} {_raw_tag_text(b.type, b.value, dbo)}")
+            for code in sorted(set(b_tags) - set(a_tags)):
+                b = b_tags[code]
+                if name == "ExifIFD" and code == _VERIFY_MAKER_NOTE:
+                    add("MakerNotes", code, "added", "a maker note the source did not have")
+                    continue
+                if name == "IFD0":
+                    tok = stt.get(code)
+                    if tok is not None and tok == (b.type, _raw_canonical(b.type, b.value, dbo)):
+                        continue                       # a token written back as its tag
+                    if (code == 305 and b.type == 2 and b.value is not None
+                            and not _without_record(bytes(b.value).rstrip(b"\x00").decode(
+                                "utf-8", "replace")).strip(" |")):
+                        continue                       # the record alone (ENCODE_TAG_MODE)
+                add(name, code, "added", f"{_raw_tag_text(b.type, b.value, dbo)} "
+                                         f"(type {b.type})")
+
+    # --- c. the inventory: the blocks and tokens of a TIFF route.
+    if skind == "tiff" and sdirs is not None:
+        stags, sbo_t, _n = pages["src"]
+        for code, group in ((33723, "IPTC"), (34377, "Photoshop")):
+            a = stags.get(code)
+            if a is None:
+                continue
+            # A block of bytes, whatever its type (a LONG IPTC is carried
+            # as UNDEFINED): compared as stored.
+            want = None if a.value is None else bytes(a.value)
+            if dkind == "jxl":
+                got = dtt.get(code)
+                if got is None:
+                    add(group, code, "lost", f"{a.size} bytes, no jxlphoto-tifftag token")
+                elif got[1] != want:
+                    add(group, code, "changed", "the token holds other bytes")
+            elif dkind == "tiff":
+                b = pages["dst"][0].get(code)
+                if b is None:
+                    add(group, code, "lost", f"{a.size} bytes")
+                elif b.value is None or bytes(b.value) != want:
+                    add(group, code, "changed", "other bytes")
+            else:
+                add(group, code, "lost", f"{a.size} bytes")
+        if dkind == "jxl":
+            for code in sorted(set(dtt) - set(stags)):
+                add("tifftag", code, "added", "a token for a tag the page does not have")
+    if skind == "jxl":
+        for code, (typ, val) in sorted(stt.items()):
+            if dkind == "jxl":
+                got = dtt.get(code)
+                if got is None:
+                    add("tifftag", code, "lost", "the token is not in the output")
+                elif got != (typ, val):
+                    add("tifftag", code, "changed", "the token holds other bytes")
+            elif dkind == "tiff":
+                b = pages["dst"][0].get(code)
+                group = {33723: "IPTC", 34377: "Photoshop"}.get(code, "tifftag")
+                if b is None:
+                    add(group, code, "lost", "the token was not written back")
+                elif group != "tifftag":
+                    if b.value is None or bytes(b.value) != val:
+                        add(group, code, "changed", "written back with other bytes")
+                elif (b.type, _raw_canonical(b.type, b.value, pages["dst"][1])) != (typ, val):
+                    add(group, code, "changed", "written back with other bytes")
+            else:
+                group = {33723: "IPTC", 34377: "Photoshop"}.get(code, "tifftag")
+                add(group, code, "lost", "a JPEG/PNG holds no TIFF tag")
+        if dkind == "jxl":
+            for code in sorted(set(dtt) - set(stt)):
+                add("tifftag", code, "added", "a token the source does not have")
+
+    # --- d. the structure tokens.
+    if skind == "jxl" and dkind == "jxl":
+        # Every token of the source kept with its values (M-2), but the ones
+        # the route rewrites (_MAY_CHANGE "tokens") and those compared above.
+        dtv = _token_values(dtokens)
+        for name in sorted(stv):
+            if name in _TOKENS_ELSEWHERE:
+                continue
+            if name not in dtv:
+                add("tokens", name, "lost", _short_value(stv[name]))
+            elif stv[name] != dtv[name]:
+                add("tokens", name, "changed",
+                    f"{_short_value(stv[name])} -> {_short_value(dtv[name])}")
+    elif skind == "tiff" and dkind == "jxl":
+        for name, kind, detail in _structure_token_problems(
+                dtokens, pages["src"][0], pages["src"][1], src_page):
+            add("tokens", name, kind, detail)
+    elif skind == "jxl" and dkind == "tiff":
+        # What a token of the JXL says and its TIFF page does not; the depth
+        # (--depth-policy) and the page index (the decoder's own order) are
+        # the decoder's to choose.
+        for name, kind, detail in _structure_token_problems(
+                stokens, pages["dst"][0], pages["dst"][1], dst_page):
+            if name in ("jxlphoto-depth", "jxlphoto-page", "jxlphoto-pages") \
+                    or kind == "lost":
+                continue
+            add("tokens", name, "lost" if kind == "added" else kind, detail)
+
+    # The page count of a TIFF route.
+    def count_of(tokens, prefix):
+        for t in tokens:
+            if t.startswith(prefix):
+                try:
+                    return int(t[len(prefix):].split(":")[0])
+                except ValueError:
+                    return None
+        return None
+
+    if skind == "tiff" and dkind == "jxl":
+        n_src = pages["src"][2]
+        n_pages = count_of(dtokens, _VERIFY_PAGES) or 1
+        n_dropped = sum(1 for t in dtokens if t.startswith(_VERIFY_DROPPED))
+        if src_page == 0 and n_pages + n_dropped != n_src:
+            add("pages", "count", "changed", f"{n_src} page(s) in the TIFF -> {n_pages} "
+                                             f"JXL page(s) + {n_dropped} recorded")
+        elif src_page != 0 and n_pages > n_src:
+            add("pages", "count", "changed", f"{n_src} page(s) in the TIFF -> {n_pages}")
+    if skind == "jxl" and dkind == "tiff" and dst_page == 0:
+        n_dst = pages["dst"][2]
+        n_pages = count_of(stokens, _VERIFY_PAGES) or 1
+        n_dropped = sum(1 for t in stokens if t.startswith(_VERIFY_DROPPED))
+        want = n_pages + n_dropped
+        if n_dst != want:
+            extra_preview = False
+            if n_dst == want + 1 and want == 1:
+                try:
+                    p1 = _tiff_page_tags(dst, 1)[0].get(254)
+                    vals = _raw_numbers(p1, pages["dst"][1]) if p1 is not None else None
+                    extra_preview = bool(vals) and int(vals[0]) & 1 == 1
+                except _RawTiffError:
+                    extra_preview = False
+            if extra_preview:
+                add("pages", "preview", "added", "a JPEG preview page")
+            else:
+                add("pages", "count", "changed", f"{want} page(s) recorded -> {n_dst} in "
+                                                 f"the TIFF")
+    if skind == "tiff" and dkind == "tiff":
+        if pages["src"][2] != pages["dst"][2]:
+            add("pages", "count", "changed", f"{pages['src'][2]} -> {pages['dst'][2]}")
+
+    # The ICC profile, byte for byte.
+    try:
+        s_icc = _side_icc(skind, src, pages.get("src", ({},))[0], stokens,
+                          sread.get("XMP-xmp:CreatorTool"))
+        d_icc = _side_icc(dkind, dst, pages.get("dst", ({},))[0], dtokens,
+                          dread.get("XMP-xmp:CreatorTool"))
+    except (_RawTiffError, OSError, ValueError, zlib.error) as e:
+        s_icc = d_icc = None
+        add("ICC", "profile", "unread", f"a profile cannot be read ({e})")
+    if skind == "tiff" and s_icc is None and _VERIFY_ICC_INHERITED in dtokens:
+        try:                                    # the page's profile is page 0's
+            s_icc = _side_icc("tiff", src, _tiff_page_tags(src, 0)[0], (), None)
+        except _RawTiffError:
+            pass
+    if skind == "jxl" and dkind == "tiff" and _VERIFY_ICC_INHERITED in stokens:
+        if d_icc is None:
+            s_icc = None                         # written back without one
+    if s_icc == "codestream" or d_icc == "codestream":
+        _codestream_icc_diff(src, dst, s_icc, d_icc, add)
+    elif s_icc != d_icc:
+        if s_icc is None:
+            add("ICC", "profile", "added", f"{len(d_icc)} bytes")
+        elif d_icc is None:
+            add("ICC", "profile", "lost", f"{len(s_icc)} bytes")
+        else:
+            add("ICC", "profile", "changed", f"{len(s_icc)} -> {len(d_icc)} bytes")
+
+    # The JPEG segments / PNG chunks round 116 says a pixel re-encode leaves
+    # out (the transcoder's tables), and the ones an export holds.
+    for kind, path, lost in ((skind, src, True), (dkind, dst, False)):
+        if kind not in ("jpeg", "png"):
+            continue
+        reader = getattr(g, "_jpeg_left_out" if kind == "jpeg" else "_png_left_out", None)
+        if reader is None:
+            continue
+        group = "JPEG segment" if kind == "jpeg" else "PNG chunk"
+        try:
+            items = reader(Path(path))
+        except Exception as e:
+            add(group, "inventory", "unread", f"cannot be read ({type(e).__name__}: {e})")
+            continue
+        for item in items or ():
+            add(group, str(item)[:60], "lost" if lost else "added", str(item))
+
+    # --- b. the readings, group by group: every key either side holds.
+    def empty(v):
+        return v is None or (not isinstance(v, (int, float)) and v in ("", [], {}))
+
+    def twin_holds(sv, tv, source_tv=None):
+        """The XMP twin `tv` holds the IPTC value `sv`: the same, or the
+        source's OWN XMP value kept, of which the IPTC field held the start
+        (IPTC fields have a size limit). A twin that only starts with the
+        IPTC text is no copy of it (N-6)."""
+        if sv is None or tv is None:
+            return False
+        if _same_reading(_as_list(sv), _as_list(tv)):
+            return True
+        return (source_tv is not None and _same_reading(_as_list(source_tv), _as_list(tv))
+                and str(tv).startswith(str(sv)))
+
+    fill = dict(IPTC_TO_XMP_FILL)
+    xmp_twin_of = {x: "IPTC:" + i for i, x in IPTC_TO_XMP_FILL}
+    for key in sorted(set(sread) | set(dread)):
+        if not key.startswith(_DIFF_GROUPS) or key in _STRUCTURE_KEYS:
+            continue
+        va, vb = sread.get(key), dread.get(key)
+        group = key.split(":", 1)[0]
+        if key.startswith("MakerNotes:"):
+            group = "MakerNotes"
+            if mn_state != "differ":
+                continue
+            if dkind == "tiff" and dst_page != 0 or skind == "tiff" and src_page != 0:
+                continue
+            if key.rsplit(":", 1)[-1] in _MAKER_NOTE_OFFSETS:
+                if va is not None and vb is None:
+                    add(group, key, "lost", "")
+                elif va is None and vb is not None:
+                    add(group, key, "added", "")
+                continue
+        if group == "Photoshop" and skind in ("jpeg", "png") and dkind == "jxl":
+            continue                             # round 116's IRB table judges it
+        if group.startswith("XMP-") and xmp_unread:
+            continue                             # said once above (M-1)
+        handling = _OWN_KEYS.get(key)
+        if handling in ("ignored", "history"):
+            continue                             # the History: below
+        if handling == "tokens":
+            ua, ub = _user_relation(va), _user_relation(vb)
+            if ua != ub:
+                add(group, key, "lost" if not ub else "added" if not ua else "changed",
+                    f"{_short_value(ua)} -> {_short_value(ub)}")
+            continue
+        if handling == "record":
+            va, vb = _without_record(va), _without_record(vb)
+        elif handling == "icc":
+            va, vb = _without_legacy_icc(va), _without_legacy_icc(vb)
+        if empty(va) and empty(vb):
+            continue
+        if key.startswith("IPTC:") and dkind == "jxl" and empty(vb):
+            # A JXL has no IPTC: the field is carried when its XMP twin
+            # (IPTC_TO_XMP_FILL) holds the same value.
+            twin = fill.get(key[5:])
+            tb = dread.get(twin) if twin else None
+            if twin_holds(va, tb, sread.get(twin) if twin else None):
+                continue
+            add("IPTC", key, "lost", _short_value(va) + (f" (its XMP twin {twin} holds "
+                                                         f"{_short_value(tb)})"
+                                                         if twin and tb is not None else ""))
+            continue
+        if empty(va):
+            twin = xmp_twin_of.get(key)
+            if twin and dkind == "jxl" and twin_holds(sread.get(twin, siptc.get(twin)), vb):
+                continue                         # filled from the source's IPTC
+            add(group, key, "added", _short_value(vb))
+        elif empty(vb):
+            add(group, key, "lost", _short_value(va))
+        elif not _same_reading(va, vb, exact=group.startswith("XMP-")):
+            add(group, key, "changed", f"{_short_value(va)} -> {_short_value(vb)}")
+    # The XMP as text (M-4): a value ExifTool converts on reading ("10/2500"
+    # and "1/250" are both 0.004 to it) is compared as the file stores it.
+    if not xmp_unread and "src" in xmp_text and "dst" in xmp_text:
+        smap, spre, _ = xmp_text["src"]
+        dmap, dpre, _ = xmp_text["dst"]
+        seen = {(d[0], d[1]) for d in diffs}
+        for uri, name in sorted(set(smap) & set(dmap)):
+            key = _xmp_text_key(uri, name, {**dpre, **spre})
+            group = key.split(":", 1)[0]
+            handling = _OWN_KEYS.get(key)
+            if handling in ("ignored", "history", "tokens") or (group, key) in seen:
+                continue
+            va, vb = smap[(uri, name)], dmap[(uri, name)]
+            if handling == "record":
+                va, vb = _xmp_map_text(va, _without_record), _xmp_map_text(vb, _without_record)
+            elif handling == "icc":
+                va, vb = (_xmp_map_text(va, _without_legacy_icc),
+                          _xmp_map_text(vb, _without_legacy_icc))
+            if va != vb:
+                add(group, key, "changed", f"as stored: {_short_value(va)} -> "
+                                           f"{_short_value(vb)}")
+    ha = _as_list(sread.get("XMP-xmpMM:History"))
+    hb = _as_list(dread.get("XMP-xmpMM:History"))
+    if len(hb) < len(ha) or not all(map(_same_reading, ha, hb[:len(ha)])):
+        add("XMP-xmpMM", "XMP-xmpMM:History", "changed", "the source's entries are not all kept")
+    elif any(not (isinstance(e, dict) and str(e.get("SoftwareAgent", "")).startswith(
+            str(g.TOOLKIT_NAME) + " ")) for e in hb[len(ha):]):
+        add("XMP-xmpMM", "XMP-xmpMM:History", "added", "an entry that is not this toolkit's")
+    if mn_state == "differ":
+        # M-5: the bytes, as their own kind, next to what ExifTool reads of
+        # them (it reads no unknown tag and only the size of a binary value).
+        # ExifTool moves a maker note's data and corrects its offsets when it
+        # rewrites a file, so a copy of a good maker note may differ here.
+        if (skind == "tiff" and src_page != 0) or (dkind == "tiff" and dst_page != 0):
+            mn_bytes += "; on a page whose maker note ExifTool does not read"
+        elif not any(k.startswith("MakerNotes:") for k in sread):
+            mn_bytes += "; ExifTool reads no maker note in the source"
+        add("MakerNotes", _VERIFY_MAKER_NOTE, "bytes", mn_bytes)
+    return diffs
+
+
+def _metadata_check(g, src, dst, route, pairs=None, name=None):
+    """Round 117 (report mode): compare `src` with `dst` (or each (src, dst,
+    src_page, dst_page) of `pairs`) with _metadata_diff and log ONE INFO
+    line "metadata check: N difference(s)" for the output, each difference
+    at DEBUG. Never raises while the route is not enforced
+    (_METADATA_ENFORCE): a check that cannot run is said in that line.
+    Returns the differences."""
+    label = name or Path(dst).name
+    diffs = []
+    try:
+        for s, d, sp, dp in (pairs or [(src, dst, 0, 0)]):
+            for diff in _metadata_diff(g, s, d, route, sp, dp):
+                diffs.append((dp,) + tuple(diff))
+    except Exception as e:                       # report mode: never the file's error
+        g.logger.info(f"  >metadata check: could not run ({type(e).__name__}: "
+                      f"{_short_value(str(e), 120)}) ({route}) | {label}")
+        if _METADATA_ENFORCE.get(route):
+            raise RuntimeError(f"the metadata check could not run: {e}") from e
+        return [("check", "run", "unread", str(e))]
+    g.logger.info(f"  >metadata check: {len(diffs)} difference(s) ({route}) | {label}")
+    for page, group, key, kind, detail in diffs:
+        where = f"page {page} " if page else ""
+        g.logger.debug(f"  >metadata {where}{kind}: {group} {key}"
+                       + (f": {detail}" if detail else ""))
+    if diffs and _METADATA_ENFORCE.get(route):
+        raise RuntimeError(f"metadata check: {len(diffs)} difference(s)")
+    return [d[1:] for d in diffs]
 
 
 # === Serve mode (--serve) ===

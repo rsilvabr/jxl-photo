@@ -57,6 +57,7 @@ story by theme.
 | v2.31.0 | ExifTool kept open; a decoded TIFF written once; one decode for the thumbnail and the page check, then none (the thumbnail from the image in memory); cjxl's threads shared among the encodes; the decoder's preview by a table; the delete gate's checks in parallel; ImageMagick's PNG in memory; `--serve`; `jxl_photo.py encode` (and the other script commands) dispatched before the wizard loads | 4 TIFFs archived one call each with every page checked: 16.9 → 13.2 s; 6 masters decoded: 5.1 → 4.2 s; a deleting run of 6 TIFFs: 11.3 → 9.0 s; 6 masters resized to 2048 px: 4.1 → 3.6 s; 30 JPEGs archived through one `--serve` process instead of a call each: 8.9 → 4.8 s; `jxl_photo.py encode`/`transcode --version`: 413 → 379 ms, 312 → 272 ms; since rc5 (cjxl's threads shared among the encodes, the Explorer thumbnail from the image in memory, the decoder's preview by a table), 37 varied exports with 8 workers: archived 22.3 → 17.6 s, sRGB copies 32.5 → 26.0 s, decoded 13.5 → 11.8 s; since rc6 the plain recompression too, 40 masters: 23.3 → 19.7 s |
 
 | [v2.31.1-dev7](version_history.md#v2311-dev7) | Recompressor: the delete gate's pixel checks of outputs already there (`--delete-skipped`) run in a pool, as the encoder's | 10 masters of 45 MP already recompressed, `--delete-source --delete-skipped`: 20.3 → 12.4 s (16 workers), 19.9 → 16.0 s (2 workers) |
+| [v2.31.1-dev18](version_history.md#v2311-dev18) | Every output read back and compared with its source (the metadata check): a cost, not a gain | 0.04-0.12 s per output with ExifTool kept open |
 
 ## The starting design
 
@@ -283,6 +284,16 @@ a photo passes through several of them. The toolkit starts as few as it can:
   disk, so a profile is tested once, not once per photo (v1.7.1); the master's
   tags a copy needs come from one ExifTool process instead of up to four
   (v2.30.2).
+
+### The metadata check
+
+An output is read back and compared with its source (the conversions that
+run no check are listed in [troubleshooting.md](troubleshooting.md)).
+It costs one ExifTool reading of both files per output, on the kept-open
+ExifTool, and a read of the EXIF directories in Python (the IFDs only, never
+the pixel data). Measured 2026-12-08: 0.035 s for a 77 MB TIFF and its
+master, 0.12 s for a 6 MB TIFF with IPTC and a maker note, 0.45 s for the
+first file of a run (ExifTool starting).
 
 ## Less written to disk
 

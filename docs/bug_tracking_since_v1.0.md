@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #954.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #955.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-117 — every output read back: the metadata check, report mode](#round-117--every-output-read-back-the-metadata-check-report-mode-2026-12-08) | 2026-12-08 | v2.31.1-dev18 (not published) | #954 (1) |
 | [Round-116 — what a conversion leaves out is said per file and keeps the source](#round-116--what-a-conversion-leaves-out-is-said-per-file-and-keeps-the-source-2026-12-08) | 2026-12-08 | v2.31.1-dev17 (not published), v2.31.1-rc1 | #948–#953 (6) |
 | [Round-115 — the master's integrity record, and the sBIT tolerance](#round-115--the-masters-integrity-record-and-the-sbit-tolerance-2026-12-08) | 2026-12-08 | v2.31.1-dev16 (not published), v2.31.1-rc1 | #946–#947 (2) |
 | [Round-114 — damaged JPEGs and PNGs in the transcoder, and the pixels before its deletes](#round-114--damaged-jpegs-and-pngs-in-the-transcoder-and-the-pixels-before-its-deletes-2026-12-07) | 2026-12-07 | v2.31.1-dev15 (not published), v2.31.1-rc1 | #942–#945 (4) |
@@ -134,6 +135,38 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-117 — every output read back: the metadata check, report mode (2026-12-08)
+
+Round 117 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, the base of
+U-29). One function in the common module (`_metadata_diff`) compares an
+output with its source by reading both files: the EXIF directories raw
+(type, count and bytes, both ways), ONE ExifTool reading for XMP, IPTC,
+Photoshop and the maker note, and an inventory (tokens, blocks, ICC, pages,
+round 116's segments and chunks). The four scripts call it after each output
+(`_metadata_check`) and log one INFO line; no verdict depends on it yet
+(`_METADATA_ENFORCE`). Pinned by
+`tests/test_crossfix_r117_metadata_verifier.py` (hostile folders, real
+codecs): one test per compared unit that changes only that unit (a unit
+without one fails the walk over `_VERIFIER_UNITS`), the key format of a real
+reading, the three kinds, fail closed, and the cross-review's findings A-2a,
+A-2b, A-3a, A-3b, A-4a, A-4b, B-2a, B-4a, B-4b, C-1, C-2b and C-4c as
+`xfail(strict=True)` -- the round that fixes each one removes its mark. Every
+test fails on 6bc2695. The round's check (ACCEPTED WITH FIXES) found five
+blind spots, closed in the same commit, each with a test built from the
+check's counterexample that gives an empty list on the first version of the
+check: an XMP ExifTool cannot parse read as "no XMP" (M-1), the structure
+tokens never compared (M-2), a profile held only in a JXL's codestream (M-3),
+XMP values compared as numbers (M-4), a maker note compared only through
+ExifTool's reading (M-5: its bytes are now a difference of their own); also a
+route the check did not know ("image->jxl", N-9), a field added inside an
+XMP struct, a second IPTC record, an XMP or profile too large to load, and an
+XMP twin that only starts with the IPTC text.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 954 | U-29 (base): a metadata write counted as done when ExifTool's or cjxl's exit code said so, and no conversion read its output back. ExifTool rewrites the EXIF values it copies, adds the tags the standard calls mandatory and leaves out the ones it does not know, all with exit code 0, so twelve such differences went unseen on four routes (the cross-review's A, B and C parts). Each output is now compared with its source tag by tag and the count is logged; report mode, the fixes and the verdicts come in rounds 118-121. | jxl_photo_common.py (`_metadata_diff`, `_metadata_check`, `_exif_dirs`), all four scripts | Fixed (report mode) |
 
 ## Round-116 — what a conversion leaves out is said per file and keeps the source (2026-12-08)
 

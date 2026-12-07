@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-rc1"
+TOOLKIT_VERSION = "2.31.1-dev18"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1521,6 +1521,9 @@ _jbrd_box_state = _common._jbrd_box_state
 CODESUM_PREFIX = _common.CODESUM_PREFIX
 def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
 def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
+# Round 117 (U-29): the metadata verifier, in report mode (common).
+def _metadata_diff(*a, **k): return _common._metadata_diff(_G, *a, **k)
+def _metadata_check(*a, **k): return _common._metadata_check(_G, *a, **k)
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
 
@@ -3937,6 +3940,17 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             if _written_problem:
                 raise RuntimeError(f"output TIFF failed the integrity check "
                                    f"({_written_problem})")
+            # Round 117 (U-29, report mode): what each page of the TIFF
+            # carries of its JXL, tag by tag: one INFO line for the TIFF, no
+            # verdict (round 124). A page the decoder rebuilt (A-026) has no
+            # JXL; 'none' mode copies the EXIF alone on purpose.
+            if meta_ok and strategy != 'none':
+                _jxl_of = {(e[1], e[2]): e[0] for e in page_entries}
+                _metadata_check(main_jxl, write_path, "jxl->tiff", name=final_path.name,
+                                pairs=[(_jxl_of[(pa[1], pa[2])], write_path, 0, i)
+                                       for i, pa in enumerate(page_arrays)
+                                       if pa[1] not in _rebuilt_pos
+                                       and (pa[1], pa[2]) in _jxl_of])
 
             if not meta_ok:
                 # The pixels are fine, but the JXL holds metadata that did NOT

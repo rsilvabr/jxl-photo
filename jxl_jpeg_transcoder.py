@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-rc1"
+TOOLKIT_VERSION = "2.31.1-dev18"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2048,6 +2048,9 @@ _codesum_token = _common._codesum_token
 def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
 def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
 def _own_codesum_problem(*a, **k): return _common._own_codesum_problem(_G, *a, **k)
+# Round 117 (U-29): the metadata verifier, in report mode (common).
+def _metadata_diff(*a, **k): return _common._metadata_diff(_G, *a, **k)
+def _metadata_check(*a, **k): return _common._metadata_check(_G, *a, **k)
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
 
@@ -5579,6 +5582,15 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             _cs_own = _own_codesum_problem(write_path)
             if _cs_own:
                 raise RuntimeError(_cs_own)
+            # Round 117 (U-29, report mode): what the JXL carries of its
+            # JPEG/PNG, tag by tag: one INFO line, no verdict (round 124).
+            # Never on the jbrd route: that archive is the JPEG bit for bit.
+            # The route by the source's content, as cjxl read it (A-020):
+            # a kind it could not name gave a route the verifier did not know
+            # (N-9 of round 117's check).
+            _metadata_check(src_path, write_path,
+                            "jpeg->jxl" if is_jpeg_input else "png->jxl",
+                            name=final_path.name)
         jbrd_lines = bool(STORE_MD5 and src_md5 and _jb_final)
         if jbrd_lines:
             # Hashed AFTER reorder_jxl_boxes + the integrity check, so it is
@@ -8800,6 +8812,12 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
         # well-formed file).
         if not _verify_file_integrity(actual_out):
             raise RuntimeError("decode returned 0 but the output failed the integrity check")
+        # Round 117 (U-29, report mode): what the export carries of its JXL,
+        # tag by tag: one INFO line, no verdict (round 124).
+        _metadata_check(jxl_path, actual_out,
+                        ("jxl->png" if is_png else "jxl->jpeg")
+                        + (":derived" if marks_derivative else ""),
+                        name=final_path.name)
 
         if _promote_local:
             _swap_into_place(actual_out, final_path)

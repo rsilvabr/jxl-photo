@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-rc1"
+TOOLKIT_VERSION = "2.31.1-dev18"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2188,6 +2188,9 @@ _codesum_tokens_of = _common._codesum_tokens_of
 def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
 def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
 def _own_codesum_problem(*a, **k): return _common._own_codesum_problem(_G, *a, **k)
+# Round 117 (U-29): the metadata verifier, in report mode (common).
+def _metadata_diff(*a, **k): return _common._metadata_diff(_G, *a, **k)
+def _metadata_check(*a, **k): return _common._metadata_check(_G, *a, **k)
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 def _read_creator_and_relation(*a, **k): return _common._read_creator_and_relation(_G, *a, **k)
 
@@ -5590,6 +5593,13 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 _cs_why = _own_codesum_problem(write_path)
                 if _cs_why:
                     raise RuntimeError(_cs_why)
+            # Round 117 (U-29, report mode): what the master carries of its
+            # TIFF page, tag by tag (_metadata_diff): one INFO line, the
+            # differences at DEBUG, no verdict (round 124 makes it one).
+            if not STRIP_METADATA:
+                _metadata_check(tiff_path, write_path, "tiff->jxl",
+                                pairs=[(tiff_path, write_path, page_idx, 0)],
+                                name=final_path.name)
 
             # --verify-roundtrip without a deletion (_VERIFY_EACH_PAGE, v2.31.0),
             # or with one for a TIFF MASTER_MAX_DISTANCE keeps (_verify_page_here):

@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev18](#v2311-dev18) | 2026-12-08 | Development version, not published (tag only). A conversion reads back the file it wrote and compares its metadata with its source's, tag by tag, and says how many differences it found in the log; a report only, nothing is refused, kept or deleted for it (#954). |
 | [v2.31.1-rc1](#v2311-rc1) | 2026-12-08 | Pre-release. Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; a JPEG, PNG or JXL is deleted only after its pixels are compared; what a conversion leaves out is said per file and keeps the source; a file that could not be read is never taken for one without a mark; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish; the wizard says and sends what the script does; everything in the seventeen development versions (#765–#953) |
 | [v2.31.1-dev17](#v2311-dev17) | 2026-12-08 | Development version, not published (tag only). What a lossy JPEG or PNG → JXL does not carry (a comment, a phone's own APP segments, Photoshop resources other than IPTC, images an MPF index does not call previews; a PNG's `pHYs`, `tIME` or text chunks) and what a TIFF's JXL does not hold (layers, a Photoshop block over 4 KB, DNG private data) is said per file and keeps the source; a lossy ICC blob is compared in its own profile (#948–#953). |
 | [v2.31.1-dev16](#v2311-dev16) | 2026-12-08 | Development version, not published (tag only). Every JXL encoded from pixels carries an integrity record of its picture data (`jxlphoto-codesum`): a master changed on the disk since it was written is an error, never decoded, replaced in place or taken as proof for a delete; a 16-bit PNG with `sBIT` of 1 or 2 bits is compared exactly (#946–#947). |
@@ -136,6 +137,44 @@ GitHub release notes before v1.8.2:
 [v1.7.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.1) ·
 [v1.7.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.0).
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
+
+---
+
+## v2.31.1-dev18
+
+**Not published: a development version** (2026-12-08), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev18` in
+its `xmpMM:History`. Since v2.31.1-rc1 -- round 117 of the cross-review
+fixes, a metadata check that only reports:
+
+- After each conversion the script reads the file it wrote and its source
+  and compares their metadata tag by tag: the EXIF directories as stored
+  (each tag's type, count and bytes, both ways, so a tag added shows as well
+  as a tag lost), the XMP, IPTC, Photoshop and maker-note fields as ExifTool
+  reads them, the TIFF tags carried as `jxlphoto-tifftag` tokens, the ICC
+  profile, the page count, and the JPEG segments and PNG chunks a lossy
+  conversion leaves out. One INFO line per output says how many differences
+  it found (`metadata check: N difference(s) (<route>)`); the log file's
+  DEBUG lines name each one.
+- Nothing else changes: no file is refused, kept or deleted because of it.
+  The differences it finds today -- EXIF values rewritten by ExifTool's copy,
+  tags it adds or leaves out, a page's own tags in a multi-page TIFF, a maker
+  note rebuilt by the lossy JPEG route, XMP copied by name -- are fixed in the
+  next rounds, which then make the check a verdict route by route.
+- About 0.04-0.12 s per output with ExifTool kept open (two real TIFFs of 6
+  and 77 MB and their masters, measured 2026-12-08).
+- After the round's check, the check sees more: an XMP packet ExifTool cannot
+  read is a difference ("unread"), not "no XMP"; an XMP value is compared as
+  the text the file stores (`10/2500` against `1/250`, `15.10` against
+  `15.1`); the toolkit's structure tokens (bit depth, grey, SubfileType,
+  extra samples, page index and count) are held to the TIFF page and kept
+  from one JXL to the next; a profile that lives only in a JXL's codestream is
+  compared by its colour encoding, or said "cannot compare"; a maker note
+  whose bytes differ is said as such, next to what ExifTool reads of it; a
+  route the check does not know is a difference, and the transcoder no
+  longer names one ("image->jxl"). Not every conversion runs the check: the
+  lossless JPEG archive, `--strip`, the decoder's `none` mode and a file
+  whose metadata copy failed do not.
 
 ---
 
