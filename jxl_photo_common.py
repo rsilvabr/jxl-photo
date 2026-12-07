@@ -25,6 +25,7 @@ are the scripts' (a function here reaches them as g.np, g.Image, ...).
 
 import atexit
 import base64
+import collections
 import contextlib
 import hashlib
 import io
@@ -45,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev13"
+TOOLKIT_VERSION = "2.31.1-dev14"
 
 
 class Script:
@@ -7679,14 +7680,504 @@ def _canon_for_compare(g, a):
     promotes 8-bit to 16-bit with *257; djxl gives back 2D for a grayscale JXL.
     Squeeze the single-channel axis away on both so a grayscale page compares
     as (H, W) either way.
+
+    Only uint8 and uint16 are compared (U-32, round 113): any other dtype
+    raises TypeError. A cast of a float page (0..1) or of signed samples to
+    uint16 gave numbers that are not the picture — a float TIFF of values
+    below 1 became all zeros and matched a black JXL "pixel-identical". The
+    callers run this inside the try that turns a failure into "could not
+    verify" (no verdict: the source is kept, the JXL is never renamed).
     """
+    if a.dtype not in (g.np.uint8, g.np.uint16):
+        raise TypeError(f"cannot compare {a.dtype} samples (uint8 or uint16 only)")
     if a.ndim == 3 and a.shape[2] == 1:
         a = a[:, :, 0]
     if a.dtype == g.np.uint8:
         return a.astype(g.np.uint16) * 257
-    if a.dtype != g.np.uint16:
-        return a.astype(g.np.uint16)
     return a
+
+
+# ---------------------------------------------------------------------------
+# A TIFF read with the standard library only (round 113: U-01, U-05, U-11)
+# ---------------------------------------------------------------------------
+# Ported from tiff-workflow's tiff_workflow/tiffraw.py (read_structure,
+# _read_ifd, numbers, _chunks, _inflated_size, check_deflate; its audit
+# rounds 36-37). The two repositories do not import each other: a fix in one
+# is ported to the other by hand.
+#
+# Why: tifffile pads a strip that is cut short or holds no bytes with zeros,
+# and a chain of pages whose next IFD lies outside the file ends early — both
+# only on tifffile's own logger, never as an exception. The encoder read such
+# a TIFF, archived the black bands or fewer pages, compared the JXL with the
+# SAME zeros read again ("pixel-identical") and deleted the TIFF; the decoder
+# accepted a TIFF it wrote that tifffile "opens". This reader is the witness
+# that is not the tool of the path: anything it does not understand is a
+# _RawTiffError, and no other exception leaves it (fail closed).
+#
+# It never follows SubIFDs (330) nor the EXIF/GPS/Interop pointers: only the
+# main chain of IFDs, one per page (_raw_ifd reads one of those on request).
+
+_RAW_TIFF_MAX_VALUE = 64 * 1024 * 1024     # larger values keep offset + size only
+_RAW_TIFF_MAX_PAGES = 65535
+# Bytes per element of each TIFF field type (TIFF 6.0 + BigTIFF).
+_RAW_TIFF_TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8,
+                        11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8}
+_RAW_TIFF_STRUCT = {1: "B", 3: "H", 4: "I", 6: "b", 8: "h", 9: "i", 11: "f", 12: "d",
+                    13: "I", 16: "Q", 17: "q", 18: "Q"}
+_RAW_TIFF_DEFLATE = (8, 32946)
+
+
+class _RawTiffError(Exception):
+    """The file is not a TIFF _raw_tiff can vouch for: damaged, cut short, or a
+    structure it does not understand."""
+
+
+# type, count, value (bytes as stored, None when larger than
+# _RAW_TIFF_MAX_VALUE), offset (where the value starts), size (bytes).
+_RawTag = collections.namedtuple("_RawTag", "type count value offset size")
+# offset of the IFD, where the pointer to it is stored, {code: _RawTag}, the
+# IFD's next pointer (0 at the end of the chain).
+_RawPage = collections.namedtuple("_RawPage", "offset pointer_at tags next_offset")
+# "<" (II) or ">" (MM), BigTIFF or not, [_RawPage] in chain order, file size.
+_RawTiff = collections.namedtuple("_RawTiff", "byteorder bigtiff pages file_size")
+
+
+def _raw_read_at(f, offset, size, file_size):
+    if offset < 0 or size < 0 or offset + size > file_size:
+        raise _RawTiffError(f"a value at byte {offset} (+{size}) lies outside the file "
+                            f"({file_size} bytes)")
+    f.seek(offset)
+    data = f.read(size)
+    if len(data) != size:
+        raise _RawTiffError(f"short read at byte {offset}")
+    return data
+
+
+def _raw_tiff(path):
+    """The main chain of IFDs of a TIFF (classic or BigTIFF) as a _RawTiff.
+    _RawTiffError on anything it does not understand: a bad header, an IFD or a
+    value outside the file, a loop in the chain, more than
+    _RAW_TIFF_MAX_PAGES pages — and on any other failure of the read (no other
+    exception escapes)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            file_size = f.tell()
+            head = _raw_read_at(f, 0, 8, file_size) if file_size >= 8 else b""
+            if len(head) < 8 or head[:2] not in (b"II", b"MM"):
+                raise _RawTiffError("not a TIFF (no II/MM header)")
+            bo = "<" if head[:2] == b"II" else ">"
+            magic = struct.unpack(bo + "H", head[2:4])[0]
+            if magic == 42:
+                bigtiff = False
+                first = struct.unpack(bo + "I", head[4:8])[0]
+                pointer_at = 4
+            elif magic == 43:
+                bigtiff = True
+                more = _raw_read_at(f, 8, 8, file_size)
+                if struct.unpack(bo + "H", head[4:6])[0] != 8:
+                    raise _RawTiffError("BigTIFF with an offset size other than 8")
+                first = struct.unpack(bo + "Q", more)[0]
+                pointer_at = 8
+            else:
+                raise _RawTiffError(f"not a TIFF (magic {magic})")
+            pages = []
+            seen = set()
+            offset = first
+            while offset:
+                if offset in seen:
+                    raise _RawTiffError(f"the chain of pages loops (page {len(pages) + 1} "
+                                        f"points back at byte {offset})")
+                if len(pages) >= _RAW_TIFF_MAX_PAGES:
+                    raise _RawTiffError(f"more than {_RAW_TIFF_MAX_PAGES} pages")
+                seen.add(offset)
+                try:
+                    page = _raw_ifd(f, bo, bigtiff, offset, pointer_at, file_size)
+                except _RawTiffError as e:
+                    raise _RawTiffError(f"page {len(pages) + 1}: {e}") from e
+                pages.append(page)
+                pointer_at = page.offset + (8 + 20 * len(page.tags) if bigtiff
+                                            else 2 + 12 * len(page.tags))
+                offset = page.next_offset
+            if not pages:
+                raise _RawTiffError("no page (the first IFD offset is 0)")
+            return _RawTiff(bo, bigtiff, pages, file_size)
+    except (_RawTiffError, MemoryError):
+        # Out of memory says nothing about the file: never "damaged".
+        raise
+    except OSError as e:
+        raise _RawTiffError(f"cannot read the file ({e})") from e
+    except Exception as e:
+        raise _RawTiffError(f"cannot parse the file ({type(e).__name__}: {e})") from e
+
+
+def _raw_ifd(f, bo, bigtiff, offset, pointer_at, file_size):
+    """One IFD at `offset` of the open file `f` as a _RawPage (also the reader
+    of an ExifIFD, GPS or Interop IFD). _RawTiffError when it does not parse."""
+    if bigtiff:
+        n = struct.unpack(bo + "Q", _raw_read_at(f, offset, 8, file_size))[0]
+        entry_size, head_size, ptr_size = 20, 8, 8
+    else:
+        n = struct.unpack(bo + "H", _raw_read_at(f, offset, 2, file_size))[0]
+        entry_size, head_size, ptr_size = 12, 2, 4
+    if n == 0 or n > 4096:
+        raise _RawTiffError(f"the IFD at byte {offset} has {n} entries")
+    raw = _raw_read_at(f, offset + head_size, n * entry_size + ptr_size, file_size)
+    tags = {}
+    for i in range(n):
+        e = raw[i * entry_size:(i + 1) * entry_size]
+        if bigtiff:
+            code, typ, count = struct.unpack(bo + "HHQ", e[:12])
+            field = e[12:20]
+            inline_max = 8
+        else:
+            code, typ, count = struct.unpack(bo + "HHI", e[:8])
+            field = e[8:12]
+            inline_max = 4
+        if typ not in _RAW_TIFF_TYPE_SIZES:
+            raise _RawTiffError(f"tag {code} of the IFD at byte {offset} has an unknown "
+                                f"type {typ}")
+        size = count * _RAW_TIFF_TYPE_SIZES[typ]
+        entry_at = offset + head_size + i * entry_size
+        if size <= inline_max:
+            value = field[:size]
+            at = entry_at + (12 if bigtiff else 8)
+        else:
+            at = struct.unpack(bo + ("Q" if bigtiff else "I"), field)[0]
+            if at + size > file_size:
+                raise _RawTiffError(f"tag {code} points outside the file")
+            value = (_raw_read_at(f, at, size, file_size)
+                     if size <= _RAW_TIFF_MAX_VALUE else None)
+        if code in tags:
+            raise _RawTiffError(f"tag {code} twice in the IFD at byte {offset}")
+        tags[code] = _RawTag(typ, count, value, at, size)
+    nxt = struct.unpack(bo + ("Q" if bigtiff else "I"), raw[n * entry_size:])[0]
+    if nxt and nxt + head_size > file_size:
+        raise _RawTiffError(f"the next page's IFD offset ({nxt}) lies outside the file "
+                            f"({file_size} bytes): the chain of pages is cut")
+    return _RawPage(offset, pointer_at, tags, nxt)
+
+
+def _raw_numbers(tag, byteorder):
+    """The values of a numeric tag as Python numbers (a RATIONAL as a float);
+    None for a type that is not a number (ASCII, UNDEFINED) or a value not
+    loaded."""
+    if tag.value is None:
+        return None
+    if tag.type in (5, 10):
+        fmt = "I" if tag.type == 5 else "i"
+        vals = struct.unpack(byteorder + fmt * (2 * tag.count), tag.value)
+        out = []
+        for i in range(0, len(vals), 2):
+            num, den = vals[i], vals[i + 1]
+            out.append(num / den if den else float("nan") if num else 0.0)
+        return out
+    code = _RAW_TIFF_STRUCT.get(tag.type)
+    if code is None:
+        return None
+    return list(struct.unpack(byteorder + code * tag.count, tag.value))
+
+
+def _raw_ints(page, code, byteorder, default=None):
+    t = page.tags.get(code)
+    if t is None:
+        return default
+    vals = _raw_numbers(t, byteorder)
+    if vals is None:
+        raise _RawTiffError(f"tag {code} is not a number")
+    return [int(v) for v in vals]
+
+
+def _raw_segments(page, bo, idx):
+    """[(offset, byte count, decoded bytes the segment must give at least, or
+    None when that cannot be said)] of a page's strips or tiles.
+    _RawTiffError when their number is not what the page's size asks for."""
+    width = _raw_ints(page, 256, bo)
+    height = _raw_ints(page, 257, bo)
+    if not width or not height:
+        raise _RawTiffError(f"page {idx + 1} has no size")
+    w, h = width[0], height[0]
+    if w <= 0 or h <= 0:
+        raise _RawTiffError(f"page {idx + 1} is {w}x{h}")
+    spp = (_raw_ints(page, 277, bo, [1]) or [1])[0]
+    bits = _raw_ints(page, 258, bo, [1]) or [1]
+    if len(bits) == 1 and spp > 1:
+        bits = bits * spp
+    if len(bits) != spp:
+        raise _RawTiffError(f"page {idx + 1}: {len(bits)} BitsPerSample values for "
+                            f"{spp} samples")
+    planar = (_raw_ints(page, 284, bo, [1]) or [1])[0]
+    planes = spp if planar == 2 else 1
+    # YCbCr with subsampling stores fewer bytes than width x height x samples:
+    # the count is checked, the size is not.
+    photometric = (_raw_ints(page, 262, bo, [2]) or [2])[0]
+    sub = _raw_ints(page, 530, bo, [2, 2]) if photometric == 6 else [1, 1]
+    sized = list(sub[:2]) == [1, 1]
+    if 322 in page.tags or 323 in page.tags:
+        tile_w = _raw_ints(page, 322, bo)
+        tile_h = _raw_ints(page, 323, bo)
+        if not tile_w or not tile_h or tile_w[0] <= 0 or tile_h[0] <= 0:
+            raise _RawTiffError(f"page {idx + 1}: TileWidth/TileLength missing or not positive")
+        tw_, tl = tile_w[0], tile_h[0]
+        offsets = _raw_ints(page, 324, bo)
+        counts = _raw_ints(page, 325, bo)
+        if offsets is None or counts is None:
+            raise _RawTiffError(f"page {idx + 1}: a tiled page without its tile offsets "
+                                f"or byte counts")
+        across = -(-w // tw_)
+        down = -(-h // tl)
+        if len(offsets) != across * down * planes or len(counts) != len(offsets):
+            raise _RawTiffError(f"page {idx + 1}: {len(offsets)} tile offsets and "
+                                f"{len(counts)} byte counts for "
+                                f"{across}x{down}x{planes} tiles")
+        out = []
+        for i, (o, c) in enumerate(zip(offsets, counts)):
+            plane_bits = bits[i // (across * down)] if planar == 2 else sum(bits)
+            out.append((o, c, (-(-tw_ * plane_bits // 8) * tl) if sized else None))
+        return out
+    rps = (_raw_ints(page, 278, bo, [h]) or [h])[0]
+    rps = min(max(rps, 1), h)
+    offsets = _raw_ints(page, 273, bo)
+    counts = _raw_ints(page, 279, bo)
+    if offsets is None or counts is None:
+        raise _RawTiffError(f"page {idx + 1}: no strip offsets or byte counts")
+    per_plane = -(-h // rps)
+    if len(offsets) != per_plane * planes or len(counts) != len(offsets):
+        raise _RawTiffError(f"page {idx + 1}: {len(offsets)} strip offsets and "
+                            f"{len(counts)} byte counts for {per_plane}x{planes} strips")
+    out = []
+    for i, (o, c) in enumerate(zip(offsets, counts)):
+        plane_bits = bits[i // per_plane] if planar == 2 else sum(bits)
+        row = -(-w * plane_bits // 8)
+        rows = min(rps, h - (i % per_plane) * rps)
+        out.append((o, c, row * rows if sized else None))
+    return out
+
+
+def _raw_inflated_size(f, at, count, chunk, idx, k):
+    """The bytes the Deflate stream of `count` bytes at `at` inflates to; it
+    must reach its end (zlib then checks its Adler-32)."""
+    d = zlib.decompressobj()
+    total = 0
+    left = count
+    f.seek(at)
+    try:
+        while left > 0 and not d.eof:
+            data = f.read(min(chunk, left))
+            if not data:
+                raise _RawTiffError(f"page {idx + 1}: strip/tile {k} is cut short")
+            left -= len(data)
+            while data and not d.eof:
+                total += len(d.decompress(data, chunk))
+                data = d.unconsumed_tail
+        while not d.eof:
+            out = d.decompress(d.unconsumed_tail, chunk)
+            if not out:
+                break
+            total += len(out)
+        if not d.eof:
+            total += len(d.flush())
+    except zlib.error as e:
+        raise _RawTiffError(f"page {idx + 1}: strip/tile {k} does not inflate ({e})") from e
+    if not d.eof:
+        raise _RawTiffError(f"page {idx + 1}: the Deflate stream of strip/tile {k} has no end")
+    return total
+
+
+def _raw_jpeg_cut(f, at, count, file_size):
+    """A JPEG strip/tile (compression 7) is a whole JPEG stream, SOI ... EOI
+    (abbreviated when JPEGTables holds the tables, still SOI ... EOI). libjpeg
+    decodes a cut one with a grey fill and tifffile says nothing (round 113,
+    B-2), so a missing start or end marker is damage. Zero bytes after the
+    EOI (a writer's padding) are allowed. It finds a cut, not damage inside
+    the stream."""
+    head = _raw_read_at(f, at, min(2, count), file_size)
+    n = min(_RAW_JPEG_TAIL, count)
+    tail = _raw_read_at(f, at + count - n, n, file_size)
+    return head != b"\xff\xd8" or not tail.rstrip(b"\0").endswith(b"\xff\xd9")
+
+
+_RAW_JPEG_TAIL = 512    # bytes read at a JPEG strip's end (EOI after padding)
+
+
+def _raw_page_problem(f, s, idx, page, inflate, chunk):
+    bo = s.byteorder
+    comp = (_raw_ints(page, 259, bo, [1]) or [1])[0]
+    if comp == 6 and 273 not in page.tags and 324 not in page.tags:
+        # Old-style JPEG with only JPEGInterchangeFormat: the stream is there.
+        at = (_raw_ints(page, 513, bo) or [None])[0]
+        n = (_raw_ints(page, 514, bo) or [None])[0]
+        if at is None or not n or at + n > s.file_size:
+            return f"page {idx + 1}: its old-style JPEG stream is missing or outside the file"
+        return None
+    for k, (at, count, need) in enumerate(_raw_segments(page, bo, idx)):
+        if count <= 0:
+            return f"page {idx + 1}: strip/tile {k} holds no bytes (byte count 0)"
+        if at <= 0 or at + count > s.file_size:
+            return (f"page {idx + 1}: strip/tile {k} lies outside the file (bytes {at} to "
+                    f"{at + count}, the file has {s.file_size})")
+        if comp == 7 and _raw_jpeg_cut(f, at, count, s.file_size):
+            return (f"page {idx + 1}: JPEG strip/tile {k} is cut short (no start or "
+                    f"end marker)")
+        if comp == 1 and need is not None and count < need:
+            return (f"page {idx + 1}: uncompressed strip/tile {k} holds {count} bytes, "
+                    f"{need} expected")
+        if inflate and comp in _RAW_TIFF_DEFLATE:
+            got = _raw_inflated_size(f, at, count, chunk, idx, k)
+            if need is not None and got < need:
+                return (f"page {idx + 1}: strip/tile {k} inflates to {got} bytes, "
+                        f"{need} expected")
+    return None
+
+
+def _tiff_structure_problem(path, inflate=True, chunk=1 << 20):
+    """Why the TIFF at `path` is damaged or cut short, or None — read by
+    _raw_tiff, never by tifffile (the reader that pads what is missing):
+
+    a. the chain of pages reads to its end (each next IFD inside the file, no
+       loop);
+    b. on every page, as many strips/tiles as its size, RowsPerStrip/tile and
+       planes ask for, each with a byte count above 0 and inside the file;
+    c. uncompressed (1): each strip/tile holds at least the bytes of its rows
+       (the last strip may be partial);
+    d. Deflate (8, 32946), with `inflate`: each strip/tile inflates to its
+       end (the Adler-32 checked) and to at least those bytes;
+    e. JPEG (7): each strip/tile starts with SOI and ends with EOI (a cut
+       one decodes with a grey fill and tifffile says nothing);
+    f. other compressions (LZW, PackBits...): (a) and (b) only — the rest is
+       tifffile's, read in _tifffile_strict.
+
+    `inflate=False` is the cheap form (headers and strip tables, and the two
+    ends of each JPEG strip; no Deflate stream read). A file that cannot be read at all is a sentence too (fail
+    closed); MemoryError is raised (out of memory is not a damaged file —
+    every caller then fails closed with its own error). Nothing is kept in
+    memory but one chunk."""
+    try:
+        s = _raw_tiff(path)
+        with open(path, "rb") as f:
+            for idx, page in enumerate(s.pages):
+                problem = _raw_page_problem(f, s, idx, page, inflate, chunk)
+                if problem:
+                    return problem
+        return None
+    except _RawTiffError as e:
+        return str(e)
+    except MemoryError:
+        raise           # says nothing about the file; every caller fails closed
+    except OSError as e:
+        return f"the file could not be read ({e})"
+    except Exception as e:
+        return f"the TIFF could not be parsed ({type(e).__name__}: {e})"
+
+
+# What tifffile logs about a page's TEXT, not its pixels: a text tag
+# (ImageDescription, Software...) whose bytes are neither UTF-8 nor cp1252 —
+# Shift-JIS, for one (U+677E starts with 0x8F) — is kept as bytes with this line
+# (tifffile 2026.11.26: TiffTag and read_tags). A sound file; every other
+# record still counts (fail closed: the list stays short and explicit).
+_TIFFFILE_BENIGN = ("coercing invalid ASCII to bytes",)
+
+
+# tifffile's own logger, watched (round 113). tifffile says "truncated strip",
+# "segments with zero byte count", "invalid page offset", "corrupted tag list"
+# ONLY there, and decodes the segments of a page in a thread pool of its own:
+# a record can be tied to a file only when the page is decoded in the thread
+# that asked (asarray(maxworkers=1), measured with tifffile 2026.11.26). The
+# handler is on the logger only while some thread is inside _tifffile_strict;
+# a record of WARNING or above from a thread that is not inside one is
+# counted in _TIFFFILE_WATCH.unattributed (the encoder says so at the end).
+# A record in _TIFFFILE_BENIGN is dropped before either.
+class _TifffileWatch(logging.Handler):
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.boxes = {}             # thread ident -> [lists of messages]
+        self.unattributed = 0
+        self.users = 0
+        self.guard = threading.Lock()
+
+    def emit(self, record):
+        try:
+            msg = re.sub(r"^<[^>]*>\s*", "", record.getMessage())
+        except Exception:
+            msg = str(record.msg)
+        if msg.startswith(_TIFFFILE_BENIGN):
+            return
+        with self.guard:
+            boxes = self.boxes.get(record.thread)
+            if boxes:
+                for box in boxes:
+                    box.append(msg)
+            else:
+                self.unattributed += 1
+
+
+_TIFFFILE_WATCH = _TifffileWatch()
+
+
+@contextlib.contextmanager
+def _tifffile_strict():
+    """Collect what tifffile logs (WARNING or above) in THIS thread while the
+    block runs; yields the list. The caller decides what a message means
+    (every caller of the toolkit: the file is damaged)."""
+    me = threading.get_ident()
+    box = []
+    w = _TIFFFILE_WATCH
+    with w.guard:
+        w.boxes.setdefault(me, []).append(box)
+        w.users += 1
+        if w.users == 1:
+            logging.getLogger("tifffile").addHandler(w)
+    try:
+        yield box
+    finally:
+        with w.guard:
+            mine = w.boxes.get(me) or []
+            # By identity: two nested blocks with the same messages are
+            # equal lists, and list.remove would take the outer one.
+            mine[:] = [b for b in mine if b is not box]
+            if not mine:
+                w.boxes.pop(me, None)
+            w.users -= 1
+            if w.users == 0:
+                logging.getLogger("tifffile").removeHandler(w)
+
+
+def _tifffile_unattributed(reset=False):
+    """How many tifffile records no _tifffile_strict block could claim (since
+    the last reset)."""
+    w = _TIFFFILE_WATCH
+    with w.guard:
+        n = w.unattributed
+        if reset:
+            w.unattributed = 0
+    return n
+
+
+class _TifffileLogged(RuntimeError):
+    """tifffile logged a problem (WARNING or above) while it read a page: the
+    file is damaged (a strip padded with zeros, a chain of pages cut)."""
+
+
+def _page_array_strict(tif, page_idx, compression=None):
+    """tif.pages[page_idx].asarray(), where what tifffile only LOGS is an error.
+
+    Compression 1, 8 or 32946: the plain read — _tiff_structure_problem
+    already proved every strip there (and the pool decode is faster). Any
+    other compression: decoded in this thread (maxworkers=1) inside
+    _tifffile_strict, and a record raises _TifffileLogged("tifffile: ...")."""
+    page = tif.pages[page_idx]
+    if compression is None:
+        try:
+            compression = int(page.compression)
+        except (TypeError, ValueError):
+            compression = -1
+    if compression in (1,) + _RAW_TIFF_DEFLATE:
+        return page.asarray()
+    with _tifffile_strict() as said:
+        arr = page.asarray(maxworkers=1)
+    if said:
+        raise _TifffileLogged(f"tifffile: {said[0]}")
+    return arr
 
 
 def _compare_stats(g, src, dec):

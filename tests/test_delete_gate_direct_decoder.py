@@ -47,7 +47,10 @@ def _recorded_run(tmp_path, monkeypatch):
     masters = _master(tmp_path)
     out = tmp_path / HOSTILE / "TIFF_restored"
     seen = {}
-    monkeypatch.setattr(dec, "_delete_decoded_sources", lambda *a: seen.setdefault("args", a))
+    # The gate gets the run's arguments AND the record of the pixels the
+    # run wrote (round 113: _written_pixsums, emptied when the run ends).
+    monkeypatch.setattr(dec, "_delete_decoded_sources",
+                        lambda *a: seen.setdefault("args", (a, dict(dec._written_pixsums))))
     monkeypatch.setattr(sys, "argv", [
         "jxl_tiff_decoder.py", str(masters), str(out), "--mode", "0", "--workers", "1",
         "--delete-source", "--delete-confirm-off"])
@@ -62,8 +65,16 @@ def _recorded_run(tmp_path, monkeypatch):
     return masters, out, seen["args"]
 
 
-def _gate(args):
-    dec._delete_decoded_sources(*args)
+def _gate(recorded):
+    args, pixsums = recorded
+    with dec._written_pixsums_lock:
+        dec._written_pixsums.clear()
+        dec._written_pixsums.update(pixsums)
+    try:
+        dec._delete_decoded_sources(*args)
+    finally:
+        with dec._written_pixsums_lock:
+            dec._written_pixsums.clear()
     return dict(dec._delete_stats)
 
 

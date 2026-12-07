@@ -111,6 +111,7 @@ def test_decoder_deletes_source(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     # A stub JXL has no codestream header and no jxlinfo answer: the R1
     # "cannot tell what it holds" gate (A-009) is not what this test pins.
     monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)

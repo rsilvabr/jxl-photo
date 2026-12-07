@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev13"
+TOOLKIT_VERSION = "2.31.1-dev14"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -189,6 +189,25 @@ def _judged_change_reason(final_path):
 # pool: a TIFF saved over in between (a crop, another run's output) certified
 # the deletion of the JXLs it is not a copy of (A-015). Cleared per run.
 _written_outputs = {}
+
+
+# Round 113 (U-05): normcased FINAL path -> the jxlphoto-pixsum of the pages
+# this run's worker wrote there and read back whole. The delete gate proves a
+# fresh output ("ok"/"overwrite") against THIS record — never another path's
+# (staging and final names differ), and a path without one keeps its JXLs.
+# Cleared per run, with _written_outputs.
+_written_pixsums = {}
+_written_pixsums_lock = threading.Lock()
+
+
+def _note_written_pixsum(final_path, pixsum) -> None:
+    with _written_pixsums_lock:
+        _written_pixsums[os.path.normcase(str(final_path))] = pixsum
+
+
+def _written_pixsum(final_path):
+    with _written_pixsums_lock:
+        return _written_pixsums.get(os.path.normcase(str(final_path)))
 
 
 def _note_written(final_path) -> None:
@@ -380,6 +399,7 @@ _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_JXLINFO_NOTES",     # its notes once per JOB, as a call (#711)
                       "_written_outputs",   # A-015: per run
+                      "_written_pixsums",   # round 113: per run
                       "_EDITED_REPLACED",   # A-059: per run
                       "_page_ifd_tags", "_page_ifd_unread",   # A-023: per run
                       "_dropped_pages_by_jxl",                # A-026: per run
@@ -546,6 +566,13 @@ def _provenance_marker_args(*a, **k): return _common._provenance_marker_args(_G,
 _TIFF_SIGNATURES = {(b"II", b"\x2a\x00"), (b"II", b"\x2b\x00"),
                     (b"MM", b"\x00\x2a"), (b"MM", b"\x00\x2b")}
 
+# Round 113: the TIFF read by a reader that is not tifffile, and tifffile's
+# logger read (common, pure).
+_tiff_structure_problem = _common._tiff_structure_problem
+_tifffile_strict = _common._tifffile_strict
+_page_array_strict = _common._page_array_strict
+_DAMAGED_PREFIX = "the TIFF is damaged or cut short"
+
 
 def _verify_tiff_integrity(tiff_path: Path) -> bool:
     """Verify TIFF file integrity before deleting source JXL.
@@ -576,31 +603,96 @@ def _verify_tiff_integrity(tiff_path: Path) -> bool:
         if (header[0:2], header[2:4]) not in _TIFF_SIGNATURES:
             return False
 
-        # Try to open with tifffile to verify structure
-        with tifffile.TiffFile(str(tiff_path)) as tif:
-            if len(tif.pages) == 0:
-                return False
-            # Force a REAL read — tifffile is lazy, so a truncated TIFF can pass
-            # a header-only open while its pixel data is missing, and this gate
-            # stands in front of an irreversible delete.
-            #
-            # EVERY page is decoded, not just the last one: damage that lives in
-            # an EARLIER page of a multi-page reconstruction (edited externally,
-            # or media damage that is not a tail truncation) used to pass this
-            # gate — asarray() on the last page alone never touched it. Each
-            # asarray() decodes a WHOLE page (measure ~187 MB and a full decode
-            # for a 93 MP scan page); the extra cost is accepted on purpose —
-            # the check runs once per output, inside the worker that wrote it
-            # (and again in the delete gate before an irreversible delete).
-            for _page in tif.pages:
-                _ = _page.asarray().flat[-1]
+        # Round 113 (U-05): the structure proven by a reader that is not
+        # tifffile — tifffile pads a strip cut short or of no bytes with
+        # zeros, and ends a cut chain of pages early, saying so only on its
+        # logger. Every strip inside the file, every Deflate strip inflated.
+        if _tiff_structure_problem(tiff_path) is not None:
+            return False
 
+        # Then every page decoded, with what tifffile only logs as an error
+        # (_read_pages_strict), one page in memory at a time.
+        for _page in _read_pages_strict(tiff_path):
+            del _page
         return True
     except Exception:
         # OSError/IOError/tifffile.TiffFileError and any parser error on
         # malformed data (struct.error, ValueError) all mean "do not delete
         # the source".
         return False
+
+
+def _read_pages_strict(tiff_path: Path, pages=None):
+    """Yields the pixel arrays of the first `pages` pages of the TIFF (every
+    page when None), one at a time (a page is read when the caller asks for
+    it: the worker still holds the arrays it wrote, so the whole TIFF is never
+    held a second time), each read by _page_array_strict, the walk of the
+    chain inside _tifffile_strict. Raises, while it is iterated, on any
+    problem — a page missing, or anything tifffile logged.
+
+    Force a REAL read — tifffile is lazy, so a truncated TIFF can pass a
+    header-only open while its pixel data is missing, and this stands in front
+    of an irreversible delete. EVERY page is decoded, not just the last one:
+    damage that lives in an EARLIER page of a multi-page reconstruction used
+    to pass — asarray() on the last page alone never touched it. Each read
+    decodes a WHOLE page (~187 MB and a full decode for a 93 MP scan page);
+    the cost is accepted on purpose."""
+    with _tifffile_strict() as said, tifffile.TiffFile(str(tiff_path)) as tif:
+        n = len(tif.pages)
+        if said:
+            raise RuntimeError(f"tifffile: {said[0]}")
+        if n == 0:
+            raise RuntimeError("the TIFF has no page")
+        want = n if pages is None else pages
+        if want < 1 or n < want:
+            raise RuntimeError(f"the TIFF has {n} page(s), {want} expected")
+        for i in range(want):
+            yield _page_array_strict(tif, i)
+
+
+def _written_tiff_problem(tiff_path: Path, pixsum):
+    """Why the TIFF this run wrote at `tiff_path` is not the pixels it wrote,
+    or None (round 113, U-05). `pixsum` is the jxlphoto-pixsum the worker
+    computed from the arrays BEFORE the write ("<pages>:<md5>"); None = no
+    record, which proves nothing (the caller keeps its JXLs).
+
+    The structure first (_tiff_structure_problem: every strip inside the
+    file, every Deflate strip inflated whole), then the pages read again
+    (_read_pages_strict) and their _pixel_sum compared with the record: a
+    strip zeroed by a bad sector, a bit flipped in an uncompressed or LZW
+    strip, a strip cut short all change it."""
+    if pixsum is None:
+        return "this run holds no record of the pixels it wrote there"
+    if not _verify_tiff_signature(tiff_path):
+        return "it is not a TIFF (missing, empty or no TIFF header)"
+    try:
+        problem = _tiff_structure_problem(tiff_path)
+    except MemoryError:
+        return "it could not be checked (out of memory)"
+    if problem:
+        return f"{_DAMAGED_PREFIX} ({problem})"
+    try:
+        pages = int(str(pixsum).split(":", 1)[0])
+        read = _read_pages_strict(tiff_path, pages)
+        try:
+            now = _pixel_sum(read)
+        finally:
+            read.close()      # the strict block ends even when the sum fails
+    except Exception as e:
+        return f"it could not be read back ({e})"
+    if now != pixsum:
+        return "its pixels read back are not the pixels written"
+    return None
+
+
+def _verify_tiff_signature(tiff_path: Path) -> bool:
+    """The file exists, is not empty and starts with a TIFF header."""
+    try:
+        with open(tiff_path, 'rb') as f:
+            header = f.read(4)
+    except OSError:
+        return False
+    return len(header) == 4 and (header[0:2], header[2:4]) in _TIFF_SIGNATURES
 
 
 # ─────────────────────────────────────────────
@@ -3803,8 +3895,14 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             # full, AV truncation). A corrupt output marked OK would be
             # skipped forever by the next smart-sync run.
             # (The except handler deletes it.)
-            if not _verify_tiff_integrity(write_path):
-                raise RuntimeError("output TIFF failed the integrity check")
+            # Round 113 (U-05): read back whole and compared with the pixel
+            # sum computed BEFORE the write — "it opens" is not "it holds what
+            # was written" (tifffile pads a strip cut short with zeros). Every
+            # strategy, 'none' included.
+            _written_problem = _written_tiff_problem(write_path, _pixsum)
+            if _written_problem:
+                raise RuntimeError(f"output TIFF failed the integrity check "
+                                   f"({_written_problem})")
 
             if not meta_ok:
                 # The pixels are fine, but the JXL holds metadata that did NOT
@@ -3868,6 +3966,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             if _rebuilt:
                 detail += f", {len(_rebuilt)} thumbnail(s) rebuilt"
             logger.info(f"[{n}/{total}] {status.upper()} | {main_jxl.name} ({detail})")
+            # Round 113: what the delete gate proves the final TIFF against.
+            _note_written_pixsum(final_path, _pixsum)
             return str(main_jxl), status, str(final_path)
 
         except Exception as e:
@@ -3932,6 +4032,8 @@ def process_group(group_tasks, workers, target_icc=None):
         staging_dir.mkdir(parents=True, exist_ok=True)
     _judged_outputs.clear()
     _written_outputs.clear()
+    with _written_pixsums_lock:
+        _written_pixsums.clear()
 
     tasks = []
     for task in group_tasks:
@@ -4064,6 +4166,8 @@ def process_group(group_tasks, workers, target_icc=None):
         _delete_decoded_sources(results, tasks, moved_finals, use_staging)
     # Only the gate above reads it (A-015): a serve job leaves nothing behind.
     _written_outputs.clear()
+    with _written_pixsums_lock:
+        _written_pixsums.clear()
 
     return results
 
@@ -4144,7 +4248,20 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (output never left staging) | {task['main_jxl'].name}")
             continue
-        if not _verify_tiff_integrity(final_tiff):
+        # Round 113 (U-05): a TIFF this run wrote vouches for the deletion only
+        # when it holds, read back now, the very pixels the worker wrote there
+        # (its record in _written_pixsums, by this FINAL path; none = KEEP). A
+        # skipped TIFF is proven below by its own jxlphoto-pixsum.
+        _gate_problem = (None if was_skipped
+                         else _written_tiff_problem(final_tiff,
+                                                    _written_pixsum(final_tiff)))
+        if _gate_problem:
+            _delete_stats["kept"] += (len(task["entries"])
+                                      + len(task.get("ignored_thumbs", [])))
+            logger.warning(f" KEEP (TIFF failed integrity check) | "
+                           f"{task['main_jxl'].name} | {_gate_problem}")
+            continue
+        if was_skipped and not _verify_tiff_integrity(final_tiff):
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (TIFF failed integrity check) | {task['main_jxl'].name}")

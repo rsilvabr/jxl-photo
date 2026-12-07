@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev13"
+TOOLKIT_VERSION = "2.31.1-dev14"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1818,7 +1818,8 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
                       "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES",
-                      "_UNOPENABLE_NAMES_SAID")             # A-098: per run
+                      "_UNOPENABLE_NAMES_SAID",             # A-098: per run
+                      "_TIFF_DAMAGE")                       # round 113
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ("restamp_moved", "restamp_then_sync", "clear_icc_cache")
 # Per thread: while --verify-roundtrip checks every page (_VERIFY_EACH_PAGE),
@@ -3668,6 +3669,39 @@ _PAGE_PIXELS = {}
 _PAGE_CHANNELS = {}
 _PAGE_PIXELS_LOCK = threading.Lock()
 
+# Round 113 (U-01, U-11): a damaged TIFF — cut short, a strip with no bytes or
+# outside the file, a Deflate strip that does not inflate, a chain of pages cut
+# — is an ERROR, never archived (the owner's decision D-2). The planning runs
+# the cheap form of the check (no pixel byte read: a --sync that skips the file
+# pays nothing more); convert_one and the gate's round-trip check run the full
+# one, Deflate inflated, once per file version (_tiff_damage).
+_tiff_structure_problem = _common._tiff_structure_problem
+_tifffile_strict = _common._tifffile_strict
+_tifffile_unattributed = _common._tifffile_unattributed
+_page_array_strict = _common._page_array_strict
+_DAMAGED_PREFIX = "the TIFF is damaged or cut short"
+# (normcase(path), size, mtime_ns) -> the full check's sentence or None. Per run
+# (_SERVE_FILE_CACHES); a rewritten file has another key.
+_TIFF_DAMAGE = {}
+_TIFF_DAMAGE_LOCK = threading.Lock()
+
+
+def _tiff_damage(tiff_path):
+    """The full _tiff_structure_problem of this version of the TIFF, computed
+    once per run. A file that cannot be stat'ed is checked without the cache."""
+    try:
+        st = os.stat(tiff_path)
+        key = (os.path.normcase(str(tiff_path)), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return _tiff_structure_problem(tiff_path)
+    with _TIFF_DAMAGE_LOCK:
+        if key in _TIFF_DAMAGE:
+            return _TIFF_DAMAGE[key]
+    problem = _tiff_structure_problem(tiff_path)
+    with _TIFF_DAMAGE_LOCK:
+        _TIFF_DAMAGE[key] = problem
+    return problem
+
 
 def _note_subifd_images(tif, tiff_path) -> None:
     """E5 of the 2026-10-08 audit: image data in SubIFDs is never encoded.
@@ -3738,12 +3772,17 @@ def _analyze_tiff_pages(tiff_path: Path):
     _thumbnails_kept and _scan_kind.
     """
     page_info = {}
-    with tifffile.TiffFile(str(tiff_path)) as tif:
+    # Round 113: what tifffile only logs while it walks the pages (a chain cut
+    # or a corrupted tag list: fewer pages, no exception) is a damaged TIFF.
+    with _tifffile_strict() as _said, tifffile.TiffFile(str(tiff_path)) as tif:
         real_pages = []
         thumb_pages = []
+        _pages = list(tif.pages)
+        if _said:
+            raise UnreadableTiff(f"{_DAMAGED_PREFIX} (tifffile: {_said[0]})")
         _note_subifd_images(tif, tiff_path)
         _note_unarchivable_content(tif, tiff_path)
-        for i, page in enumerate(tif.pages):
+        for i, page in enumerate(_pages):
             page_info[i] = _page_facts(i, page)
             try:
                 _px = int(page.imagewidth or 0) * int(page.imagelength or 0)
@@ -4677,14 +4716,22 @@ def _verify_roundtrip_page(tiff_path: Path, page_idx: int, jxl_path: Path,
         with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
             dec = _decode_jxl_for_verify(jxl_path, Path(tmp),
                                          require_original_space=distance > 0)
+        # Round 113 (U-01): never compared with what tifffile padded — the
+        # source is proven by the reader that is not tifffile first, and a
+        # page tifffile only logs about raises (no verdict: KEEP, the JXL is
+        # never renamed).
+        _damage = _tiff_damage(tiff_path)
+        if _damage:
+            return False, f"could not verify: {_DAMAGED_PREFIX} ({_damage})"
         with tifffile.TiffFile(str(tiff_path)) as tif:
             if page_idx >= len(tif.pages):
                 return False, f"source page {page_idx} no longer exists"
-            src = tif.pages[page_idx].asarray()
+            src = _page_array_strict(tif, page_idx)
+        # U-32: a dtype other than uint8/uint16 raises here — no verdict.
+        src, dec = _canon_for_compare(src), _canon_for_compare(dec)
     except Exception as e:
         return False, f"could not verify: {e}"
 
-    src, dec = _canon_for_compare(src), _canon_for_compare(dec)
     if src.shape != dec.shape:
         return False, f"shape mismatch: source {src.shape} vs decoded {dec.shape}"
 
@@ -4958,6 +5005,12 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             xmp_original = extract_xmp_original(tiff_path, tmp_dir)
 
             # 4. Read TIFF pixel data for the requested page
+            # Round 113 (U-01): every strip proven first — a Deflate strip
+            # that does not inflate whole, one cut short or of no bytes — by
+            # a reader that is not tifffile (it pads them with zeros).
+            _damage = _tiff_damage(tiff_path)
+            if _damage:
+                raise ValueError(f"{_DAMAGED_PREFIX} ({_damage})")
             with tifffile.TiffFile(str(tiff_path)) as tif:
                 if page_idx >= len(tif.pages):
                     raise ValueError(
@@ -5076,7 +5129,11 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                     _own_xmp = _page_own_xmp(tif, page_idx, tmp_dir)
                     if _own_xmp is not None:
                         xmp_original = _own_xmp
-                img = page.asarray()
+                # Round 113: what tifffile only logs (LZW, PackBits...) raises.
+                try:
+                    img = _page_array_strict(tif, page_idx)
+                except _common._TifffileLogged as e:
+                    raise ValueError(f"{_DAMAGED_PREFIX} ({e})") from e
                 # Reject float/double and other unsupported integer dtypes before casting.
                 if img.dtype.kind == 'f':
                     _log_rejected_file(str(tiff_path), f"float dtype {img.dtype} not supported")
@@ -5743,6 +5800,15 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
     stem = tiff_path.stem
     mp_mode = MULTIPAGE_TIFF_MODE.lower()
 
+    # Round 113 (U-01, U-11): a TIFF cut short, with a strip of no bytes or
+    # outside the file, or a chain of pages cut is never planned — tifffile
+    # would read it padded with zeros, or with fewer pages, and say nothing.
+    # The cheap form (headers and strip tables): convert_one inflates the
+    # Deflate strips when the file is really encoded.
+    _damage = _tiff_structure_problem(tiff_path, inflate=False)
+    if _damage:
+        raise UnreadableTiff(f"{_DAMAGED_PREFIX} ({_damage})")
+
     # Fast path: in ignore mode we only ever encode page 0, so there's no need
     # to open and analyze the whole TIFF here (it's opened again during the
     # actual conversion). This avoids a redundant per-file open across large
@@ -5756,8 +5822,11 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
         extra_pages = 0
         samples, subfiletype = 3, 0
         try:
-            with tifffile.TiffFile(str(tiff_path)) as tif:
-                if len(tif.pages) == 0:
+            with _tifffile_strict() as _said, tifffile.TiffFile(str(tiff_path)) as tif:
+                _n_pages = len(tif.pages)
+                if _said:
+                    raise UnreadableTiff(f"{_DAMAGED_PREFIX} (tifffile: {_said[0]})")
+                if _n_pages == 0:
                     # A header that opens but yields no pages is a broken file,
                     # not an RGB one: classify it exactly as split/split_all do
                     # below (corrupt; does not change the exit code) instead of
@@ -8267,6 +8336,9 @@ def main():
         globals()[_gname] = _gvalue
     _PAGE_PIXELS.clear()
     _PAGE_CHANNELS.clear()
+    with _TIFF_DAMAGE_LOCK:
+        _TIFF_DAMAGE.clear()
+    _tifffile_unattributed(reset=True)
 
     # ICC cache override and clearing must be processed before any logging or conversion.
     if args.icc_cache_dir is not None:
@@ -8777,11 +8849,20 @@ def main():
     # Named separately from "skipped": these files were not dropped by any
     # setting the user chose, they simply could not be read.
     if unreadable_files:
-        logger.warning(f"Corrupt: {len(unreadable_files)} file(s) had no readable pages and were NOT converted:")
+        logger.warning(f"Corrupt: {len(unreadable_files)} file(s) were damaged or had no "
+                       f"readable pages and were NOT converted:")
         for path, _reason in unreadable_files[:10]:
             logger.warning(f"  -> {path}")
         if len(unreadable_files) > 10:
             logger.warning(f"  -> ... and {len(unreadable_files) - 10} more (see the list above in this log)")
+    # Round 113: tifffile logged about a page read outside a strict read (a
+    # Deflate or uncompressed page is decoded in tifffile's own threads; the
+    # proof of those strips is _tiff_structure_problem). Nothing ties it to a
+    # file: said once, for the user to look at the files of the run.
+    _unclaimed = _tifffile_unattributed()
+    if _unclaimed:
+        logger.warning(f"tifffile reported {_unclaimed} problem(s) while reading pages that "
+                       f"no file could be tied to — check the TIFFs of this run")
 
     _log_discard_summary()
     if _photoshop_left_out["files"]:

@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev14](#v2311-dev14) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short TIFF (a strip missing or past the end of the file, a Deflate strip that does not inflate whole, a chain of pages cut) is an error and is never converted nor deleted: tifffile filled the missing part with zeros. The decoder deletes a JXL only when the TIFF it wrote reads back with the same pixels; a float TIFF is never called pixel-identical (#937–#941). |
 | [v2.31.1-dev13](#v2311-dev13) | 2026-12-01 | Development version, not published (tag only). In modes 6/7 of the transcoder, a JPEG in a renamed `EXPORT_JPEG_FOLDER` is taken for a recovered copy only when its content proves it; another photo of the same name stops the run on the duplicate output (exit 2), as before dev12 (#915). |
 | [v2.31.1-dev12](#v2311-dev12) | 2026-12-01 | Development version, not published (tag only). A relative input works in every mode (modes 6/7 found nothing, a name starting with `#`, `-` or a space failed); a long temp folder no longer fails the decodes; a folder whose name ends in a space or a dot is named; the tools' own folders renamed in the settings file are skipped; the transcoder's `--workers 0` exits 2; the decoder's summary counts the original TIFFs it refused; the wizard refuses a policy 'ask' typed in the expert flags and keeps a value chosen in Settings (#897–#914). |
 | [v2.31.1-dev11](#v2311-dev11) | 2026-12-01 | Development version, not published (tag only). A TIFF that cannot be read is an error (exit 1); the recompressor's output folder inside its input works again from the second run on when the marks prove each file there is a copy of a master; one unreadable file no longer holds every in-place file; a file or folder named "truncated" or "[minor]" is no longer taken for an ExifTool message; temps and staging leftovers are removed only when old enough; a checksums.md5 made by `md5sum` no longer fails a recovery; four recompressor guards leave the settings file (#877–#896). |
@@ -133,6 +134,36 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev14
+
+**Not published: a development version** (2026-12-07), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev14` in
+its `xmpMM:History`. Since v2.31.1-dev13 — round 113 of the cross-review
+fixes, damaged TIFFs at the encoder's input and the decoder's output:
+
+- tifffile reads a TIFF whose strip is cut, empty or past the end of the file
+  without an error: it fills what is missing with zeros and says so only in
+  its log. A cut chain of pages gives fewer pages, also without an error. A
+  reader of the toolkit's own (standard library only) now checks every TIFF
+  before the encoder reads it: the chain of pages to its end, every strip or
+  tile inside the file and as long as its rows need, every Deflate strip
+  inflated whole (its Adler-32 checked), every JPEG strip with its start
+  and end markers. A TIFF that fails is an `ERROR`
+  ("the TIFF is damaged or cut short", with the reason), nothing is written
+  for it, it is never deleted, and the run ends with exit 1. tifffile's own
+  log lines while a page is read count as damage too, except the one about
+  a text tag in another encoding (a Shift-JIS description). Measured on 160 real
+  TIFFs: no false alarm, about 0.3 s a file.
+- The decoder reads back the TIFF it wrote and compares its pixels with the
+  decode it wrote from; it deletes the JXL only on a match recorded in the
+  same run (before: the TIFF had to open and every page read, so a page
+  filled with zeros passed).
+- A float or 32-bit TIFF page is never called pixel-identical by the
+  encoder's or the recompressor's check: the comparison refuses any sample
+  type but 8 and 16 bits, so the source is kept.
+- Not detectable: a changed byte inside an uncompressed, LZW, PackBits or
+  JPEG strip (no checksum to fail) ([limits](behavior_and_limitations.md#a-damaged-tiff-is-an-error-never-converted-or-deleted)).
 
 ## v2.31.1-dev13
 

@@ -48,7 +48,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev13"
+TOOLKIT_VERSION = "2.31.1-dev14"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -336,7 +336,12 @@ def _verify_file_integrity(file_path: Path) -> bool:
                     (b"II", b"\x2a\x00"), (b"II", b"\x2b\x00"),
                     (b"MM", b"\x00\x2a"), (b"MM", b"\x00\x2b")}:
                 return False
+            # Round 113: every strip inside the file, every Deflate strip
+            # inflated whole, the chain of pages read to its end — by a
+            # reader that is not tifffile (it pads what is missing).
             try:
+                if _tiff_structure_problem(file_path) is not None:
+                    return False
                 import tifffile
                 with tifffile.TiffFile(str(file_path)) as tif:
                     if len(tif.pages) == 0:
@@ -355,6 +360,7 @@ def _verify_file_integrity(file_path: Path) -> bool:
         return False
 
 
+_tiff_structure_problem = _common._tiff_structure_problem   # round 113
 _is_relative_to = _common._is_relative_to
 _is_error_output = _common._is_error_output
 

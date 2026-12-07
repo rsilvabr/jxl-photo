@@ -220,6 +220,7 @@ def test_none_mode_exif_failure_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "OVERWRITE", True)
     monkeypatch.setattr(dec, "ADD_JPEG_PREVIEW", False)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     monkeypatch.setattr(dec, "decode_jxl_to_numpy",
                         lambda *a, **k: (np.zeros((8, 8, 3), np.uint16),
                                          None, "none", "none"))
@@ -567,6 +568,7 @@ def test_ignored_thumbnail_sources_count_as_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "USE_MATRIX_MODE", False)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     # A stub JXL has no codestream header and no jxlinfo answer: the R1
     # "cannot tell what it holds" gate (A-009) is not what this test pins.
     monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)

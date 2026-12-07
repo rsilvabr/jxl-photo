@@ -61,6 +61,7 @@ def test_refused_group_is_never_deleted_by_delete_skipped(tmp_path, monkeypatch)
     monkeypatch.setattr(dec, "DELETE_SKIPPED", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     monkeypatch.setattr(dec, "convert_multipage_jxl_group",
                         lambda m, e, w, f, *a: (str(m), "refused", str(f)))
     task = {"main_jxl": src, "entries": [(src, 0, False, False, 0, False, None)],

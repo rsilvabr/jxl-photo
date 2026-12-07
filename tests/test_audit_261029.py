@@ -598,16 +598,18 @@ def test_560_the_decoder_never_writes_over_a_tiff_saved_during_the_decode(tmp_pa
     saved = edit.read_bytes()
 
     d = _private_module("jxl_tiff_decoder.py", f"dec{staging}")
-    real = d._verify_tiff_integrity
+    # The worker's read-back of its fresh output, right before the swap
+    # (_verify_tiff_integrity until round 113, _written_tiff_problem since).
+    real = d._written_tiff_problem
 
-    def saved_in_photoshop_meanwhile(path):
+    def saved_in_photoshop_meanwhile(path, *a, **k):
         if Path(path) != tiff:                  # the fresh decode, right before its swap
             tiff.write_bytes(saved)
             t = time.time() + 30
             os.utime(tiff, (t, t))
-        return real(path)
+        return real(path, *a, **k)
 
-    monkeypatch.setattr(d, "_verify_tiff_integrity", saved_in_photoshop_meanwhile)
+    monkeypatch.setattr(d, "_written_tiff_problem", saved_in_photoshop_meanwhile)
     argv = ["jxl_tiff_decoder.py", str(jxl_dir), str(out), "--mode", "0", "--sync",
             "--workers", "1", "--delete-source", "--delete-confirm-off"]
     if staging:

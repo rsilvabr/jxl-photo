@@ -23,7 +23,7 @@ Every row also needs what all of them share: the output is at its final place (a
 | TIFF → JXL, lossless: `d=0`, and film scans and 8-bit TIFFs by default (encoder) | the TIFF | Every page has its JXL and each JXL is a whole file; each page is decoded and is **pixel-identical** to the TIFF page |
 | TIFF → JXL, lossy, up to distance 0.1 (encoder) | the TIFF | The same, but the decoded page must be **the same picture**: mean brightness between 0.7 and about 1.43 times the TIFF's (`VERIFY_LOSSY_MIN_MEAN_RATIO`, default `0.7`) and at least 20 dB of PSNR (`VERIFY_LOSSY_MIN_PSNR`, default `20.0`). It catches a black, blown-out or wrong image; it does not grade the compression |
 | TIFF → JXL above distance 0.1 (encoder) | nothing | The JXL is written; the TIFF is kept (`MASTER_MAX_DISTANCE`, default `0.1`): such a JXL is a smaller copy, not an archive |
-| JXL → TIFF (decoder) | the JXL (every JXL of a split multi-page TIFF) | The TIFF opens and **every page reads in full**; it is a full decode (not a reduced one: see the list below); every page of a split is there. The pixels are not compared: the TIFF is the decode of that JXL |
+| JXL → TIFF (decoder) | the JXL (every JXL of a split multi-page TIFF) | The TIFF's structure is whole (every strip inside the file, every Deflate strip inflates whole), every page reads back **with the pixels the run decoded** (compared after the write, in the same run); it is a full decode (not a reduced one: see the list below); every page of a split is there |
 | JPEG → JXL, lossless (transcoder) | the JPEG | The JXL holds the JPEG reconstruction data, and a real `djxl --reconstruct_jpeg` gives the JPEG back **byte for byte** (djxl 0.12 or newer, else the JPEG is kept); the JPEG's line is in `checksums.md5` (`DELETE_SOURCE_REQUIRE_MD5`, default `True`) |
 | JXL → the original JPEG, bit-exact recovery (transcoder) | the JXL | The rebuilt JPEG's MD5 matched its line in `checksums.md5` **in this run**. djxl finishing without an error is not enough |
 | JPEG or PNG → JXL, lossy (transcoder, `--force-convert`) | the JPEG or PNG | The JXL is a whole file, and the JPEG held nothing the JXL leaves out (below). **No pixel comparison**: the file is checked, not the picture |
@@ -41,6 +41,7 @@ The pixel checks are `VERIFY_ROUNDTRIP` (default: `True`) in the encoder and the
 A source in this list is kept with a `KEEP` (or `KEPT`) line that names the reason. It is not an error: the run ends normally, and the summary counts it (`kept by a gate`).
 
 **TIFFs (encoder)**
+- A **damaged or cut-short TIFF**: a strip missing or past the end of the file, a Deflate strip that does not inflate whole, a chain of pages cut. It is an `ERROR` and nothing is written for it (exit 1), so it is never deleted.
 - A TIFF encoded above distance 0.1 ([above distance 0.1](behavior_and_limitations.md#above-distance-01---delete-source-keeps-the-tiff)).
 - A TIFF with a page the run left out (`--multipage-mode ignore` or `skip`), or with Photoshop layers, images in SubIFDs or a private tag too large to carry: the JXL does not hold them ([what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc)). No flag releases it.
 - A TIFF whose marks could not be read during the run (its JXL then lacks the record only the TIFF can give).

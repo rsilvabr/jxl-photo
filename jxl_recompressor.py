@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev13"
+TOOLKIT_VERSION = "2.31.1-dev14"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2331,10 +2331,11 @@ def _verify_roundtrip_jxl(src_jxl: Path, out_jxl: Path, src_distance,
             src = _decode_jxl_for_verify(src_jxl, Path(tmp1))
         with tempfile.TemporaryDirectory(prefix="jxl_verify_out_", dir=TEMP_DIR) as tmp2:
             dec = _decode_jxl_for_verify(out_jxl, Path(tmp2))
+        # U-32 (round 113): a dtype other than uint8/uint16 raises here.
+        src, dec = _canon_for_compare(src), _canon_for_compare(dec)
     except Exception as e:
         return False, f"could not verify: {e}"
 
-    src, dec = _canon_for_compare(src), _canon_for_compare(dec)
     if src.shape != dec.shape:
         return False, f"shape mismatch: source {src.shape} vs decoded {dec.shape}"
 

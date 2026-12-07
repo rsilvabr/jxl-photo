@@ -278,6 +278,7 @@ def test_decoder_mode8_failed_staging_move_keeps_source(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", str(staging))
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     _fail_moves_out_of(monkeypatch, staging)
 
     def fake_convert(main_jxl, entries, write_path, final_tiff, target_icc):

@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #937.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #942.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-113 — damaged TIFFs at the encoder's input and the decoder's output](#round-113--damaged-tiffs-at-the-encoders-input-and-the-decoders-output-2026-12-07) | 2026-12-07 | v2.31.1-dev14 (not published) | #937–#941 (5) |
 | [Round-112 — a profile libjxl refuses, a missing transcoder input, the convert folder's setting (no new version)](#round-112--a-profile-libjxl-refuses-a-missing-transcoder-input-the-convert-folders-setting-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #934–#936 (3) |
 | [Round-111 — the wizard's task memory keeps nothing of a delete step left after a dry run (no new version)](#round-111--the-wizards-task-memory-keeps-nothing-of-a-delete-step-left-after-a-dry-run-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #933 (1) |
 | [Round-110 — the wizard's count says where the recovered-copy proof is (no new version)](#round-110--the-wizards-count-says-where-the-recovered-copy-proof-is-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #932 (1) |
@@ -130,6 +131,27 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-113 — damaged TIFFs at the encoder's input and the decoder's output (2026-12-07)
+
+Round 113 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, items U-01, U-05,
+U-11, U-32; reports A-8 and B-8a). tifffile 2026.11.26 pads a cut,
+zero-length or out-of-file strip with zeros and reports it, like a cut chain
+of pages, only through its logger. The fix is a TIFF reader on the standard
+library (`_tiff_structure_problem` in `jxl_photo_common.py`) and a strict
+page read that turns tifffile's log lines into an error
+(`_page_array_strict`). Pinned by `tests/test_crossfix_r113_tiff_integrity.py`
+(hostile folders, real fixtures), which fails on ed31c3b but for its declared
+controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 937 | U-01 (A-8): a TIFF with a strip cut short, of zero length or past the end of the file, a Deflate strip that does not inflate whole, or a JPEG strip without its start or end marker (checker B-2: libjpeg fills a cut one with grey and tifffile says nothing), was archived: tifffile filled the missing rows with zeros, the JXL held them, and the pixel check compared the JXL with the same padded read, so it passed and `--delete-source` deleted the only full copy's remains. The encoder now checks the structure at planning and before each page is read (the Deflate strips inflated, cached per file), and reads each page with tifffile's log watched; any finding is an `ERROR` ("the TIFF is damaged or cut short (...)"), no JXL, the TIFF kept, exit 1. tifffile's line about a text tag that is neither UTF-8 nor Windows-1252 (a Shift-JIS `ImageDescription`) is not damage (checker B-1: such a sound TIFF, or a JXL carrying that text, was refused). Present in every released version. | jxl_tiff_encoder.py, jxl_photo_common.py | Fixed |
+| 938 | U-11 (new in the cross-review, reproduced): a TIFF whose next-page offset points outside the file reads as fewer pages, with no error (tifffile logs "invalid page offset"); a 3-page TIFF was archived as 2 pages and deleted. The chain of pages is now read to its end by the structure check, and tifffile's log lines while the pages are listed are an error. Present in every released version. | jxl_tiff_encoder.py, jxl_photo_common.py | Fixed |
+| 939 | U-05 (B-8a): the decoder deleted a JXL when the TIFF it wrote opened and every page read; a page padded with zeros passed. The pixel sum taken before the write was compared only on the skipped-file path. The worker now reads the written TIFF back strictly and compares its pixel sum, and the delete gate deletes only on a match recorded in this run (`KEEP (TIFF failed integrity check)` otherwise). Present in every released version. | jxl_tiff_decoder.py | Fixed |
+| 940 | U-32: `_canon_for_compare` turned any sample type into 16 bits, so a float or 32-bit TIFF page and its JXL could be called pixel-identical after both were cast. It now refuses anything but 8 and 16 bits: the check says it could not verify and the source is kept (encoder and recompressor). Since v2.0.0. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_recompressor.py | Fixed |
+| 941 | The transcoder's integrity check of a TIFF read only the last pixel of the last page with tifffile, which pads a cut strip; a TIFF with a strip outside the file passed. It now runs the same structure check first. Since v2.2.0. | jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-112 — a profile libjxl refuses, a missing transcoder input, the convert folder's setting (no new version) (2026-12-01)
 

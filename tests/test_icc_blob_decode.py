@@ -344,8 +344,8 @@ def test_non_blob_derivatives_are_byte_identical_to_before(tmp_path, monkeypatch
     # rather than fails (review V7).
     try:
         old_src = subprocess.run(["git", "show", "HEAD:jxl_recompressor.py"],
-                                 capture_output=True, text=True, cwd=REPO,
-                                 check=True).stdout
+                                 capture_output=True, text=True, encoding="utf-8",
+                                 cwd=REPO, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("needs the repository's git history (git show HEAD:)")
     old_path = tmp_path / "jxl_recompressor_head.py"
@@ -353,7 +353,8 @@ def test_non_blob_derivatives_are_byte_identical_to_before(tmp_path, monkeypatch
     # The HEAD script loads the jxl_photo_common.py next to it: the one of
     # the same commit (absent before the common module existed).
     common = subprocess.run(["git", "show", "HEAD:jxl_photo_common.py"],
-                            capture_output=True, text=True, cwd=REPO)
+                            capture_output=True, text=True, encoding="utf-8",
+                            cwd=REPO)
     if common.returncode == 0:
         (tmp_path / "jxl_photo_common.py").write_text(common.stdout, encoding="utf-8")
     spec = importlib.util.spec_from_file_location("jxl_recompressor_head",

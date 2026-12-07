@@ -158,6 +158,7 @@ def test_delete_gate_keeps_a_skipped_source_without_marker(tmp_path, monkeypatch
     monkeypatch.setattr(dec, "DELETE_SKIPPED", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     monkeypatch.setattr(dec, "_decode_output_is_ours", lambda p, *_a, **_k: False)
     # Round 43 (D-2): a marker-less TIFF reads as both markers None → the gate's
     # `_provenance_ok` refuses. Stub the batch so the test never spawns exiftool.
@@ -190,6 +191,7 @@ def test_delete_gate_still_deletes_a_proven_skip(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SKIPPED", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     # A stub JXL has no codestream header and no jxlinfo answer: the R1
     # "cannot tell what it holds" gate (A-009) is not what this test pins.
     monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
@@ -328,6 +330,7 @@ def test_marker_failure_keeps_sources_of_fresh_outputs(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     monkeypatch.setattr(dec, "convert_multipage_jxl_group",
                         lambda m, e, w, f, *a: (str(m), "ok", str(f)))
     dec._mpg_marker_failures.add(os.path.normcase(str(src)))
@@ -354,6 +357,7 @@ def test_marker_failure_is_not_inherited_by_the_next_task(tmp_path, monkeypatch)
     monkeypatch.setattr(dec, "DELETE_SOURCE", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     # A stub JXL has no codestream header and no jxlinfo answer: the R1
     # "cannot tell what it holds" gate (A-009) is not what this test pins.
     monkeypatch.setattr(dec, "_integer_decode_keep_reason", lambda *a, **k: None)
@@ -592,6 +596,7 @@ def test_incomplete_group_kept_count_counts_the_jxls(tmp_path, monkeypatch):
     monkeypatch.setattr(dec, "DELETE_SKIPPED", True)
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     monkeypatch.setattr(dec, "_decode_output_is_ours", lambda p, *_a, **_k: True)
     monkeypatch.setattr(dec, "convert_multipage_jxl_group",
                         lambda m, e, w, f, *a: (str(m), "skipped", str(f)))

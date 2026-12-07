@@ -152,6 +152,7 @@ def _d2_setup(monkeypatch, tmp_path):
     monkeypatch.setattr(dec, "USE_MATRIX_MODE", False)
     monkeypatch.setattr(dec, "PROVENANCE_CHECK", "path")
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     monkeypatch.setattr(dec, "TEMP2_DIR", None)
     monkeypatch.setattr(dec, "setup_logger", lambda: tmp_path / "fake.log")
     fake_logger = _FakeLogger()
@@ -234,6 +235,7 @@ def test_dry_run_preview_agrees_with_the_marker_gate(tmp_path, monkeypatch):
     captured = {}
     _main_tool_mocks(monkeypatch, fake_logger, tmp_path, captured)
     monkeypatch.setattr(dec, "_verify_tiff_integrity", lambda p: True)
+    monkeypatch.setattr(dec, "_written_tiff_problem", lambda p, s: None)  # round 113
     monkeypatch.setattr(dec, "OVERWRITE", "smart")
     monkeypatch.setattr(dec, "PROVENANCE_CHECK", "path")
 
