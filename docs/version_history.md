@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-rc1](#v2311-rc1) | 2026-12-08 | Pre-release. Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; a JPEG, PNG or JXL is deleted only after its pixels are compared; what a conversion leaves out is said per file and keeps the source; a file that could not be read is never taken for one without a mark; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish; the wizard says and sends what the script does; everything in the seventeen development versions (#765–#953) |
 | [v2.31.1-dev17](#v2311-dev17) | 2026-12-08 | Development version, not published (tag only). What a lossy JPEG or PNG → JXL does not carry (a comment, a phone's own APP segments, Photoshop resources other than IPTC, images an MPF index does not call previews; a PNG's `pHYs`, `tIME` or text chunks) and what a TIFF's JXL does not hold (layers, a Photoshop block over 4 KB, DNG private data) is said per file and keeps the source; a lossy ICC blob is compared in its own profile (#948–#953). |
 | [v2.31.1-dev16](#v2311-dev16) | 2026-12-08 | Development version, not published (tag only). Every JXL encoded from pixels carries an integrity record of its picture data (`jxlphoto-codesum`): a master changed on the disk since it was written is an error, never decoded, replaced in place or taken as proof for a delete; a 16-bit PNG with `sBIT` of 1 or 2 bits is compared exactly (#946–#947). |
 | [v2.31.1-dev15](#v2311-dev15) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short JPEG or PNG converted with `--force-convert` is an error and is never converted nor deleted; before a JPEG or PNG is deleted its JXL is decoded and compared with it; a 16-bit PNG export is proven whole and pixel-identical to its JXL before the JXL is deleted (#942–#945). |
@@ -135,6 +136,90 @@ GitHub release notes before v1.8.2:
 [v1.7.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.1) ·
 [v1.7.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.0).
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
+
+---
+
+## v2.31.1-rc1
+
+**Released 2026-12-08, a test release (pre-release) of v2.31.1**; the last
+stable release is [v2.31.0](#v2310). It holds the seventeen development
+versions since v2.31.0 — [dev1](#v2311-dev1) to [dev17](#v2311-dev17), whose
+technical notes follow — and its code is dev17's, with the version number
+only. Most of it closes edge cases: a damaged file, a file another program
+held or changed during a run, an unusual combination of options. Against
+v2.31.0:
+
+**Damaged files are errors.** A TIFF, JPEG or PNG that is damaged or cut
+short (a strip missing, a JPEG cut before its end, a PNG whose checksum
+fails) is an `ERROR`: nothing is written for it and it is never deleted. The
+codecs used to fill the missing part and the run said OK (dev14, dev15).
+
+**An integrity record in every master.** A lossless JXL has no checksum of
+its own: a single bit changed on the disk decodes without an error, to other
+pixels. Every JXL encoded from pixels now carries `jxlphoto-codesum`, a hash
+of its picture data, and a JXL that does not match it is an error — never
+decoded, replaced in place or taken as proof for a delete (dev16). Masters
+written before have no record and are used as before.
+
+**Deletes compare pixels.** Before a JPEG or PNG is deleted after a pixel
+encode, its JXL is decoded and compared with it (dev15); the decoder deletes
+a JXL only when the TIFF it wrote reads back with the same pixels (dev14); a
+recompression that deletes or replaces in place compares each re-encode
+(dev6). Every delete and every swap checks, right before it acts, that the
+file it judged is still that file (dev6).
+
+**What a conversion leaves out is said.** A lossy JPEG or PNG → JXL names,
+per file, what its JXL does not hold (a comment, a phone's own segments,
+Photoshop resources other than IPTC, images that are not previews; a PNG's
+text or date chunks), and the encoder names a TIFF's layers, a Photoshop
+block over 4 KB or DNG private data; `--delete-source` keeps such a source
+(dev17). It also keeps a TIFF encoded above distance 0.1
+(`MASTER_MAX_DISTANCE`, dev3): that JXL is written, but it is not an archive.
+
+**"Cannot tell" is never "nothing there".** A JPEG archive held open by
+another program for an instant, an XMP ExifTool cannot parse, a JXL header
+nothing could read: each is kept or refused, never taken for a file without
+a mark (dev4, dev5). Only a faithful copy proves a source archived: a reduced
+decode (`--depth 8`, `--matrix`, `--basic`) or a JPEG archive no longer
+deletes a TIFF's master, and an export is never written back over the JXL it
+came from (dev7).
+
+**The TIFF that comes back is the TIFF that went in.** Each page of a
+multi-page TIFF keeps its own resolution, EXIF and XMP; the whole IPTC block
+and numeric private tags travel in the master; a Capture One export comes
+back with its preview page; every page comes back at its own bit depth
+(dev9).
+
+**Exports and lineage.** An 8-bit export with a colour conversion is
+converted from 16 bits (more exact); a lossy JPEG → JXL keeps its IPTC fields
+in the XMP and its encode record; a PNG follows its master's depth; a
+recompression puts other programs' boxes back (dev10). A JPEG or PNG export
+records its image data, and one edited since is not written over by a sync
+(dev2).
+
+**Ctrl+C, the wizard and the rest.** A Ctrl+C lets the files in progress
+finish: the tools no longer receive it (dev2). The wizard says and sends what
+the script does — the expert flags are checked by the script's own parser, a
+delete set at the top of a script asks the HHMM, a new job follows the
+scripts' effort, quality and distance, a folder-list row that stops goes on
+to the next (dev8) — and `<` goes back one step in a New job (dev13).
+`python jxl_photo.py setup` checks and fixes the tools on PATH (dev1, dev2).
+A relative input works in every mode, a staging or temp folder inside the
+input is refused, and the recompressor's output folder inside its input works
+from the second run on (dev11, dev12). The D50 patch is off by default.
+
+189 bugs fixed, #765–#953 (rounds 96–116,
+[bug tracker](bug_tracking_since_v1.0.md)). What an existing command line
+does differently: [upgrading](upgrading.md#v2311-rc1-from-v2310-what-an-existing-command-line-does-differently)
+— among them, do not recompress or re-encode with a version before 2.31.1
+what this version wrote. The files earlier versions wrote wrong, how to find
+and fix them: [known issues](known_issues.md).
+
+**Verification.** With libjxl 0.13.0: 5924 tests pass (4 skipped); the
+real-photo battery passes all 194 checks, in folders named with Japanese
+characters, `[ ]`, a space and `%`; photo-backup's contract test passes (34,
+JP-1 to JP-24). Every round was checked by an independent review, and every
+fix has a test that fails without it.
 
 ---
 

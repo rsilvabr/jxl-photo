@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev17"
+TOOLKIT_VERSION = "2.31.1-rc1"
 
 
 class Script:

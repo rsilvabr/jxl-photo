@@ -2,7 +2,7 @@
 
 Batch JPEG XL conversion tools with **full ICC color profile and EXIF metadata preservation**. Designed for photographers working with 16-bit TIFF files who want compact JXL archives without losing color accuracy or metadata. Tested with Capture One, Lightroom, NX Studio, Photoshop, and Fuji Hyper Utility exported 16-bit TIFFs.
 
-**Current version: v2.31.0** (2026-11-23) · [What's new](#whats-new-in-v2310) · [Upgrading from an older version](docs/upgrading.md) · [All releases](docs/version_history.md)
+**Current version: v2.31.1-rc1** (2026-12-08, pre-release; last stable: [v2.31.0](docs/version_history.md#v2310)) · [What's new](#whats-new-in-v2311-rc1) · [Upgrading from an older version](docs/upgrading.md) · [All releases](docs/version_history.md)
 
 **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — unzip and double-click; cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included.
 
@@ -212,17 +212,17 @@ py jxl_recompressor.py "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run   #
 
 ---
 
-## What's new in v2.31.0
+## What's new in v2.31.1-rc1
 
-2026-11-23. The stable release after [v2.30.2](docs/version_history.md#v2302); everything of the eight test releases is in it.
+2026-12-08. The first test release (pre-release) of v2.31.1; the last stable release is [v2.31.0](docs/version_history.md#v2310). Most of it closes edge cases.
 
-- **Faster, with the same files:** archiving, decoding and deleting runs about a fifth faster (ExifTool stays open, the decoder writes each TIFF's metadata once); sRGB copies 8–38 % faster; plain recompression 15 % faster.
-- **Safer deletes:** many edge cases closed in what a run that deletes keeps — colour-converted or resized exports, JPEG archives, masters with their TIFF's tags, Motion Photos, multi-page documents — and Ctrl+C finishes the files in progress without deleting anything more.
-- **Film scans:** VueScan's RGB + infrared scans no longer have their infrared taken for transparency, and grey colour profiles are really tested. If you archived such scans before, [known issues](docs/known_issues.md) shows how to fix them by hand.
-- **Exact metadata:** EXIF values copied exactly (a lens's f/2.83 no longer becomes f/2.8), each page of a multi-page TIFF with its own EXIF.
-- **For programs:** `--serve` converts many files in one process, and `--verify-roundtrip` checks every page.
+- **Damaged files are errors:** a TIFF, JPEG or PNG that is damaged or cut short is never converted nor deleted (the codecs used to fill the missing part and say OK).
+- **An integrity record in every master:** a master changed on the disk since it was written is an error, never decoded, replaced or trusted to delete its source. Do not recompress with an older version what this one wrote ([upgrading](docs/upgrading.md)).
+- **Safer deletes:** a JPEG, PNG or JXL is deleted only after its pixels are compared; what a lossy conversion leaves out (a comment, Photoshop resources, a phone's own data, a TIFF's layers) is named per file and the source kept; a TIFF encoded above distance 0.1 is kept.
+- **The TIFF that comes back is the TIFF that went in:** each page keeps its own resolution, EXIF, XMP and bit depth; the whole IPTC block travels.
+- **Smoother runs:** Ctrl+C lets the files in progress finish; the wizard checks what you type against the scripts and `<` goes back one step; `jxl_photo.py setup` checks the tools on PATH.
 
-[Technical notes](docs/version_history.md#v2310) · [what to check](docs/upgrading.md) · [earlier releases, in short](docs/whats_new.md) · [every release](docs/version_history.md#release-history)
+[Technical notes](docs/version_history.md#v2311-rc1) · [what to check](docs/upgrading.md) · [earlier releases, in short](docs/whats_new.md) · [every release](docs/version_history.md#release-history)
 
 ---
 

@@ -10,6 +10,7 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-rc1](version_history.md#v2311-rc1) | 2026-12-08 | Pre-release. Damaged TIFFs, JPEGs and PNGs are errors, never converted nor deleted; every master carries an integrity record of its picture data; deletes compare pixels first; what a conversion leaves out is said per file and keeps the source; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish |
 | **[v2.31.0](version_history.md#v2310)** | 2026-11-23 | Faster with the same files (archiving, decoding and deleting about a fifth faster, sRGB copies 8–38 %, recompression 15 %); safer deletes in many edge cases; film scans; exact EXIF values; `--serve` and `--verify-roundtrip` for programs |
 | [v2.31.0-rc8](version_history.md#v2310-rc8) | 2026-11-23 | Pre-release. A run that deletes keeps the original in more edge cases (a Motion Photo, a JXL with extra channels, a copy out of staging that changed, a mark ExifTool could not read, a PNG export the run did not write); multi-page documents stay whole after a Ctrl+C or a page held open; long paths, another program's bare JXL and three wizard combinations no longer stop a run |
 | [v2.31.0-rc7](version_history.md#v2310-rc7) | 2026-11-22 | Pre-release. Film scans: VueScan's infrared no longer taken for transparency, grey profiles really tested, no copy of a SilverFast infrared page; the JPEG recovery deletes an archive only on its checksum, a 16-bit PNG keeps a master with TIFF tags, adopt no longer takes a burst frame for the archived photo; auto mode's `--sync` resume and "convert to sRGB" on JPEG archives work |
@@ -50,6 +51,16 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 | [v2.17.0](version_history.md#v2170) | 2026-10-24 | Film scans archived lossless and never recompressed lossy unless asked; they keep what their scanner software needs (whole XMP, private tags); thumbnail pages kept by default, except Capture One's |
 
 Every release since v1.0: [version_history.md](version_history.md#release-history).
+
+## v2.31.1-rc1
+
+2026-12-08. The first test release (pre-release) of v2.31.1; the last stable release is [v2.31.0](version_history.md#v2310). Most of it closes edge cases.
+
+- **Damaged files are errors:** a TIFF, JPEG or PNG that is damaged or cut short is never converted nor deleted (the codecs used to fill the missing part and say OK).
+- **An integrity record in every master:** a master changed on the disk since it was written is an error, never decoded, replaced or trusted to delete its source. Do not recompress with an older version what this one wrote ([upgrading](upgrading.md)).
+- **Safer deletes:** a JPEG, PNG or JXL is deleted only after its pixels are compared; what a lossy conversion leaves out (a comment, Photoshop resources, a phone's own data, a TIFF's layers) is named per file and the source kept; a TIFF encoded above distance 0.1 is kept.
+- **The TIFF that comes back is the TIFF that went in:** each page keeps its own resolution, EXIF, XMP and bit depth; the whole IPTC block travels.
+- **Smoother runs:** Ctrl+C lets the files in progress finish; the wizard checks what you type against the scripts and `<` goes back one step; `jxl_photo.py setup` checks the tools on PATH.
 
 ## v2.31.0
 
