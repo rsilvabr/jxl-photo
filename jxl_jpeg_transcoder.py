@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev15"
+TOOLKIT_VERSION = "2.31.1-dev16"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -376,6 +376,10 @@ _ORIGIN_UNREAD = set()
 # (A-098, _warn_unopenable_names): each said once, though an auto run walks
 # the tree for JPEGs, PNGs and JXLs. Cleared per run.
 _UNOPENABLE_NAMES_SAID = set()
+# Round 115: the JXLs this run checked that carry no integrity record
+# (_codesum_problem "none", normcased): said once at the end
+# (_log_codesum_none). Cleared per run.
+_CODESUM_NONE = set()
 
 
 def _record_planned_outputs(*a, **k): return _common._record_planned_outputs(_G, *a, **k)
@@ -904,7 +908,8 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE
                       "_ORIGIN_UNREAD", "_EDITED_REPLACED", "_AUTO_OUTPUT_OVERRIDE",
                       "_planned_source_ids",                    # A-017: per run
                       "_UNOPENABLE_NAMES_SAID",                 # A-098: per run
-                      "_RECOVERED_TWIN_PROOFS")                 # A-058 (R8c): per run
+                      "_RECOVERED_TWIN_PROOFS",                 # A-058 (R8c): per run
+                      "_CODESUM_NONE")                          # round 115: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 # --auto-repair-jbrd too (the owner's decision #14): a serve process never
 # runs a mode that rebuilds a jbrd archive, by its flag or by its setting
@@ -1170,7 +1175,10 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True) -> None
         # they are up to 8 KB of hex per tag in a file meant to be light.
         # An inherited pixel record (L2: the source's own, when the source is
         # an export) never rides into an output, in either direction.
-        _drop = (ICC_PROFILE_PREFIX, ORIENTATION_PREFIX, PIXSUM_PREFIX)
+        # Round 115: a JXL's integrity record names THAT codestream: never
+        # into an export, and a JXL made here gets its own
+        # (_write_converted_metadata).
+        _drop = (ICC_PROFILE_PREFIX, ORIENTATION_PREFIX, PIXSUM_PREFIX, CODESUM_PREFIX)
         if src_path.suffix.lower() in JXL_EXTS:
             # A-026: the record of a thumbnail page left out of the master
             # follows the jxlphoto-tifftag rule (a TIFF decode reads it).
@@ -1226,7 +1234,15 @@ def _write_converted_metadata(src_path: Path, write_path: Path,
     decision #24): "gen=1 | cjxl d=<distance> e=<effort>", the record the
     encoder writes, so the recompressor's guards see this generation. A
     fresh chain: the JPEG/PNG holds none (an origin of jpeg is counted apart,
-    as one hidden generation)."""
+    as one hidden generation).
+
+    Round 115 (U-04): the JXL's integrity record (jxlphoto-codesum) rides
+    with the provenance pair, from the codestream cjxl wrote (read here,
+    before any write: ExifTool never changes those bytes)."""
+    codesum = _codesum_token(write_path)
+    if codesum is None:
+        raise RuntimeError("the JXL cjxl wrote could not be read back whole for its "
+                           "integrity record")
     _copy_metadata(src_path, write_path)
     _iptc_fill_into_xmp(src_path, write_path)            # A-035
     record = ("" if distance is None or effort is None
@@ -1235,6 +1251,7 @@ def _write_converted_metadata(src_path: Path, write_path: Path,
         ["-overwrite_original"] + _inherited_marker_removal_lines(write_path)
         + _provenance_marker_args(src_path)
         + _origin_marker_lines(src_path)
+        + ["-XMP-dc:Relation+=" + codesum]
         + _history_args("converted", src_path, write_path, record=record, codec="cjxl")
         + [str(write_path)], timeout=EXIFTOOL_TIMEOUT)
     if r_prov.returncode != 0:
@@ -1613,6 +1630,7 @@ def emit_summary_json(enabled):
     (_log_failure_recap). The edited exports an --overwrite replaced are
     named again either way (_log_edited_replaced)."""
     _log_edited_replaced("exports")
+    _log_codesum_none()
     if not enabled:
         _log_failure_recap(_run_summary["failures"])
         return
@@ -2019,6 +2037,16 @@ has_jbrd_box = _common.has_jbrd_box
 
 
 _jbrd_box_state = _common._jbrd_box_state
+
+
+# Round 115 (U-04): a master's integrity record (jxlphoto-codesum). Written
+# into a JXL of a pixel encode only, never into a jbrd archive (JP-16).
+CODESUM_PREFIX = _common.CODESUM_PREFIX
+_codesum_token = _common._codesum_token
+def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
+def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
+def _own_codesum_problem(*a, **k): return _common._own_codesum_problem(_G, *a, **k)
+def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
 
 _exif_box_rank = _common._exif_box_rank
@@ -5543,6 +5571,12 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             raise RuntimeError("the JXL could not be read back to check its jbrd box "
                                "(locked by another program, or gone?) — cannot tell "
                                "whether it is a lossless archive")
+        if not _jb_final:
+            # Round 115: a pixel encode names its own codestream after its
+            # last mutation (the box reorder); else it is this file's error.
+            _cs_own = _own_codesum_problem(write_path)
+            if _cs_own:
+                raise RuntimeError(_cs_own)
         jbrd_lines = bool(STORE_MD5 and src_md5 and _jb_final)
         if jbrd_lines:
             # Hashed AFTER reorder_jxl_boxes + the integrity check, so it is
@@ -6728,7 +6762,8 @@ def _significant_bits_reason(a, b, sbit, src_dtype):
     than it stores and the two agree at that precision, within 1 (checker
     M-2: cjxl keeps the significant bits only -- "12-bit RGB" for a 16-bit
     PNG with sBIT 12 -- and its conversion of a value padded with zeros
-    rounds the last of those bits; measured: 1 at most), else the KEEP."""
+    rounds the last of those bits; measured: 1 at most; exact below 3 bits,
+    checker R-1 of round 114), else the KEEP."""
     import numpy as np
     full = 16 if src_dtype == np.uint16 else 8
     sig = list(sbit or b"")
@@ -6744,7 +6779,10 @@ def _significant_bits_reason(a, b, sbit, src_dtype):
         qa = np.rint(sa.astype(np.float64) * scale)
         qb = np.rint(sb.astype(np.float64) * scale)
         worst = max(worst, int(np.abs(qa - qb).max()))
-    if worst <= 1:
+    # Checker R-1 of round 114: the one-step tolerance only from 3 significant
+    # bits on. At 1 bit every value is 0 or 1, and two different pictures
+    # were never more than 1 apart: any JXL passed.
+    if worst <= (1 if min(bits) >= 3 else 0):
         return None
     return _NOT_THE_PICTURE.format(
         f"a lossless JXL that does not decode to the same pixels, not even at the "
@@ -6770,6 +6808,14 @@ def _converted_pixels_keep_reason(src_path: Path, final_file: Path):
     _jb = _jbrd_box_state(final_file)
     if _jb is None or _jb:
         return None         # the gate's own branches: A-041's keep, the reconstruction
+    # Round 115 (U-04): a JXL whose codestream is not the one its integrity
+    # record names (or cannot be checked) proves nothing; one without a
+    # record (written before 2.31.1) is compared as before.
+    _cs_state, _cs_why = _codesum_problem(final_file)
+    if _cs_state == "bad":
+        return _NOT_THE_PICTURE.format(f"the JXL: {_cs_why}")
+    if _cs_state == "unread":       # not known to be another picture
+        return _CANNOT_COMPARE.format(f"the JXL: {_cs_why}")
     try:
         import numpy as np
         import imagecodecs  # noqa: F401
@@ -6850,6 +6896,13 @@ def _exported_png_keep_reason(src_path: Path, final_file: Path):
     if (final_file is None or src_path.suffix.lower() not in JXL_EXTS
             or final_file.suffix.lower() not in PNG_EXTS):
         return None
+    # Round 115 (U-04): a JXL whose codestream is not the one its integrity
+    # record names is not deleted on the strength of a decode of it.
+    _cs_state, _cs_why = _codesum_problem(src_path)
+    if _cs_state == "bad":
+        return _PNG_NOT_THE_PICTURE.format(f"the JXL: {_cs_why}")
+    if _cs_state == "unread":       # not known to be another picture
+        return _PNG_CANNOT_COMPARE.format(f"the JXL: {_cs_why}")
     recorded = _export_recorded_sum(final_file)
     if recorded is False:
         return _PNG_CANNOT_COMPARE.format("its pixel record could not be read")
@@ -7543,8 +7596,11 @@ def _derivative_metadata_args(jxl_path: Path, label: str, size) -> list:
     # TIFFTAG_PREFIX: only a JXL -> TIFF decode reads those.
     # PIXSUM_PREFIX (L2): the tokens are re-added from the MASTER after the
     # clear; a stale pixel record must not come back.
+    # CODESUM_PREFIX (round 115): the master's integrity record names ITS
+    # codestream; a JPEG/PNG carries none.
     drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, ICC_PROFILE_PREFIX,
-            ORIENTATION_PREFIX, TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX, PIXSUM_PREFIX)
+            ORIENTATION_PREFIX, TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX, PIXSUM_PREFIX,
+            CODESUM_PREFIX)
     if _extrasamples_not_alpha(tokens):
         # D3 (rc6): _output_magick_args left that channel (a scanner's IR) out.
         drop = drop + (_common._EXTRASAMPLES_TOKEN,)
@@ -7782,6 +7838,14 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
         # bytes into a JPEG deliverable). With staging the extension is real
         # and the explicit spec is a harmless no-op.
         _fmt_flag = "--output_format=png" if is_png else "--output_format=jpeg"
+
+        # Round 115 (U-04): nothing is decoded from a JXL whose codestream is
+        # not the one its integrity record names (a bit changed in a lossless
+        # codestream can decode with exit 0 and other pixels), nor from one
+        # that cannot be checked; an existing export stays as it is.
+        _cs_why = _codesum_refusal(jxl_path)
+        if _cs_why:
+            raise RuntimeError(f"{_cs_why} -- nothing decoded from it")
 
         derivative = _is_derivative()
         # The output's MARKS: a colour-converted copy is a derivative too
@@ -10305,6 +10369,7 @@ def main():
     _EDITED_REPLACED.clear()            # per run (Q1's recap)
     _UNOPENABLE_NAMES_SAID.clear()      # per run (A-098)
     _RECOVERED_TWIN_PROOFS.clear()      # per run (A-058's proof, R8c)
+    _CODESUM_NONE.clear()               # per run (round 115)
     # A run that records nothing reports nothing: never the totals and the
     # failures of the run before it in the same process (a --serve job).
     record_summary()

@@ -77,6 +77,14 @@ that says why. What a command line you already use may do differently:
 
 **Every script**
 
+- **Every JXL encoded from pixels carries an integrity record of its picture
+  data** (`jxlphoto-codesum`), and one that does not match is an error: the
+  file is not decoded, replaced or trusted to delete its source. **Do not
+  recompress, or decode and re-encode, with a version before 2.31.1 what
+  this version wrote**: the older version copies the master's record into a
+  file it does not describe, and this version refuses that file
+  ([the way out](troubleshooting.md#a-file-was-refused)). Masters written
+  before have no record and are used as before.
 - **A staging folder or `TEMP_DIR` inside the input folder is refused**
   (exit 2): pick a folder outside it.
 - **A move out of staging to another drive is read back** in every run

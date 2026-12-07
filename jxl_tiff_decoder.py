@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev15"
+TOOLKIT_VERSION = "2.31.1-dev16"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -403,7 +403,8 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_EDITED_REPLACED",   # A-059: per run
                       "_page_ifd_tags", "_page_ifd_unread",   # A-023: per run
                       "_dropped_pages_by_jxl",                # A-026: per run
-                      "_UNOPENABLE_NAMES_SAID")               # A-098: per run
+                      "_UNOPENABLE_NAMES_SAID",               # A-098: per run
+                      "_codesum_tokens_by_jxl", "_CODESUM_NONE")   # round 115
 # The decoded TIFFs an --overwrite run replaced although they had been edited
 # since this decoder wrote them (A-059): their paths, said again at the end of
 # the run (_log_edited_replaced). Run state, cleared per run.
@@ -1195,6 +1196,7 @@ def emit_summary_json(enabled, *, ok, overwritten, skipped, errors, log_file,
     again either way (_log_edited_replaced, A-059).
     """
     _log_edited_replaced("TIFFs")
+    _log_codesum_none()
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1513,6 +1515,23 @@ _INTEGER_DECODE_UNKNOWN = _common._INTEGER_DECODE_UNKNOWN
 
 
 _jbrd_box_state = _common._jbrd_box_state
+
+
+# Round 115 (U-04): the master's integrity record (jxlphoto-codesum).
+CODESUM_PREFIX = _common.CODESUM_PREFIX
+def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
+def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
+def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
+
+
+def _codesum_why(jxl_path):
+    """Why this JXL must not be decoded nor deleted on the strength of its
+    TIFF (_codesum_refusal: its codestream is not the one its integrity
+    record names, or cannot be checked), or None. Its tokens come from this
+    run's batch read (_codesum_tokens_by_jxl) when it answered for the file,
+    else they are read now."""
+    return _codesum_refusal(
+        jxl_path, _codesum_tokens_by_jxl.get(os.path.normcase(str(jxl_path))))
 
 
 _djxl_icc_args = _common._djxl_icc_args
@@ -2296,6 +2315,10 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                             # ride along into the reconstructed TIFF.
                             or t.startswith(SRC_PREFIX)
                             or t.startswith(SRCSUM_PREFIX)
+                            # Round 115: the JXL's integrity record names its
+                            # codestream, never a TIFF (nor a master encoded
+                            # from it, which gets its own).
+                            or t.startswith(CODESUM_PREFIX)
                             # A derivative's recipe marker describes THAT
                             # file; the TIFF (and any master encoded from it)
                             # is not a derivative (E8/D4, 2026-10-08 audit).
@@ -3664,6 +3687,17 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 raise RuntimeError(
                     f"the page tags of {Path(_unread[0]).name} could not be read "
                     f"(ExifTool gave no answer for it): no TIFF written, run again")
+            # Round 115 (U-04): nothing is decoded from a JXL whose codestream
+            # is not the one its integrity record names (a bit changed in a
+            # lossless codestream can decode with exit 0 and other pixels),
+            # nor from one that cannot be checked; the existing TIFF stays.
+            for _e in page_entries:
+                _cs_why = _codesum_why(_e[0])
+                if _cs_why:
+                    raise RuntimeError(
+                        (_cs_why if Path(_e[0]) == Path(main_jxl)
+                         else f"{Path(_e[0]).name}: {_cs_why}")
+                        + " -- nothing decoded from it, its JXLs kept")
 
             for jxl_path, page_idx, is_thumb, icc_inherited, subfiletype, grayscale, depth in page_entries:
                 # Decide target depth according to policy and original depth marker.
@@ -4435,6 +4469,22 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                 _arch = (_e[0], "a lossless JPEG archive" if _jb else
                          "a file whose JPEG-archive box could not be read")
                 break
+        if not _arch:
+            # Round 115 (U-04): a JXL whose codestream is not the one its
+            # integrity record names is not what the TIFF was decoded from
+            # (or cannot be checked): the TIFF proves nothing about it.
+            for _e in task["entries"]:
+                _cs_why = _codesum_why(_e[0])
+                if _cs_why:
+                    _delete_stats["kept"] += (len(task["entries"])
+                                              + len(task.get("ignored_thumbs", [])))
+                    logger.warning(
+                        f" KEPT {len(task['entries'])} source(s) | "
+                        f"{task['main_jxl'].name} | {_e[0].name}: {_cs_why}")
+                    _arch = (_e[0], None)
+                    break
+            if _arch:
+                continue
         if _arch:
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
@@ -4730,6 +4780,12 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
             _page_ifd_tags[os.path.normcase(str(Path(src)))] = {
                 t: entry[t] for t in _PAGE_IFD_TAGS if entry.get(t) not in (None, "")}
             rel = entry.get("Relation")
+            # Round 115: the integrity record of every file answered ([] =
+            # none), for _codesum_why.
+            _codesum_tokens_by_jxl[os.path.normcase(str(Path(src)))] = [
+                t for t in (str(v).strip() for v in
+                            (rel if isinstance(rel, list) else ([] if rel is None else [rel])))
+                if t.startswith(CODESUM_PREFIX)]
             if rel is None:
                 continue
             # Relation may be a string or a list depending on cardinality.
@@ -4916,6 +4972,13 @@ _PAGE_MARKER_BATCH_HEAD = (_RELATION_BATCH_HEAD[:4]
 # a TIFF without its page tags. Cleared with the sets above.
 _page_ifd_tags: dict = {}
 _page_ifd_unread: set = set()
+# Round 115: JXL (normcased) -> its jxlphoto-codesum tokens ([] = none), for
+# every file the batch read ANSWERED (a file it did not answer is read again
+# by _codesum_why). Cleared with the sets above.
+_codesum_tokens_by_jxl: dict = {}
+# The JXLs this run checked that carry no integrity record (_codesum_problem
+# "none"): said once at the end (_log_codesum_none). Cleared with the sets above.
+_CODESUM_NONE: set = set()
 
 # A-026: JXL (normcased) -> [(index, width, height, bits, samples,
 # SubfileType)] from its DROPPEDPAGE_PREFIX tokens: the thumbnail pages the
@@ -5299,6 +5362,8 @@ def collect_multipage_groups(jxls: list) -> dict:
     _page_ifd_tags.clear()
     _page_ifd_unread.clear()
     _dropped_pages_by_jxl.clear()
+    _codesum_tokens_by_jxl.clear()
+    _CODESUM_NONE.clear()
     _pending_incomplete: list = []
 
     # Read markers first; they are needed even when reconstruction is disabled

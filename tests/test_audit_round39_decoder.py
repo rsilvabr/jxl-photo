@@ -177,6 +177,7 @@ def test_delete_gate_keeps_a_skipped_source_without_marker(tmp_path, monkeypatch
     assert dec._delete_stats["kept"] == 1
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_delete_gate_still_deletes_a_proven_skip(tmp_path, monkeypatch):
     """The marker present, the skip proven: deletion works exactly as before."""
     src = tmp_path / "photo.jxl"
@@ -344,6 +345,7 @@ def test_marker_failure_keeps_sources_of_fresh_outputs(tmp_path, monkeypatch):
     assert dec._delete_stats["kept"] == 1
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_marker_failure_is_not_inherited_by_the_next_task(tmp_path, monkeypatch):
     """Only groups holding an unread file are retained; a clean file's source
     deletes exactly as before."""
@@ -491,6 +493,7 @@ def test_metadata_failure_never_touches_the_preexisting_final(monkeypatch, tmp_p
 # 26 — the beside-final temp ends in ".tmp", not the final extension
 # ===========================================================================
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_beside_final_temp_is_tmp_suffixed(monkeypatch, tmp_path):
     """An external kill between the write and the os.replace must not leave an
     adoptable "<uuid>_<name>.tif" in a scanned folder (the v2.1.1 repair-jbrd

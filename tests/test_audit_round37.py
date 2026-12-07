@@ -212,6 +212,7 @@ def test_copied_fallback_with_matching_bytes_is_deleted(tmp_path, monkeypatch):
 # B4 — the codec never writes under the final name (temp + os.replace)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_encoder_codec_writes_to_a_uuid_temp_beside_final(tmp_path, monkeypatch):
     """The cjxl output argument must be a temp next to the final, so a killed
     run never leaves a truncated file under the final (smart-sync-trusted)

@@ -552,6 +552,7 @@ def test_native_icc_does_not_reuse_a_stale_file(tmp_path, monkeypatch):
 # 21 — ignored thumbnail sources count as KEPT
 # ===========================================================================
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_ignored_thumbnail_sources_count_as_kept(tmp_path, monkeypatch):
     src = tmp_path / "photo.jxl"
     thumb = tmp_path / "photo_thumbnail.jxl"

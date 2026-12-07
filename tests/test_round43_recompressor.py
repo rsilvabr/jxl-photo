@@ -312,6 +312,7 @@ def test_r4_failed_page_vetoes_the_in_place_group(tmp_path, monkeypatch):
     assert srcs[1].read_bytes() == originals[srcs[1]]
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_r4_complete_group_is_replaced(tmp_path, monkeypatch):
     items, srcs, _originals = _in_place_group(tmp_path, monkeypatch, second_ok=True)
     _results, promoted = rec.process_group(items, 1)
@@ -356,6 +357,7 @@ def _read_settled(path, tries=40):
     return path.read_bytes()
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_r4_single_file_is_replaced_the_moment_it_settles(tmp_path, monkeypatch):
     """Only multi-page pages wait for their group. A plain in-place file is
     replaced as soon as it settles — deferring every file to the end of the

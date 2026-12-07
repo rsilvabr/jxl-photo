@@ -201,6 +201,7 @@ def test_delete_skipped_refuses_an_unrelated_output(tmp_path, monkeypatch):
     assert rec._delete_stats["kept"] == 1
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_delete_skipped_deletes_when_provenance_matches(tmp_path, monkeypatch):
     """Positive control: the same path still deletes a genuine archived source."""
     src = tmp_path / "photo.jxl"

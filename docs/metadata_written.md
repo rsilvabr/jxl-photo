@@ -155,6 +155,7 @@ which has the details.
 | `jxlphoto-pixsum:…` | a hash of an exported file's image, so a file edited later is never overwritten ⁸ | decoder (TIFF), transcoder (JPEG/PNG) | the next decode or export; the encoder |
 | `jxlphoto-derived:<recipe>` | this file is a **derivative**, and how it was made ⁹ | recompressor, transcoder (derivatives only) | decoder |
 | `jxlphoto-reduced:<what>` | the decoder's TIFF is **not a full copy** of its JXL ¹⁰ | decoder (on the TIFF) | the next decode; the encoder |
+| `jxlphoto-codesum:<32 hex>` | the JXL's **integrity record**: a hash of its picture data (its codestream), checked before the JXL is decoded, replaced or used as proof ¹¹ | encoder, recompressor, transcoder (a JXL encoded from pixels; never a JPEG archive) | the decoder and the transcoder's exports; each re-encode writes its own |
 
 **Notes**
 
@@ -264,9 +265,43 @@ which has the details.
     `--delete-skipped` never deletes the JXL on its strength. Reveals nothing
     beyond the option used. Replaced by the next decode; the encoder never
     carries it into a master made from that TIFF.
+11. **`jxlphoto-codesum`.** The first 32 hex digits of a SHA-256 of the JXL's
+    codestream: the whole file when it has no container, else its `jxlc` box
+    or its `jxlp` boxes joined (without their index). Metadata and the order
+    of the boxes do not change it: an ExifTool edit, the toolkit's box
+    reorder and its Explorer thumbnail leave it valid. Written in the same
+    ExifTool call as the other marks, and read back after the file's last
+    change (a new JXL that does not carry its own is that file's error).
+    - **Checked** before a JXL is decoded (decoder, transcoder,
+      recompressor), replaced in place, or taken as proof that its source is
+      archived (`--delete-skipped`, adoption), and before the recompressor
+      refreshes its thumbnail or the encoder restamps it. A record that
+      names other picture data is an `ERROR` ("its picture data does not
+      match its integrity record (changed or damaged since, or the record
+      is)": a bit changed on the disk, in the picture data or in the record
+      itself, or another program that re-encoded the file and kept its
+      XMP): nothing is decoded
+      from that file, it is never replaced, and nothing is deleted on its
+      word. A record that cannot be checked (the file locked or cut short)
+      is treated the same way.
+    - **A sound file with a record that is not its own:** a version before
+      v2.31.1, or an editor that keeps the XMP, copies a master's record
+      into the file it writes from that master. The file is refused like a
+      damaged one; [troubleshooting](troubleshooting.md#a-file-was-refused)
+      says how to remove the record.
+    - **Without it** (every JXL written before v2.31.1, another program's,
+      `--strip`): the file is used as before, and a line at the end of the
+      run counts such files ([known issues](known_issues.md)). A JPEG archive
+      (jbrd) never carries one: its XMP is the JPEG's own, and the JPEG it
+      rebuilds is its proof.
+    - **Copies:** a recompressor re-encode or derivative and a transcoder
+      JPEG/PNG → JXL write their own; a TIFF, JPEG or PNG made from a JXL
+      carries none. Reveals nothing (a hash of the picture data of a file you
+      already have).
 
 The decoder removes the tokens that describe the JXL (page structure, depth,
-the derivative recipe, the private tags it writes back), so a TIFF it writes
+the derivative recipe, the private tags it writes back, its integrity
+record), so a TIFF it writes
 reads like an ordinary TIFF, plus its own `src`/`srcsum`/`pixsum` (and
 `reduced` when the decode is not a full copy) and the carried `origin` and
 `orientation`.
@@ -364,6 +399,8 @@ master had, its EXIF in the master's byte order, except:
 - `jxlphoto-src` / `jxlphoto-srcsum` are **removed** — a 2048 px copy must
   never prove the master is archived;
 - `jxlphoto-derived:<recipe>` is added;
+- the master's `jxlphoto-codesum` is **replaced** by the derivative's own (a
+  JXL); a JPEG/PNG carries none;
 - the pixel dimensions are corrected when it was resized;
 - the `jxlphoto-iccprofile` token names the target profile (recompressor
   `--output-icc`); a transcoder JPEG/PNG carries none.
@@ -383,7 +420,8 @@ master had, its EXIF in the master's byte order, except:
   re-encode that was not smaller): the bytes are the source's.
 - **`--strip`** (encoder): no metadata, except the encode record (its
   History entry, plus the visible copy of `ENCODE_TAG_MODE`); with `"off"`,
-  only a History entry that says there is none.
+  only a History entry that says there is none. No integrity record either:
+  such a master is used like one written before v2.31.1.
 
 All of the cases above gain no `xmpMM:History` entry either, for the same
 reason: the jbrd container and the bit-exact JPEG come back byte for byte, a

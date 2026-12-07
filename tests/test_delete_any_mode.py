@@ -98,6 +98,7 @@ def test_encoder_deletes_in_every_mode(tmp_path, monkeypatch, mode):
     assert not src.exists(), f"mode {mode} did not delete the source"
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_decoder_deletes_source(tmp_path, monkeypatch):
     """The delete gate is mode-independent, so process_group no longer takes a
     mode at all (it was dead: only the per-file status feeds the gate)."""

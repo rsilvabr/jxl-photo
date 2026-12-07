@@ -121,6 +121,7 @@ def _png26(color_type=2):
             + b"\x00" * 8 + b"\x08" + bytes([color_type]))
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 @pytest.mark.parametrize("fmt,bit_depth", [("png", 16), ("jpeg", 8)])
 def test_icc_intermediate_decode_requests_bit_depth(monkeypatch, tmp_path, fmt, bit_depth):
     jxl = tmp_path / "a.jxl"

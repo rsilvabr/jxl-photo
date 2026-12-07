@@ -154,6 +154,7 @@ def test_policy_skipped_sibling_vetoes_the_group(tmp_path, monkeypatch):
     assert a["src"].exists()
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_same_group_id_in_another_folder_is_another_document(tmp_path, monkeypatch):
     a, b = _group(tmp_path, monkeypatch)
     other = tmp_path / "copy" / "scan_page2.jxl"

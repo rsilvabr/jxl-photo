@@ -413,7 +413,12 @@ def test_lossless_derivative_same_pixels_both_routes(tmp_path, monkeypatch, caps
     a, b = _decode(fast), _decode(slow)
     assert a.shape == b.shape
     assert np.abs(a.astype(np.int32) - b.astype(np.int32)).max() <= 1
-    assert _tokens(fast) == _tokens(slow)
+    # Round 115: each file names its own codestream (jxlphoto-codesum); the
+    # other tokens are the same.
+    def _no_codesum(jxl):
+        return [t for t in _tokens(jxl) if not t.startswith("jxlphoto-codesum:")]
+    assert _no_codesum(fast) == _no_codesum(slow)
+    assert len(_tokens(fast)) == len(_no_codesum(fast)) + 1
     assert _colour_lines(fast) == _colour_lines(slow)
     assert any(t.startswith("jxlphoto-derived:sRGB") for t in _tokens(fast))
 

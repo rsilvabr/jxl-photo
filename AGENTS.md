@@ -622,6 +622,18 @@ changes first.
   `TOOLKIT_URL`).
 - A pre-fix proof extracts `jxl_photo_common.py` from the same commit as
   the scripts (see Verification).
+- **The integrity record (`jxlphoto-codesum`, round 115, #946).** Every
+  NEW reader of a JXL calls `_codesum_refusal` before it decodes the file,
+  replaces it, or takes it as proof that a source is archived (a reason
+  string = refuse, keep the file, ERROR or KEEP; "unread" is refused like
+  "bad"). Every writer of a pixel encode reads `_codesum_token` of the
+  fresh codestream right after cjxl, writes it with the other marks, and
+  calls `_own_codesum_problem` after its LAST mutation (thumbnail, box
+  reorder, move). Every list that filters a source's dc:Relation before
+  copying it (derivatives, re-encodes, exports) includes `CODESUM_PREFIX`,
+  or the new file carries a record that is not its own. A jbrd archive
+  never carries one (`_codesum_problem` treats a token there as "none").
+  Stub JXLs in tests take `@pytest.mark.usefixtures("codesum_unchecked")`.
 
 ## Architecture gotchas
 - **djxl returns a lossy ICC-blob file in LINEAR sRGB**: never paste/assign the

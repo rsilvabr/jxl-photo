@@ -312,6 +312,31 @@ def _no_worker_memory_cap():
             mod.WORKER_MEMORY_FRACTION = value
 
 
+@pytest.fixture
+def codesum_unchecked(monkeypatch):
+    """Round 115 (U-04): every script checks a JXL's integrity record
+    (jxlphoto-codesum) before it decodes, replaces or trusts it, and every
+    writer reads its own record back. A test whose JXLs are stubs (bytes that
+    are no codestream, a fake codec's output, a fake exiftool answer) is not
+    about that record: with this fixture the check finds nothing to refuse,
+    a writer's own record is taken as written, and its token is a fixed
+    value. The record itself is pinned by tests/test_crossfix_r115_codesum.py
+    with real files."""
+    import importlib
+    common = importlib.import_module("jxl_photo_common")
+    fixed = common.CODESUM_PREFIX + "0" * 32
+    for name in ("jxl_tiff_encoder", "jxl_tiff_decoder", "jxl_recompressor",
+                 "jxl_jpeg_transcoder"):
+        mod = importlib.import_module(name)
+        monkeypatch.setattr(mod, "_codesum_refusal", lambda *a, **k: None)
+        monkeypatch.setattr(mod, "_codesum_problem", lambda *a, **k: ("ok", ""))
+        if hasattr(mod, "_own_codesum_problem"):       # the writers
+            monkeypatch.setattr(mod, "_own_codesum_problem", lambda *a, **k: None)
+        if hasattr(mod, "_codesum_token"):
+            monkeypatch.setattr(mod, "_codesum_token", lambda *a, **k: fixed)
+    yield
+
+
 # ---------------------------------------------------------------------------
 # The common module (jxl_photo_common.py): a test double must reach the code
 # that moved there. A script binds a pure shared helper by name

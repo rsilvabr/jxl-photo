@@ -1126,6 +1126,7 @@ def test_read_png_unexpected_shape_raises(monkeypatch, tmp_path):
         dec.read_png_to_numpy(png, target_depth=16)
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_gray_alpha_without_marker_decodes(monkeypatch, tmp_path):
     """Gray+alpha JXL WITHOUT the encoder's grayscale marker must still write
     a valid TIFF (minisblack + extrasample), not die on 'expected 3, got 2'."""
@@ -1440,6 +1441,7 @@ def test_icc_warn_only_on_encode_direction(monkeypatch, tmp_path):
     assert any("ignored" in m.lower() for m in seen), f"no encode-ignore warning: {seen}"
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_decode_to_image_fails_without_magick(tmp_path, monkeypatch):
     jxl = tmp_path / "a.jxl"
     jxl.write_bytes(b"\x00" * 32)
@@ -1579,6 +1581,7 @@ def test_duplicate_abort_lists_sources(tmp_path, caplog):
     assert str(s1) in caplog.text and str(s2) in caplog.text
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_thumbnail_ignore_sources_kept_in_mode8(tmp_path, monkeypatch):
     """--thumbnail-handling ignore + mode 8 + delete: the ignored _thumbnail.jxl
     must be KEPT.
@@ -1676,6 +1679,7 @@ def test_wrapper_mode4_preview_matches_token_rule():
     assert wp._replace_suffix_token("Export_TIFF", "tiff", "JXL") == "Export_JXL"
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_preview_rewrite_has_no_tifffile_default_tags(tmp_path, monkeypatch):
     """The single-page decode with its JPEG preview (page 1, written by the
     same writer since #681) carries no tifffile default Software or
@@ -2014,6 +2018,7 @@ def test_la_tiff_roundtrip_png_channels():
 # sixteenth-pass (dual audits)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_preview_does_not_reattach_icc_on_inherited_page(monkeypatch, tmp_path):
     """A page marked jxlphoto-icc:inherited must reconstruct WITHOUT an ICC
     tag — and add_jpeg_preview must not sneak it back in."""

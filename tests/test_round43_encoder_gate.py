@@ -216,6 +216,7 @@ def test_delete_skipped_deletes_master_when_marker_matches(tmp_path, monkeypatch
     assert enc._delete_stats["deleted_archived"] == 1, enc._delete_stats
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_delete_skipped_keeps_markerless_legacy_archive_with_healing_hint(
         tmp_path, monkeypatch):
     """A legacy archive predating the markers cannot prove anything → KEPT,
@@ -238,6 +239,7 @@ def test_delete_skipped_overwrite_false_path_needs_the_marker_too(
     assert tiff.exists()
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_delete_gate_marker_failure_is_loud_not_silent(tmp_path, monkeypatch):
     """The unproved KEEP names the cause and how to heal, instead of blending
     into the generic integrity-failure line."""

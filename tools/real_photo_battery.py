@@ -774,11 +774,16 @@ def multipage_and_recompressor_checks(A1, pool_jxl, scan):
     data = bytearray(victim.read_bytes())
     data[len(data) // 2:len(data) // 2 + 65536] = os.urandom(65536)   # codestream only
     victim.write_bytes(bytes(data))
+    _DAMAGED_ON_PURPOSE.add(os.path.normcase(os.path.abspath(victim)))
     sib = {p.name: md5(p) for p in r.glob("*.jxl") if p != victim}
     rc, out = run("rec_veto", [REC, r] + ARGS)
     check("group veto: a page that fails leaves its siblings untouched, no .tmp",
           all(md5(r / n) == h for n, h in sib.items()) and not list(r.glob("*.tmp"))
           and "GROUP HELD" in out, f"rc={rc}")
+    # Round 115: the damaged page is refused by its integrity record, before
+    # any decode.
+    check("group veto: the damaged page is named by its integrity record (round 115)",
+          f"{victim.name} | its picture data does not match its integrity record" in out, f"rc={rc}")
 
 
 def recompressor_foreign_check(A1, A3, pool_jxl):
@@ -1040,8 +1045,14 @@ def _fast_colour_compare(label, masters, workdir):
         worst = max(worst, diff)
         if diff > 1:
             bad.append(f"{name}: pixels {diff} apart")
-        if relation(a) != relation(b):
+        # Round 115: each file names its own codestream (jxlphoto-codesum),
+        # one record each; the other tokens are the same.
+        ra = [t for t in relation(a) if not t.startswith("jxlphoto-codesum:")]
+        rb = [t for t in relation(b) if not t.startswith("jxlphoto-codesum:")]
+        if ra != rb:
             bad.append(f"{name}: dc:Relation differs")
+        if (len(relation(a)) - len(ra), len(relation(b)) - len(rb)) != (1, 1):
+            bad.append(f"{name}: not one integrity record each")
         if _colour_lines_of(a) != _colour_lines_of(b):
             bad.append(f"{name}: jxlinfo colour lines differ")
         pairs += 1
@@ -2781,6 +2792,73 @@ def header_orientation_check():
           f"bad={bad[:3]}")
 
 
+# JXLs a section damaged on purpose (normcased): codesum_check expects their
+# record to fail.
+_DAMAGED_ON_PURPOSE = set()
+# The JXLs that may carry no integrity record (paths under B, "/"): made by a
+# bare cjxl (float_anim) or with their dc:Relation cleared (e_legacy). Any
+# other JXL without one is a writer that stopped writing it (checker N-3).
+_NO_RECORD_EXPECTED = {"float_anim/hdr.jxl", "float_anim/anim.jxl", "e_legacy/legacy.jxl"}
+
+
+def codesum_check():
+    """Round 115 (U-04): every JXL the battery wrote that carries an
+    integrity record (jxlphoto-codesum) carries ONE, and it names its own
+    codestream -- through every route above (encodes, decodes encoded again,
+    recompressions in place and to other folders, derivatives, the
+    transcoder's pixel encodes, metadata edits, box reorders, Explorer
+    thumbnails). A JPEG archive (jbrd) carries none."""
+    section("Integrity record (jxlphoto-codesum) on every JXL written")
+    sys.path.insert(0, str(REPO))
+    try:
+        import jxl_photo_common as common
+    finally:
+        sys.path.remove(str(REPO))
+    files = sorted(p for p in B.rglob("*.jxl") if p.is_file())
+    try:
+        rows = json.loads(exif(["-j", "-q", "-XMP-dc:Relation", *files]) or "[]")
+    except ValueError:
+        rows = []
+    rel = {os.path.normcase(os.path.abspath(r.get("SourceFile", ""))): r.get("Relation")
+           for r in rows}
+    ok, none, jbrd, unread, bad, caught = 0, [], 0, 0, [], 0
+    for p in files:
+        v = rel.get(os.path.normcase(os.path.abspath(p)))
+        toks = [str(t) for t in (v if isinstance(v, list) else ([] if v is None else [v]))
+                if str(t).startswith(common.CODESUM_PREFIX)]
+        own = common._codesum_token(p)
+        if own is None:
+            unread += 1          # a cut or fake .jxl the interrupted runs left
+            continue
+        if common.has_jbrd_box(p):
+            jbrd += 1
+            if toks:
+                bad.append(f"{p.name}: a jbrd archive with a record")
+            continue
+        if os.path.normcase(os.path.abspath(p)) in _DAMAGED_ON_PURPOSE:
+            if toks and toks != [own]:
+                caught += 1
+            else:
+                bad.append(f"{p.name}: damaged on purpose, but its record passes")
+            continue
+        if not toks:
+            rel_name = p.relative_to(B).as_posix()
+            none.append(rel_name)
+            if rel_name not in _NO_RECORD_EXPECTED:
+                bad.append(f"{rel_name}: no record")
+        elif toks == [own]:
+            ok += 1
+        else:
+            bad.append(f"{p.name}: {len(toks)} record(s), not its own")
+    check("every JXL with a record names its own codestream, one record each; jbrd none; "
+          "the pages damaged on purpose fail theirs",
+          ok >= 50 and not bad and caught == len(_DAMAGED_ON_PURPOSE),
+          f"{len(files)} files: {ok} own record, {len(none)} none {sorted(none)}, "
+          f"{jbrd} jbrd, "
+          f"{unread} unreadable, {caught}/{len(_DAMAGED_ON_PURPOSE)} damaged on purpose "
+          f"caught; bad={bad[:3]}")
+
+
 def verify_each_page_checks(folders):
     """photo-backup's encode command (its JP-2: --verify-roundtrip, never
     deleting, its distances) on every TIFF fixture that converts: since
@@ -2920,8 +2998,9 @@ def main():
                                                    "TIFF_tagless", "TIFF_camera_thumb")
                        if (args.fixtures / f).is_dir()],), "par"))
         _run_plan(plan, args.jobs)
-        # Last: it reads every JXL the sections above wrote.
+        # Last: they read every JXL the sections above wrote.
         header_orientation_check()
+        codesum_check()
     finally:
         logs_after = (sum(1 for p in (REPO / "Logs").rglob("*") if p.is_file())
                       if (REPO / "Logs").is_dir() else 0)

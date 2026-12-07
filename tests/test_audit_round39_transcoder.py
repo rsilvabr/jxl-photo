@@ -528,6 +528,7 @@ def test_auto_dry_run_reports_refused_pairs_as_errors(monkeypatch, tmp_path):
 # Item 26 - beside-final temps end in ".tmp" and still verify
 # ===========================================================================
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_beside_final_temps_end_in_tmp(monkeypatch, tmp_path):
     """Every beside-final writer must leave no adoptable orphan: the temp
     name ends in the final name PLUS '.tmp', never in the bare extension."""

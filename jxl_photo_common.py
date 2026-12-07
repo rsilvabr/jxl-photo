@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev15"
+TOOLKIT_VERSION = "2.31.1-dev16"
 
 
 class Script:
@@ -1062,6 +1062,141 @@ def _take_kept_decode(g, jxl_path):
     if digest is None or _codestream_digest(jxl_path) != digest:
         return None
     return pam, out_icc, orig_icc
+
+
+# === Integrity record of a master (round 115, U-04, the owner's decision D-1) ===
+
+# "jxlphoto-codesum:<32 hex>" in dc:Relation: the first 32 hex digits of the
+# SHA-256 of the JXL's codestream (_codestream_digest: the whole file when it
+# is bare, else the jxlc box or the jxlp boxes joined without their 4-byte
+# index). A lossless (modular) codestream carries no checksum of its own: a
+# bit changed in it can decode with exit 0 and other pixels (checker B-8b: 7
+# of 40 bits changed decoded "fine"). The encoder, the recompressor and the
+# transcoder (a pixel encode only) write it in the same ExifTool write as
+# their other marks, from the codestream cjxl wrote: ExifTool and the box
+# reorder never change those bytes, so the record stays true through any
+# metadata edit and any box order. Never in a jbrd archive (JP-16). A reader
+# compares it before it decodes a master, deletes something on its strength
+# or replaces it (_codesum_problem).
+CODESUM_PREFIX = "jxlphoto-codesum:"
+_CODESUM_HEX = 32
+_CODESUM_VALUE = re.compile(r"[0-9a-f]{%d}" % _CODESUM_HEX)
+# The error of a file whose codestream is not the one its record names. Not
+# "damaged": another program that re-encoded the file and kept its XMP gives
+# the same answer; nor "the picture changed": a bit changed inside the record
+# itself gives it too (checker N-4 of round 115).
+CODESUM_CHANGED = ("its picture data does not match its integrity record "
+                   "(changed or damaged since, or the record is)")
+CODESUM_UNREAD = "its picture data could not be checked against its integrity record"
+
+
+def _codesum_token(jxl_path):
+    """The jxlphoto-codesum token of the codestream `jxl_path` holds now, or
+    None when it cannot be read whole (_codestream_digest)."""
+    digest = _codestream_digest(jxl_path)
+    return None if digest is None else CODESUM_PREFIX + digest[:_CODESUM_HEX]
+
+
+def _codesum_values(tokens):
+    """The values of the jxlphoto-codesum tokens among `tokens` (dc:Relation
+    values), in order; [] when there is none."""
+    return [str(t).strip()[len(CODESUM_PREFIX):] for t in tokens or ()
+            if str(t).strip().startswith(CODESUM_PREFIX)]
+
+
+def _codesum_problem(g, jxl_path, tokens=None, count=True):
+    """(state, phrase) of a JXL's integrity record against the codestream it
+    holds now:
+      "ok"     every jxlphoto-codesum token it carries names this codestream;
+      "none"   it carries none (written before 2.31.1, by another program, a
+               jbrd archive, --strip-metadata): the caller goes on as before;
+      "bad"    a token names another codestream, or is not one this toolkit
+               writes (CODESUM_CHANGED);
+               A jbrd archive whose token (the JPEG's XMP, copied) names
+               another codestream is "none" too.
+      "unread" its tokens or its codestream could not be read: never "none",
+               never "ok": the caller treats it as "bad" (keep, decode
+               nothing), with its own words.
+    `tokens`: the file's dc:Relation values when the caller has read them
+    (a batch), else they are read here (_read_creator_and_relation). A
+    "none" that is not a jbrd archive is counted for the run's summary line
+    (_log_codesum_none) unless `count` is False."""
+    if tokens is None:
+        try:
+            _creator, tokens = g._read_creator_and_relation(Path(jxl_path))
+        except Exception as e:
+            return "unread", f"{CODESUM_UNREAD} (its metadata could not be read: {e})"
+    values = _codesum_values(tokens)
+    if not values:
+        if count:
+            _note_codesum_none(g, jxl_path)
+        return "none", ""
+    digest = _codestream_digest(jxl_path)
+    if digest is None:
+        return "unread", (f"{CODESUM_UNREAD} (its codestream could not be read whole: "
+                          f"locked by another program, cut short, or gone?)")
+    want = digest[:_CODESUM_HEX]
+    if any(v != want or not _CODESUM_VALUE.fullmatch(v) for v in values):
+        # A lossless JPEG archive (jbrd) holds the JPEG's own XMP byte for
+        # byte; a token there was never written for this codestream (a JPEG
+        # whose XMP was copied from a master by another program): no record
+        # of this file, its proof is the JPEG it rebuilds.
+        if _jbrd_box_state(jxl_path) is True:
+            return "none", ""
+        return "bad", CODESUM_CHANGED
+    return "ok", ""
+
+
+def _note_codesum_none(g, jxl_path) -> None:
+    """Count a file without an integrity record for _log_codesum_none, in the
+    script's _CODESUM_NONE (run state), unless it is a lossless JPEG archive
+    (jbrd): those never carry one, the JPEG they rebuild is their proof."""
+    seen = _script_get(g, "_CODESUM_NONE")
+    if seen is None:
+        return
+    if _jbrd_box_state(jxl_path) is True:
+        return
+    seen.add(os.path.normcase(os.path.abspath(str(jxl_path))))
+
+
+def _log_codesum_none(g) -> None:
+    """The run's summary line for the files whose picture data could not be
+    checked because they carry no integrity record (decision D-1b: they are
+    used as before, and said once)."""
+    seen = _script_get(g, "_CODESUM_NONE")
+    if seen:
+        g.logger.info(f"{len(seen)} file(s) carry no integrity record (written before "
+                      f"2.31.1, or by another program): their picture data could not "
+                      f"be checked")
+
+
+def _codesum_tokens_of(info):
+    """The tokens argument of _codesum_problem from an entry of
+    _read_source_markers_batch: None (read again) when the batch did not
+    answer for the file, else its codesum tokens ([] = none)."""
+    if not info or info.get("unread"):
+        return None
+    return list(info.get("codesum") or ())
+
+
+def _codesum_refusal(g, jxl_path, tokens=None):
+    """The reason a JXL must not be decoded, used as proof or replaced, or
+    None: its record is "bad" or "unread" (_codesum_problem). "none" is None
+    (decision D-1b)."""
+    state, why = _codesum_problem(g, jxl_path, tokens)
+    return why if state in ("bad", "unread") else None
+
+
+def _own_codesum_problem(g, jxl_path):
+    """None when a JXL this run has just finished writing carries the
+    integrity record of its codestream ("ok"), else why not: read back after
+    its last mutation (box reorder, thumbnail): the file's error."""
+    state, why = _codesum_problem(g, jxl_path, count=False)
+    if state == "ok":
+        return None
+    if state == "none":
+        return "the new JXL does not carry its integrity record (jxlphoto-codesum)"
+    return f"the new JXL fails its own integrity record: {why}"
 
 
 def _cjxl_whole_image(distance, effort, buffering=None):
@@ -6630,6 +6765,8 @@ _RELATION_BATCH_HEAD = ("-j", "-s", "-s", "-XMP-dc:Relation",
 def _read_source_markers_batch(g, outputs: list) -> dict:
     """{output path: {'src': id|None, 'srcsum': id|None}} in as few exiftool
     calls as possible — one per file would be minutes on a large library.
+    A file that carries jxlphoto-codesum tokens also gets 'codesum': [the
+    whole tokens] (round 115; _codesum_tokens_of reads it).
 
     A file whose markers cannot be read comes back with both None, which the
     caller treats as "cannot prove anything": fail closed. It ALSO carries
@@ -6665,6 +6802,10 @@ def _read_source_markers_batch(g, outputs: list) -> dict:
                     info["src"] = token[len(g.SRC_PREFIX):]
                 elif token.startswith(g.SRCSUM_PREFIX):
                     info["srcsum"] = token[len(g.SRCSUM_PREFIX):]
+                elif token.startswith(CODESUM_PREFIX):
+                    # Round 115: the integrity record, for _codesum_problem
+                    # (a key only a file that carries one has).
+                    info.setdefault("codesum", []).append(token)
             # normcase, like every other path comparison in the provenance
             # layer: exiftool can hand back a differently-cased drive letter
             # or flipped separators, and a lookup miss left the file with

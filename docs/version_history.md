@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev16](#v2311-dev16) | 2026-12-08 | Development version, not published (tag only). Every JXL encoded from pixels carries an integrity record of its picture data (`jxlphoto-codesum`): a master changed on the disk since it was written is an error, never decoded, replaced in place or taken as proof for a delete; a 16-bit PNG with `sBIT` of 1 or 2 bits is compared exactly (#946–#947). |
 | [v2.31.1-dev15](#v2311-dev15) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short JPEG or PNG converted with `--force-convert` is an error and is never converted nor deleted; before a JPEG or PNG is deleted its JXL is decoded and compared with it; a 16-bit PNG export is proven whole and pixel-identical to its JXL before the JXL is deleted (#942–#945). |
 | [v2.31.1-dev14](#v2311-dev14) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short TIFF (a strip missing or past the end of the file, a Deflate strip that does not inflate whole, a chain of pages cut) is an error and is never converted nor deleted: tifffile filled the missing part with zeros. The decoder deletes a JXL only when the TIFF it wrote reads back with the same pixels; a float TIFF is never called pixel-identical (#937–#941). |
 | [v2.31.1-dev13](#v2311-dev13) | 2026-12-01 | Development version, not published (tag only). In modes 6/7 of the transcoder, a JPEG in a renamed `EXPORT_JPEG_FOLDER` is taken for a recovered copy only when its content proves it; another photo of the same name stops the run on the duplicate output (exit 2), as before dev12 (#915). |
@@ -133,6 +134,39 @@ GitHub release notes before v1.8.2:
 [v1.7.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.1) ·
 [v1.7.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.0).
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
+
+---
+
+## v2.31.1-dev16
+
+**Not published: a development version** (2026-12-08), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev16` in
+its `xmpMM:History`. Since v2.31.1-dev15 — round 115 of the cross-review
+fixes, the master's integrity record:
+
+- A lossless JXL has no checksum of its own: of 80 single bits flipped in a
+  master's codestream, djxl decoded 77 with exit 0 and other pixels. The
+  decoder then wrote a TIFF of the changed picture and, with
+  `--delete-source`, deleted the master; the recompressor in place replaced
+  it. Every JXL the encoder, the recompressor and the transcoder (a pixel
+  encode, never a JPEG archive) write now carries `jxlphoto-codesum`, a
+  hash of its codestream that metadata edits and the order of the boxes do
+  not change. Before a JXL is decoded, replaced in place or taken as proof
+  (`--delete-skipped`, adoption) the record is checked: one that names
+  other picture data, or cannot be checked, is an `ERROR` ("its picture
+  data does not match its integrity record (changed or damaged since, or
+  the record is)") and nothing is decoded, replaced or deleted on its word;
+  the Explorer thumbnail refresh and `--restamp-moved` leave such a master
+  as it is. A JXL a version before v2.31.1 (or an editor that keeps the
+  XMP) writes from such a master inherits its record and is refused the
+  same way ([the way out](troubleshooting.md#a-file-was-refused)). A JXL
+  without the record
+  (written before, by another program, with `--strip`) is used as before,
+  and a line at the end of the run counts them
+  ([limits](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word)).
+- A 16-bit PNG whose `sBIT` says 1 or 2 significant bits was compared with
+  one step of tolerance, and at 1 bit any JXL passed: the tolerance now
+  starts at 3 bits.
 
 ---
 

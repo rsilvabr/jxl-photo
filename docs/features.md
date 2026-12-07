@@ -117,6 +117,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 ## Safety nets
 
 - **A file is never written over on an old judgement:** a source changed during the run, or an output changed after it was judged, is left alone. [Details](behavior_and_limitations.md#a-file-changed-during-a-run-is-never-deleted-or-written-over-on-an-older-judgement)
+- **A master changed on the disk is never decoded, replaced or trusted:** every JXL encoded from pixels carries an integrity record of its picture data, checked first. [Details](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word)
 - **Every output records the source that made it**, so a re-export into a folder that now holds another photo's master is refused (the overwrite guard). [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
 - **A refused or kept file says why** in one log line. [A file was refused](troubleshooting.md#a-file-was-refused), [a file was kept](troubleshooting.md#a-file-was-kept)
 - **Settings that protect files** (deleting, confirmations, checks) cannot be changed from the settings file. [Safety settings](settings.md#safety-settings)

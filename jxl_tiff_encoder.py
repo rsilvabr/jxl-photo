@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev15"
+TOOLKIT_VERSION = "2.31.1-dev16"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -173,6 +173,15 @@ _ORIGIN_UNREAD = set()
 # The names ending in a space or a dot this run's walks already WARNED about
 # (A-098, _warn_unopenable_names): each said once. Cleared per run.
 _UNOPENABLE_NAMES_SAID = set()
+# Round 115: the existing JXLs this run checked that carry no integrity record
+# (_codesum_problem "none", normcased): said once at the end
+# (_log_codesum_none). Cleared per run.
+_CODESUM_NONE = set()
+# Round 115 (checker N-5/N-6): existing output (normcased) -> why its
+# integrity record refused it in _skipped_archive_proof, so the delete gate
+# and the dry-run preview name the reason without reading the file again.
+# Cleared per run.
+_CODESUM_PROOF_WHY = {}
 
 # The existing outputs --provenance adopt stamped THIS run (normcased paths,
 # the owner's decision #8): the delete gate compares their pixels at
@@ -1602,8 +1611,11 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
     what they mean. `failures` is a list of (file, reason) pairs. `dry_run`
     marks counts as "would have" so the wrapper can label the block instead of
     reporting a simulation as finished work. Without the flag the failed files
-    are named once more at the end of the log (_log_failure_recap).
+    are named once more at the end of the log (_log_failure_recap). The
+    existing JXLs without an integrity record are counted either way
+    (_log_codesum_none, round 115).
     """
+    _log_codesum_none()
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1819,7 +1831,9 @@ _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
                       "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES",
                       "_UNOPENABLE_NAMES_SAID",             # A-098: per run
-                      "_TIFF_DAMAGE")                       # round 113
+                      "_TIFF_DAMAGE",                       # round 113
+                      "_CODESUM_NONE",                      # round 115: per run
+                      "_CODESUM_PROOF_WHY")                 # round 115: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ("restamp_moved", "restamp_then_sync", "clear_icc_cache")
 # Per thread: while --verify-roundtrip checks every page (_VERIFY_EACH_PAGE),
@@ -2161,6 +2175,17 @@ _jxl_boxes = _common._jxl_boxes
 
 
 _codestream_fingerprint = _common._codestream_fingerprint
+
+
+# Round 115 (U-04): the master's integrity record (jxlphoto-codesum).
+CODESUM_PREFIX = _common.CODESUM_PREFIX
+_codesum_token = _common._codesum_token
+_codesum_tokens_of = _common._codesum_tokens_of
+def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
+def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
+def _own_codesum_problem(*a, **k): return _common._own_codesum_problem(_G, *a, **k)
+def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
+def _read_creator_and_relation(*a, **k): return _common._read_creator_and_relation(_G, *a, **k)
 
 
 _thumbnail_box_fingerprint = _common._thumbnail_box_fingerprint
@@ -3031,6 +3056,9 @@ _INTERNAL_RELATION_PREFIXES = (
     # The decoder's "this TIFF is a reduced decode" (A-003): it describes THAT
     # TIFF, never a master encoded from it.
     "jxlphoto-reduced:",
+    # Round 115: a master's integrity record names ITS codestream; this
+    # encode writes the new master's own (build_metadata_injection_args).
+    _common.CODESUM_PREFIX,
     DERIVED_XMP_PREFIX,
     ORIGIN_PREFIX,
     # The ICC this encode writes fresh from the TIFF's own profile: a copy
@@ -3091,7 +3119,7 @@ def read_existing_creator_tool(xmp_path):
             return stdout.split(":", 1)[1].strip()
     return ""
 
-def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0, exif_layout=None):
+def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0, exif_layout=None, codesum=None):
     """Build exiftool arguments for metadata injection with proper XMP preservation.
 
     Strategy:
@@ -3110,6 +3138,9 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
             (None = CJXL_DISTANCE; a film scan can differ, see SCAN_DISTANCE).
         exif_layout: for a TIFF of more than one page, which pages have an
             ExifIFD / a GPS IFD (_tiff_exif_layout, A-029); None for one page.
+        codesum: the jxlphoto-codesum token of the codestream cjxl wrote
+            (round 115, _codesum_token), added to dc:Relation with the
+            provenance pair; None writes none (--strip-metadata writes none).
 
     Returns path to arg file.
     """
@@ -3262,6 +3293,11 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
         args_lines.append(f"-XMP-dc:Relation+={SRC_PREFIX}{src_path_id}")
     if src_content_id:
         args_lines.append(f"-XMP-dc:Relation+={SRCSUM_PREFIX}{src_content_id}")
+    # Round 115 (U-04): the integrity record of the codestream cjxl wrote. Its
+    # bytes are the master's: no ExifTool write and no box reorder after this
+    # changes them (convert_one checks the finished file).
+    if codesum:
+        args_lines.append(f"-XMP-dc:Relation+={codesum}")
     
     # 4. The original ICC, byte for byte, as a jxlphoto-iccprofile token in
     # dc:Relation (round-trip preservation; independent of ENCODE_TAG_MODE).
@@ -4416,6 +4452,15 @@ def _restamp_moved(all_items, dry_run):
         if info.get("srcsum"):
             try:
                 if info["srcsum"] == _file_content_id(t):
+                    # Round 115 (checker M-2): a master whose codestream is
+                    # not the one its integrity record names (or cannot be
+                    # checked) is not rewritten; nothing is decoded.
+                    _cs_why = _codesum_refusal(j, _codesum_tokens_of(info))
+                    if _cs_why:
+                        logger.error(f"RESTAMP REFUSED | {j.name}: {_cs_why} -- left as it is")
+                        failed += 1
+                        failures.append((str(t), f"restamp refused: {_cs_why}"))
+                        continue
                     if dry_run:
                         logger.info(f" DRY | RESTAMP | {j.name}")
                         restamped += 1
@@ -4665,8 +4710,16 @@ def _skipped_archive_proof(pairs: list) -> dict:
         if _jbrd_box_state(Path(dst)) is not False:
             proof[(os.path.normcase(str(src)), os.path.normcase(str(dst)))] = False
             continue
-        proof[(os.path.normcase(str(src)), os.path.normcase(str(dst)))] = \
-            _provenance_proves_archive(info, Path(src), PROVENANCE_CHECK)
+        # Round 115 (U-04): an output whose codestream is not the one its
+        # integrity record names (or cannot be checked) proves nothing; one
+        # without a record (written before 2.31.1) is judged as before.
+        _ok = _provenance_proves_archive(info, Path(src), PROVENANCE_CHECK)
+        if _ok:
+            _cs_why = _codesum_refusal(Path(dst), _codesum_tokens_of(info))
+            if _cs_why:
+                _ok = False
+                _CODESUM_PROOF_WHY[os.path.normcase(str(dst))] = _cs_why
+        proof[(os.path.normcase(str(src)), os.path.normcase(str(dst)))] = _ok
     return proof
 
 
@@ -5317,6 +5370,17 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 err = _stderr_tail(r.stderr)
                 raise RuntimeError(f"cjxl: {err}")
 
+            # Round 115 (U-04): the master's integrity record, from the
+            # codestream cjxl just wrote (the metadata writes below, on the
+            # file or on its stub, never change those bytes). --strip-metadata
+            # writes no marks at all, this one included.
+            _codesum = None
+            if not STRIP_METADATA:
+                _codesum = _codesum_token(write_path)
+                if _codesum is None:
+                    raise RuntimeError("the JXL cjxl wrote could not be read back whole "
+                                       "for its integrity record")
+
             # 6. Build and execute unified metadata injection (CORRECTED - replaces old steps 5+7)
             # This preserves original XMP, adds encoding tags, and embeds ICC if configured
             # Uses icc_original (unmodified) for round-trip preservation
@@ -5337,7 +5401,7 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 strip_metadata=STRIP_METADATA,
                 src_path_id=_src_path_id, src_content_id=_src_content_id,
                 xmp_preloaded=_xmp_preloaded, distance=_dist, page_idx=page_idx,
-                exif_layout=_exif_layout
+                exif_layout=_exif_layout, codesum=_codesum
             )
             writes.append((Path(inject_args), "exiftool failed: ", 300))
 
@@ -5491,6 +5555,13 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             # (The except handler deletes it via output_dirty.)
             if not _verify_jxl_integrity(write_path):
                 raise RuntimeError("cjxl returned 0 but the output failed the JXL integrity check")
+            # Round 115: after its last mutation, the master names its own
+            # codestream (a thumbnail box or a reorder that touched it, or a
+            # record that did not land, is this file's error).
+            if _codesum is not None:
+                _cs_why = _own_codesum_problem(write_path)
+                if _cs_why:
+                    raise RuntimeError(_cs_why)
 
             # --verify-roundtrip without a deletion (_VERIFY_EACH_PAGE, v2.31.0),
             # or with one for a TIFF MASTER_MAX_DISTANCE keeps (_verify_page_here):
@@ -6910,6 +6981,13 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                                     os.path.normcase(r[2])), False):
                     continue
                 can_delete = False
+                # Round 115: a record that fails is said as such (the
+                # reason _skipped_archive_proof kept, no second read).
+                _cs_why = _CODESUM_PROOF_WHY.get(os.path.normcase(str(r[2])))
+                if _cs_why:
+                    _prov_reject = (f"its existing output {Path(r[2]).name}: {_cs_why} "
+                                    f"-- it proves nothing")
+                    break
                 _prov_reject = ("its existing output failed the provenance "
                                 "check — the markers do not prove that file "
                                 "is an archive of THIS photo as it is now "
@@ -7784,6 +7862,8 @@ def _configure_run(parser, args):
         _unarchived_content_sources.clear()
         _ORIGIN_UNREAD.clear()
         _UNOPENABLE_NAMES_SAID.clear()
+        _CODESUM_NONE.clear()
+        _CODESUM_PROOF_WHY.clear()
         _ADOPTED_OUTPUTS.clear()
         _discarded_thumb_sources.clear()
         _discard_warned["count"] = 0
@@ -8165,6 +8245,12 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                                  if _jb_adopt else
                                  "it could not be read to tell whether it is a lossless JPEG "
                                  "archive (jbrd) — not adopted; run again"))
+                    continue
+                # Round 115 (U-04): an archive whose codestream is not the one
+                # its integrity record names is never adopted (nor compared).
+                _cs_why = _codesum_refusal(j)
+                if _cs_why:
+                    _bad_sources.setdefault(str(t), (j, f"{_cs_why} -- not adopted"))
                     continue
                 # A dry run neither scans nor stamps. The scan decodes every
                 # unmarked output (hours on a real library) and the stamp
@@ -8619,6 +8705,14 @@ def main():
                 elif os.path.normcase(_src) in _unarchived_content_sources:
                     _would_keep.append(
                         (_src, _unarchived_content_sources[os.path.normcase(_src)]))
+                elif any(os.path.normcase(str(j)) in _CODESUM_PROOF_WHY for j in _finals):
+                    # Round 115 (checker N-6): the record's own reason.
+                    _j = next(j for j in _finals
+                              if os.path.normcase(str(j)) in _CODESUM_PROOF_WHY)
+                    _would_keep.append(
+                        (_src, f"its existing output {Path(_j).name}: "
+                               f"{_CODESUM_PROOF_WHY[os.path.normcase(str(_j))]} "
+                               f"-- it proves nothing"))
                 elif not all(_proof.get((os.path.normcase(_src),
                                          os.path.normcase(str(j))), False)
                              for j in _finals):

@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #946.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #948.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-115 — the master's integrity record, and the sBIT tolerance](#round-115--the-masters-integrity-record-and-the-sbit-tolerance-2026-12-08) | 2026-12-08 | v2.31.1-dev16 (not published) | #946–#947 (2) |
 | [Round-114 — damaged JPEGs and PNGs in the transcoder, and the pixels before its deletes](#round-114--damaged-jpegs-and-pngs-in-the-transcoder-and-the-pixels-before-its-deletes-2026-12-07) | 2026-12-07 | v2.31.1-dev15 (not published) | #942–#945 (4) |
 | [Round-113 — damaged TIFFs at the encoder's input and the decoder's output](#round-113--damaged-tiffs-at-the-encoders-input-and-the-decoders-output-2026-12-07) | 2026-12-07 | v2.31.1-dev14 (not published) | #937–#941 (5) |
 | [Round-112 — a profile libjxl refuses, a missing transcoder input, the convert folder's setting (no new version)](#round-112--a-profile-libjxl-refuses-a-missing-transcoder-input-the-convert-folders-setting-no-new-version-2026-12-01) | 2026-12-01 | v2.31.1-dev13 (not published; no new version) | #934–#936 (3) |
@@ -132,6 +133,23 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-115 — the master's integrity record, and the sBIT tolerance (2026-12-08)
+
+Round 115 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, item U-04;
+decision D-1), with the checker's R-1 of round 114. A lossless JXL has no
+checksum of its own, and djxl decodes most changed bits with exit 0. The fix
+is a mark, `jxlphoto-codesum` (`jxl_photo_common.py`: `_codesum_token`,
+`_codesum_problem`, `_codesum_refusal`, `_own_codesum_problem`), written by
+every pixel encode and checked by every reader before a decode, a swap or a
+proof. Pinned by `tests/test_crossfix_r115_codesum.py` (hostile folders,
+real codecs), which fails on d29e974 but for its controls.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 946 | U-04: a master with a bit flipped in its codestream (77 of 80 single flips in a lossless master at effort 1 decode with djxl exit 0) was decoded as OK: the decoder wrote a TIFF of the changed picture and, with `--delete-source`, deleted the master; the recompressor in place replaced it with a re-encode of the changed picture; the transcoder exported it and deleted it after a 16-bit PNG; an existing JXL proved its source archived (`--delete-skipped`, adoption). Every JXL encoded from pixels (encoder, recompressor, transcoder; never a jbrd archive) now carries `jxlphoto-codesum:<32 hex>`, the SHA-256 of its codestream (bare, `jxlc`, or the `jxlp` parts joined; not changed by metadata or the order of the boxes), written in the same ExifTool call as the other marks and read back after the last change. A record that names other picture data, or that cannot be checked, is an `ERROR` for a source and a `KEEP` for an output: nothing decoded, replaced or deleted on its word. No record (files written before, `--strip`): as before, counted at the end of the run. A derivative, a re-encode and a TIFF/JPEG/PNG never inherit the master's record. Present in every released version. | all four scripts, jxl_photo_common.py | Fixed |
+| 947 | Checker R-1 of round 114: `_significant_bits_reason` allowed one step of difference at any `sBIT`, so a 16-bit PNG with `sBIT` 1 (values 0 or 1) passed against any JXL, and at 2 bits one step was a third of the range. The tolerance now starts at 3 significant bits; below, the comparison is exact. In v2.31.1-dev15 only (not published). | jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-114 — damaged JPEGs and PNGs in the transcoder, and the pixels before its deletes (2026-12-07)
 

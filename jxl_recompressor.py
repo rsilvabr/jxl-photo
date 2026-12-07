@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev15"
+TOOLKIT_VERSION = "2.31.1-dev16"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -230,6 +230,10 @@ _ORIGIN_UNREAD = set()
 # The names ending in a space or a dot this run's walks already WARNED about
 # (A-098, _warn_unopenable_names): each said once. Cleared per run.
 _UNOPENABLE_NAMES_SAID = set()
+# Round 115: the JXLs this run checked that carry no integrity record
+# (_codesum_problem "none", normcased): said once at the end
+# (_log_codesum_none). Cleared per run.
+_CODESUM_NONE = set()
 
 
 def _record_planned_outputs(*a, **k): return _common._record_planned_outputs(_G, *a, **k)
@@ -1557,8 +1561,11 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
     what they mean. `failures` is a list of (file, reason) pairs. `dry_run`
     marks counts as "would have" so the wrapper can label the block instead of
     reporting a simulation as finished work. Without the flag the failed files
-    are named once more at the end of the log (_log_failure_recap).
+    are named once more at the end of the log (_log_failure_recap). The
+    JXLs without an integrity record are counted either way
+    (_log_codesum_none, round 115).
     """
+    _log_codesum_none()
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -2975,6 +2982,17 @@ _jxl_boxes = _common._jxl_boxes
 _codestream_fingerprint = _common._codestream_fingerprint
 
 
+# Round 115 (U-04): the master's integrity record (jxlphoto-codesum).
+CODESUM_PREFIX = _common.CODESUM_PREFIX
+_codesum_token = _common._codesum_token
+_codesum_values = _common._codesum_values
+_codesum_tokens_of = _common._codesum_tokens_of
+def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
+def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
+def _own_codesum_problem(*a, **k): return _common._own_codesum_problem(_G, *a, **k)
+def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
+
+
 _thumbnail_box_fingerprint = _common._thumbnail_box_fingerprint
 
 
@@ -3892,6 +3910,8 @@ def _derivative_metadata_args(jxl_path: Path, converted: bool = True,
     - dc:Relation: drop jxlphoto-src/srcsum (a derivative must never prove the
       original is archived — trap A7), drop any old jxlphoto-derived and the
       page-level icc:inherited flag, add jxlphoto-derived:<recipe>;
+    - dc:Relation: drop the master's jxlphoto-codesum too (round 115:
+      convert_one adds the derivative's own);
     - the jxlphoto-iccprofile token: replaced by the TARGET profile when the
       pixels were colour-converted, so the decoder labels a decoded TIFF with
       the colour space the pixels are really in (trap A4). When they were not
@@ -3903,7 +3923,9 @@ def _derivative_metadata_args(jxl_path: Path, converted: bool = True,
       only when the source already carried it).
     """
     creator, tokens = _read_creator_and_relation(jxl_path)
-    drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX)
+    # Round 115: the master's integrity record names ITS codestream; the
+    # derivative gets its own (convert_one).
+    drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, CODESUM_PREFIX)
     if converted:
         drop = drop + (ICC_PROFILE_PREFIX,)
     if _extrasamples_not_alpha(tokens):
@@ -4016,6 +4038,25 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
         # final_path, so checking existence afterwards would always read True.
         existed_before = final_path.exists()
 
+        # Round 115 (U-04): nothing is made from a master whose codestream is
+        # not the one its integrity record names (a bit changed in a lossless
+        # codestream can decode with exit 0 and other pixels), nor from one
+        # that cannot be checked; it is never replaced in place either. One
+        # without a record (written before 2.31.1) goes on as before.
+        # Checker N-8: a read that fails once is tried once more, and the
+        # tokens that answer are the ones taken out of the new file below
+        # (else the new file kept the source's record next to its own).
+        _src_tokens = None
+        for _attempt in (1, 2):
+            try:
+                _src_tokens = _read_creator_and_relation(jxl_path)[1]
+                break
+            except Exception:
+                continue                    # both failed: "unread" below
+        _cs_why = _codesum_refusal(jxl_path, _src_tokens)
+        if _cs_why:
+            raise RuntimeError(f"{_cs_why} -- nothing made from it, the file kept as it is")
+
         if action == "copy":
             if in_place:
                 logger.info(f"[{n}/{total}] SKIP (policy copy: already in place) | {jxl_path.name}")
@@ -4035,6 +4076,7 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
         write_path.parent.mkdir(parents=True, exist_ok=True)
         output_dirty = True
         skip_icc = None
+        _new_codesum = None
         if DERIVATIVE:
             # djxl -> magick (recipe) -> cjxl; returns (converted, size|None)
             converted, size, skip_icc = _derive_pixels(jxl_path, write_path)
@@ -4103,6 +4145,20 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
             _extra = _extra + _skip_icc_lines(jxl_path, skip_icc)
         # jxlphoto-origin for a source that has none (ORIGIN_PREFIX).
         _extra = _extra + _origin_marker_lines(jxl_path, src_distance is not None)
+        # Round 115 (U-04): the output's own integrity record, from the
+        # codestream cjxl just wrote, in place of the source's (the XMP block
+        # copy below carries it in: taken out in the same call, `-=`; a
+        # derivative's list is rebuilt by _derivative_metadata_args).
+        _new_codesum = _codesum_token(write_path)
+        if _new_codesum is None:
+            raise RuntimeError("the JXL cjxl wrote could not be read back whole for its "
+                               "integrity record")
+        if not DERIVATIVE:
+            _extra = _extra + ["-XMP-dc:Relation-=" + _argfile_safe(t)
+                               for t in dict.fromkeys(
+                                   CODESUM_PREFIX + v
+                                   for v in _codesum_values(_src_tokens or ()))]
+        _extra = _extra + ["-XMP-dc:Relation+=" + _new_codesum]
         # jxlphoto-orientation: what the JPEG's orientation was, before this
         # re-encode turned the pixels upright (ORIENTATION_PREFIX).
         _extra = _extra + _orientation_marker_lines(jxl_path)
@@ -4215,6 +4271,14 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
                         and not _verify_jxl_integrity(write_path)):
                     raise RuntimeError("output failed the JXL integrity check after "
                                        "the Explorer thumbnail was added")
+
+        # Round 115: after its last mutation (box reorder, thumbnail), the new
+        # file names its own codestream; a record that did not land, or a
+        # codestream that changed, is this file's error.
+        if status == "ok":
+            _cs_own = _own_codesum_problem(write_path)
+            if _cs_own:
+                raise RuntimeError(_cs_own)
 
         if status == "ok" and _verify_wanted(in_place):
             ok, detail = _verify_roundtrip_jxl(jxl_path, write_path,
@@ -4348,6 +4412,14 @@ def process_group(items, workers: int):
             _error_details[src_str] = _ORIGIN_UNREAD_IN_PLACE
             logger.error(f"  REPLACE REFUSED, source kept | {final_path.name} | "
                          f"{_ORIGIN_UNREAD_IN_PLACE}")
+            return
+        # Round 115: what replaces the only copy names its own codestream.
+        _cs_own = _own_codesum_problem(it["write"])
+        if _cs_own:
+            _discard_in_place_temp(it)
+            results[src_str] = ("error", str(final_path))
+            _error_details[src_str] = _cs_own
+            logger.error(f"  REPLACE REFUSED, source kept | {final_path.name} | {_cs_own}")
             return
         if staging_used:
             # Same .tmp rule as the in-place write temps: if the promotion
@@ -4586,6 +4658,12 @@ def process_group(items, workers: int):
                 failed[str(it["src"])] = _CHANGED_IN_PLACE
             elif _origin_unread_of(it["src"]):
                 failed[str(it["src"])] = _ORIGIN_UNREAD_IN_PLACE
+            else:
+                # Round 115: each page that replaces its only copy names its
+                # own codestream.
+                _cs_own = _own_codesum_problem(_new)
+                if _cs_own:
+                    failed[str(it["src"])] = _cs_own
         if failed:
             _held(failed)
             return
@@ -5203,6 +5281,17 @@ def _gate_cheap_checks(it, status, final_path, processed_this_run, prov):
         return False, "output failed integrity check", False
     if not _flush_to_disk(final_path):
         return False, "output could not be flushed to disk", False   # #617
+    # Round 115 (U-04): an output whose codestream is not the one its
+    # integrity record names (or cannot be checked) proves nothing; nor is a
+    # source judged by a decode of it when its own record fails. Without a
+    # record (written before 2.31.1): as before.
+    _cs_why = _codesum_refusal(final_path)
+    if _cs_why:
+        return False, f"the output: {_cs_why}", False
+    if status == "skipped":
+        _cs_why = _codesum_refusal(src)
+        if _cs_why:
+            return False, f"the source: {_cs_why}", False
     if _origin_unread_of(src):
         # rc8 (Fable's W3): the re-encode got no jxlphoto-origin, and only
         # this file can give it one; a page kept so keeps its group.
@@ -5739,6 +5828,12 @@ def _refresh_one_thumbnail(jxl_path: Path, dry_run: bool):
         return "error", "the file could not be read"
     if _jb:
         return "skipped", "JPEG recovery (jbrd) container: never edited"
+    # Round 115 (checker M-2): the thumbnail is made from a decode; a master
+    # whose codestream is not the one its integrity record names (or cannot
+    # be checked) is neither decoded nor rewritten.
+    _cs_why = _codesum_refusal(jxl_path)
+    if _cs_why:
+        return "error", f"{_cs_why} -- left as it is"
     fp = _codestream_fingerprint(jxl_path)
     current = _thumbnail_box_fingerprint(jxl_path)
     misordered = _exif_after_xml(jxl_path)
@@ -6514,6 +6609,7 @@ def main():
         globals()[_gname] = _gvalue
     _ORIGIN_UNREAD.clear()              # per run (the delete gate, W3)
     _UNOPENABLE_NAMES_SAID.clear()      # per run (A-098)
+    _CODESUM_NONE.clear()               # per run (round 115)
 
     _utf8_console()      # before argparse prints anything (#661)
     parser = build_parser()

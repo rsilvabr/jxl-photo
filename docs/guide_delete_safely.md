@@ -16,7 +16,7 @@ py jxl_tiff_encoder.py "D:\Photos\2025" --mode 6 --delete-source --dry-run
 
 ## What each conversion proves before it deletes
 
-Every row also needs what all of them share: the output is at its final place (a move out of the staging folder succeeded; a copy to another drive was compared with the staged file), it is flushed to the disk, the source has not changed since the run read it, and no Ctrl+C came. Then:
+Every row also needs what all of them share: the output is at its final place (a move out of the staging folder succeeded; a copy to another drive was compared with the staged file), it is flushed to the disk, the source has not changed since the run read it, no Ctrl+C came, and every JXL the gate decodes or relies on matches its integrity record when it has one ([below](#what-is-never-deleted)). Then:
 
 | Direction (script) | Deleted | What is proven first |
 |---|---|---|
@@ -71,6 +71,7 @@ A source in this list is kept with a `KEEP` (or `KEPT`) line that names the reas
 - The source of a derivative (another profile, size or sharpening).
 - Every source not yet deleted when Ctrl+C was pressed ([stopping a run](#stopping-a-run)).
 - In the recompressor, every page of a multi-page document when one page fails, and every source of the run when the group marks could not be read (exit 1).
+- A JXL whose **integrity record** names other picture data than the file holds (a bit changed on the disk since it was written, in the picture data or in the record, or another program, or a version before v2.31.1, re-encoded it), or whose record cannot be checked: nothing is decoded from it, it is never replaced in place, and it proves nothing. As the source of a decode or a recompression it is an `ERROR` (exit 1); as an existing output (`--delete-skipped`, adoption) its source is kept with a `KEEP` line. A JXL written before v2.31.1 has no record and is used as before; a line at the end of the run counts them ([the record](metadata_written.md#markers-in-xmp-dcrelation)).
 
 ## Finishing an interrupted archive
 

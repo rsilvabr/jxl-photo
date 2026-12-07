@@ -244,6 +244,7 @@ class TestFieldPreservation:
 # ---------------------------------------------------------------------------
 
 class TestVerbatimCopy:
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_copy_never_touches_metadata(self, tmp_path, monkeypatch):
         src = tmp_path / "photo.jxl"
         src.write_bytes(b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a"

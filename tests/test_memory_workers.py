@@ -525,6 +525,7 @@ def _convert_one_failing(tmp_path, monkeypatch, fake_run_captured):
     return rec._error_details.pop(str(src))
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 @pytest.mark.parametrize("failure", ["cjxl_stderr", "memoryerror"])
 def test_memory_failures_are_recognised(tmp_path, monkeypatch, failure):
     """The REAL convert_one error path must record a detail the end-of-run

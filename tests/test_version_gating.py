@@ -108,6 +108,7 @@ def test_buffering_flag_gating(monkeypatch, mod):
     assert mod._cjxl_buffering_flag() == []
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_encode_to_jxl_cmd_includes_buffering(monkeypatch, tmp_path):
     """Lossy convert path: --buffering appears only when cjxl >= 0.12."""
     tr.setup_logger()

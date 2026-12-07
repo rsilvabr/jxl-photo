@@ -89,6 +89,7 @@ def test_copy_metadata_success_still_returns_true(monkeypatch, tmp_path):
     assert dec.copy_metadata(tmp_path / "a.jxl", tif, tmp_path) is True
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_metadata_copy_failure_is_an_error_and_discards_the_output(monkeypatch, tmp_path):
     """The pixels are fine but the metadata did not cross: the group reports a
     real error (which is what the delete gate fails closed on) and the fresh
@@ -158,6 +159,7 @@ def test_metadata_copy_failure_blocks_delete(monkeypatch, tmp_path):
 # 2. A thumb-only group must honour the selected mode (None = EXIF only)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_thumb_only_group_respects_none_mode(monkeypatch, tmp_path):
     """strategy was only adopted from pages with `not is_thumb`; a thumb-only
     group kept "unknown", which is != 'none' — full XMP/IPTC copy, provenance

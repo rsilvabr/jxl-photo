@@ -106,6 +106,11 @@ These are the settings marked **safety** in [settings and options](settings.md#s
 - Cost, measured on 8 real JPEGs of 7 to 45 MP (one at a time, cjxl on 32 threads): the check before the encode about 0.03 s per MP (0.54 s at 20 MP, against 1.3 s for its encode at distance 1); the comparison before the delete about 0.045 s per MP (0.86 s at 20 MP). A 16-bit PNG of 24 MP: 0.55 s for its structure.
 - If you could: a cut JPEG would become a JXL half grey, and its JPEG would be deleted.
 
+**The integrity record of a JXL** (E D T R): no setting.
+- Off: there is no way to; a JXL written with `--strip` carries no record and is used as before.
+- Cost: one whole read of the file per check (a SHA-256 of its codestream, about 1 GB/s from a warm cache: 16 masters, 500 MB in 0.52 s; on a cold disk, the time to read the file): before each decode, in-place replacement, thumbnail refresh or restamp, before an existing output is taken as proof, the copy policy's skip in place included, and once after each JXL a run writes.
+- If you could: a master with a bit changed on the disk would be decoded into a wrong TIFF, replaced, or let its source be deleted.
+
 **Guards on existing outputs** (E D T R): `OVERWRITE_GUARD`, `PROVENANCE_CHECK`.
 - Off: `--no-overwrite-guard` and `--provenance` exist, but they are not speed options.
 - Cost: one batch read while planning; a re-run of 8 up-to-date masters with the guard off was within noise (under 0.5 s).

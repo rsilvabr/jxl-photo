@@ -70,6 +70,9 @@ You retouched a file the toolkit wrote, and a re-run would replace your edit. It
 **A JPEG or PNG beside the master is not replaced by `--sync`.**
 A lossy JXL to JPEG or PNG run refuses a file with no `jxlphoto-src` marker: it is not a file the tool converted, typically the camera's own JPEG. `--overwrite` replaces it.
 
+**`its picture data does not match its integrity record (changed or damaged since, or the record is)`.**
+The JXL's codestream is not the one its integrity record (`jxlphoto-codesum`) names. Nothing was decoded from it, it was not replaced, and nothing was deleted on its word. The causes: a bit changed on the disk, in the picture or in the record (take the file from a backup; its source, if the run had one, was kept); or the file was written by a version before v2.31.1, or by an editor that keeps the XMP, from a master that carried a record, and it inherited that record. For the last case only, once you have looked at the picture, remove the record: `exiftool -overwrite_original "-XMP-dc:Relation-=jxlphoto-codesum:<hex>" file.jxl` (`exiftool -XMP-dc:Relation file.jxl` lists the value). The next run counts the file among those with no integrity record and uses it as before; if the error stays, the value removed was not the one the file carries. `could not be checked against its integrity record` means the file could not be read whole (locked by another program, cut short): re-run when nothing holds it. [The record](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word).
+
 **`Duplicate output destination`, then `Aborting: multiple inputs map to the same output file`.**
 Two sources would write the same file (the same name in two folders in a flattening mode, two manifest rows on one folder). Nothing is written. Use a mode that keeps the tree, or separate output folders: [two files on one output](modes.md#two-files-on-one-output).
 

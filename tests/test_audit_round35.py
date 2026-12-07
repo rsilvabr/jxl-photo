@@ -82,6 +82,7 @@ def test_encode_transcode_skips_markers_on_jbrd_jxl(tmp_path, monkeypatch):
     assert writes == [], f"a jbrd JXL got XMP writes: {writes}"
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_encode_to_jxl_still_marks_jxl_without_jbrd(tmp_path, monkeypatch):
     src = tmp_path / "photo.png"
     src.write_bytes(b"PNG")
@@ -414,6 +415,7 @@ def test_multipage_group_kept_when_one_page_fails(tmp_path, monkeypatch):
     assert all(s.exists() for s in srcs), "part of the group was deleted"
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_multipage_group_deleted_when_all_pages_pass(tmp_path, monkeypatch):
     srcs = _mpg_run(tmp_path, monkeypatch, p1_ok=True, p2_ok=True)
     assert not any(s.exists() for s in srcs), "the whole group should be gone"
@@ -439,6 +441,7 @@ def test_recompressor_refuses_output_equal_to_input(tmp_path):
 # M4 — the recompressor reorders boxes after the restamp
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_convert_one_reorders_boxes_after_restamp(tmp_path, monkeypatch):
     src = tmp_path / "photo.jxl"
     _jxl_stub(src)

@@ -431,6 +431,7 @@ def test_258_incomplete_group_blocks_mode8_delete(tmp_path, monkeypatch):
     assert lone.exists(), "an incomplete group must never have its source deleted"
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_258_complete_group_still_deletes(tmp_path, monkeypatch):
     """Do not over-fix: a whole group present is deleted as before."""
     p0, p2 = tmp_path / "scan.jxl", tmp_path / "scan_page2.jxl"

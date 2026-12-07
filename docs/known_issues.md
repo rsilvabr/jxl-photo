@@ -40,6 +40,34 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A JXL master changed on the disk was decoded, recompressed or used as proof without a word — before v2.31.1-dev16 (#946)
+
+**What:** a lossless JXL has no checksum of its own, and djxl decodes most
+changed bits with exit 0 (77 of 80 single bits flipped in a test master).
+A master changed after it was written (a bad disk sector, a faulty copy)
+was decoded to a TIFF or a PNG with other pixels, and with
+`--delete-source` the master was then deleted; the recompressor in place
+replaced it with a re-encode of the changed picture; an existing JXL output
+proved its source archived. Since v2.31.1-dev16 every master the toolkit
+encodes carries an integrity record (`jxlphoto-codesum`) and none of this
+happens to a master that has one.
+**Which files:** every JXL written before v2.31.1-dev16 has no record; it
+is used as before, and a line at the end of each run counts such files.
+Only a master whose bytes changed on the disk is concerned, and nothing in
+the file tells it apart.
+**How to tell:** the JXLs without a record (in `cmd`; a lossless JPEG
+archive is listed too, and never carries one):
+
+```
+exiftool -r -ext jxl -if "not $XMP-dc:Relation or $XMP-dc:Relation !~ /jxlphoto-codesum:/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+(tested: it lists a master whose record was removed and a JPEG archive, not
+a master of v2.31.1-dev16).
+**What to do:** nothing is needed. A backup that keeps its own checksums
+(an MD5 or SHA list made when the master was written) is what finds a
+changed old master; a decode or a recompression cannot.
+
 ### An 8-bit JPEG or PNG with a colour conversion made from an 8-bit decode — before v2.31.1-dev10 (#864)
 
 **What:** a JPEG, or a PNG with `--bit-depth 8`, exported with `--to-srgb` or

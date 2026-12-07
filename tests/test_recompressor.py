@@ -336,6 +336,7 @@ class TestConvertOne:
         # and overwrite the source with. No answer = no orientation reset.
         monkeypatch.setattr(rec, "_jxlinfo_text", lambda p: None)
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_convert_writes_output_and_restamps(self, tmp_path, monkeypatch):
         src = _fake_jxl(tmp_path / "photo.jxl", size=5000)
         final = tmp_path / "out" / "photo.jxl"
@@ -366,6 +367,7 @@ class TestConvertOne:
         # ...and the new parameters APPENDED to the chain, gen reconciled
         assert "-XMP-dc:Description=gen=2 | cjxl d=0.1 e=7 | cjxl d=1.0 e=7" in lines
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_overwrite_status_when_final_exists(self, tmp_path, monkeypatch):
         src = _fake_jxl(tmp_path / "photo.jxl", size=5000)
         final = _fake_jxl(tmp_path / "out" / "photo.jxl", size=100)
@@ -375,6 +377,7 @@ class TestConvertOne:
         _s, status, _f = rec.convert_one(src, final, final, "convert", False, "", "", 0.1)
         assert status == "overwrite"
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_keep_smaller_falls_back_to_copy(self, tmp_path, monkeypatch):
         src = _fake_jxl(tmp_path / "photo.jxl", size=3000)
         final = tmp_path / "out" / "photo.jxl"
@@ -385,6 +388,7 @@ class TestConvertOne:
         assert final.read_bytes() == src.read_bytes(), (
             "keep-smaller must keep the SOURCE bytes, not the larger re-encode")
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_keep_smaller_disabled_keeps_reencode(self, tmp_path, monkeypatch):
         monkeypatch.setattr(rec, "KEEP_SMALLER", False)
         src = _fake_jxl(tmp_path / "photo.jxl", size=3000)
@@ -395,6 +399,7 @@ class TestConvertOne:
         assert status == "ok"
         assert final.stat().st_size == 5000
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_in_place_not_smaller_keeps_original(self, tmp_path, monkeypatch):
         src = _fake_jxl(tmp_path / "photo.jxl", size=3000)
         write = tmp_path / ("aaaa0000" * 4 + "_photo.jxl")
@@ -406,6 +411,7 @@ class TestConvertOne:
         assert src.read_bytes() == before, "in-place original must be untouched"
         assert not write.exists(), "the re-encode temp must be discarded"
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_copy_action_is_verbatim(self, tmp_path, monkeypatch):
         src = _fake_jxl(tmp_path / "photo.jxl", size=3000, jbrd=True)
         final = tmp_path / "out" / "photo.jxl"
@@ -413,6 +419,7 @@ class TestConvertOne:
         assert status == "copied"
         assert final.read_bytes() == src.read_bytes()
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_copy_in_place_is_a_noop_skip(self, tmp_path):
         src = _fake_jxl(tmp_path / "photo.jxl")
         _s, status, _f = rec.convert_one(src, src, src, "copy", True, "", "", None)
@@ -448,6 +455,7 @@ class TestConvertOne:
         _s, status, _f = rec.convert_one(src, final, final, "convert", False, "", "", 0.1)
         assert status == "skipped"
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_skip_never_applies_in_place(self, tmp_path, monkeypatch):
         """In-place the output IS the input: mtimes always tie, and a 'skip'
         there would make mode 8 a no-op."""
@@ -549,6 +557,7 @@ class TestDeleteGate:
         # on these stub files now fails closed (no deletion at all).
         monkeypatch.setattr(rec, "_read_mpg_markers", lambda paths: ({}, True))
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_converted_source_deleted_after_integrity(self, tmp_path, monkeypatch):
         monkeypatch.setattr(rec, "DELETE_SOURCE", True)
         src = _fake_jxl(tmp_path / "a.jxl")
@@ -568,6 +577,7 @@ class TestDeleteGate:
         assert src.exists()
         assert rec._delete_stats["kept"] == 1
 
+    @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
     def test_copy_requires_md5_match(self, tmp_path, monkeypatch):
         monkeypatch.setattr(rec, "DELETE_SOURCE", True)
         src = _fake_jxl(tmp_path / "a.jxl", size=1024)

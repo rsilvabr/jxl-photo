@@ -193,7 +193,10 @@ def test_2_only_the_forged_output_keeps_its_source(tmp_path):
     other_small = small / "zz other (9).jxl"
     other_master.unlink()                         # not part of the second run
     target = small / "DSC_0001 (2).jxl"
-    marks = _relation(target)
+    # Round 115: a forger who copies the integrity record too is refused by
+    # it, before any decode (test_crossfix_r115_codesum.py); this one copies
+    # the marks only, and the pixel check is what catches it.
+    marks = [m for m in _relation(target) if not m.startswith("jxlphoto-codesum:")]
     forged = tempfile.mkdtemp(prefix="r4forge_")
     tmp = Path(forged) / "f.jxl"
     shutil.copy2(other_small, tmp)

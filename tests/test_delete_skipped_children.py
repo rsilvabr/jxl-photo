@@ -134,6 +134,7 @@ def test_decoder_keeps_skipped_source_by_default(tmp_path, monkeypatch):
     assert _dec_run(tmp_path, monkeypatch, delete_skipped=False).exists()
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_decoder_delete_skipped_removes_it(tmp_path, monkeypatch):
     assert not _dec_run(tmp_path, monkeypatch, delete_skipped=True).exists()
 
@@ -143,6 +144,7 @@ def test_decoder_delete_skipped_needs_the_integrity_check(tmp_path, monkeypatch)
                     integrity=False).exists()
 
 
+@pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_decoder_delete_skipped_works_with_staging(tmp_path, monkeypatch):
     """The same trap as the encoder: a skipped group is never in moved_finals,
     so without an explicit exemption the flag silently deletes nothing."""
