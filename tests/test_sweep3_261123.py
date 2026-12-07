@@ -175,6 +175,11 @@ def test_l3_a_motion_photo_is_kept_by_a_lossy_conversion(tmp_path):
     # writes one): a copy of the picture, like an MPO's, by the owner's call.
     preview = _jpeg(d / "P9230179 (4).jpg", seed=9)
     small = _jpeg(tmp_path / "small.jpg", seed=11)
+    # Round 116 (U-09): a preview is smaller than the picture on both sides
+    # (a same-size image after it is content, and keeps the JPEG).
+    from PIL import Image
+    with Image.open(small) as im:
+        im.resize((64, 48)).save(str(small), quality=90)
     with open(preview, "ab") as f:
         f.write(small.read_bytes())
     r = _script("jxl_jpeg_transcoder.py", d, "--mode", "0", "--force-convert", "--distance",

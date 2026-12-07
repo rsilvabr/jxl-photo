@@ -2134,11 +2134,45 @@ def png_checks(pngs):
            and (s.stem not in got or rgba(got[s.stem]) != rgba(s))]
     check("PNGs: every JXL decodes back to a PNG with the same pixels (palette and alpha too)",
           rc == 0 and bool(made) and not bad, f"rc={rc} bad={bad[:4]}")
+    # Round 116 (U-10): the battery's OWN reading of each PNG's chunks. A JXL
+    # carries the pixels (and their structure: PLTE, tRNS, an APNG's frames,
+    # Apple's iDOT), the colour (iCCP, cICP, sRGB, gAMA, cHRM, sBIT), the EXIF
+    # and the XMP (eXIf, and the text chunks ExifTool reads as them); any other
+    # chunk keeps the PNG, and its name is said per file.
+    carried = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"acTL", b"fcTL", b"fdAT",
+               b"iDOT", b"iCCP", b"cICP", b"sRGB", b"gAMA", b"cHRM", b"sBIT", b"eXIf"}
+    texts = {b"XML:com.adobe.xmp", b"Raw profile type exif", b"Raw profile type APP1",
+             b"Raw profile type xmp"}
+
+    def png_left_out(path):
+        data, pos, out_ = path.read_bytes(), 8, []
+        while pos + 8 <= len(data):
+            n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+            body = data[pos + 8:pos + 8 + n]
+            if kind in (b"tEXt", b"zTXt", b"iTXt"):
+                if body.split(b"\x00", 1)[0] not in texts:
+                    out_.append(kind)
+            elif kind not in carried:
+                out_.append(kind)
+            if kind == b"IEND":
+                break
+            pos += 12 + n
+        return out_
+
+    chunky = {s.name for s in valid if s.stem in made and png_left_out(s)}
+    unsaid = [n for n in sorted(chunky)
+              if not re.search(r"Not carried \| " + re.escape(n) + r" \|", out)]
+    check("PNGs: a convert names, per file, the chunks its JXL does not carry (round 116)",
+          not unsaid, f"{len(chunky)} with such chunks, unsaid={unsaid[:4]}")
     rc, out = run("png_delete", [TR, j, "--mode", "1", "--force-convert", "--distance", "0",
                                  "--delete-source", "--delete-skipped", "--delete-confirm-off"])
     left = {p.name for p in j.iterdir() if p.suffix.lower() == ".png"}
-    check("PNGs: a second, deleting run removes the archived PNGs and keeps the other file",
-          left == invalid and "Traceback" not in out, f"rc={rc} left={sorted(left)[:4]}")
+    unkept = [n for n in sorted(chunky) if not re.search(
+        r"KEEP \(the PNG holds [^\n]*\| " + re.escape(n), out)]
+    check("PNGs: a second, deleting run removes the archived PNGs and keeps the other file "
+          "and the PNGs with chunks their JXL does not carry (round 116)",
+          left == invalid | chunky and not unkept and "Traceback" not in out,
+          f"rc={rc} left={sorted(left)[:6]} with chunks={sorted(chunky)} unkept={unkept[:4]}")
 
 
 def jpeg_checks(jpegs):
@@ -2279,6 +2313,152 @@ def jpeg_checks(jpegs):
                 or b"urn:iso:std:iso:ts:21496:-1" in data)
 
     hdr = {s.name for s in valid if s.stem in made_l and has_gain_map(s)}
+
+    # Round 116 (U-08/U-09, D-3): the battery's OWN reading of each JPEG's
+    # header -- the segments a lossy JXL carries (JFIF/JFXX, Exif, XMP, ICC,
+    # an MPF index, Adobe APP14, the IPTC of a Photoshop block) and the ones
+    # it does not (everything else: a comment, JUMBF, a phone's APPn,
+    # Photoshop resources other than IPTC); and the image types an MPF index
+    # lists after the first (only Large Thumbnails, 0x010001/0x010002, are
+    # previews).
+    def header_segments(p):
+        data, pos, segs = p.read_bytes(), 2, []
+        while pos + 4 <= len(data) and data[pos] == 0xFF:
+            m = data[pos + 1]
+            if m == 0xFF:
+                pos += 1
+                continue
+            if m == 0xDA or m == 0xD9:
+                break
+            n = struct.unpack(">H", data[pos + 2:pos + 4])[0]
+            segs.append((m, data[pos + 4:pos + 2 + n]))
+            pos += 2 + n
+        return segs
+
+    def irb_ids(payload):
+        ids, i = [], 14
+        while i + 12 <= len(payload) and payload[i:i + 4] == b"8BIM":
+            rid = struct.unpack(">H", payload[i + 4:i + 6])[0]
+            nl = payload[i + 6]
+            j = i + 6 + 1 + nl + ((1 + nl) % 2)
+            if j + 4 > len(payload):
+                return None
+            size = struct.unpack(">I", payload[j:j + 4])[0]
+            i = j + 4 + size + (size % 2)
+            if i > len(payload):
+                return None
+            ids.append(rid)
+        return ids if i >= len(payload) - 1 else None
+
+    def exif_res_ppi(segs):
+        # (X, Y, unit) of the first APP1 Exif's IFD0, X/Y in pixels per inch.
+        for m, pl in segs:
+            if m != 0xE1 or pl[:6] != b"Exif\x00\x00":
+                continue
+            t = pl[6:]
+            bo = "<" if t[:2] == b"II" else ">"
+            try:
+                off = struct.unpack(bo + "I", t[4:8])[0]
+                got = {0x0128: 2}
+                for k in range(struct.unpack(bo + "H", t[off:off + 2])[0]):
+                    tag, typ, _n, val = struct.unpack(bo + "HHII", t[off + 2 + 12 * k:
+                                                                   off + 14 + 12 * k])
+                    if tag in (0x011A, 0x011B) and typ == 5:
+                        a, b = struct.unpack(bo + "II", t[val:val + 8])
+                        got[tag] = a / b
+                    elif tag == 0x0128 and typ == 3:
+                        got[tag] = struct.unpack(bo + "H", t[off + 10 + 12 * k:
+                                                            off + 12 + 12 * k])[0]
+                k = 2.54 if got[0x0128] == 3 else 1.0
+                return got[0x011A] * k, got[0x011B] * k, got[0x0128]
+            except (struct.error, KeyError, ZeroDivisionError):
+                return None
+        return None
+
+    def res_info_is_exifs(pl, segs):
+        # D-3: an APP13 whose only resource left out is 0x03ED, saying the
+        # EXIF's resolution (pixels per inch) and unit (1 = inch, 2 = cm) in
+        # all four unit fields; exactly 16 bytes, no name (re-check R-3).
+        i = 14
+        while i + 12 <= len(pl) and pl[i:i + 4] == b"8BIM":
+            rid = struct.unpack(">H", pl[i + 4:i + 6])[0]
+            nl = pl[i + 6]
+            j = i + 6 + 1 + nl + ((1 + nl) % 2)
+            size = struct.unpack(">I", pl[j:j + 4])[0]
+            if rid == 0x03ED:
+                if size != 16 or nl:
+                    return False
+                h, hu, wu, v, vu, hgu = struct.unpack(">IHHIHH", pl[j + 4:j + 20])
+                ex = exif_res_ppi(segs)
+                return (ex is not None and {2: 1, 3: 2}.get(ex[2]) == hu == vu == wu == hgu
+                        and abs(h / 65536 - ex[0]) <= 0.01 and abs(v / 65536 - ex[1]) <= 0.01)
+            i = j + 4 + size + (size % 2)
+        return False
+
+    def left_out_segments(p):
+        out_ = []
+        segs = header_segments(p)
+        for m, pl in segs:
+            if m < 0xE0 and m != 0xFE:
+                continue
+            if m in (0xFE, 0xEB) and len(pl) <= 4 and not pl.strip(b"\x00"):
+                continue   # D-3, re-check R-4: at most 4 NUL bytes
+            if (m == 0xEC and len(pl) == 15 and pl[:9] == b"Ducky\x00\x01\x00\x04"
+                    and pl[13:] == b"\x00\x00"):
+                continue   # D-3, re-check R-1: a Ducky holding its Quality alone
+            if (m, pl[:5]) in ((0xE0, b"JFIF\x00"), (0xE0, b"JFXX\x00"), (0xEE, b"Adobe")):
+                continue
+            if m == 0xE1 and (pl[:6] == b"Exif\x00\x00"
+                              or pl.startswith(b"http://ns.adobe.com/xap/1.0/\x00")
+                              or pl.startswith(b"http://ns.adobe.com/xmp/extension/\x00")):
+                continue
+            if m == 0xE2 and (pl[:12] == b"ICC_PROFILE\x00" or pl[:4] == b"MPF\x00"):
+                continue
+            if m == 0xED and pl[:14] == b"Photoshop 3.0\x00":
+                ids = irb_ids(pl)
+                if ids is not None and set(ids) <= {0x0404, 0x0425, 0x0409, 0x040C}:
+                    continue
+                if (ids is not None and set(ids) - {0x0404, 0x0425, 0x0409, 0x040C} == {0x03ED}
+                        and res_info_is_exifs(pl, segs)):
+                    continue
+            out_.append(f"{m:02X}")
+        return out_
+
+    def mpf_non_previews(p):
+        for m, pl in header_segments(p):
+            if m != 0xE2 or pl[:4] != b"MPF\x00":
+                continue
+            t = pl[4:]
+            bo = "<" if t[:2] == b"II" else ">" if t[:2] == b"MM" else None
+            if bo is None:
+                return ["unreadable"]
+            try:
+                off = struct.unpack(bo + "I", t[4:8])[0]
+                (cnt,) = struct.unpack(bo + "H", t[off:off + 2])
+                for k in range(cnt):
+                    tag, _ty, num, val = struct.unpack(bo + "HHII", t[off + 2 + 12 * k:
+                                                                   off + 14 + 12 * k])
+                    if tag == 0xB002:
+                        return [f"{struct.unpack(bo + 'I', t[val + 16 * e:val + 16 * e + 4])[0] & 0xFFFFFF:06X}"
+                                for e in range(1, num // 16)
+                                if struct.unpack(bo + "I", t[val + 16 * e:val + 16 * e + 4])[0]
+                                & 0xFFFFFF not in (0x010001, 0x010002)]
+            except struct.error:
+                return ["unreadable"]
+        return []
+
+    seg_left = {s.name for s in valid if s.stem in made_l and left_out_segments(s)}
+    mpf_bad = {s.name for s in valid if s.stem in made_l and mpf_non_previews(s)}
+    unsaid = [n for n in sorted(seg_left)
+              if not re.search(r"(?i:not carried) \| " + re.escape(n) + r" \|", out)]
+    # One line per JPEG (checker N-2 of round 116): a JPEG with a gain map
+    # names its segments on its "HDR gain map not carried" line.
+    lines_per = {n: len(re.findall(r"(?i:not carried) \| " + re.escape(n) + r" \|", out))
+                 for n in sorted(seg_left | hdr)}
+    many = sorted(n for n, k in lines_per.items() if k > 1)
+    check("JPEGs: a lossy convert names, per file and on one line, the header segments "
+          "its JXL does not carry (round 116)", not unsaid and not many,
+          f"{len(seg_left)} with such segments, unsaid={unsaid[:4]} more than one line={many[:4]}")
     if hdr:
         unsaid = [n for n in sorted(hdr)
                   if not re.search(r"HDR gain map not carried \| " + re.escape(n), out)]
@@ -2290,25 +2470,43 @@ def jpeg_checks(jpegs):
                           made_l[Path(n).stem]]).strip()]
         check("JPEGs: the lossy JXL of an HDR JPEG carries no gain-map XMP (#645)",
               not stale, f"still announcing one: {stale[:4]}")
-        rc, out = run("jpg_lossy_delete", [TR, ll, "--mode", "1", "--force-convert",
-                                           "--from-jpeg", "--distance", "1", "--delete-source",
-                                           "--delete-skipped", "--delete-confirm-off"])
-        left = {p.name for p in ll.iterdir() if p.suffix.lower() in (".jpg", ".jpeg")}
-        ro = {n for n in left if not os.access(ll / n, os.W_OK)}
-        # Round 114 (#944): a JPEG whose profile cjxl keeps as a lossy ICC blob
-        # cannot be compared with its JXL (djxl returns linear sRGB): kept, and
-        # only with that reason.
-        blob = {n for n in left
-                if re.search(r"KEEP \(the picture could not be compared with its JXL: the JXL "
-                             r"is lossy and keeps an ICC profile[^\n]*\| " + re.escape(n), out)}
-        wrong = [s.name for s in valid if s.stem in made_l and s.name not in ro
-                 and s.name not in blob and (s.name in left) != (s.name in hdr)]
-        check("JPEGs: the deleting lossy run keeps exactly the JPEGs with an HDR "
-              "gain map (and those it cannot compare) and deletes the other converted ones (#641)",
-              not wrong and "Traceback" not in out and not (blob & hdr)
-              and len(re.findall(r"KEEP \(the JPEG carries an HDR gain map", out)) == len(hdr),
-              f"rc={rc} {len(hdr)} with a gain map, wrong={wrong[:4]} read-only={sorted(ro)[:3]} "
-              f"not comparable (ICC blob)={sorted(blob)[:4]}")
+    rc, out = run("jpg_lossy_delete", [TR, ll, "--mode", "1", "--force-convert",
+                                       "--from-jpeg", "--distance", "1", "--delete-source",
+                                       "--delete-skipped", "--delete-confirm-off"])
+    left = {p.name for p in ll.iterdir() if p.suffix.lower() in (".jpg", ".jpeg")}
+    ro = {n for n in left if not os.access(ll / n, os.W_OK)}
+    # Round 116 (M-5): a JPEG whose profile cjxl keeps as a lossy ICC blob is
+    # compared in that profile (littleCMS) -- never kept as "not comparable".
+    blob = {n for n in left
+            if re.search(r"KEEP \(the picture could not be compared with its JXL: the JXL "
+                         r"is lossy and keeps an ICC profile[^\n]*\| " + re.escape(n), out)}
+    # What the battery cannot read itself (data after the picture that no MPF
+    # index lists) is accepted as kept only with the trailer's own reason.
+    trailer = {n for n in left
+               if re.search(r"KEEP \(the JPEG holds [^\n]*(after the|MPF index|Motion Photo)"
+                            r"[^\n]*\| " + re.escape(n), out)}
+    expected = hdr | seg_left | mpf_bad
+    wrong = [s.name for s in valid if s.stem in made_l and s.name not in ro
+             and (s.name in left) != (s.name in expected or s.name in trailer)]
+    check("JPEGs: the deleting lossy run keeps exactly the JPEGs with an HDR gain map, "
+          "a header segment its JXL does not carry or images other than previews, and "
+          "deletes the other converted ones (#641, round 116)",
+          not wrong and "Traceback" not in out
+          and len(re.findall(r"KEEP \(the JPEG carries an HDR gain map", out)) == len(hdr),
+          f"rc={rc} {len(hdr)} gain map, {len(seg_left)} segments, {len(mpf_bad)} MPF, "
+          f"{len(trailer)} trailer, wrong={wrong[:4]} read-only={sorted(ro)[:3]}")
+    check("JPEGs: no JPEG is kept because its lossy ICC blob could not be compared "
+          "(M-5, round 116)", not blob, f"kept as not comparable: {sorted(blob)[:4]}")
+    kept_by = {}
+    converted = {s.name for s in valid if s.stem in made_l}
+    for n in sorted((left - ro) & converted):
+        why = ("gain map" if n in hdr else "segments" if n in seg_left
+               else "MPF" if n in mpf_bad else "trailer" if n in trailer else "other")
+        kept_by.setdefault(why, []).append(n)
+    check("JPEGs: what the deleting lossy run keeps, by reason (round 116 count)",
+          "other" not in kept_by,
+          f"{len((left - ro) & converted)} of {len(converted)} converted kept -- "
+          + "; ".join(f"{k}: {len(v)} {sorted(v)}" for k, v in sorted(kept_by.items())))
 
     # v2.26.0: a JPEG shot upright-by-tag comes back as the camera wrote it.
     rot = B / "jpg_rot"

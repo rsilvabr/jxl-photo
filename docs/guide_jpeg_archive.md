@@ -114,7 +114,7 @@ py jxl_jpeg_transcoder.py "D:\Photos\Old phone" --force-convert --mode 1 --dista
 - The JPEG cannot come back from such a JXL. It is a second lossy generation of the photo, and the recompressor counts it so: [the generation guard](guide_copies.md#recompress-an-archive-smaller).
 - The JXL carries the photo's EXIF and XMP, the JPEG's IPTC fields copied into its XMP, and the marks that tie it to its JPEG (`jxlphoto-src`, `jxlphoto-srcsum`) ([metadata written](metadata_written.md)).
 - `--distance 0` on a JPEG gives the lossless archive of the sections above, with its `checksums.md5` lines.
-- With `--delete-source` the run asks for the current time (`HHMM`). A JPEG is deleted only when its JXL carries its marks and the JPEG has not changed since; one whose phone extras the JXL cannot hold is kept ([below](#phone-photos)).
+- With `--delete-source` the run asks for the current time (`HHMM`). A JPEG is deleted only when its JXL carries its marks and the JPEG has not changed since; one whose phone extras the JXL cannot hold is kept ([below](#phone-photos)), and so is one with a header segment the JXL does not carry (a comment, a phone's own APP segment, Photoshop resources other than IPTC), named per file ([what is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
 - A JPEG whose EXIF is malformed is tried once more without the EXIF cjxl copied ([details](behavior_and_limitations.md#a-jpeg-with-a-malformed-exif-converted-lossy-to-jxl)).
 
 ## Phone photos
@@ -125,7 +125,9 @@ Many phone JPEGs carry more than one picture:
 |---|---|---|
 | An HDR gain map (Android's Ultra HDR, ISO 21496-1, Apple's) | kept: the JPEG comes back whole | not carried: the JXL holds the standard picture, the run warns, and a delete keeps the JPEG |
 | A Motion Photo's video | kept | not carried; a delete keeps the JPEG |
-| A camera's preview images (an MPO) | kept | not carried; they are copies of the picture, so the JPEG may be deleted |
+| A camera's preview images (an MPO whose index calls them "Large Thumbnail", or small images appended without an index) | kept | not carried; they are copies of the picture, so the JPEG may be deleted |
+| A stereo pair, a depth map, a portrait's second image (any other image an MPF index or the XMP lists) | kept | not carried; a delete keeps the JPEG |
+| A phone's own APP segments, a JUMBF/C2PA block, a comment | kept | not carried; the run names them, and a delete keeps the JPEG |
 | Other data after the picture | kept | not carried; a delete keeps the JPEG |
 
 The file's content decides, not its name: a JPEG named `.png` is judged as a JPEG, and one that cannot be read is kept. JXL has a place for a gain map, but cjxl and djxl cannot write or apply one yet ([a JPEG with an HDR gain map](behavior_and_limitations.md#a-jpeg-with-an-hdr-gain-map-converted-lossy-to-jxl)). For phone photos, the lossless archive is the safe choice.

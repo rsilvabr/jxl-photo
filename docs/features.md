@@ -46,6 +46,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 - **A checksum file** (`checksums.md5`) beside the archives records which JPEG each JXL holds; it is the proof a delete needs. [The checksum file](guide_jpeg_archive.md#the-checksum-file)
 - **Phone photos whole:** an HDR gain map, a Motion Photo's video and a camera's preview images stay in the archive. [Phone photos](guide_jpeg_archive.md#phone-photos)
 - **Lossy instead, when size matters more** (`--force-convert`, default distance `1.0`); a JPEG whose gain map or video the JXL cannot hold is never deleted for it. [Lossy instead](guide_jpeg_archive.md#lossy-instead)
+- **What a lossy convert leaves out is said per file** (a JPEG's comment or a phone's own APP segment, a PNG's `pHYs` or text chunks), and such a source is never deleted for it. [What is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)
 - **Rotated JPEGs** keep their orientation, in the archive and in a JPEG made back from a lossy JXL. [Rotated JPEGs](guide_jpeg_archive.md#rotated-jpegs)
 - **Archives from old versions** (v2.0.0 to v2.0.3) are audited and repaired by `--repair-jbrd` or menu 7. [Repair archives](guide_jpeg_archive.md#repair-archives-from-old-versions)
 - **A file that is not really a JPEG** (a PNG named `.jpg`) is an error, never a lossy JXL passed off as an archive. [When something goes wrong](guide_jpeg_archive.md#when-something-goes-wrong)

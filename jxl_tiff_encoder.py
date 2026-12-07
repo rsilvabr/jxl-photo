@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev16"
+TOOLKIT_VERSION = "2.31.1-dev17"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1004,9 +1004,10 @@ _PHOTOSHOP_TAG = 34377
 # exiftool does not copy it into a JXL, so it is carried as a token like any
 # private tag when it fits PRIVATE_TAG_MAX_BYTES and left out when it does
 # not (a Lightroom or Photoshop TIFF: most of the block is a JPEG preview).
-# Judged apart from the program's own tags, like the IPTC block: its size is
-# never a reason to keep the TIFF (#620 decided that for this tag), and an
-# oversized tag of another program never costs it.
+# Judged apart from the program's own tags, like the IPTC block: an oversized
+# tag of another program never costs it. Since round 116 (the owner's
+# decision D-9, revoking #620's call for this tag) a block too large to carry
+# keeps the TIFF on a delete (_note_unarchivable_content).
 _IRB_IPTC = 0x0404                  # the IPTC (IIM) stream inside the block
 _IRB_PATHS = range(2000, 2999)      # saved paths, the clipping path among them
 
@@ -1398,6 +1399,9 @@ _discarded_real_page_sources = set()
 # normcase(str(tiff_path)) -> what it holds.
 _unarchived_content_sources = {}
 _LAYERS_TAG = 37724
+# DNGPrivateData (round 116, D-9): never carried (_PRIVATE_TAG_SKIP: it holds
+# offsets into the file), so a TIFF that has it is held like one with layers.
+_DNG_PRIVATE_TAG = 50740
 # Same, for thumbnail pages only. These do NOT block deletion — a thumbnail is a
 # reduced-resolution copy of a page that IS in the output — but the delete line
 # says so, because the decoded TIFF will not have that preview page back.
@@ -2512,7 +2516,8 @@ def _private_tiff_tags(tif, page):
 
     The Photoshop image resources (_PHOTOSHOP_TAG) are carried with their own
     type when they fit PRIVATE_TAG_MAX_BYTES, left out alone when they do not
-    (_photoshop_left_out_note), never a veto.
+    (_photoshop_left_out_note); since round 116 (D-9) such a block keeps
+    the TIFF on a delete (_note_unarchivable_content).
 
     Since 2.31.1-dev9 the numeric types (_PRIVATE_NUMERIC_TAG_TYPES, the
     owner's decision #22) are carried like the byte types, under the same
@@ -2607,23 +2612,7 @@ def _iptc_left_out_note(page):
     return None
 
 
-def _irb_resources(data: bytes) -> list:
-    """[(id, payload)] of a Photoshop image resource block ("8BIM" records,
-    big-endian whatever the TIFF's byte order). Stops at the first record that
-    does not parse: what was read so far is returned."""
-    out, pos = [], 0
-    while pos + 12 <= len(data) and data[pos:pos + 4] == b"8BIM":
-        rid = struct.unpack(">H", data[pos + 4:pos + 6])[0]
-        name_len = data[pos + 6]
-        pos += 6 + 1 + name_len + ((name_len + 1) % 2)       # the name is padded to even
-        if pos + 4 > len(data):
-            break
-        size = struct.unpack(">I", data[pos:pos + 4])[0]
-        if pos + 4 + size > len(data):
-            break
-        out.append((rid, data[pos + 4:pos + 4 + size]))
-        pos += 4 + size + (size % 2)
-    return out
+_irb_resources = _common._irb_resources
 
 
 def _photoshop_block(tif, page):
@@ -3749,19 +3738,29 @@ def _note_subifd_images(tif, tiff_path) -> None:
     (reproduced). The SubIFDs are still not encoded — but the source is
     recorded as having discarded real pages, so no delete gate removes it,
     and the run says so."""
+    unread = None
     try:
         has = any(getattr(p, "subifds", None) for p in tif.pages)
-    except Exception:
-        has = False
+    except Exception as e:
+        # Round 116 (U-10): a read that fails is "cannot tell", never "no
+        # SubIFD" -- the source is kept like one that has them, and the line
+        # says the read failed (checker N-5), not that there are SubIFDs.
+        has, unread = True, f"{type(e).__name__}: {e}"
     if not has:
         return
     with _multipage_ignored_lock:      # _capped_discard_warning needs it held
         _discarded_real_page_sources.add(os.path.normcase(str(tiff_path)))
-        _capped_discard_warning(
-            f"SubIFD image(s) NOT encoded | {Path(tiff_path).name} | this TIFF keeps "
-            f"image data in SubIFDs (TIFF/EP or DNG layout — the full-size image may "
-            f"live there); only the main IFD chain is encoded, so the source will "
-            f"NOT be deleted")
+        if unread:
+            _capped_discard_warning(
+                f"SubIFD check failed | {Path(tiff_path).name} | its pages could not be "
+                f"read to tell whether it keeps image data in SubIFDs ({unread}); the "
+                f"source will NOT be deleted")
+        else:
+            _capped_discard_warning(
+                f"SubIFD image(s) NOT encoded | {Path(tiff_path).name} | this TIFF keeps "
+                f"image data in SubIFDs (TIFF/EP or DNG layout -- the full-size image may "
+                f"live there); only the main IFD chain is encoded, so the source will "
+                f"NOT be deleted")
 
 
 def _note_unarchivable_content(tif, tiff_path) -> None:
@@ -3770,7 +3769,14 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
     delete gate removes it. Also a page whose samples are not 8 or 16 bits
     (#621): convert_one refuses it now, but a master written from it by
     v2.25.2 or earlier holds the values unscaled, and --delete-skipped must
-    not take that master as the TIFF's archive."""
+    not take that master as the TIFF's archive.
+
+    Round 116 (U-10, U-17, the owner's decision D-9): also the Photoshop
+    image resources when too large to carry (a saved path, a preview, print
+    settings: before, never a veto) and DNG private data (tag 50740, never
+    carried). The line is said per file whether or not the run deletes; a
+    read that fails holds the TIFF too ("content that could not be
+    checked"), never "nothing to hold"."""
     what = None
     try:
         for page in tif.pages:
@@ -3781,22 +3787,44 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
             if _why:
                 what = f"a private TIFF tag too large to carry ({_why})"
                 break
+            _ps = page.tags.get(_PHOTOSHOP_TAG)
+            if _ps is not None and int(_ps.dtype) not in _PRIVATE_TAG_TYPES:
+                # Round 116, checker N-1: a block stored in a type that is not
+                # bytes is never carried (_private_tiff_tags takes the byte
+                # types only), whatever its size.
+                what = (f"Photoshop image resources in a type the JXL does not carry "
+                        f"(tag 34377, TIFF type {int(_ps.dtype)})")
+                break
+            if (_ps is not None
+                    and int(_ps.valuebytecount) > PRIVATE_TAG_MAX_BYTES):
+                what = (f"Photoshop image resources too large to carry (tag 34377, "
+                        f"{int(_ps.valuebytecount):,} bytes, limit {PRIVATE_TAG_MAX_BYTES:,})")
+                break
+            if page.tags.get(_DNG_PRIVATE_TAG) is not None:
+                what = "DNG private data (TIFF tag 50740)"
+                break
             _bps = page.bitspersample
             _bps = tuple(_bps) if isinstance(_bps, (tuple, list)) else (_bps,)
             if any(int(b) not in (8, 16) for b in _bps):
                 what = f"{'/'.join(str(int(b)) for b in _bps)}-bit samples"
                 break
-    except Exception:
-        return
+    except Exception as e:
+        what = f"content that could not be checked ({type(e).__name__}: {e})"
     if not what:
         return
-    with _multipage_ignored_lock:      # _capped_discard_warning needs it held
-        _unarchived_content_sources[os.path.normcase(str(tiff_path))] = what
-        if DELETE_SOURCE:
-            _capped_discard_warning(
-                f"NOT DELETED | {Path(tiff_path).name} | this TIFF holds {what}, "
-                f"which its JXL does not keep as they are: the source will NOT "
-                f"be deleted")
+    name = Path(tiff_path).name
+    with _multipage_ignored_lock:
+        key = os.path.normcase(str(tiff_path))
+        said = key in _unarchived_content_sources
+        _unarchived_content_sources[key] = what
+    if said:
+        return          # once per file: the planning and convert_one both look
+    if DELETE_SOURCE:
+        logger.warning(f"  >Not carried | {name} | this TIFF holds {what}, which its JXL "
+                       f"does not keep as it is: the source will NOT be deleted")
+    else:
+        logger.warning(f"  >Not carried | {name} | this TIFF holds {what}, which its JXL "
+                       f"does not keep as it is (a delete would keep this TIFF)")
 
 
 def _analyze_tiff_pages(tiff_path: Path):

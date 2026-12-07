@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #948.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #954.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-116 — what a conversion leaves out is said per file and keeps the source](#round-116--what-a-conversion-leaves-out-is-said-per-file-and-keeps-the-source-2026-12-08) | 2026-12-08 | v2.31.1-dev17 (not published) | #948–#953 (6) |
 | [Round-115 — the master's integrity record, and the sBIT tolerance](#round-115--the-masters-integrity-record-and-the-sbit-tolerance-2026-12-08) | 2026-12-08 | v2.31.1-dev16 (not published) | #946–#947 (2) |
 | [Round-114 — damaged JPEGs and PNGs in the transcoder, and the pixels before its deletes](#round-114--damaged-jpegs-and-pngs-in-the-transcoder-and-the-pixels-before-its-deletes-2026-12-07) | 2026-12-07 | v2.31.1-dev15 (not published) | #942–#945 (4) |
 | [Round-113 — damaged TIFFs at the encoder's input and the decoder's output](#round-113--damaged-tiffs-at-the-encoders-input-and-the-decoders-output-2026-12-07) | 2026-12-07 | v2.31.1-dev14 (not published) | #937–#941 (5) |
@@ -133,6 +134,29 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-116 — what a conversion leaves out is said per file and keeps the source (2026-12-08)
+
+Round 116 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, items U-08,
+U-09, U-10 and the delete part of U-16/U-17; decisions D-3 and D-9), with
+M-1 and M-5 of the round 114 checker and R-1/R-2 of the round 115 re-check.
+One table per format decides what a pixel re-encode carries
+(`_JPEG_SEGMENT_POLICY`, `_IRB_POLICY`, `_PNG_CHUNK_POLICY`,
+`_PNG_TEXT_POLICY` in `jxl_jpeg_transcoder.py`); anything not listed is left
+out, said per file and keeps the source. Pinned by
+`tests/test_crossfix_r116_left_out.py` (hostile folders, real codecs; a test
+fails when a table entry has no case), which fails on d10a9be but for its two
+controls (the lossless route and a camera's MPO are deleted as before).
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 948 | U-08: a lossy JPEG → JXL (`--force-convert`) carried the picture, EXIF, XMP, ICC and IPTC only, and with `--delete-source` deleted a JPEG that held a comment (`COM`), JUMBF/C2PA, FLIR, GoPro, FlashPix or Ducky data, a phone's own APP3–APP15 segments or Photoshop resources other than IPTC (saved paths, print settings), without a word. On the owner's 70 varied JPEGs, 18 such files. The segments are now named per file with or without a delete (`Not carried \| <file> \| ...`) and the JPEG is kept (`KEEP (the JPEG holds ...`), on the convert path, `--delete-skipped` and auto mode alike; the lossless archive keeps every byte and deletes as before. Checker M-2: a segment between the scans of a progressive JPEG (a COM or an APPn before a later scan) counts too: the whole main image is walked to its EOI. Checker N-2: one warning line per JPEG, joining the gain map, the data after the picture and the segments. The owner's decision D-3: a Photoshop resolution resource (0x03ED) that is the only one left out and says what the EXIF says (resolution and unit) is carried, an empty `COM`/`APP11` (no byte, or only NUL and whitespace) is not content, and Photoshop's Save for Web block (`Ducky` APP12) is ignored -- the re-check narrowed all three: a `Ducky` only when it holds its Quality record alone, a resolution resource only when it is exactly 16 bytes, unnamed and all four units the EXIF's, an empty segment only up to 4 NUL bytes (whitespace is content, after a PNG's IEND too); on the owner's 70 varied JPEGs that frees seven (four Photoshop-saved files, a Pixel 7a's two-NUL APP11, two Save for Web files). | jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
+| 949 | U-09: any MPF index explained the data after the picture, so a stereo pair, a disparity or depth image or an undefined second image was deleted with its JPEG; an index that could not be read, or one followed by other data, did too; and images appended without an index counted as previews even when as large as the picture or announced by the XMP (`Container`, `GDepth`, `GImage`). Now only Large Thumbnails (0x010001/0x010002) whose images cover the tail explain it, and appended images only when smaller on both sides and unannounced; anything else keeps the JPEG. A camera's MPO (Nikon, Panasonic) is deleted as before. Checker M-1: each listed preview must also lie inside the file, be a complete JPEG within its declared size and be smaller than the picture, with only padding around it (before a preview, up to 512 bytes of a camera's fill: a Panasonic TZ10 leaves 200); a gap of other data before a preview, an entry past the end of the file, a "preview" that is not a JPEG or as large as the picture keep the JPEG. | jxl_jpeg_transcoder.py | Fixed |
+| 950 | U-10: a PNG → JXL carried the pixels, the colour chunks, `eXIf` and the XMP, and deleted a PNG that held `pHYs`, `tIME`, `bKGD`, text chunks or private chunks without a word (3 of the owner's 9 varied PNGs). Now named per file and kept; a PNG whose chunks cannot be read to the end is kept. Checker N-4: data after IEND is named and keeps the PNG too (cjxl 0.13 refuses such a PNG today). | jxl_jpeg_transcoder.py | Fixed |
+| 951 | U-16/U-17 (delete part): the encoder said a TIFF's Photoshop layers, SubIFD images or oversized private tag only in a run that deleted, and when the check itself raised (a page chain it could not read) the TIFF counted as having none and could be deleted. The line is now said once per file in every run, and a check that fails holds the TIFF ("content that could not be checked"; a SubIFD check that fails counts as a SubIFD, and its line says the check failed, checker N-5). | jxl_tiff_encoder.py | Fixed |
+| 952 | D-9: a TIFF's Photoshop image resources (tag 34377) larger than 4 KB were left out of the JXL and the TIFF was still deleted (the #620 rule, revoked by the owner for this tag), and DNG private data (tag 50740) likewise. Both now hold the TIFF like layers do. Checker N-1: a 34377 block stored in a type that is not bytes (never carried) holds it too, whatever its size. | jxl_tiff_encoder.py | Fixed |
+| 953 | M-1 of the round 114 checker: a lossy JXL that keeps its source's profile as an ICC blob decodes to linear sRGB, so the delete gate could not compare it and kept the JPEG or PNG on every run (3 of the owner's files: a camera's RGB profile, an iPhone 4S display profile, a Mac screenshot). The decode is now converted to the source's profile with littleCMS (imagecodecs, the raw profile bytes) and compared; a conversion that fails keeps the source. The battery requires no such KEEP (M-5). | jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-115 — the master's integrity record, and the sBIT tolerance (2026-12-08)
 

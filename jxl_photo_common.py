@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev16"
+TOOLKIT_VERSION = "2.31.1-dev17"
 
 
 class Script:
@@ -8424,6 +8424,31 @@ def _jpeg_main_eoi_end(file_path: Path):
                     break
     except (OSError, ValueError):
         return None
+
+
+def _irb_resources(data: bytes, with_end=False):
+    """[(id, payload)] of a Photoshop image resource block ("8BIM" records,
+    big-endian whatever the file's byte order): a TIFF's tag 34377 (the
+    encoder) or a JPEG's APP13 "Photoshop 3.0" segment (the transcoder's
+    inventory, round 116). Stops at the first record that does not parse:
+    what was read so far is returned. with_end: (records, the offset where
+    the reading stopped) -- less than len(data) when a record did not parse."""
+    out, pos = [], 0
+    while pos + 12 <= len(data) and data[pos:pos + 4] == b"8BIM":
+        start = pos
+        rid = struct.unpack(">H", data[pos + 4:pos + 6])[0]
+        name_len = data[pos + 6]
+        pos += 6 + 1 + name_len + ((name_len + 1) % 2)       # the name is padded to even
+        if pos + 4 > len(data):
+            pos = start
+            break
+        size = struct.unpack(">I", data[pos:pos + 4])[0]
+        if pos + 4 + size > len(data):
+            pos = start
+            break
+        out.append((rid, data[pos + 4:pos + 4 + size]))
+        pos += 4 + size + (size % 2)
+    return (out, min(pos, len(data))) if with_end else out
 
 
 def _jpeg_main_eoi(file_path: Path) -> bool:

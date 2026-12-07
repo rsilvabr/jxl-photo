@@ -89,7 +89,7 @@ To see that a master carries it: `exiftool -XMP-dc:Relation photo.jxl | findstr 
 
 **What the toolkit adds.** A record of the source (`jxlphoto-src`, `jxlphoto-srcsum`), how it was encoded (`cjxl d=0.1 e=7`, in the processing history), and a small thumbnail box for Windows Explorer (in lossless outputs, or in every output when jxl-thumb is installed). Every field, and what it reveals about your files: [metadata_written.md](metadata_written.md).
 
-**What a JXL cannot hold.** Photoshop layers (the JXL holds the flattened image, and the TIFF is never deleted for it), 10- and 12-bit TIFFs (refused with an error, the TIFF untouched), a Photoshop resources block over 4 KB (a preview, print settings), XMP elements with an empty value. The full list: [what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc).
+**What a JXL cannot hold.** Photoshop layers (the JXL holds the flattened image, and the TIFF is never deleted for it), 10- and 12-bit TIFFs (refused with an error, the TIFF untouched), a Photoshop resources block over 4 KB (a preview, print settings) and DNG private data (said per file; the TIFF is never deleted for them), XMP elements with an empty value. The full list: [what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc).
 
 The TIFF that comes back is not the same file byte for byte (its compression and layout are the decoder's), but its pixels, profile and metadata are the original's.
 

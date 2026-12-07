@@ -256,10 +256,11 @@ def test_643_an_iptc_block_inside_the_photoshop_block_reaches_the_xmp(tmp_path, 
 
 
 @needs_tools
-def test_643_a_large_block_is_left_out_said_once_and_never_a_veto(tmp_path):
+def test_643_a_large_block_is_left_out_said_once_and_keeps_the_tiff(tmp_path):
     """A Lightroom/Photoshop TIFF: most of the block is a preview. Not
-    carried, one summary line (not one warning per file), and the TIFF is
-    deleted as before (#620 decided tag 34377 never keeps the source)."""
+    carried, one summary line, and since round 116 (the owner's decision
+    D-9, revoking #620's call for tag 34377) the TIFF is KEPT on a delete,
+    said once per file."""
     src = _folder(tmp_path, "ps_big")
     tif = _write_tiff(src / "DSC_0001 (2).tif",
                       [(34377, 1, len(PREVIEW_IRB), PREVIEW_IRB, True)])
@@ -270,7 +271,10 @@ def test_643_a_large_block_is_left_out_said_once_and_never_a_veto(tmp_path):
     assert "34377" not in _tifftags(jxl)
     assert "Photoshop resources: 1 page(s)" in flat, out
     assert "WARNING" not in out or "Photoshop resource block" not in out, out
-    assert not tif.exists(), out
+    assert tif.exists(), out
+    assert flat.count("Not carried | DSC_0001 (2).tif | this TIFF holds Photoshop image "
+                      "resources too large to carry") == 1, out
+    assert "KEEP source (Photoshop image resources too large to carry" in flat, out
 
 
 @needs_tools

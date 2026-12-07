@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev16"
+TOOLKIT_VERSION = "2.31.1-dev17"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -107,6 +107,8 @@ _HISTORY_MIME = _common._HISTORY_MIME
 # Moved to the common module in round 114 (its JPEG check reads it too).
 _jpeg_main_eoi_end = _common._jpeg_main_eoi_end
 _jpeg_main_eoi = _common._jpeg_main_eoi
+_JPEG_SOF_MARKERS = _common._JPEG_SOF_MARKERS
+_irb_resources = _common._irb_resources
 
 
 def _verify_file_integrity(file_path: Path) -> bool:
@@ -5601,8 +5603,11 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         # HDR gain map after it is not in this JXL: said per file, and the
         # delete gates keep such a JPEG (_gain_map_keep_reason).
         if _pixel_reencode:
-            _note_gain_map_left_out(src_path)
-            _note_trailer_left_out(src_path)
+            # Round 116 (checker N-2): ONE line per JPEG, whatever it holds
+            # (gain map, data after the picture, header segments).
+            _note_jpeg_left_out(src_path)
+        elif not _jb_written:
+            _note_png_chunks_left_out(src_path)     # round 116 (U-16)
         # result[4] carries the JXL self-hash so process_group_convert can
         # file it next to the source hash at the destination (staging runs).
         return (str(src_path), "reconvert" if overwritten else "ok", str(final_path),
@@ -6526,20 +6531,6 @@ def _gain_map_keep_reason(src_path: Path, final_file: Path):
     return None
 
 
-def _note_gain_map_left_out(src_path: Path) -> None:
-    """One warning per converted JPEG whose HDR gain map did not reach the JXL
-    (#641): the picture is complete, the HDR rendering is not in it."""
-    try:
-        kind = _jpeg_gain_map(src_path)
-    except OSError:
-        return
-    if kind:
-        logger.warning(f"  >HDR gain map not carried | {src_path.name} | {kind}: the JXL "
-                       f"holds the standard (SDR) picture only; the lossless transcode "
-                       f"(--force-transcode) keeps the whole JPEG. This JPEG is never "
-                       f"deleted by a lossy conversion")
-
-
 # What says "this JPEG is a Motion Photo": Google's XMP (GCamera:MotionPhoto,
 # the older GCamera:MicroVideo) set to 1 — "0" says there is no video (the
 # review of rc8's fixes) — or Samsung's trailer (rc8, Fable's L3).
@@ -6565,9 +6556,89 @@ def _jpeg_trailer_reason(path: Path):
     if (_MOTION_PHOTO_XMP_RE.search(head)
             or any(m in tail for m in _MOTION_PHOTO_TAIL_MARKS)):
         return "a Motion Photo's video"
-    if (not _tail_is_padding(tail) and b"MPF\x00" not in head
-            and not _tail_is_jpeg_previews(tail)):
+    if _tail_is_padding(tail):
+        return None
+    with open(path, "rb") as f:
+        try:
+            segs = _jpeg_header_segments(f)
+        except (RuntimeError, struct.error):
+            segs = []
+    mpf = [p for m, p in segs if m == 0xE2 and p.startswith(b"MPF\x00")]
+    if mpf:
+        # Round 116 (U-09): an MPF index explains the data after the picture
+        # only when every image it lists after the first is a preview (a
+        # "Large Thumbnail"): a stereo pair, a depth map, a panorama's other
+        # frames or an image of undefined type are content no pixel
+        # re-encode carries. An index that cannot be read explains nothing.
+        try:
+            types = _mpf_image_types(mpf[0])
+        except ValueError as e:
+            return f"{len(tail)} bytes after the picture and an MPF index that could not be read ({e})"
+        others = [t for t in types[1:] if t not in _MPF_PREVIEW_TYPES]
+        if others:
+            names = ", ".join(dict.fromkeys(_mpf_type_name(t) for t in others))
+            return (f"{len(tail)} bytes after the picture: {len(others)} more image(s) its "
+                    f"MPF index calls {names}, not a preview")
+        if len(types) > 1:
+            # The previews it lists explain the data after the picture only
+            # when each of them IS one (checker M-1 of round 116): inside the
+            # file, a complete JPEG within its declared size, smaller than the
+            # picture, with nothing but padding between the picture, the
+            # previews and the end of the file.
+            why = _mpf_previews_problem(data, mpf[0], end, _jpeg_main_size(segs))
+            if why:
+                return f"{len(tail)} bytes after the picture: {why}"
+            return None
+    if not _tail_is_jpeg_previews(tail, head, _jpeg_main_size(segs)):
         return f"{len(tail)} bytes after the picture that no MPF index explains"
+    return None
+
+
+# The bytes a camera leaves between the images of its MPO that are not
+# padding: a Panasonic TZ10 writes 200 bytes of a leftover buffer between the
+# picture and its MPF-listed preview (measured on a real file). Up to this many
+# such bytes before an MPF-listed preview are the camera's fill, not content;
+# a longer gap that is not padding keeps the JPEG (round 116, checker M-1).
+_MPF_FILL_MAX = 512
+
+
+def _mpf_previews_problem(data: bytes, payload: bytes, end: int, main_size):
+    """Why the images an MPF index lists after the picture (every one of them
+    a "Large Thumbnail") do not explain the data after the picture, in words,
+    or None when they do (round 116, checker M-1): each entry must lie inside
+    the file and after the picture, hold a complete JPEG (SOI .. EOI) within
+    its declared size, smaller than the picture on both sides, and only
+    padding may lie between the picture, the images and the end of the file
+    (before an image, also up to _MPF_FILL_MAX bytes of a camera's fill).
+    Anything else is content a pixel re-encode does not carry."""
+    base = data.find(payload) + 4            # offsets count from the byte order mark
+    if base < 4:
+        return "its MPF index could not be found in the file"
+    n = len(data)
+    spans = []
+    for _t, size, off in _mpf_entries(payload)[1:]:
+        start = base + off
+        if off == 0 or size == 0 or start < end or start + size > n:
+            return ("its MPF index lists an image outside the file or inside the picture "
+                    "(a malformed index)")
+        got = _jpeg_image_at(data, start)
+        if got is None or got[0] > start + size:
+            return "its MPF index lists a preview that is not a complete JPEG"
+        if main_size is None or not (got[1][0] < main_size[0] and got[1][1] < main_size[1]):
+            return "its MPF index lists a preview that is not smaller than the picture"
+        if not _tail_is_padding(data[got[0]:start + size]):
+            return "its MPF index lists a preview followed by other data inside its own size"
+        spans.append((start, start + size))
+    pos = end
+    for start, stop in sorted(spans):
+        if start < pos:
+            return "its MPF index lists images that overlap"
+        if start - pos > _MPF_FILL_MAX and not _tail_is_padding(data[pos:start]):
+            return (f"{start - pos} bytes before the images its MPF index lists, which no "
+                    f"index explains")
+        pos = stop
+    if not _tail_is_padding(data[pos:]):
+        return f"{n - pos} bytes after the images its MPF index lists, which no index explains"
     return None
 
 
@@ -6577,12 +6648,560 @@ def _tail_is_padding(tail: bytes) -> bool:
     return not tail.replace(b"\xff\xd9", b"").strip(b"\x00\xff\r\n\t ")
 
 
-def _tail_is_jpeg_previews(tail: bytes) -> bool:
-    """Is what follows the picture only complete JPEG images — a camera's
+# What, in the XMP of a JPEG, says that an image after the picture is an item
+# of its own (Google's container: a depth map, a gain map, a Motion Photo's
+# video; the older GDepth/GImage) -- never a preview (round 116, U-09).
+_XMP_CONTAINER_MARKS = (b"http://ns.google.com/photos/1.0/container/",
+                        b"Container:Directory", b"GDepth:", b"GImage:",
+                        b"http://ns.google.com/photos/1.0/depthmap/",
+                        b"http://ns.google.com/photos/1.0/image/")
+
+
+def _jpeg_main_size(segs):
+    """(width, height) of the main image from its frame header, or None."""
+    for m, p in segs:
+        if m in _JPEG_SOF_MARKERS and len(p) >= 5:
+            return struct.unpack(">H", p[3:5])[0], struct.unpack(">H", p[1:3])[0]
+    return None
+
+
+def _jpeg_image_at(buf: bytes, i: int):
+    """(end offset, (width, height)) of the complete JPEG image that starts at
+    buf[i] (its SOI), or None when it is not one: the marker chain walked
+    like _jpeg_main_eoi_end, the size from its frame header."""
+    got = _jpeg_walk(buf, i)
+    return None if got is None else (got[0], got[1])
+
+
+def _jpeg_walk(buf: bytes, i: int):
+    """(end offset, (width, height), [(marker, payload)]) of the complete JPEG
+    image that starts at buf[i] (its SOI), or None when it is not one. The
+    list holds EVERY segment of the image up to its EOI -- the header and the
+    ones between the scans of a progressive JPEG (round 116, checker M-2: a
+    COM or an APPn may come before any scan, T.81 B.2.1) -- the SOS headers
+    included, the entropy-coded data and the restart markers not."""
+    n = len(buf)
+    if buf[i:i + 2] != b"\xff\xd8":
+        return None
+    i += 2
+    size = None
+    segs = []
+    while True:
+        while i < n and buf[i] == 0xFF:
+            i += 1
+        if i >= n or buf[i - 1] != 0xFF:
+            return None
+        marker = buf[i]
+        i += 1
+        if marker == 0xD9:
+            return (i, size, segs) if size else None
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            continue
+        if i + 2 > n:
+            return None
+        seglen = (buf[i] << 8) | buf[i + 1]
+        if seglen < 2 or i + seglen > n:
+            return None
+        if marker in _JPEG_SOF_MARKERS and seglen >= 7 and size is None:
+            size = ((buf[i + 5] << 8) | buf[i + 6], (buf[i + 3] << 8) | buf[i + 4])
+        segs.append((marker, buf[i + 2:i + seglen]))
+        i += seglen
+        if marker != 0xDA:
+            continue
+        while True:                          # entropy-coded data
+            j = buf.find(b"\xff", i)
+            if j < 0 or j + 1 >= n:
+                return None
+            nxt = buf[j + 1]
+            if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
+                i = j + 2
+                continue
+            if nxt == 0xFF:
+                i = j + 1
+                continue
+            i = j
+            break
+
+
+def _tail_is_jpeg_previews(tail: bytes, head: bytes = b"", main_size=None) -> bool:
+    """Is what follows the picture only complete JPEG images -- a camera's
     previews without an MPF index (an Olympus writes a 9 KB one)? Copies of
-    the picture, by the owner's call, like an MPO's: not a reason to keep."""
-    t = tail.strip(b"\x00")
-    return t.lstrip(b"\xff")[:1] == b"\xd8" and t.endswith(b"\xff\xd9")
+    the picture, by the owner's call, like an MPO's: not a reason to keep.
+    Round 116 (U-09): only when the XMP of the picture (`head`) announces no
+    item of a container (a depth map, a gain map: _XMP_CONTAINER_MARKS) and
+    every image is smaller than the main one (`main_size`, width x height)
+    on both sides; padding between them is allowed. A main size that is not
+    known proves nothing: not previews."""
+    if main_size is None or any(m in head for m in _XMP_CONTAINER_MARKS):
+        return False
+    i, n, found = 0, len(tail), 0
+    while True:
+        while i < n and tail[i] in b"\x00\xff\r\n\t ":
+            if tail[i] == 0xFF and tail[i + 1:i + 2] == b"\xd8":
+                break
+            i += 1
+        if i >= n:
+            return found > 0
+        got = _jpeg_image_at(tail, i)
+        if got is None:
+            return False
+        i, (w, h) = got
+        if not (w < main_size[0] and h < main_size[1]):
+            return False
+        found += 1
+
+
+# MPF (CIPA DC-007) image types: the "Large Thumbnail" ones are previews of
+# the picture; the rest -- a panorama's frames, a stereo pair, a multi-angle
+# series, the "baseline MP primary" and an undefined type (a gain map, a
+# depth map) -- is content (round 116, U-09).
+_MPF_PREVIEW_TYPES = frozenset({0x010001, 0x010002})
+_MPF_TYPE_NAMES = {0x010001: "Large Thumbnail (VGA)", 0x010002: "Large Thumbnail (full HD)",
+                   0x020001: "Multi-Frame Panorama", 0x020002: "Multi-Frame Disparity",
+                   0x020003: "Multi-Frame Multi-Angle", 0x030000: "Baseline MP Primary",
+                   0x000000: "undefined"}
+
+
+def _mpf_type_name(t: int) -> str:
+    return _MPF_TYPE_NAMES.get(t, f"type 0x{t:06X}")
+
+
+def _mpf_image_types(payload: bytes) -> list:
+    """The image types (attribute & 0xFFFFFF) of the MP entries of an APP2
+    "MPF" segment's index, in order, the first being the picture itself.
+    Raises ValueError when the index cannot be read whole: no entry list, an
+    entry list cut short, a count that does not match (round 116: a
+    malformed MPF index is content, never "previews")."""
+    return [t for t, _size, _off in _mpf_entries(payload)]
+
+
+def _mpf_entries(payload: bytes) -> list:
+    """[(type, size, offset)] of the MP entries of an APP2 "MPF" segment (the
+    offset counted from the byte-order mark after the "MPF" signature, 0 for
+    the picture itself).
+    Raises ValueError like _mpf_image_types."""
+    if not payload.startswith(b"MPF\x00") or len(payload) < 12:
+        raise ValueError("no MPF header")
+    t = payload[4:]
+    bo = {b"II": "<", b"MM": ">"}.get(t[:2])
+    if bo is None or struct.unpack(bo + "H", t[2:4])[0] != 42:
+        raise ValueError("not a TIFF-style header")
+    ifd = struct.unpack(bo + "I", t[4:8])[0]
+    if ifd + 2 > len(t):
+        raise ValueError("the index lies outside the segment")
+    count = struct.unpack(bo + "H", t[ifd:ifd + 2])[0]
+    entries, number = None, None
+    for k in range(count):
+        e = ifd + 2 + 12 * k
+        if e + 12 > len(t):
+            raise ValueError("the index is cut short")
+        tag, typ, cnt = struct.unpack(bo + "HHI", t[e:e + 8])
+        if tag == 0xB001:
+            number = struct.unpack(bo + "I", t[e + 8:e + 12])[0]
+        elif tag == 0xB002:
+            off = struct.unpack(bo + "I", t[e + 8:e + 12])[0]
+            if cnt % 16 or off + cnt > len(t) or cnt == 0:
+                raise ValueError("the MP entry list does not fit")
+            entries = []
+            for j in range(cnt // 16):
+                attr, isize, ioff = struct.unpack(bo + "III", t[off + 16 * j:off + 16 * j + 12])
+                entries.append((attr & 0xFFFFFF, isize, ioff))
+    if entries is None:
+        raise ValueError("no MP entry list")
+    if number is not None and number != len(entries):
+        raise ValueError(f"it names {number} images and lists {len(entries)}")
+    return entries
+
+
+# Round 116 (U-08, the owner's decision D-3): what a pixel re-encode of a JPEG
+# (--force-convert --from-jpeg above distance 0) does with each segment of its
+# header, in ONE table. (marker, signature the payload starts with, class,
+# name). Classes: "carried" (the JXL holds it: the EXIF and the XMP copied by
+# _copy_metadata, the profile by cjxl, the IPTC by _iptc_fill_into_xmp),
+# "structure" (of the JPEG format itself), "preview" (a smaller copy of the
+# picture), "ducky" (the owner's decision D-3: Photoshop Save for Web's
+# "Ducky" APP12 is ignored when it holds its Quality setting and nothing else,
+# _ducky_quality_only; a Ducky with a Comment, a Copyright, another record or
+# other bytes, and any other APP12, is left out) and "left_out". A segment
+# the table does not know is left out:
+# said per file, and the JPEG is kept (_segments_keep_reason). "mpf" and
+# "irb" are judged by what they hold (_mpf_image_types, _irb_resources).
+# The lossless transcode (jbrd) keeps every byte and is never judged here.
+_JPEG_SEGMENT_POLICY = (
+    (0xE0, b"JFIF\x00", "structure", "APP0 JFIF"),
+    (0xE0, b"JFXX\x00", "preview", "APP0 JFXX thumbnail"),
+    (0xE1, b"Exif\x00\x00", "carried", "APP1 Exif"),
+    (0xE1, b"http://ns.adobe.com/xap/1.0/\x00", "carried", "APP1 XMP"),
+    (0xE1, b"http://ns.adobe.com/xmp/extension/\x00", "carried", "APP1 extended XMP"),
+    (0xE1, b"FLIR\x00", "left_out", "APP1 FLIR thermal data"),
+    (0xE2, b"ICC_PROFILE\x00", "carried", "APP2 ICC profile"),
+    (0xE2, b"MPF\x00", "mpf", "APP2 MPF index"),
+    (0xE2, b"FPXR\x00", "left_out", "APP2 FlashPix data"),
+    (0xE2, b"urn:iso:std:iso:ts:21496:-1", "left_out", "APP2 ISO 21496-1 gain map version"),
+    (0xE6, b"GoPro", "left_out", "APP6 GoPro data"),
+    (0xEB, b"JP", "left_out", "APP11 JUMBF (C2PA or other)"),
+    (0xEC, b"Ducky", "ducky", "APP12 Ducky (Photoshop Save for Web)"),
+    (0xED, b"Photoshop 3.0\x00", "irb", "APP13 Photoshop resources"),
+    (0xEE, b"Adobe", "structure", "APP14 Adobe"),
+)
+# The markers of the coded image itself: tables, frame headers, restart
+# interval (ITU T.81 B.1.1.3, B.2, B.5): structure, whatever they hold.
+_JPEG_STRUCTURE_MARKERS = (frozenset(range(0xC0, 0xD0))
+                           | frozenset({0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF})
+                           | frozenset({0x01}) | frozenset(range(0xD0, 0xD8)))
+# The resources of an APP13 "Photoshop 3.0" block a pixel re-encode keeps or
+# does not need: the IPTC record (copied into the XMP), its digest (an MD5 of
+# that record) and the thumbnails (previews). Any other resource -- the
+# resolution and print settings, saved paths, slices, a caption digest -- is
+# left out.
+_IRB_POLICY = {0x0404: "carried", 0x0425: "structure", 0x0409: "preview", 0x040C: "preview"}
+# The owner's decision D-3 (round 116, checker round): the resolution
+# resource (0x03ED, ResolutionInfo) says what the EXIF says, so it is carried
+# when it is the only resource left out AND its X/Y resolution and unit are
+# the EXIF XResolution/YResolution/ResolutionUnit of the same JPEG (the EXIF
+# the JXL takes) -- _resolution_info_matches. Otherwise, or when either cannot
+# be read, it is left out.
+_IRB_RESOLUTION_INFO = 0x03ED
+# A COM or APP11 segment with nothing in it is not content (D-3): its payload
+# (the bytes after the 2-byte length) is empty or holds at most
+# _EMPTY_SEGMENT_MAX NUL bytes (a Pixel 7a writes an APP11 of two NULs). One
+# byte of anything else, whitespace included, or more NULs, is content
+# (re-check R-4).
+_EMPTY_SEGMENT_MARKERS = frozenset({0xFE, 0xEB})
+_EMPTY_SEGMENT_MAX = 4
+
+
+def _ducky_quality_only(payload: bytes) -> bool:
+    """Is an APP12 "Ducky" segment (Photoshop Save for Web) its Quality setting
+    and nothing else (D-3, re-check R-1)? Its records are a 2-byte tag, a
+    2-byte length and the data, ended by tag 0: exactly "Ducky", the Quality
+    record (tag 1, length 4), the end tag, and no byte after it."""
+    return (len(payload) == 15 and payload[:5] == b"Ducky"
+            and payload[5:9] == b"\x00\x01\x00\x04" and payload[13:15] == b"\x00\x00")
+
+
+def _exif_ifd0_resolution(exif_payload: bytes):
+    """(XResolution, YResolution, ResolutionUnit) of IFD0 of an APP1 Exif
+    payload (after "Exif\\0\\0"), or None when it cannot be read or has no
+    X/Y resolution. A missing ResolutionUnit is 2 (inch), TIFF 6.0's default."""
+    try:
+        t = exif_payload
+        bo = {b"II": "<", b"MM": ">"}.get(t[:2])
+        if bo is None:
+            return None
+        off = struct.unpack(bo + "I", t[4:8])[0]
+        (n,) = struct.unpack(bo + "H", t[off:off + 2])
+        vals = {}
+        for k in range(n):
+            e = off + 2 + 12 * k
+            tag, typ, cnt = struct.unpack(bo + "HHI", t[e:e + 8])
+            if tag in (0x011A, 0x011B) and typ == 5 and cnt == 1:
+                (at,) = struct.unpack(bo + "I", t[e + 8:e + 12])
+                num, den = struct.unpack(bo + "II", t[at:at + 8])
+                if den == 0:
+                    return None
+                vals[tag] = num / den
+            elif tag == 0x0128 and typ == 3 and cnt == 1:
+                vals[tag] = struct.unpack(bo + "H", t[e + 8:e + 10])[0]
+        if 0x011A not in vals or 0x011B not in vals:
+            return None
+        return vals[0x011A], vals[0x011B], vals.get(0x0128, 2)
+    except (struct.error, IndexError):
+        return None
+
+
+def _irb_name_empty(data: bytes, rid: int) -> bool:
+    """Do the records `rid` of a Photoshop resource block all have an empty
+    name (re-check R-3: a name is text the JXL does not carry)? False when
+    the block cannot be walked to them."""
+    pos, seen = 0, False
+    while pos + 12 <= len(data) and data[pos:pos + 4] == b"8BIM":
+        this = struct.unpack(">H", data[pos + 4:pos + 6])[0]
+        name_len = data[pos + 6]
+        if this == rid:
+            if name_len:
+                return False
+            seen = True
+        pos += 6 + 1 + name_len + ((name_len + 1) % 2)
+        if pos + 4 > len(data):
+            return False
+        size = struct.unpack(">I", data[pos:pos + 4])[0]
+        pos += 4 + size + (size % 2)
+    return seen
+
+
+def _resolution_info_matches(res_info: bytes, exif_payload) -> bool:
+    """Does a Photoshop ResolutionInfo resource (0x03ED: hRes 16.16 fixed,
+    hResUnit, widthUnit, vRes, vResUnit, heightUnit; the resolution in pixels
+    per inch, the unit 1 = inch, 2 = cm) say exactly what the EXIF says (D-3)?
+    The resource is exactly 16 bytes (re-check R-3: nothing after it), its
+    four units are the EXIF's (inch = 2, cm = 3; the width and height display
+    units too) and each resolution the EXIF's in pixels per inch, within 0.01.
+    Anything unreadable is False."""
+    if exif_payload is None or len(res_info) != 16:
+        return False
+    exif = _exif_ifd0_resolution(exif_payload)
+    if exif is None:
+        return False
+    h, hu, wu, v, vu, hgu = struct.unpack(">IHHIHH", res_info)
+    unit = {2: 1, 3: 2}.get(exif[2])
+    if unit is None or not hu == vu == wu == hgu == unit:
+        return False
+    per_inch = 2.54 if exif[2] == 3 else 1.0
+    return (abs(h / 65536 - exif[0] * per_inch) <= 0.01
+            and abs(v / 65536 - exif[1] * per_inch) <= 0.01)
+
+
+def _jpeg_segment_class(marker: int, payload: bytes):
+    """(class, name) of one header segment of a JPEG, by _JPEG_SEGMENT_POLICY;
+    what the table does not know is ("left_out", its marker and signature)."""
+    if marker in _JPEG_STRUCTURE_MARKERS:
+        return "structure", f"0x{marker:02X}"
+    if (marker in _EMPTY_SEGMENT_MARKERS and len(payload) <= _EMPTY_SEGMENT_MAX
+            and not payload.strip(b"\x00")):
+        return "empty", "COM comment" if marker == 0xFE else "APP11"
+    for m, sig, cls, name in _JPEG_SEGMENT_POLICY:
+        if marker == m and payload.startswith(sig):
+            if cls == "ducky":
+                return ("ignored" if _ducky_quality_only(payload) else "left_out"), name
+            return cls, name
+    if marker == 0xFE:
+        return "left_out", "COM comment"
+    label = f"APP{marker - 0xE0}" if 0xE0 <= marker <= 0xEF else f"marker 0x{marker:02X}"
+    sig = payload[:24].split(b"\x00")[0]
+    sig = "".join(chr(c) if 32 <= c < 127 else "." for c in sig[:16])
+    return "left_out", f"{label} '{sig}'" if sig else label
+
+
+def _jpeg_left_out(src_path: Path) -> list:
+    """What the header of a JPEG holds that a pixel re-encode does not carry
+    (round 116, U-08), in words, one item per kind: "COM comment (37 bytes)",
+    "APP11 JUMBF (C2PA or other) (51,204 bytes)", "APP13 Photoshop resources
+    other than IPTC (0x03ED, 0x0BB7)", "APP2 MPF index of other images
+    (Multi-Frame Disparity)". [] when everything is carried, structure or a
+    preview. Every segment of the main image counts, the ones between the
+    scans of a progressive JPEG too (checker M-2). Raises OSError/
+    RuntimeError/struct.error when the image cannot be walked to its EOI:
+    the caller keeps the JPEG."""
+    data = Path(src_path).read_bytes()
+    walked = _jpeg_walk(data, 0)
+    if walked is None:
+        raise RuntimeError("its main image could not be read to its end")
+    segs = walked[2]
+    found = {}
+    for marker, payload in segs:
+        cls, name = _jpeg_segment_class(marker, payload)
+        if cls == "mpf":
+            try:
+                types = _mpf_image_types(payload)
+            except ValueError as e:
+                found.setdefault(f"APP2 MPF index that could not be read ({e})", 0)
+                continue
+            others = [t for t in types[1:] if t not in _MPF_PREVIEW_TYPES]
+            if others:
+                kinds = ", ".join(dict.fromkeys(_mpf_type_name(t) for t in others))
+                found.setdefault(f"APP2 MPF index of other images ({kinds})", 0)
+            continue
+        if cls == "irb":
+            recs, end = _irb_resources(payload[len(b"Photoshop 3.0\x00"):], with_end=True)
+            rest = payload[len(b"Photoshop 3.0\x00") + end:]
+            ids = [rid for rid, _p in recs if rid not in _IRB_POLICY]
+            if ids and set(ids) == {_IRB_RESOLUTION_INFO} and len(ids) == 1:
+                exif = next((p[6:] for m, p in segs
+                             if m == 0xE1 and p.startswith(b"Exif\x00\x00")), None)
+                res = next(p for rid, p in recs if rid == _IRB_RESOLUTION_INFO)
+                if (_irb_name_empty(payload[len(b"Photoshop 3.0\x00"):], _IRB_RESOLUTION_INFO)
+                        and _resolution_info_matches(res, exif)):
+                    ids = []
+            if ids:
+                key = "APP13 Photoshop resources other than IPTC ({})".format(
+                    ", ".join(f"0x{r:04X}" for r in dict.fromkeys(ids)))
+                found.setdefault(key, 0)
+            if rest.strip(b"\x00"):
+                found.setdefault("APP13 Photoshop block that could not be read whole", 0)
+            continue
+        if cls == "left_out":
+            found[name] = found.get(name, 0) + len(payload)
+    return [f"{k} ({v:,} bytes)" if v else k for k, v in found.items()]
+
+
+def _segments_keep_reason(src_path: Path, final_file: Path):
+    """_gain_map_keep_reason's sibling (round 116, U-08): a JPEG converted to
+    a JXL without a jbrd box (a pixel re-encode) is not deleted when its
+    header holds a segment that JXL does not carry (_jpeg_left_out). A JPEG
+    that cannot be read for the check is kept too. Told by its content."""
+    if final_file is None or final_file.suffix.lower() != ".jxl":
+        return None
+    try:
+        if not _is_jpeg_file(src_path):
+            return None
+    except OSError:
+        return "KEEP (could not read the source to tell whether it is a JPEG)"
+    _jb = _jbrd_box_state(final_file)
+    if _jb is None:
+        return ("KEEP (the JXL could not be read to tell whether it is a lossless "
+                "archive of the whole JPEG)")
+    if _jb:
+        return None
+    try:
+        what = _jpeg_left_out(src_path)
+    except (OSError, RuntimeError, struct.error, IndexError) as e:
+        return f"KEEP (could not read the JPEG's segments to tell what this JXL leaves out: {e})"
+    if what:
+        return (f"KEEP (the JPEG holds {'; '.join(what)}, which this JXL does not -- only "
+                f"the lossless transcode, --force-transcode, keeps the whole file)")
+    return None
+
+
+# Round 116 (U-16, the owner's decision D-4 until round 123 carries them): what
+# a PNG -> JXL encode does with each chunk of the PNG, in ONE table, like
+# _JPEG_SEGMENT_POLICY. "carried": the profile and the colour description
+# cjxl turns into the JXL's own colour encoding (iCCP, cICP, sRGB, gAMA, cHRM),
+# the significant bits it keeps as the JXL's bit depth (sBIT: "12-bit RGB",
+# measured in round 114), the EXIF (eXIf) and XMP _copy_metadata copies;
+# "structure": the image itself, its palette, transparency and animation
+# (cjxl writes an animated JXL), and Apple's iDOT (where the IDAT chunks
+# start, for a parallel decode: it describes the image data, nothing more).
+# A text chunk is judged by its keyword (_PNG_TEXT_POLICY). Everything else
+# -- pHYs, tIME, bKGD, an unknown or private chunk -- is left out: said per
+# file, and the PNG is kept.
+_PNG_CHUNK_POLICY = {
+    b"IHDR": "structure", b"PLTE": "structure", b"IDAT": "structure",
+    b"IEND": "structure", b"tRNS": "structure", b"acTL": "structure",
+    b"fcTL": "structure", b"fdAT": "structure", b"iDOT": "structure",
+    b"iCCP": "carried", b"cICP": "carried", b"sRGB": "carried", b"gAMA": "carried",
+    b"cHRM": "carried", b"sBIT": "carried", b"eXIf": "carried",
+    b"tEXt": "text", b"zTXt": "text", b"iTXt": "text",
+}
+# The text chunks ExifTool reads as EXIF or XMP (copied into the JXL by
+# _copy_metadata's -exif:all / -xmp:all); any other keyword (Title, Author,
+# Software, Comment, an IPTC or Photoshop profile) is left out.
+_PNG_TEXT_POLICY = {b"XML:com.adobe.xmp": "carried", b"Raw profile type exif": "carried",
+                    b"Raw profile type APP1": "carried", b"Raw profile type xmp": "carried"}
+
+
+def _png_left_out(src_path: Path) -> list:
+    """What a PNG holds that its pixel encode does not carry (round 116,
+    U-16), in words, one item per kind: "pHYs (9 bytes)", "tEXt 'Software'
+    (25 bytes)". [] when everything is carried or structure. Raises
+    OSError/RuntimeError/struct.error when the chunks cannot be walked: the
+    caller keeps the PNG."""
+    found = {}
+    with open(src_path, "rb") as f:
+        if f.read(8) != _PNG_SIGNATURE:
+            raise RuntimeError("not a PNG")
+        while True:
+            head = f.read(8)
+            if len(head) < 8:
+                raise RuntimeError("the PNG ends before its IEND chunk")
+            size, kind = struct.unpack(">I4s", head)
+            cls = _PNG_CHUNK_POLICY.get(kind, "left_out")
+            name = kind.decode("latin-1")
+            if cls == "text":
+                key = f.read(min(size, 80)).split(b"\x00")[0]
+                f.seek(size - min(size, 80), 1)
+                cls = _PNG_TEXT_POLICY.get(key, "left_out")
+                name = f"{name} '{key.decode('latin-1', 'replace')}'"
+            else:
+                f.seek(size, 1)
+            if len(f.read(4)) < 4:
+                raise RuntimeError("the PNG ends inside a chunk")
+            if cls == "left_out":
+                found[name] = found.get(name, 0) + size
+            if kind == b"IEND":
+                break
+        # Round 116 (checker N-4): data after IEND is no part of the image;
+        # nothing carries it.
+        after = f.read()
+        if after.strip(b"\x00"):
+            found["data after IEND"] = len(after)
+    return [f"{k} ({v:,} bytes)" for k, v in found.items()]
+
+
+def _png_chunks_keep_reason(src_path: Path, final_file: Path):
+    """Round 116 (U-16): why a PNG encoded to a JXL must not be deleted
+    because of chunks the JXL does not carry (_png_left_out), or None. Every
+    PNG -> JXL is a pixel encode (no PNG makes a jbrd box). Told by content:
+    a JPEG named .png is the JPEG checks' to judge. A PNG that cannot be read
+    for the check is kept."""
+    if final_file is None or final_file.suffix.lower() != ".jxl":
+        return None
+    if src_path.suffix.lower() in JXL_EXTS:
+        return None
+    try:
+        with open(src_path, "rb") as f:
+            if f.read(8) != _PNG_SIGNATURE:
+                return None
+    except OSError:
+        return "KEEP (could not read the source to tell whether it is a PNG)"
+    try:
+        what = _png_left_out(src_path)
+    except (OSError, RuntimeError, struct.error) as e:
+        return f"KEEP (could not read the PNG's chunks to tell what this JXL leaves out: {e})"
+    if what:
+        return (f"KEEP (the PNG holds {'; '.join(what)}, which this JXL does not -- the "
+                f"PNG stays)")
+    return None
+
+
+def _note_png_chunks_left_out(src_path: Path) -> None:
+    """One warning per PNG encoded to a JXL whose chunks did not all reach it
+    (round 116, U-16), with or without a delete."""
+    try:
+        with open(src_path, "rb") as f:
+            if f.read(8) != _PNG_SIGNATURE:
+                return
+        what = _png_left_out(src_path)
+    except (OSError, RuntimeError, struct.error) as e:
+        logger.warning(f"  >Not carried | {src_path.name} | its chunks could not be read "
+                       f"({e}): this PNG is never deleted by its conversion")
+        return
+    if what:
+        logger.warning(f"  >Not carried | {src_path.name} | {'; '.join(what)}: the JXL holds "
+                       f"the picture, its EXIF, XMP and colour only. This PNG is never "
+                       f"deleted by its conversion")
+
+
+def _note_jpeg_left_out(src_path: Path) -> None:
+    """ONE warning per JPEG converted by its pixels that holds what the JXL
+    does not (round 116, checker N-2): its HDR gain map (#641, said with the
+    words "HDR gain map not carried"), the data after its picture (rc8, L3)
+    and its header segments (U-08), joined; with or without a delete. The
+    segment item naming an MPF index is left out when the data after the
+    picture is already said (the same images). A check that cannot read the
+    file is said too: the gates keep such a JPEG."""
+    items = []
+    try:
+        kind = _jpeg_gain_map(src_path)
+    except OSError as e:
+        kind, items = None, [f"its gain map could not be checked ({e})"]
+    try:
+        tail = _jpeg_trailer_reason(src_path)
+    except OSError as e:
+        tail = f"what follows its picture could not be checked ({e})"
+    if tail:
+        items.append(tail)
+    try:
+        segs = _jpeg_left_out(src_path)
+    except (OSError, RuntimeError, struct.error, IndexError) as e:
+        segs = [f"its segments could not be read ({e})"]
+    if tail:
+        segs = [x for x in segs if not x.startswith("APP2 MPF index")]
+    items += segs
+    if not kind and not items:
+        return
+    if kind:
+        head = f"HDR gain map not carried | {src_path.name} | {kind}"
+        rest = f"; also {'; '.join(items)}" if items else ""
+        logger.warning(f"  >{head}{rest}: the JXL holds the standard (SDR) picture, its "
+                       f"EXIF, XMP and profile only; the lossless transcode "
+                       f"(--force-transcode) keeps the whole JPEG. This JPEG is never "
+                       f"deleted by a lossy conversion")
+        return
+    logger.warning(f"  >Not carried | {src_path.name} | {'; '.join(items)}: the JXL holds "
+                   f"the picture, its EXIF, XMP and profile only; the lossless transcode "
+                   f"(--force-transcode) keeps the whole JPEG. This JPEG is never deleted "
+                   f"by a lossy conversion")
 
 
 def _jpeg_trailer_keep_reason(src_path: Path, final_file: Path):
@@ -6611,19 +7230,6 @@ def _jpeg_trailer_keep_reason(src_path: Path, final_file: Path):
         return (f"KEEP (the JPEG holds {what}, which this JXL does not — only the "
                 f"lossless transcode, --force-transcode, keeps the whole file)")
     return None
-
-
-def _note_trailer_left_out(src_path: Path) -> None:
-    """One warning per converted JPEG whose data after the picture did not
-    reach the JXL (rc8, L3), like _note_gain_map_left_out."""
-    try:
-        what = _jpeg_trailer_reason(src_path)
-    except OSError:
-        return
-    if what:
-        logger.warning(f"  >Not carried | {src_path.name} | {what}: the JXL holds the "
-                       f"picture only; the lossless transcode (--force-transcode) keeps "
-                       f"the whole JPEG. This JPEG is never deleted by a lossy conversion")
 
 
 def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
@@ -6718,10 +7324,74 @@ _PNG_NOT_THE_PICTURE = "KEEP (the PNG is not the picture this JXL holds: {})"
 def _compare_failure_words(e) -> str:
     """Why a pixel comparison could not run, in the transcoder's words: the
     common decode names the encoder's ICC_PNG_STRATEGY for a lossy ICC blob."""
-    if str(e).startswith("lossy ICC blob"):
+    if str(e).startswith("lossy ICC blob: djxl decodes it to linear sRGB"):
         return ("the JXL is lossy and keeps an ICC profile, and djxl returns its pixels in "
                 "linear sRGB, not in the colours of that profile")
+    if str(e).startswith("lossy ICC blob: "):
+        # Round 116 (M-1): the conversion to the file's own profile failed.
+        return ("the JXL is lossy and keeps an ICC profile, and its decode could not be "
+                "converted to that profile: " + str(e)[len("lossy ICC blob: "):])
     return str(e)
+
+
+def _decode_in_source_colours(jxl_path: Path, tmp: Path):
+    """The pixels of a JXL in the colours of the source it was made from,
+    for the delete gate's comparison (_converted_pixels_keep_reason). Round
+    116 (M-1 of the round 114 review): a lossy JXL that keeps its source's
+    ICC profile as a blob is decoded by djxl to LINEAR sRGB, never to that
+    profile, and its source was kept on every run. Such a JXL is decoded
+    again at 16 bits and converted with littleCMS (imagecodecs.cms_transform,
+    relative colorimetric, the intent djxl names) from the profile djxl
+    reports for its output (--icc_out) to the file's own (--orig_icc_out):
+    measured on three real files (a camera's profile, a display profile, a
+    Mac screenshot), 42 to 45 dB against the source and a mean ratio of
+    1.000. An alpha channel is not converted, only carried. Any failure
+    raises: the caller keeps the source."""
+    try:
+        return _decode_jxl_for_verify(jxl_path, Path(tmp), require_original_space=True)
+    except RuntimeError as e:
+        if not str(e).startswith("lossy ICC blob"):
+            raise
+    import numpy as np
+    import imagecodecs
+    again = Path(tmp) / "verify_source_colours.png"
+    icc_args, out_icc, orig_icc = _djxl_icc_args(Path(tmp))
+    r = _run_captured(["djxl", str(jxl_path), str(again), "--bits_per_sample=16"] + icc_args,
+                      CODEC_TIMEOUT)
+    if r.returncode != 0 or not again.exists():
+        raise RuntimeError(f"djxl: {_stderr_tail(r.stderr)}")
+    try:
+        out_prof, orig_prof = out_icc.read_bytes(), orig_icc.read_bytes()
+    except OSError:
+        raise RuntimeError("lossy ICC blob: djxl did not report the profiles to convert "
+                           "between") from None
+    if not out_prof or not orig_prof:
+        raise RuntimeError("lossy ICC blob: djxl reported an empty profile")
+    arr = imagecodecs.png_decode(again.read_bytes())
+    if arr.dtype != np.uint16:
+        raise RuntimeError(f"lossy ICC blob: a 16-bit decode came back as {arr.dtype}")
+    grey = arr.ndim == 2 or (arr.ndim == 3 and arr.shape[2] in (1, 2))
+    if arr.ndim == 3 and arr.shape[2] in (2, 4):
+        colour, alpha = arr[..., :-1], arr[..., -1:]
+    else:
+        colour, alpha = arr, None
+    if colour.ndim == 3 and colour.shape[2] == 1:
+        colour = colour[..., 0]
+    try:
+        conv = imagecodecs.cms_transform(
+            np.ascontiguousarray(colour), out_prof, orig_prof,
+            colorspace="gray" if grey else "rgb", outcolorspace="gray" if grey else "rgb",
+            outdtype=np.uint16, intent=imagecodecs.CMS.INTENT.RELATIVE_COLORIMETRIC)
+    except Exception as e:
+        raise RuntimeError(f"lossy ICC blob: littleCMS could not convert its decode to the "
+                           f"file's own profile ({type(e).__name__}: {e})") from None
+    if conv.shape[:2] != arr.shape[:2]:
+        raise RuntimeError("lossy ICC blob: the colour conversion changed the picture's size")
+    if alpha is None:
+        return conv
+    if conv.ndim == 2:
+        conv = conv[..., None]
+    return np.concatenate([conv, alpha], axis=-1)
 
 
 def _jxl_says_lossless(jxl_path: Path):
@@ -6849,7 +7519,9 @@ def _converted_pixels_keep_reason(src_path: Path, final_file: Path):
                 dec = imagecodecs.apng_decode(again.read_bytes())
             else:
                 src = _orient_upright(_image_pixels(src_path), orientation)
-                dec = _decode_jxl_for_verify(final_file, Path(tmp), require_original_space=True)
+                # Round 116 (M-1): a lossy ICC blob is converted to the
+                # file's own profile, then compared like any other.
+                dec = _decode_in_source_colours(final_file, Path(tmp))
         a, b = _canon_pixels(src), _canon_pixels(dec)
     except Exception as e:
         return _CANNOT_COMPARE.format(_compare_failure_words(e))
@@ -8747,7 +9419,9 @@ def _delete_converted_sources(results, pairs, moved_finals):
         try:
             _why_keep = (_lossy_decode_keep_reason(src_path, final_file)
                          or _gain_map_keep_reason(src_path, final_file)
-                         or _jpeg_trailer_keep_reason(src_path, final_file))
+                         or _jpeg_trailer_keep_reason(src_path, final_file)
+                         or _segments_keep_reason(src_path, final_file)
+                         or _png_chunks_keep_reason(src_path, final_file))
             if not _why_keep and _origin_unread_of(src_path):
                 # rc8 (Fable's W3): the JXL got no jxlphoto-origin (the hidden
                 # generation --on-regeneration counts), and only this file

@@ -65,11 +65,13 @@ def _seg(marker, payload):
     return b"\xff" + bytes([marker]) + struct.pack(">H", len(payload) + 2) + payload
 
 
-def _mpf(first_len, second_len):
+def _mpf(first_len, second_len, second_type=0x000000, second_off=0):
     """A valid two-image MPF index (CIPA DC-007): offsets count from the
-    byte-order mark of this segment; the caller places the second image."""
+    byte-order mark of this segment; the caller places the second image.
+    `second_type`: a gain map's is undefined (0), a camera's preview a
+    Large Thumbnail (0x010001) -- round 116 tells them apart."""
     entries = (struct.pack("<IIIHH", 0x030000, first_len, 0, 0, 0)
-               + struct.pack("<IIIHH", 0x000000, second_len, 0, 0, 0))
+               + struct.pack("<IIIHH", second_type, second_len, second_off, 0, 0))
     ifd = (struct.pack("<H", 3)
            + struct.pack("<HHI4s", 0xB000, 7, 4, b"0100")
            + struct.pack("<HHII", 0xB001, 4, 1, 2)
@@ -78,7 +80,8 @@ def _mpf(first_len, second_len):
     return b"MPF\x00" + b"II*\x00" + struct.pack("<I", 8) + ifd + entries
 
 
-def _two_image_jpeg(path, first_segments=(), second_segments=(), mpf=True):
+def _two_image_jpeg(path, first_segments=(), second_segments=(), mpf=True,
+                    second_type=0x000000):
     """A JPEG followed by a second, smaller JPEG — the layout of an MPO and of
     every gain-map JPEG. `first_segments`/`second_segments` are (marker,
     payload) pairs inserted right after each image's SOI."""
@@ -87,7 +90,12 @@ def _two_image_jpeg(path, first_segments=(), second_segments=(), mpf=True):
     second = second[:2] + b"".join(_seg(m, p) for m, p in second_segments) + second[2:]
     segs = b"".join(_seg(m, p) for m, p in first_segments)
     if mpf:
-        segs += _seg(0xE2, _mpf(len(first) + len(segs) + 2 + 2 + len(_mpf(0, 0)), len(second)))
+        lead = len(segs)
+        size = len(_seg(0xE2, _mpf(0, 0)))
+        # The second image's offset counts from the MPF byte-order mark,
+        # 8 bytes into the segment (FF E2, the length, "MPF\0").
+        off = len(first) + lead + size - (2 + lead + 8)
+        segs += _seg(0xE2, _mpf(len(first) + lead + size, len(second), second_type, off))
     path.write_bytes(first[:2] + segs + first[2:] + second)
     return path
 
@@ -105,7 +113,7 @@ def _apple_gain_map(path):
 
 
 def _camera_mpo(path):
-    return _two_image_jpeg(path)
+    return _two_image_jpeg(path, second_type=0x010001)
 
 
 def _plain(path):

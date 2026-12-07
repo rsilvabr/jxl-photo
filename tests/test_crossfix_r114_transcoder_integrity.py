@@ -761,7 +761,8 @@ def test_cannot_compare_keeps(tmp_path, monkeypatch):
 @needs_tools
 def test_lossy_icc_blob_says_why(tmp_path):
     """A JPEG whose profile cjxl keeps as an ICC blob: djxl returns linear
-    sRGB, so the comparison cannot run -- kept, said in the transcoder's words."""
+    sRGB. Round 116 (M-1 of this round's review): the decode is converted to
+    the file's own profile and compared -- the JXL passes."""
     real = FIXTURES / "JPEG_varied" / "camera_rgb_profile__IMG_0556.jpg"
     if not real.exists():
         pytest.skip("owner's fixture not present")
@@ -775,7 +776,7 @@ def test_lossy_icc_blob_says_why(tmp_path):
     subprocess.run(["cjxl", str(jpg), str(jxl), "-d", "1", "--lossless_jpeg=0",
                     "--container=1"], check=True, capture_output=True)
     why = tr._converted_pixels_keep_reason(jpg, jxl)
-    assert why and "linear sRGB" in why and "ICC_PNG_STRATEGY" not in why
+    assert why is None
 
 
 @needs_tools

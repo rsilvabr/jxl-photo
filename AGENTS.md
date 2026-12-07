@@ -1332,10 +1332,12 @@ changes first.
   recompressed JXL copies carry the `jxlphoto-tifftag` tokens (they can
   still be decoded to a TIFF); a JPEG/PNG never does (#646: `_copy_metadata`
   on a JXL source, `_derivative_metadata_args`). The Photoshop image
-  resources (tag 34377, #643) are carried at 4 KB or less, left out alone
+  resources (tag 34377, #643) are carried at 4 KB or less, left out
   when larger (`_photoshop_left_out_note`: one WARNING line at the end of the
   run since 2.31.1-dev9, saying the IPTC travels apart; a warning of its own
-  for saved paths), never a #620 veto —
+  for saved paths) — and since 2.31.1-dev17 (round 116, D-9) such a TIFF, and
+  one with DNG private data (50740), is in `_unarchived_content_sources`: a
+  per-file `Not carried` line, and a delete keeps it —
   and an IPTC block that lives only inside them is found by `_iptc_stream`
   (both routes of the fill). `_exiftool_source`'s MIE dump keeps EXIF and XMP text but turns
   non-Latin IPTC text into `?` (measured 2026-11-11): never copy IPTC from
@@ -1464,7 +1466,37 @@ changes first.
   reconstruction gate); a source that cannot be read is kept. A camera's MPO
   (previews) is not a gain map; a `jbrd` output holds the whole file and is
   not judged. Any new
-  delete path for a pixel re-encode of a JPEG needs the same gate. Not
+  delete path for a pixel re-encode of a JPEG needs the same gate. **What the
+  pixel re-encode does not carry (round 116, 2.31.1-dev17, D-3):** ONE table
+  each, `_JPEG_SEGMENT_POLICY` (by APPn signature: carried / structure /
+  preview / mpf / irb; anything not listed, COM included, is `left_out`),
+  `_IRB_POLICY` (8BIM ids: IPTC carried, the digest and thumbnails not
+  content; 0x03ED carried only when it is the one left and says the EXIF's
+  resolution, `_resolution_info_matches`; an empty COM/APP11 is "empty",
+  `_EMPTY_SEGMENT_MARKERS`; the `Ducky` APP12 is "ignored" only as its Quality
+  record alone, `_ducky_quality_only` -- the owner's D-3, narrowed by the
+  re-check: 0x03ED exactly 16 bytes, unnamed, every unit the EXIF's; empty
+  = at most 4 NUL bytes), `_PNG_CHUNK_POLICY` + `_PNG_TEXT_POLICY`; `_jpeg_left_out` /
+  `_png_left_out` read them, `_segments_keep_reason` /
+  `_png_chunks_keep_reason` keep the source in `_why_keep` (the convert path,
+  `--delete-skipped` and auto mode alike; never the jbrd route), and
+  `_note_jpeg_left_out` (ONE line per JPEG: gain map, tail and segments
+  joined) / `_note_png_chunks_left_out` say it per file with or without a
+  delete. `_jpeg_left_out` walks the whole main image to its EOI
+  (`_jpeg_walk`: a segment between the scans counts), `_png_left_out` past
+  IEND. An MPF index explains the tail only when every entry after the first
+  is a Large Thumbnail (0x010001/0x010002) AND each is one
+  (`_mpf_previews_problem`: inside the file, a complete JPEG within its
+  declared size, smaller than the picture, only padding around it but up to
+  `_MPF_FILL_MAX` bytes of a camera's fill before it -- a Panasonic TZ10's 200);
+  images appended without one are previews only
+  when smaller on both sides and no XMP Container/GDepth/GImage is there
+  (`_tail_is_jpeg_previews`); a malformed index is content.
+  `tests/test_crossfix_r116_left_out.py` fails on a table entry without a
+  case. A lossy JXL that keeps its source's profile as an ICC blob is
+  compared after its decode is converted to that profile
+  (`_decode_in_source_colours`, imagecodecs' littleCMS with the raw profile
+  bytes; any failure = KEEP, M-1). Not
   carried into the JXL: the `jhgm` box exists, cjxl/djxl 0.12 cannot write
   or apply it. The XMP that announces a gain map (`XMP-hdrgm`,
   `XMP-GContainer`) is removed by `_copy_metadata` from every output of the

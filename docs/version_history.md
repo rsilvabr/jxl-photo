@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev17](#v2311-dev17) | 2026-12-08 | Development version, not published (tag only). What a lossy JPEG or PNG → JXL does not carry (a comment, a phone's own APP segments, Photoshop resources other than IPTC, images an MPF index does not call previews; a PNG's `pHYs`, `tIME` or text chunks) and what a TIFF's JXL does not hold (layers, a Photoshop block over 4 KB, DNG private data) is said per file and keeps the source; a lossy ICC blob is compared in its own profile (#948–#953). |
 | [v2.31.1-dev16](#v2311-dev16) | 2026-12-08 | Development version, not published (tag only). Every JXL encoded from pixels carries an integrity record of its picture data (`jxlphoto-codesum`): a master changed on the disk since it was written is an error, never decoded, replaced in place or taken as proof for a delete; a 16-bit PNG with `sBIT` of 1 or 2 bits is compared exactly (#946–#947). |
 | [v2.31.1-dev15](#v2311-dev15) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short JPEG or PNG converted with `--force-convert` is an error and is never converted nor deleted; before a JPEG or PNG is deleted its JXL is decoded and compared with it; a 16-bit PNG export is proven whole and pixel-identical to its JXL before the JXL is deleted (#942–#945). |
 | [v2.31.1-dev14](#v2311-dev14) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short TIFF (a strip missing or past the end of the file, a Deflate strip that does not inflate whole, a chain of pages cut) is an error and is never converted nor deleted: tifffile filled the missing part with zeros. The decoder deletes a JXL only when the TIFF it wrote reads back with the same pixels; a float TIFF is never called pixel-identical (#937–#941). |
@@ -134,6 +135,42 @@ GitHub release notes before v1.8.2:
 [v1.7.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.1) ·
 [v1.7.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.0).
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
+
+---
+
+## v2.31.1-dev17
+
+**Not published: a development version** (2026-12-08), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev17` in
+its `xmpMM:History`. Since v2.31.1-dev16 — round 116 of the cross-review
+fixes, what a conversion leaves out:
+
+- A lossy JPEG → JXL (`--force-convert`) keeps the picture, the EXIF, the
+  XMP, the profile and the IPTC. A JPEG that holds anything else in its
+  header (a comment, JUMBF/C2PA, FLIR or GoPro data, a phone's own APP
+  segments, Photoshop resources other than IPTC) is now named per file
+  (`Not carried`) and never deleted for it; so is one whose MPF index lists
+  an image that is not a preview (a stereo pair, a depth map), whose index
+  cannot be read, or whose appended images are not smaller than the picture.
+  A camera's MPO is deleted as before: each image its index lists must be a
+  complete JPEG inside the file, smaller than the picture, with only padding
+  around it -- except up to 512 bytes of a camera's own fill before a preview
+  (a Panasonic TZ10 leaves 200), which pass unread. Three things in a header
+  do not hold a JPEG back: a Photoshop resolution resource that says exactly
+  what the EXIF says (resolution and units), an empty comment or `APP11`
+  segment (at most 4 NUL bytes), and Photoshop's Save for Web block
+  (`Ducky`) when it holds its quality setting and nothing else. A PNG with
+  `pHYs`, `tIME`, text or private chunks, or data after its end, is named
+  and kept the same way
+  ([what is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
+  The lossless JPEG archive keeps every byte and is unchanged.
+- The encoder names a TIFF's layers, SubIFD images, a Photoshop resources
+  block over 4 KB and DNG private data in every run, once per file, and
+  `--delete-source` keeps such a TIFF (the Photoshop block and the DNG data
+  are new); a TIFF whose content could not be checked is kept too.
+- A lossy JXL that keeps its source's profile as an ICC blob is compared
+  after its decode is converted to that profile, instead of keeping the JPEG
+  or PNG on every run.
 
 ---
 

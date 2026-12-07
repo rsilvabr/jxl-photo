@@ -210,8 +210,8 @@ which has the details.
      of the page is too large.
    - **The Photoshop image resources** (`34377`, since v2.28.0): carried up
      to 4 KB (most are a 28-byte caption digest). A Lightroom or Photoshop
-     TIFF's, which holds a preview, is over the limit and left out, said by a
-     WARNING at the end of the run — and the IPTC stream inside such a block
+     TIFF's, which holds a preview, is over the limit and left out, said per
+     file and by a WARNING at the end of the run (a delete keeps such a TIFF) — and the IPTC stream inside such a block
      rides as the `33723` token when the page has no IPTC tag of its own.
    - **Copies:** a JXL copy made by the recompressor keeps these tokens; a
      JPEG or PNG does not (v2.28.0). The decoder writes each one back as the

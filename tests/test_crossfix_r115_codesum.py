@@ -92,12 +92,12 @@ def _encode(tmp_path, src_dir, out_dir, *extra):
     return log
 
 
-def _master(tmp_path, name="DSC_0001 (2)", hw=(96, 128)):
+def _master(tmp_path, name="DSC_0001 (2)", hw=(96, 128), extra=()):
     """A lossless master of the encoder, in a hostile folder: (tif, jxl)."""
     base = tmp_path / HOSTILE
     tif = _tiff(base / "tif [src]" / f"{name}.tif", hw=hw)
     jdir = base / "jxl [\u4e00\u6642]"
-    _encode(tmp_path, tif.parent, jdir)
+    _encode(tmp_path, tif.parent, jdir, *extra)
     jxl = jdir / f"{name}.jxl"
     assert jxl.exists()
     return tif, jxl
@@ -671,16 +671,34 @@ def test_m2_thumbnail_refresh_refuses_a_flipped_master(tmp_path):
 @pytest.mark.skipif(not shutil.which("magick"), reason="needs ImageMagick (magick)")
 def test_m2_thumbnail_refresh_still_writes_into_a_sound_master(tmp_path):
     """The control: a sound master passes the check, and its record stays
-    its own."""
-    _tif, jxl = _master(tmp_path, hw=(1400, 2000))
+    its own. Round 116 (R-1 of the round 115 re-check): the master is
+    encoded WITHOUT a thumbnail, so the refresh really writes one into it."""
+    _tif, jxl = _master(tmp_path, hw=(1400, 2000), extra=("--explorer-thumbnail", "off"))
+    before = jxl.read_bytes()
     rc, log = _run(tmp_path, "jxl_recompressor.py", jxl.parent, "--mode", "8",
                    "--workers", "1", "--refresh-explorer-thumbnails",
                    "--explorer-thumbnail", "on")
     assert rc == 0, log[-3000:]
-    # The encoder already gave it one: the refresh passes the record and
-    # finds it current.
-    assert "0 error(s)" in log and ("1 written" in log or "1 already current" in log), log[-3000:]
+    assert "0 error(s)" in log and "1 written" in log, log[-3000:]
+    assert jxl.read_bytes() != before
     assert _marks(jxl) == [_own(jxl)]
+
+
+@needs_tools
+def test_r2_encoder_dry_run_names_the_record_of_a_flipped_master(tmp_path):
+    """Round 116 (R-2 of the round 115 re-check): the encoder's --dry-run
+    preview of --delete-skipped says the record's own reason for a master
+    whose codestream is not what was written, and touches nothing."""
+    tif, jxl = _master(tmp_path)
+    before = _flip(jxl, tmp_path / "w")
+    rc, log = _run(tmp_path, "jxl_tiff_encoder.py", tif.parent, jxl.parent, "--mode", "0",
+                   "--distance", "0", "--effort", "1", "--workers", "1",
+                   "--delete-source", "--delete-skipped", "--delete-confirm-off",
+                   "--dry-run")
+    flat = " ".join(log.split())
+    assert tif.exists() and jxl.read_bytes() == before, log[-3000:]
+    assert f"its existing output {jxl.name}: {CHANGED}" in flat, log[-3000:]
+    assert "-- it proves nothing" in flat, log[-3000:]
 
 
 @needs_tools
