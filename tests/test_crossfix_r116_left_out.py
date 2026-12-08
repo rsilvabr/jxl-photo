@@ -224,7 +224,9 @@ JPEG_CASES = {
 }
 PNG_CASES = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"acTL", b"fcTL", b"fdAT", b"iDOT",
              b"iCCP", b"cICP", b"sRGB", b"gAMA", b"cHRM", b"sBIT", b"eXIf",
-             b"tEXt", b"zTXt", b"iTXt"}
+             b"tEXt", b"zTXt", b"iTXt",
+             # Round 123 (U-16, D-4): carried as jxlphoto-pngchunk tokens.
+             b"pHYs", b"tIME", b"bKGD"}
 PNG_TEXT_CASES = {b"XML:com.adobe.xmp", b"Raw profile type exif", b"Raw profile type APP1",
                   b"Raw profile type xmp"}
 IRB_CASES = {0x0404: "carried", 0x0425: "structure", 0x0409: "preview", 0x040C: "preview"}
@@ -324,12 +326,16 @@ def test_png_text_chunks_ExifTool_reads_as_exif_or_xmp_are_carried(tmp_path, key
 
 
 @pytest.mark.parametrize("chunks,words", [
-    ([(b"pHYs", b"\x00\x00\x0b\x13\x00\x00\x0b\x13\x01")], ["pHYs (9 bytes)"]),
-    ([(b"tIME", b"\x07\xea\x0c\x08\x01\x02\x03")], ["tIME (7 bytes)"]),
-    ([(b"tEXt", b"Comment\x00made with care")], ["tEXt 'Comment' (22 bytes)"]),
-    ([(b"tEXt", b"Raw profile type iptc\x00x")], ["tEXt 'Raw profile type iptc' (23 bytes)"]),
-    ([(b"bKGD", b"\x00\x01\x00\x02\x00\x03")], ["bKGD (6 bytes)"]),
+    # Round 123 (U-16, D-4): pHYs, tIME, bKGD and the other text chunks ride
+    # as tokens up to 4 KB; past it, or an unknown chunk, is left out.
+    ([(b"pHYs", b"\x00\x00\x0b\x13\x00\x00\x0b\x13\x01")], []),
+    ([(b"tIME", b"\x07\xea\x0c\x08\x01\x02\x03")], []),
+    ([(b"tEXt", b"Comment\x00made with care")], []),
+    ([(b"tEXt", b"Raw profile type iptc\x00x")], []),
+    ([(b"bKGD", b"\x00\x01\x00\x02\x00\x03")], []),
     ([(b"prVt", b"private")], ["prVt (7 bytes)"]),
+    ([(b"tEXt", b"Comment\x00" + b"x" * 5000)],
+     ["tEXt 'Comment' (past what the JXL carries) (5,008 bytes)"]),
 ])
 def test_png_chunks_the_jxl_does_not_carry_are_named(tmp_path, chunks, words):
     tr = _tr()
@@ -518,16 +524,22 @@ def test_lossy_convert_still_deletes_a_camera_mpo_and_small_previews(tmp_path):
 def test_png_convert_keeps_a_png_with_chunks_it_does_not_carry(tmp_path):
     d = _folder(tmp_path, "png")
     kept = d / "phys text.png"
+    # Round 123 (U-16): pHYs and a short caption ride as tokens now; a private
+    # chunk and a caption past the 4 KB budget do not.
     kept.write_bytes(_png([(b"pHYs", b"\x00\x00\x0b\x13\x00\x00\x0b\x13\x01"),
-                           (b"tEXt", b"Comment\x00a caption")]))
+                           (b"prVt", b"private"),
+                           (b"tEXt", b"Comment\x00" + b"x" * 5000)]))
     gone = d / "plain.png"
-    gone.write_bytes(_png([(b"sRGB", b"\x00"), (b"gAMA", struct.pack(">I", 45455))]))
+    gone.write_bytes(_png([(b"sRGB", b"\x00"), (b"gAMA", struct.pack(">I", 45455)),
+                           (b"pHYs", b"\x00\x00\x0b\x13\x00\x00\x0b\x13\x01"),
+                           (b"tEXt", b"Comment\x00a caption")]))
     rc, out = _png_convert(tmp_path, d, *DELETE)
     flat = _flat(out)
     assert rc == 0, out[-4000:]
     assert kept.exists() and not gone.exists(), out[-4000:]
-    assert "Not carried | phys text.png | pHYs (9 bytes); tEXt 'Comment' (17 bytes)" in flat, out
-    assert "KEEP (the PNG holds pHYs (9 bytes); tEXt 'Comment' (17 bytes)" in flat, out
+    _what = "prVt (7 bytes); tEXt 'Comment' (past what the JXL carries) (5,008 bytes)"
+    assert f"Not carried | phys text.png | {_what}" in flat, out
+    assert f"KEEP (the PNG holds {_what}" in flat, out
     assert "Not carried | plain.png" not in flat
 
 
@@ -949,12 +961,14 @@ def test_n5_a_subifd_check_that_fails_says_so(tmp_path, monkeypatch):
 
 @needs_tools
 def test_n6_auto_mode_goes_through_the_same_reasons(tmp_path):
-    """Auto mode: a PNG with pHYs is kept, a plain PNG deleted; a JPEG with a
-    comment goes the lossless route and is deleted; a second run with
-    --delete-skipped keeps the PNG for the same reason."""
+    """Auto mode: a PNG with a private chunk is kept, a plain PNG deleted; a
+    JPEG with a comment goes the lossless route and is deleted; a second run
+    with --delete-skipped keeps the PNG for the same reason. (Round 123: a
+    pHYs rides as a token now, so the kept PNG holds a private chunk.)"""
     d = _folder(tmp_path, "auto")
     phys = d / "phys.png"
-    phys.write_bytes(_png([(b"pHYs", struct.pack(">IIB", 2835, 2835, 1))], seed=8))
+    phys.write_bytes(_png([(b"pHYs", struct.pack(">IIB", 2835, 2835, 1)),
+                           (b"prVt", b"private")], seed=8))
     plain = d / "plain.png"
     plain.write_bytes(_png(seed=9))
     com = d / "com.jpg"
@@ -963,11 +977,11 @@ def test_n6_auto_mode_goes_through_the_same_reasons(tmp_path):
     flat = _flat(out)
     assert rc == 0, out[-4000:]
     assert phys.exists() and not plain.exists() and not com.exists(), out[-4000:]
-    assert "KEEP (the PNG holds pHYs (9 bytes)" in flat, out[-4000:]
+    assert "KEEP (the PNG holds prVt (7 bytes)" in flat, out[-4000:]
     rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", d, "--mode", "1", "--delete-skipped",
                    *DELETE)
     assert rc == 0 and phys.exists(), out[-4000:]
-    assert "KEEP (the PNG holds pHYs (9 bytes)" in _flat(out), out[-4000:]
+    assert "KEEP (the PNG holds prVt (7 bytes)" in _flat(out), out[-4000:]
 
 
 # ======================================================= the owner's D-3

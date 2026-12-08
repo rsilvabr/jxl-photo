@@ -169,6 +169,9 @@ def test_icc_intermediate_decode_requests_bit_depth(monkeypatch, tmp_path, fmt, 
     # this test's fake_run would record that as the first call.
     monkeypatch.setattr(tr, "_jxlinfo_text", lambda p: None)
     tr.setup_logger()
+    # Round 122 (U-33): the profile file is copied beside the intermediate,
+    # so it must exist.
+    (tmp_path / "fake.icc").write_bytes(bytes(200))
 
     status = tr.decode_to_image(jxl, final, final, 90, fmt, bit_depth,
                                 str(tmp_path / "fake.icc"), True, False, False)
@@ -296,10 +299,13 @@ def test_convert_mover_logs_missing_staging_file(monkeypatch, tmp_path, caplog):
         tr, "encode_to_jxl",
         lambda s, w, f, *a, **k: (str(s), "ok", str(f), None))
     with caplog.at_level("INFO", logger="jxl_jpeg_transcoder"):
-        tr.process_group_convert([(src, final)], 1, "to_jxl", quality=95,
-                                 distance=1.0, fmt=None, bit_depth=None,
-                                 output_icc=None, use_ram=True, effort=7,
-                                 reconvert_val=False, use_internal_srgb=False,
-                                 smart=False)
-    assert tr._delete_stats["kept"] == 1
-    assert "KEEP (staging file missing)" in caplog.text
+        results, _moved = tr.process_group_convert([(src, final)], 1, "to_jxl", quality=95,
+                                           distance=1.0, fmt=None, bit_depth=None,
+                                           output_icc=None, use_ram=True, effort=7,
+                                           reconvert_val=False, use_internal_srgb=False,
+                                           smart=False)
+    # Round 122 (U-27, #978): a staged output gone when its folder leaves
+    # staging is the file's ERROR (it was a KEEP counted as success).
+    assert "STAGING FILE MISSING" in caplog.text
+    assert [r[1] for r in results] == ["error"], results
+    assert src.exists()

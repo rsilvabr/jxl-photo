@@ -85,6 +85,7 @@ cannot give away.
 | `XMP-xmpMM:History` | one entry per output: `Action` (`converted`, or `derived` for a derivative), `When`, `SoftwareAgent` = `jxl-photo <version> (<github link>) with libjxl <version>` (the libjxl part since v2.30.0), `Parameters` = `<script>: from <type> to <type>`, and at its end the **encode record** (encoder, recompressor and the transcoder's lossy JPEG/PNG → JXL; entries written by v2.23.x or older have none). Earlier entries (Capture One, previous runs) are kept | all four scripts |
 | `ExifImageWidth/Height`, `XMP-exif:PixelX/YDimension` | corrected to the new size | derivatives that were resized |
 | `ExifImageWidth/Height`, the EXIF thumbnail (IFD1) | an output whose pixels were turned upright by the JPEG's EXIF Orientation: the two sizes swapped for a quarter turn, the thumbnail (in the stored, lying order) removed | transcoder (PNG, upright JPEG), recompressor; the decoder's TIFF (sizes only) |
+| The tag box (ISO BMFF `uuid` box `3ec2d701-d332-420e-97ba-9a67bdf338ce`, not a metadata field) | `jxlphoto-tifftags:v1:<sha256 of the records>` and, per tag, its code, TIFF type, byte order and bytes as stored: a TIFF page's private tags over 4 KB and its Photoshop image resources (34377) over 4 KB, up to 64 MB each. The decoder writes them back into the TIFF byte for byte; the delete gates compare it with the TIFF and with its `jxlphoto-tagbox` mark ¹³ | encoder (a TIFF page with such tags); kept by a recompressor re-encode, never by a derivative, a JPEG or a PNG |
 | A thumbnail box (ISO BMFF `uuid` box, not a metadata field) | `jxlphoto-thumbnail:v1:<image data bytes>:<hash>` and a 768 px sRGB JPEG of the image, for [jxl-thumb](https://github.com/rsilvabr/jxl-thumb); the hash names the image data it was made from, so it is shown only while current ([details](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)). Reveals nothing the image does not, while it is current. A metadata edit keeps it, and it stays correct. A program that changes the pixels writes a new file without it (ImageMagick, cjxl, GIMP 3.2, darktable 5.4: measured). This matters only for privacy: a program could replace the image but copy this box, and none is known to. That file would still hold a small copy of the old version. If you edited a photo to hide something, export a new file before you share it ([known limits](behavior_and_limitations.md#known-limits-by-design)) | encoder and recompressor (`EXPLORER_THUMBNAIL = "auto"`: every output when jxl-thumb is installed, lossless outputs otherwise); the recompressor's `--refresh-explorer-thumbnails` on existing files. Never in a `jbrd` container; never copied to another file |
 
 ### The ICC copy (`jxlphoto-iccprofile`)
@@ -200,6 +201,9 @@ which has the details.
 | `jxlphoto-derived:<recipe>` | this file is a **derivative**, and how it was made ⁹ | recompressor, transcoder (derivatives only) | decoder |
 | `jxlphoto-reduced:<what>` | the decoder's TIFF is **not a full copy** of its JXL ¹⁰ | decoder (on the TIFF) | the next decode; the encoder |
 | `jxlphoto-codesum:<32 hex>` | the JXL's **integrity record**: a hash of its picture data (its codestream), checked before the JXL is decoded, replaced or used as proof ¹¹ | encoder, recompressor, transcoder (a JXL encoded from pixels; never a JPEG archive) | the decoder and the transcoder's exports; each re-encode writes its own |
+| `jxlphoto-tagbox:<64 hex>` | the SHA-256 of the records of the JXL's **tag box**: the box and its mark must agree ¹³ | encoder (a master with a tag box); kept by a recompressor re-encode | the decoder, the transcoder's exports, the recompressor, the verifier; never a derivative, a JPEG, a PNG or the decoded TIFF |
+| `jxlphoto-pngchunk:<type>:<base64>` | a chunk of the **PNG** this JXL was made from that a JXL has no place for (resolution, date, significant bits, background, text) or its colour chunk, byte for byte ¹² | transcoder (PNG → JXL) | the transcoder's PNG export (written back as the chunk), every other export, the decoder |
+| `jxlphoto-pngchunks:d<bits>c<type>:<types>` | the **PNG**'s bit depth, colour type and chunk types in their order ¹² | transcoder (PNG → JXL) | same as `pngchunk` |
 
 **Notes**
 
@@ -236,7 +240,8 @@ which has the details.
    and `jxlphoto-tifftag:<code>:<type>:<hex>:<II|MM>`. The bytes are the
    tag's as stored, in hex.
    - **Which tags:** private tags of the page that exiftool cannot copy (code
-     32768 and up), up to 4 KB each — none of a page's when one is larger —
+     32768 and up), up to 4 KB each; a larger one rides in the tag box (see
+     the table above), up to 64 MB — none of a page's when one is larger —
      e.g. SilverFast's `35243`/`35244`. Never a tag that points to another
      place of the file (an IFD/IFD8 type, Kodak's IFD, Leaf's, Hasselblad's,
      Sony's SR2Private, Kodak's KDC IFD): the log names each one left out.
@@ -256,11 +261,12 @@ which has the details.
      stored with type `7` (UNDEFINED), **carried whole whatever its size**
      (v2.31.0 and older left out a block over 4 KB), and kept when another tag
      of the page is too large.
-   - **The Photoshop image resources** (`34377`, since v2.28.0): carried up
-     to 4 KB (most are a 28-byte caption digest). A Lightroom or Photoshop
-     TIFF's, which holds a preview, is over the limit and left out, said per
-     file and by a WARNING at the end of the run (a delete keeps such a TIFF) — and the IPTC stream inside such a block
-     rides as the `33723` token when the page has no IPTC tag of its own.
+   - **The Photoshop image resources** (`34377`, since v2.28.0): carried as a
+     marker up to 4 KB (most are a 28-byte caption digest); a Lightroom or
+     Photoshop TIFF's, which holds a preview, rides in the tag box up to
+     64 MB. A larger one is left out, said per file and by a WARNING at the
+     end of the run (a delete keeps such a TIFF) — and the IPTC stream inside
+     it rides as the `33723` token when the page has no IPTC tag of its own.
    - **Copies:** a JXL copy made by the recompressor keeps these tokens; a
      JPEG or PNG does not (v2.28.0). The decoder writes each one back as the
      tag itself.
@@ -348,6 +354,35 @@ which has the details.
       JPEG/PNG → JXL write their own; a TIFF, JPEG or PNG made from a JXL
       carries none. Reveals nothing (a hash of the picture data of a file you
       already have).
+
+12. **`jxlphoto-pngchunk` / `jxlphoto-pngchunks`.** A PNG converted to JXL
+    (`--force-convert`) keeps its picture, EXIF, XMP and colour in the JXL
+    itself; the chunks a JXL has no place for -- `pHYs` (resolution),
+    `tIME` (date), `sBIT` (significant bits), `bKGD` (background colour) and
+    text chunks other than the EXIF and XMP -- ride as one token each, in
+    the PNG's order, up to 4 KB of chunk data in all, and so do its colour
+    chunks (`sRGB`, `gAMA`, `cHRM`, `cICP`). A PNG exported from that JXL
+    (`--format png`, not a derivative) gets them back as chunks, and loses
+    the colour chunks djxl writes that the PNG did not have; a chunk that
+    does not fit the export (an `sBIT` of another depth, a `bKGD` of another
+    colour type) is said in an INFO line. A chunk past the 4 KB, an unknown
+    or private chunk, or data after the PNG's end is carried by nothing: the
+    run says so per file and never deletes that PNG. Reveals what the PNG's
+    chunks hold (a text chunk may name the program or the author).
+13. **`jxlphoto-tagbox`.** The tag box (see the table above) is a box of its
+    own, outside the XMP, and a program that rewrites the file may drop it,
+    empty it or change it without a word (ExifTool's `-all=` removes it).
+    So the master also names it in its XMP: the SHA-256 of its records, the
+    same value as the box's first line. A JXL whose mark has no box, whose
+    box has no mark, or whose box holds other records than the mark names
+    is never decoded into a TIFF, replaced, recompressed or deleted on its
+    strength: the decoder's group is an `ERROR` and the JXL is kept, a
+    recompression is the file's error (a re-encode must hold the same box
+    and mark), and the encoder's `--delete-skipped` keeps the TIFF. A
+    16-bit PNG export never deletes a master with a tag box at all: a PNG
+    has no place for those tags. Reveals nothing the box does not hold.
+    Versions up to 2.31.1-dev22 read neither the box nor the mark (see
+    [known issues](known_issues.md)).
 
 The decoder removes the tokens that describe the JXL (page structure, depth,
 the derivative recipe, the private tags it writes back, its integrity
@@ -454,6 +489,8 @@ master had, its EXIF in the master's byte order, except:
 - `jxlphoto-derived:<recipe>` is added;
 - the master's `jxlphoto-codesum` is **replaced** by the derivative's own (a
   JXL); a JPEG/PNG carries none;
+- the tag box and its `jxlphoto-tagbox` mark are **removed** (only the
+  decoder writes those tags back);
 - the pixel dimensions are corrected when it was resized;
 - the `jxlphoto-iccprofile` token names the target profile (recompressor
   `--output-icc`); a transcoder JPEG/PNG carries none.

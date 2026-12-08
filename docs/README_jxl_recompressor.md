@@ -84,7 +84,7 @@ Each takes `ask`, `copy`, `skip` or `convert` (`JBRD_POLICY` has no `ask`). Mean
 | `DELETE_CONFIRM` | `--delete-confirm-off` | `True` | Ask for confirmation before deleting or replacing in place; the flag is for programs that already asked | **safety** |
 | `VERIFY_ROUNDTRIP` | — | `True` | Before a delete or an in-place replacement, decode both files and compare the pixels. No flag turns it off | **safety** · speed |
 | `VERIFY_LOSSY_MIN_MEAN_RATIO` | — | `0.7` | Lossy pixel check: decoded mean over source mean must stay within this factor in both directions | **safety** |
-| `VERIFY_LOSSY_MIN_PSNR` | — | `20.0` | Lossy pixel check: the lowest PSNR, in dB, that still counts as the same picture | **safety** |
+| `VERIFY_LOSSY_MIN_PSNR` | — | `20.0` | Lossy pixel check: the lowest PSNR, in dB, that still counts as the same picture; a re-encode asks more by its new distance: 32 dB up to distance 0.1, 25 dB up to 0.25, 22 dB up to 0.5 and 20 dB above (never below `VERIFY_LOSSY_MIN_PSNR`) | **safety** |
 
 ### Where outputs go
 

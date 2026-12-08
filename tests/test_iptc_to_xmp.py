@@ -436,11 +436,13 @@ def test_an_iptc_block_of_another_tiff_type_is_left_out_with_a_note(tmp_path):
 
 @needs_tools
 @BOTH_ROUTES
-def test_another_tag_too_large_does_not_cost_the_iptc_block(tmp_path, folder):
+def test_another_tag_too_large_does_not_cost_the_iptc_block(tmp_path, folder, monkeypatch):
     """The other direction of 7: a page whose OWN private tag is too large to
     carry (Affinity Photo's document; found by the battery on a real scan)
     keeps none of the program's tags, and the TIFF stays undeletable (#620) --
-    but the IPTC block is judged apart and still rides and comes back."""
+    but the IPTC block is judged apart and still rides. Since round 123
+    (U-17) "too large" is over PRIVATE_TAG_BOX_MAX_BYTES (64 MB, lowered here
+    in process): a tag over 4 KB rides in the tag box, and the TIFF goes."""
     d = _folder(tmp_path, folder)
     src = d / "affinity (12) [a].tif"
     big = bytes(range(256)) * ((enc.PRIVATE_TAG_MAX_BYTES // 256) + 2)
@@ -449,23 +451,29 @@ def test_another_tag_too_large_does_not_cost_the_iptc_block(tmp_path, folder):
                                 (51169, 1, len(big), big, True)])
     _write_iptc(tmp_path, src, DateCreated="2019-05-08", ObjectName="kodakgold2000001")
     before = _iim(src)
+    monkeypatch.setattr(enc, "PRIVATE_TAG_BOX_MAX_BYTES", len(big) - 1)
     with tifffile.TiffFile(src) as t:
         tags, why = enc._private_tiff_tags(t, t.pages[0])
         assert [(c, ty) for c, ty, _r in tags] == [(33723, 7)]
-        assert why == (f"tag 51169 is {len(big):,} bytes "
-                       f"(limit {enc.PRIVATE_TAG_MAX_BYTES:,})")
+        assert why == f"tag 51169 is {len(big):,} bytes (limit {len(big) - 1:,})"
+        assert enc._boxed_tiff_tags(t, t.pages[0]) == []
+    monkeypatch.undo()
     log = _encode(tmp_path, d)
-    assert "its private TIFF tags are not kept" in " ".join(log.split()), log[-1500:]
+    assert "its private TIFF tags are not kept" not in " ".join(log.split()), log[-1500:]
     master = d / "jxl" / "affinity (12) [a].jxl"
     rel = _relation(tmp_path, master)
-    assert [t[:25] for t in rel if t.startswith("jxlphoto-tifftag:")] == [
-        "jxlphoto-tifftag:33723:7:"], rel
+    assert sorted(t[:25] for t in rel if t.startswith("jxlphoto-tifftag:")) == [
+        "jxlphoto-tifftag:33723:7:", "jxlphoto-tifftag:51168:1:"], rel
+    assert [(c, r) for c, _t, r, _o in enc._tagbox_records(master)] == [(51169, big)]
     assert "2019-05-08" in _xmp_text(tmp_path, master)
     _run(tmp_path, "jxl_tiff_decoder.py", d / "jxl", d / "tif")
     assert _iim(d / "tif" / "affinity (12) [a].tif")[2] == before[2]
-    # ...and the delete gate still keeps such a TIFF (its own tags are not in
-    # the JXL): --delete-source leaves it.
+    with tifffile.TiffFile(d / "tif" / "affinity (12) [a].tif") as t:
+        tag = t.pages[0].tags[51169]
+        t.filehandle.seek(tag.valueoffset)
+        assert t.filehandle.read(int(tag.valuebytecount)) == big
+    # ...and with every tag in the JXL the delete gate lets the TIFF go.
     out = _run(tmp_path, "jxl_tiff_encoder.py", d, d / "jxl", "--distance", "0", "--effort",
                "3", "--no-preflight", "--overwrite", "--delete-source",
                "--delete-confirm-off", ok=False)
-    assert src.exists(), out[-1500:]
+    assert not src.exists(), out[-1500:]

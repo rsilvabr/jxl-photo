@@ -115,8 +115,11 @@ def test_a_named_profile_file_is_also_skipped_for_grayscale(tr, enc, tmp_path):
     grey = _png(enc, tmp_path, 1, "g.png")
     colour = _png(enc, tmp_path, 3, "c.png")
     assert tr._icc_args_for(grey, str(icc), ["-quality", "92"]) == ["-quality", "92"]
+    # Round 122 (U-33): the profile goes as a copy with a fixed name, beside
+    # the decoded intermediate (its temp folder).
     assert tr._icc_args_for(colour, str(icc), ["-quality", "92"]) == [
-        "-profile", str(icc), "-quality", "92"]
+        "-profile", str(colour.parent / "target.icc"), "-quality", "92"]
+    assert (colour.parent / "target.icc").read_bytes() == icc.read_bytes()
 
 
 def test_gray_alpha_is_treated_as_grayscale(tr, enc, tmp_path):

@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev22"
+TOOLKIT_VERSION = "2.31.1-dev23"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -152,6 +152,13 @@ def _record_source_identity(*a, **k): return _common._record_source_identity(_G,
 
 
 def _source_changed_since_read(*a, **k): return _common._source_changed_since_read(_G, *a, **k)
+
+
+# Round 122 (U-31): what is at a path a write or a delete decides on --
+# absent, present or unreadable (never "absent" for a path it cannot see).
+_path_state = _common._path_state
+_PATH_ABSENT, _PATH_PRESENT = _common.PATH_ABSENT, _common.PATH_PRESENT
+_PATH_UNREADABLE = _common.PATH_UNREADABLE
 
 
 _changed_since = _common._changed_since
@@ -706,6 +713,11 @@ VERIFY_LOSSY_MIN_PSNR = 20.0
 # up to d=25; above d=15 this was not measured), while a different image or a decode that
 # turned to noise sits at 5-15 dB. The gap is wide, so this rejects
 # catastrophes without ever second-guessing a legitimate lossy encode.
+# Since 2.31.1-dev23 (round 122, U-30, the owner's D-7) a master's distance
+# raises it: 32 dB up to d=0.1, 25 up to 0.25, 22 up to 0.5, 20 up to 1.0
+# (_LOSSY_PSNR_FLOORS in jxl_photo_common.py, one table, measured on 107 real
+# pages: the lowest at d=0.1 was 39.9 dB). This setting stays the floor above
+# d=1.0 and the lowest floor at any distance.
 
 MASTER_MAX_DISTANCE = 0.1
 # [DELETE_SOURCE only] The highest distance at which a JXL may REPLACE its
@@ -957,6 +969,14 @@ TIFFTAG_XMP_PREFIX = "jxlphoto-tifftag:"
 # header beside its 230 MB document, and one without the other is worse than
 # neither. The IPTC block (33723) is carried whole whatever its size (#21).
 PRIVATE_TAG_MAX_BYTES = 4096
+PRIVATE_TAG_BOX_MAX_BYTES = 64 * 1024 * 1024
+# Since 2.31.1-dev23 (round 123, U-17, the owner's D-9 b): a private tag
+# larger than PRIVATE_TAG_MAX_BYTES, and the Photoshop image resources
+# (34377) larger than it, ride in the master's tag box (TAGBOX_UUID, a `uuid`
+# box before the codestream, bytes as stored) up to this size each; the
+# decoder writes them back, and --delete-source keeps the TIFF unless the box
+# holds them all as they are (_tagbox_problem). A tag larger than this keeps
+# the old rule: none of the program's private tags, and the TIFF is kept.
 # Private tags exiftool or this pipeline already carries, or that hold offsets.
 _PRIVATE_TAG_SKIP = frozenset({
     33432,                          # Copyright (exiftool copies it)
@@ -1003,8 +1023,9 @@ _PHOTOSHOP_TAG = 34377
 # The Photoshop image resources of a TIFF ("8BIM" records: a caption digest,
 # print settings, slices, clipping paths, a preview, sometimes the IPTC).
 # exiftool does not copy it into a JXL, so it is carried as a token like any
-# private tag when it fits PRIVATE_TAG_MAX_BYTES and left out when it does
-# not (a Lightroom or Photoshop TIFF: most of the block is a JPEG preview).
+# private tag when it fits PRIVATE_TAG_MAX_BYTES, in the tag box when it does
+# not (round 123, U-17: a Lightroom or Photoshop TIFF, most of the block a
+# JPEG preview) up to PRIVATE_TAG_BOX_MAX_BYTES, and left out above that.
 # Judged apart from the program's own tags, like the IPTC block: an oversized
 # tag of another program never costs it. Since round 116 (the owner's
 # decision D-9, revoking #620's call for this tag) a block too large to carry
@@ -2172,6 +2193,15 @@ _decoded_in_original_space = _common._decoded_in_original_space
 # ─── Explorer thumbnail (EXPLORER_THUMBNAIL) ─────────────────────────────
 # One copy, in jxl_photo_common.py.
 THUMB_BOX_UUID = _common.THUMB_BOX_UUID
+# Round 123 (U-17): the tag box (common: its format, reader and comparer).
+TAGBOX_UUID = _common.TAGBOX_UUID
+_tagbox_bytes = _common._tagbox_bytes
+_tagbox_records = _common._tagbox_records
+_tagbox_problem = _common._tagbox_problem
+_add_box_before_codestream = _common._add_box_before_codestream
+TAGBOX_PREFIX = _common.TAGBOX_PREFIX
+_tagbox_mark = _common._tagbox_mark
+def _tagbox_mark_problem(*a, **k): return _common._tagbox_mark_problem(_G, *a, **k)
 THUMB_BOX_MARKER = _common.THUMB_BOX_MARKER
 _THUMB_HEAD = _common._THUMB_HEAD
 
@@ -2504,9 +2534,10 @@ def _private_tiff_tags(tif, page):
 
     The bytes are read from the file as stored, not from tifffile's decoded
     value (an ASCII value comes back without its NUL and decoded). All or
-    nothing: when one candidate exceeds PRIVATE_TAG_MAX_BYTES none of the
-    program's tags is carried and `why` says which tag, so the caller can log
-    it.
+    nothing: when one candidate exceeds PRIVATE_TAG_BOX_MAX_BYTES none of
+    the program's tags is carried and `why` says which tag, so the caller can
+    log it. One larger than PRIVATE_TAG_MAX_BYTES but within that is not in
+    this list: it rides in the tag box (_boxed_tiff_tags, round 123).
 
     The IPTC block (_IPTC_TAG) is the one exception, on every count: it is
     accepted as a LONG too (its token says UNDEFINED, see _IPTC_TAG_TYPES),
@@ -2515,13 +2546,15 @@ def _private_tiff_tags(tif, page):
     from the program's own tags: when ANOTHER tag is too large (Affinity
     Photo's document), the list still holds the IPTC block, beside the `why`
     that keeps the TIFF from being deleted. A page without the tag whose
-    IPTC lives only inside a Photoshop block too large to carry gets that
-    stream (resource 0x0404) as its 33723 token.
+    IPTC lives only inside a Photoshop block too large to carry (over
+    PRIVATE_TAG_BOX_MAX_BYTES since round 123: a smaller one rides whole in
+    the tag box) gets that stream (resource 0x0404) as its 33723 token.
 
     The Photoshop image resources (_PHOTOSHOP_TAG) are carried with their own
-    type when they fit PRIVATE_TAG_MAX_BYTES, left out alone when they do not
-    (_photoshop_left_out_note); since round 116 (D-9) such a block keeps
-    the TIFF on a delete (_note_unarchivable_content).
+    type when they fit PRIVATE_TAG_MAX_BYTES; a larger block rides in the tag
+    box (round 123, _boxed_tiff_tags) up to PRIVATE_TAG_BOX_MAX_BYTES, and is
+    left out alone above it (_photoshop_left_out_note), which keeps the TIFF
+    on a delete (_note_unarchivable_content).
 
     Since 2.31.1-dev9 the numeric types (_PRIVATE_NUMERIC_TAG_TYPES, the
     owner's decision #22) are carried like the byte types, under the same
@@ -2549,7 +2582,9 @@ def _private_tiff_tags(tif, page):
             if dtype in _PRIVATE_TAG_TYPES and size <= PRIVATE_TAG_MAX_BYTES:
                 tif.filehandle.seek(tag.valueoffset)
                 iptc.append((code, dtype, tif.filehandle.read(size)))
-            elif dtype in _PRIVATE_TAG_TYPES:
+            elif dtype in _PRIVATE_TAG_TYPES and size > PRIVATE_TAG_BOX_MAX_BYTES:
+                # Round 123 (U-17): a block the tag box carries holds its IIM
+                # as it is; only one left out gives it apart (A-030).
                 ps_left_out = tag
             continue
         if dtype in _PRIVATE_POINTER_TYPES:
@@ -2557,9 +2592,11 @@ def _private_tiff_tags(tif, page):
         if (dtype not in _PRIVATE_TAG_TYPES
                 and dtype not in _PRIVATE_NUMERIC_TAG_TYPES) or why:
             continue
-        if size > PRIVATE_TAG_MAX_BYTES:
-            why = f"tag {code} is {size:,} bytes (limit {PRIVATE_TAG_MAX_BYTES:,})"
+        if size > PRIVATE_TAG_BOX_MAX_BYTES:
+            why = f"tag {code} is {size:,} bytes (limit {PRIVATE_TAG_BOX_MAX_BYTES:,})"
             continue
+        if size > PRIVATE_TAG_MAX_BYTES:
+            continue                    # the tag box's (_boxed_tiff_tags)
         tif.filehandle.seek(tag.valueoffset)
         found.append((code, dtype, tif.filehandle.read(size)))
     if not has_iptc_tag and ps_left_out is not None:
@@ -2573,6 +2610,50 @@ def _private_tiff_tags(tif, page):
     if why:
         return iptc, why
     return sorted(found + iptc), None
+
+
+def _boxed_tiff_tags(tif, page) -> list:
+    """The page's tags its master's tag box carries (round 123, U-17, the
+    owner's D-9 b): [(code, type, bytes as stored, "II"|"MM")], sorted by
+    code. Those larger than PRIVATE_TAG_MAX_BYTES (smaller ones are tokens,
+    _private_tiff_tags) and at most PRIVATE_TAG_BOX_MAX_BYTES: a private tag
+    _private_tiff_tags would carry but for its size -- none of them when one
+    of the program's tags is over the box's limit (its all-or-nothing rule)
+    --, and the Photoshop image resources stored as bytes. Never the IPTC
+    block (a token whatever its size), the layers (37724), a pointer, or a
+    tag of _PRIVATE_TAG_SKIP."""
+    order = "II" if tif.byteorder == "<" else "MM"
+    photoshop, own, too_big = [], [], False
+
+    def read(tag, size):
+        tif.filehandle.seek(tag.valueoffset)
+        raw = tif.filehandle.read(size)
+        if len(raw) != size:
+            raise OSError(f"tag {int(tag.code)} could not be read whole")
+        return raw
+    for tag in page.tags.values():
+        code = int(tag.code)
+        if code < 32768 or code in _PRIVATE_TAG_SKIP or code == _IPTC_TAG:
+            continue
+        try:
+            dtype = int(tag.dtype)
+        except (TypeError, ValueError):
+            continue
+        size = int(tag.valuebytecount)
+        if code == _PHOTOSHOP_TAG:
+            if (dtype in _PRIVATE_TAG_TYPES
+                    and PRIVATE_TAG_MAX_BYTES < size <= PRIVATE_TAG_BOX_MAX_BYTES):
+                photoshop.append((code, dtype, read(tag, size), order))
+            continue
+        if dtype in _PRIVATE_POINTER_TYPES or (
+                dtype not in _PRIVATE_TAG_TYPES and dtype not in _PRIVATE_NUMERIC_TAG_TYPES):
+            continue
+        if size > PRIVATE_TAG_BOX_MAX_BYTES:
+            too_big = True
+            continue
+        if size > PRIVATE_TAG_MAX_BYTES:
+            own.append((code, dtype, read(tag, size), order))
+    return sorted(photoshop + ([] if too_big else own))
 
 
 def _private_pointer_tags(page) -> list:
@@ -2636,7 +2717,8 @@ def _photoshop_block(tif, page):
 
 def _photoshop_left_out_note(tif, page):
     """(note, has_paths) for a page whose Photoshop image resources are NOT
-    carried as a token (bigger than PRIVATE_TAG_MAX_BYTES), else (None, False).
+    carried (bigger than PRIVATE_TAG_BOX_MAX_BYTES: a smaller one rides as a
+    token or, since round 123, in the tag box), else (None, False).
     The note says what the block holds; has_paths is True when a saved path
     (a clipping path) is among it — the one item a user drew by hand, so the
     caller warns for it and only mentions the rest."""
@@ -2647,7 +2729,7 @@ def _photoshop_left_out_note(tif, page):
         size = int(tag.valuebytecount)
     except (TypeError, ValueError):
         return None, False
-    if size <= PRIVATE_TAG_MAX_BYTES:
+    if size <= PRIVATE_TAG_BOX_MAX_BYTES:
         return None, False
     ids = [rid for rid, _p in _irb_resources(_photoshop_block(tif, page) or b"")]
     has_paths = any(rid in _IRB_PATHS for rid in ids)
@@ -2662,7 +2744,7 @@ def _photoshop_left_out_note(tif, page):
     # and kept in that tag when it has one.
     iptc = (" — the IPTC block in it is carried apart"
             if _IRB_IPTC in ids and page.tags.get(_IPTC_TAG) is None else "")
-    return (f"Photoshop resource block is {size:,} bytes (limit {PRIVATE_TAG_MAX_BYTES:,}): "
+    return (f"Photoshop resource block is {size:,} bytes (limit {PRIVATE_TAG_BOX_MAX_BYTES:,}): "
             f"not kept ({', '.join(what)}){iptc}", has_paths)
 
 
@@ -3053,6 +3135,12 @@ _INTERNAL_RELATION_PREFIXES = (
     # Round 115: a master's integrity record names ITS codestream; this
     # encode writes the new master's own (build_metadata_injection_args).
     _common.CODESUM_PREFIX,
+    # Round 123 (U-16): a PNG's chunks describe that PNG, never a TIFF.
+    _common.PNGCHUNK_PREFIX,
+    _common.PNGCHUNKS_PREFIX,
+    # Round 123 (U-17): the mark of a master's tag box names THAT box; this
+    # encode writes the new master's own with its box.
+    _common.TAGBOX_PREFIX,
     DERIVED_XMP_PREFIX,
     ORIGIN_PREFIX,
     # The ICC this encode writes fresh from the TIFF's own profile: a copy
@@ -4005,9 +4093,10 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
                         f"(tag 34377, TIFF type {int(_ps.dtype)})")
                 break
             if (_ps is not None
-                    and int(_ps.valuebytecount) > PRIVATE_TAG_MAX_BYTES):
+                    and int(_ps.valuebytecount) > PRIVATE_TAG_BOX_MAX_BYTES):
                 what = (f"Photoshop image resources too large to carry (tag 34377, "
-                        f"{int(_ps.valuebytecount):,} bytes, limit {PRIVATE_TAG_MAX_BYTES:,})")
+                        f"{int(_ps.valuebytecount):,} bytes, limit "
+                        f"{PRIVATE_TAG_BOX_MAX_BYTES:,})")
                 break
             if page.tags.get(_DNG_PRIVATE_TAG) is not None:
                 what = "DNG private data (TIFF tag 50740)"
@@ -4664,7 +4753,7 @@ def _restamp_moved(all_items, dry_run):
     restamped maps each output Path rewritten (or, in a dry run, to be
     rewritten) to its new path id; failures lists (tiff, "restamp failed: ...")
     for every failed rewrite. --restamp-then-sync uses the last two."""
-    outs = sorted({j for _t, j, *_ in all_items if j.exists()})
+    outs = sorted({j for _t, j, *_ in all_items if _path_state(j) == _PATH_PRESENT})
     not_encoded = len({j for _t, j, *_ in all_items}) - len(outs)
     if outs:
         logger.info(f"Restamp: reading the provenance record of {len(outs)} existing output(s)...")
@@ -4850,7 +4939,8 @@ def _mark_sync_same_bytes(items: list, dry_run: bool) -> int:
             continue
         seen.add(key)
         try:
-            if not j.exists() or t.stat().st_mtime <= j.stat().st_mtime:
+            if (_path_state(j) != _PATH_PRESENT
+                    or t.stat().st_mtime <= j.stat().st_mtime):
                 continue
         except OSError:
             continue
@@ -4975,6 +5065,9 @@ def _decode_jxl_for_verify(*a, **k): return _common._decode_jxl_for_verify(_G, *
 def _compare_stats(*a, **k): return _common._compare_stats(_G, *a, **k)
 
 
+def _lossy_psnr_floor(*a, **k): return _common._lossy_psnr_floor(_G, *a, **k)
+
+
 # The details of a round-trip check that could not reach a verdict (#701,
 # review S2): a decode that failed or was killed (a Ctrl+C reaches djxl too),
 # a check that raised, a page the TIFF no longer has. The gate keeps the
@@ -5004,10 +5097,11 @@ def _verify_roundtrip_page(tiff_path: Path, page_idx: int, jxl_path: Path,
 
     Returns (ok, detail). Any failure to even run the check returns False: this
     gates an irreversible delete, so "could not tell" must mean "keep".
-    `min_psnr`: the lossy floor (default VERIFY_LOSSY_MIN_PSNR; the adopt scan
-    passes ADOPT_MIN_PSNR).
+    `min_psnr`: the lossy floor (default: the floor of `distance`,
+    _lossy_psnr_floor -- round 122, the owner's D-7; the adopt scan passes
+    ADOPT_MIN_PSNR).
     """
-    floor = VERIFY_LOSSY_MIN_PSNR if min_psnr is None else min_psnr
+    floor = _lossy_psnr_floor(distance) if min_psnr is None else min_psnr
     try:
         with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
             dec = _decode_jxl_for_verify(jxl_path, Path(tmp),
@@ -5064,14 +5158,15 @@ def _set_failed_output_aside(bad: Path) -> str:
     names = [bad.with_name(bad.stem + ERROR_SUFFIX + bad.suffix)]
     names += [bad.with_name(f"{bad.stem} ({n}){ERROR_SUFFIX}{bad.suffix}") for n in range(2, 10)]
     for i, target in enumerate(names):
-        if i and target.exists():
+        # Round 122 (U-31): a name that cannot be looked at is not free.
+        if i and _path_state(target) != _PATH_ABSENT:
             continue
         try:
             os.replace(bad, target)
             return f"its JXL was renamed {target.name}"
         except OSError as e:
             first = first or e
-            if not bad.exists():
+            if _path_state(bad) == _PATH_ABSENT:
                 return f"its JXL is gone ({e})"
     try:
         bad.unlink()
@@ -5147,8 +5242,11 @@ def _would_skip(tiff_path: Path, final_path: Path) -> bool:
     Smart sync also skips a TIFF that is newer but PROVED to be the same bytes
     its JXL was made from (_mark_sync_same_bytes, filled once per run before
     the plan is judged) -- a pure lookup here, never a hash.
+
+    Round 122 (U-31): an output that cannot be looked at is no skip (the
+    conversion reports it as the file's error, convert_one).
     """
-    if not final_path.exists():
+    if _path_state(final_path) != _PATH_PRESENT:
         return False
     if OVERWRITE is False:
         return True
@@ -5209,7 +5307,17 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
     if _why:
         return ((str(tiff_path), page_idx), "aborted", _why, None)
 
-    overwritten = final_path.exists()
+    # Round 122 (U-31): an output whose state cannot be read is not "absent":
+    # it is the file's error, nothing written (it used to be converted and
+    # refused only at the swap, or written over without staging's checks).
+    _out_state = _path_state(final_path)
+    if _out_state == _PATH_UNREADABLE:
+        n, total = next_count()
+        why = (f"the existing output {final_path.name} cannot be looked at (access "
+               f"denied?): nothing was written and the TIFF is kept")
+        logger.error(f"[{n}/{total}] ERROR | {tiff_path.name} | {why}")
+        return ((str(tiff_path), page_idx), "error", why, None)
+    overwritten = _out_state == _PATH_PRESENT
 
     if overwritten:
         if OVERWRITE is False:
@@ -5269,7 +5377,7 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
     # compares against this: a file whose identity is UNCHANGED was never
     # touched by this run (e.g. cjxl failed at startup) and must be kept.
     _pre_identity = None
-    if write_path == final_path and final_path.exists():
+    if write_path == final_path and _path_state(final_path) == _PATH_PRESENT:
         try:
             _st = final_path.stat()
             _pre_identity = (_st.st_mtime_ns, _st.st_size)
@@ -5388,6 +5496,9 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                     _extrasamples = (0,)
                 # Private tags exiftool cannot copy (TIFFTAG_XMP_PREFIX).
                 _private_tags, _private_why = _private_tiff_tags(tif, page)
+                # Round 123 (U-17): the larger ones, and a large Photoshop
+                # block, ride in the tag box (_boxed_tiff_tags).
+                _boxed_tags = [] if STRIP_METADATA else _boxed_tiff_tags(tif, page)
                 # The TIFF's byte order: the 4th field of a numeric tag's
                 # token (decision #22), whose bytes are as stored.
                 _tag_order = "II" if tif.byteorder == "<" else "MM"
@@ -5723,6 +5834,15 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 writes.append((["-overwrite_original"] + solo_args + [str(write_path)],
                                "exiftool page marker write failed: ", 200))
 
+            # Round 123 (U-17, the checker's M-2): the mark that this master
+            # HAS a tag box, and which one -- a box removed, emptied or
+            # changed later is told from a master that never had one.
+            if _boxed_tags:
+                writes.append((["-overwrite_original",
+                                "-XMP-dc:Relation+=" + _tagbox_mark(_boxed_tags),
+                                str(write_path)],
+                               "exiftool tag box mark write failed: ", 200))
+
             # Grayscale marker: must be written for standalone files too, otherwise
             # read_png_to_numpy returns a 3-channel RGB array and the decoder cannot
             # restore the original single-channel TIFF page. The ExtraSamples
@@ -5773,6 +5893,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                     _write_metadata_stub(write_path, _stub)
                     _run_exiftool_writes(_stub_writes, EXIFTOOL_TIMEOUT)
                     _write_exif_block(_exif_plan, _stub, final_path.name)
+                    if _boxed_tags:
+                        _add_box_before_codestream(_stub, _tagbox_bytes(_boxed_tags))
                     if not STRIP_METADATA and _explorer_thumbnail_wanted(_dist == 0):
                         _thumb_jpeg, _thumb_fp = _thumbnail_for_assembly(
                             write_path, tmp_dir, _assembled_size(write_path, _stub),
@@ -5799,6 +5921,9 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 # run after all exiftool operations (metadata, thumbnail, markers)
                 # because each exiftool edit can re-append boxes after the codestream.
                 reorder_jxl_boxes(write_path)
+                # Round 123 (U-17): the tag box, after every ExifTool write.
+                if _boxed_tags:
+                    _add_box_before_codestream(write_path, _tagbox_bytes(_boxed_tags))
 
                 # Explorer thumbnail (EXPLORER_THUMBNAIL), made from the finished
                 # file and put in its own box. Only the files that get one pay for
@@ -5813,6 +5938,17 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             # (The except handler deletes it via output_dirty.)
             if not _verify_jxl_integrity(write_path):
                 raise RuntimeError("cjxl returned 0 but the output failed the JXL integrity check")
+            # Round 123 (U-17): the tag box read back and compared with the
+            # TIFF page, tag by tag, bytes as stored.
+            if _boxed_tags:
+                _box_why = _tagbox_problem(tiff_path, page_idx, write_path,
+                                           want={c for c, _t, _r, _o in _boxed_tags})
+                if _box_why:
+                    raise RuntimeError(f"the tag box was not written as the TIFF holds "
+                                       f"its tags: {_box_why}")
+                _box_why = _tagbox_mark_problem(write_path)
+                if _box_why:
+                    raise RuntimeError(f"the tag box and its mark do not agree: {_box_why}")
             # Round 115: after its last mutation, the master names its own
             # codestream (a thumbnail box or a reorder that touched it, or a
             # record that did not land, is this file's error).
@@ -5892,15 +6028,13 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             # failed at startup with rc!=0) is KEPT.
             if output_dirty and write_path != final_path:
                 try:
-                    if write_path.exists():
-                        write_path.unlink()
+                    write_path.unlink(missing_ok=True)
                 except OSError:
                     pass
             elif output_dirty and _pre_identity is None:
                 # No pre-existing file: anything at write_path is this run's partial
                 try:
-                    if write_path.exists():
-                        write_path.unlink()
+                    write_path.unlink(missing_ok=True)
                 except OSError:
                     pass
             elif output_dirty and _pre_identity is not None:
@@ -5960,7 +6094,8 @@ def _thumbnail_sync_guard(tiff_path: Path, output_dir: Path, real_pages: list,
     # beside photo_thumbnail.jxl), so either one marks an existing archive.
     mains = {n[0] for n in (with_t, without) if n}
     try:
-        existing = [output_dir / m for m in mains if (output_dir / m).exists()]
+        existing = [output_dir / m for m in mains
+                    if _path_state(output_dir / m) != _PATH_ABSENT]
         if not existing:
             return None
         if OVERWRITE == "smart":
@@ -5976,7 +6111,10 @@ def _thumbnail_sync_guard(tiff_path: Path, output_dir: Path, real_pages: list,
     except OSError:
         return None
     thumb_names = [n for n in with_t if n not in without]
-    return bool(thumb_names) and all((output_dir / n).exists() for n in thumb_names)
+    # Round 122 (U-31): a page that cannot be looked at is not "missing"
+    # (the conversion reports it as the file's error).
+    return bool(thumb_names) and all(_path_state(output_dir / n) != _PATH_ABSENT
+                                     for n in thumb_names)
 
 
 def _read_page_markers_batch(paths: list) -> dict:
@@ -6053,7 +6191,7 @@ def _clean_stale_split_pages(all_items, results, dry_run: bool = False) -> dict:
     new_pages = {}      # final path written this run -> tiff key
     listed = {}         # folder -> its entries, read once per folder
     for key, finals in planned.items():
-        if written.get(key) != finals or not tiff_of[key].exists():
+        if written.get(key) != finals or _path_state(tiff_of[key]) != _PATH_PRESENT:
             continue
         pat = re.compile(r"^" + re.escape(tiff_of[key].stem) + r"(?:_page\d+)?(?:"
                          + re.escape(THUMBNAIL_SUFFIX) + r")?\.jxl$", re.IGNORECASE)
@@ -6656,6 +6794,7 @@ def process_group(group_items: list, workers: int, mode: int = 0):
     moved_finals = set()
     refused_moves = {}      # (str(tiff), page_idx) -> why (#615)
     failed_moves = set()    # (str(tiff), page_idx) (#624)
+    missing_staged = {}     # (str(tiff), page_idx) -> "absent"/"unreadable" (U-27)
 
     def _move_dest_from_staging(dest_tasks: list, status_map: Dict):
         """Bulk-move one destination folder's outputs out of staging."""
@@ -6668,14 +6807,20 @@ def process_group(group_items: list, workers: int, mode: int = 0):
                 # never-attempted file is precisely the wall of noise the
                 # abort exists to prevent. The count is in the summary.
                 if status not in ("skipped", "aborted"):
-                    if write_jxl.exists():
+                    if _path_state(write_jxl) != _PATH_ABSENT:
                         logger.warning(f"  KEEP in staging ({status}) | {write_jxl.name}")
                     else:
                         # Partial output was already discarded by the error handler
                         logger.warning(f"  Partial output discarded ({status}) | {tiff.name}")
                 continue
-            if not write_jxl.exists():
-                logger.warning(f"  KEEP (staging file missing) | {write_jxl.name}")
+            _staged = _path_state(write_jxl)
+            if _staged != _PATH_PRESENT:
+                # Round 122 (U-27): a page reported written whose staged file
+                # is gone (or cannot be looked at) is an ERROR, never a quiet
+                # KEEP counted as success: nothing reached its folder.
+                missing_staged[(str(tiff), page_idx)] = _staged
+                logger.error(f"  STAGING FILE MISSING, nothing moved | {write_jxl.name} -> "
+                             f"{final_jxl} | the staged file is {_staged}")
                 continue
             # A locked/readonly destination must not abort the whole batch:
             # the file stays in staging and is logged for manual recovery.
@@ -6765,6 +6910,13 @@ def process_group(group_items: list, workers: int, mode: int = 0):
                     f"(MOVE FAILED above says what the folder holds now) — the source "
                     f"is kept", None)
                    if r[0] in failed_moves else r for r in results]
+    if missing_staged:
+        # Round 122 (U-27): counted as an error like a failed move.
+        results = [(r[0], "error",
+                    f"STAGING FILE MISSING: the staged {Path(r[2]).name} was "
+                    f"{missing_staged[r[0]]} when its folder left staging -- nothing "
+                    f"reached the folder and the source is kept", None)
+                   if r[0] in missing_staged else r for r in results]
 
     # Delete source TIFFs after confirmed encode, in ANY mode, only after staging.
     # A source TIFF is deleted only if ALL of its encoded pages succeeded and every
@@ -7093,6 +7245,31 @@ def _limit_check_fresh_pages(tiff_key, tiff_results, over_limit) -> bool:
     return any(r[1] in ("ok", "overwrite") for r in tiff_results)
 
 
+def _tag_box_keep_reason(tiff_key, tiff_results):
+    """Round 123 (U-17, the owner's D-9 b): why a TIFF must be kept because a
+    page's tags that ride in the tag box (_boxed_tiff_tags) are not all in
+    that page's JXL -- written this run or skipped -- with the same type,
+    count and bytes (_tagbox_problem); None when every such page's box holds
+    them, or no page has any. A TIFF that cannot be read keeps it."""
+    want = {}
+    try:
+        with tifffile.TiffFile(str(tiff_key)) as tif:
+            for r in tiff_results:
+                page = r[0][1]
+                codes = {c for c, _t, _r, _o in _boxed_tiff_tags(tif, tif.pages[page])}
+                if codes:
+                    want[page] = (r[2], codes)
+    except Exception as e:
+        return (f"its large private tags could not be read to compare them with the "
+                f"JXL's tag box ({type(e).__name__}: {e})")
+    for page, (jxl, codes) in sorted(want.items()):
+        why = _tagbox_problem(tiff_key, page, jxl, want=codes) or _tagbox_mark_problem(jxl)
+        if why:
+            return (f"the JXL of page {page} does not hold its large private tags as "
+                    f"they are: {why}")
+    return None
+
+
 def _check_worth_starting(tiff_key, tiff_results, skip_proof, over_limit=None) -> bool:
     """Would the gate's loop reach the pixel check of this source? False
     when one of the gates before it keeps the source whatever the pixels say
@@ -7197,6 +7374,11 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 f"  KEEP source (its marks could not be read: its JXL carries no "
                 f"jxlphoto-origin, which only this TIFF can give it) | {Path(tiff_key).name}")
             continue
+        _box_why = _tag_box_keep_reason(tiff_key, tiff_results)
+        if _box_why:
+            _delete_stats["kept"] += 1
+            logger.warning(f"  KEEP source ({_box_why}) | {Path(tiff_key).name}")
+            continue
 
         # All final JXLs must exist and pass integrity check
         can_delete = True
@@ -7208,7 +7390,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 # an unverifiable page must block it, never wave it through.
                 can_delete = False
                 break
-            if not Path(final_jxl).exists():
+            if _path_state(final_jxl) != _PATH_PRESENT:
                 can_delete = False
                 break
             # A staged page whose move FAILED leaves a stale pre-existing
@@ -8315,7 +8497,8 @@ def _configure_run(parser, args):
                     "Round-trip verification of every page written: a lossless page must "
                     "decode pixel-identical; a lossy one must hold the same image (mean "
                     f"ratio within {VERIFY_LOSSY_MIN_MEAN_RATIO}x, PSNR >= "
-                    f"{VERIFY_LOSSY_MIN_PSNR} dB). A page that fails, or cannot be "
+                    f"{_lossy_psnr_floor(CJXL_DISTANCE)} dB at distance {CJXL_DISTANCE}). "
+                    "A page that fails, or cannot be "
                     "checked, is an error and gets no JXL.")
         else:
             if shutil.which("djxl") is None:
@@ -8334,7 +8517,8 @@ def _configure_run(parser, args):
                 logger.info(
                     f"Round-trip verification (lossy, distance={CJXL_DISTANCE}): checks that the "
                     f"JXL holds the SAME IMAGE, not that it is a good encode — mean ratio within "
-                    f"{VERIFY_LOSSY_MIN_MEAN_RATIO}x and PSNR >= {VERIFY_LOSSY_MIN_PSNR} dB.")
+                    f"{VERIFY_LOSSY_MIN_MEAN_RATIO}x and PSNR >= {_lossy_psnr_floor(CJXL_DISTANCE)} dB "
+                    f"(the floor of that distance).")
             else:
                 logger.info("Round-trip verification (lossless): decoded pixels must be identical.")
     return log_file, _needs_decode
@@ -8450,12 +8634,14 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
     _src_root = args.input.parent if args.input.is_file() else args.input
     _strict_guard = DELETE_SOURCE and _run_collapses_structure(args.mode, args.output, _src_root)
     if _strict_guard:
-        _existing = sorted({item[1] for item in all_items if item[1].exists()})
+        _existing = sorted({item[1] for item in all_items
+                            if _path_state(item[1]) != _PATH_ABSENT})
     else:
         # Only what will really be overwritten: an up-to-date output is a
         # SKIP and writes nothing, so it has nothing to refuse.
         _existing = sorted({item[1] for item in all_items
-                            if item[1].exists() and not _would_skip(item[0], item[1])})
+                            if _path_state(item[1]) != _PATH_ABSENT
+                            and not _would_skip(item[0], item[1])})
     if _existing:
         _existing_set = set(_existing)
         logger.info(f"Provenance: checking {len(_existing)} existing output(s) "
@@ -9229,7 +9415,7 @@ def main():
         # out is said, and that the IPTC block travels apart from it (A-030).
         logger.warning(
             f"Photoshop resources: {_photoshop_left_out['files']} page(s) have a block over "
-            f"{PRIVATE_TAG_MAX_BYTES:,} bytes (a preview, print and document settings) "
+            f"{PRIVATE_TAG_BOX_MAX_BYTES:,} bytes (a preview, print and document settings) "
             f"that is not kept; pixels, ICC, EXIF and XMP are, and an IPTC block (in "
             f"its tag or inside that block) is carried apart, whole. A file with saved "
             f"paths is named above.")

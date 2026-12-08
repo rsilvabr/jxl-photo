@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev23](#v2311-dev23) | 2026-12-09 | Development version, not published (tag only). A staged output gone before its move is an error, a file that cannot be looked at is never taken for "not there", and a PNG's chunks ride in its JXL and come back in a PNG exported from it, a TIFF's large private tags and Photoshop block ride in a box of the master and come back byte for byte, and the lossy round-trip check asks more of a master the finer its distance (#978–#994). |
 | [v2.31.1-dev22](#v2311-dev22) | 2026-12-09 | Development version, not published (tag only). The JPEG transcoder's lossy JXLs and its JPEG/PNG exports carry the source's EXIF and XMP as stored: maker notes whole, XMP values and namespaces as written; a JPEG's IPTC record and a profile cjxl described in its own terms ride as markers; a JPEG whose maker notes ExifTool cannot parse converts (#972–#977). |
 | [v2.31.1-dev21](#v2311-dev21) | 2026-12-08 | Development version, not published (tag only). A recompressed JXL, a derivative and a file replaced in place carry the master's EXIF as stored: nothing rewritten, added or moved (#971); new `--exiftool-ignore-minor` for the recompressor. |
 | [v2.31.1-dev20](#v2311-dev20) | 2026-12-08 | Development version, not published (tag only). The TIFF that comes back from a JXL carries each page's EXIF as the master holds it: nothing rewritten or added, a later page's own tags kept, the original's `Software` and `ImageDescription` no longer removed (#961–#965). |
@@ -143,6 +144,58 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev23
+
+**Not published: a development version** (2026-12-09), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev23` in
+its `xmpMM:History`. Rounds 122 and 123 of the cross-review fixes:
+
+- A file reported written whose copy in the staging folder is gone when its
+  folder leaves staging is an error now (`STAGING FILE MISSING`), in the
+  summary, the `##JXLSUM##` line and the exit code; it was a warning counted
+  as success (#978).
+- An existing output or source that cannot be looked at (access refused) is
+  never taken for "not there" by a step that decides to write over a file
+  or delete one: the conversion is the file's error, the delete gate keeps
+  the source (#979, #980).
+- `--icc-profile` with a profile whose name holds `[ ]` (or another
+  character ImageMagick reads as a pattern) converts to that profile, not to
+  a neighbour whose name the pattern matches (#981).
+- The wizard's tool download and settings reset leave files of the same
+  name alone (`.bak`, then `.bak2`, ...) (#982).
+- A PNG converted to JXL carries the chunks a JXL has no place for -- the
+  resolution (`pHYs`), the date (`tIME`), the significant bits (`sBIT`), the
+  background colour (`bKGD`) and text chunks other than EXIF/XMP, up to
+  4 KB -- and its colour chunks, as markers; a PNG exported from that JXL
+  gets them back, without the colour chunks the PNG did not have. A PNG
+  whose chunks all ride may be deleted by its conversion; one with more is
+  kept as before (#983).
+- A JPEG whose XMP packet ExifTool refuses converts again, its XMP copied
+  by name; `--compress-metadata` holds on the lossy route; the markers of
+  each output are read back (#984-#986).
+- The recovered JPEG keeps the `.jpg` extension whatever the original's was
+  (`.JPG`, `.jpeg`): documented, unchanged.
+- A TIFF's private tags larger than 4 KB and its Photoshop image resources
+  larger than 4 KB (a Lightroom or Photoshop TIFF's, with its preview) ride
+  in a box of the master, up to 64 MB each, and the decoder writes them back
+  byte for byte; such a TIFF may now be deleted by its conversion, once the
+  box is checked against it (#987).
+- The master names its box with a `jxlphoto-tagbox` mark in its XMP, and a
+  box that is gone, emptied or changed (a program that rewrote the file)
+  keeps the TIFF, the JXL and the source of a recompression: a decode is
+  the group's error, a recompression whose new file lost the box is the
+  file's error, a 16-bit PNG export never deletes a master with a box (a PNG
+  cannot hold those tags), and the decoder compares the tags with that
+  JXL's own page (#989-#992).
+- A file that cannot be looked at is kept when a write fails, and a move
+  out of staging onto a name that cannot be looked at does not begin
+  (#993).
+- A PNG with fewer than 8 significant bits comes back as an 8-bit PNG, its
+  background colour included (#994).
+- The round-trip check of a lossy master asks a PSNR that goes by its
+  distance: 32 dB up to 0.1, 25 dB up to 0.25, 22 dB up to 0.5, 20 dB above
+  (it was 20 dB at every distance) (#988).
 
 ## v2.31.1-dev22
 

@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #978.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #995.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-122/123 — counters, fail-open leftovers and a PNG's chunks](#round-122123--counters-fail-open-leftovers-and-a-pngs-chunks-2026-12-09) | 2026-12-09 | v2.31.1-dev23 (not published) | #978–#994 (17) |
 | [Round-121 — the transcoder writes EXIF and XMP as stored](#round-121--the-transcoder-writes-exif-and-xmp-as-stored-2026-12-09) | 2026-12-09 | v2.31.1-dev22 (not published) | #972–#977 (6) |
 | [Round-120 — the recompressor writes the master's EXIF as stored](#round-120--the-recompressor-writes-the-masters-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev21 (not published) | #971 (1) |
 | [Round-119 — the decoder writes each page's EXIF as stored](#round-119--the-decoder-writes-each-pages-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev20 (not published) | #961–#970 (10) |
@@ -139,6 +140,64 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-122/123 — counters, fail-open leftovers and a PNG's chunks (2026-12-09)
+
+Rounds 122 and 123 of the cross-review fixes, merged (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, items U-27,
+U-31, U-33, U-34, U-16 and U-26; round 121's check M-1, N-1, N-2, N-5). A
+file reported written whose staged copy is gone when its folder leaves
+staging is an error in every mover (it was a WARNING counted as success).
+Every path that decides to overwrite or delete asks `_path_state` (common):
+"absent" only for a path that is not there; one that cannot be looked at is
+the file's error or a KEEP, never "absent" (`os.path.exists` says False on
+any error); `tests/test_crossfix_r122_counters_residues.py` refuses an
+`.exists()` in those functions. The transcoder's `--icc-profile` file goes
+to ImageMagick as a copy with a fixed name; the wizard's setup download and
+settings reset touch only files they made (`.bak`, `.bak2`, ...). A PNG ->
+JXL carries the chunks a JXL has no place for (pHYs, tIME, sBIT, bKGD, a
+text chunk that is not EXIF/XMP: up to 4 KB) and its colour chunks as
+`jxlphoto-pngchunk` tokens, and its chunk list as `jxlphoto-pngchunks`; a
+faithful PNG export puts them back and takes out the colour chunks djxl
+writes that the PNG did not have (the owner's decision D-4). An XMP block
+ExifTool refuses is copied by name, `--compress-metadata` holds on the
+lossy route, and the marks of the last command are read back. The
+recovered JPEG keeps the `.jpg` name (D-10: documented). The owner's
+decisions of 2026-12-09: the lossy master's round-trip floor goes by its
+distance (U-30, D-7: `_LOSSY_PSNR_FLOORS`, common), and a TIFF page's private
+tags and Photoshop block over 4 KB ride in the toolkit's tag box (U-17,
+D-9 b: a `uuid` box, `TAGBOX_UUID`, written by the encoder, read back by the
+decoder byte for byte, compared by the verifier and by both delete gates,
+carried by a recompression, never by a derivative). After the round's check
+(B-1, M-1, M-2, N-2, N-5, N-7): the master names its tag box with a
+`jxlphoto-tagbox` mark (the SHA-256 of its records), and every gate that
+decodes, replaces, recompresses or deletes holds the box against it
+(`_tagbox_state`, `_tagbox_mark_problem`, `_tagbox_carry_problem`, common).
+Pinned by `tests/test_crossfix_r122_counters_residues.py`,
+`tests/test_crossfix_r123_png_chunks.py`,
+`tests/test_crossfix_r123_tag_box.py` and
+`tests/test_crossfix_r123_tag_box_mark.py` (hostile folders, real codecs, the
+owner's PNGs and Photoshop TIFF when present).
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 978 | U-27: a page or file whose staged output was gone when its folder left staging was logged `KEEP (staging file missing)` and counted as written: "0 errors", exit 0, nothing in the folder. It is an ERROR now (`STAGING FILE MISSING`), in the summary, `##JXLSUM##` and the exit code. | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_jpeg_transcoder.py | Fixed |
+| 979 | U-31: the paths that decide to overwrite or delete read an output that cannot be looked at (`os.stat` refused) as absent: the decoder's swap check took an unreadable TIFF for "still absent", the overwrite guards left it out of the provenance check, a worker wrote over it. It is the file's error or a KEEP now (`_path_state`). | all four backends | Fixed |
+| 980 | U-31: a source whose size and date could not be recorded when it was read counted as unchanged at the swap. It counts as changed. | jxl_photo_common.py | Fixed |
+| 981 | U-33: `--icc-profile <file>` was handed to ImageMagick by its name, which ImageMagick reads as a pattern: `Printer [v2].icc` opened `Printer 2.icc` beside it. The profile goes as a copy with a fixed name in the file's temp folder. | jxl_jpeg_transcoder.py | Fixed |
+| 982 | U-34: the setup download wrote over and then deleted a file of the archive's name (and its `.part`) in the tools folder, and removed a folder named `<unit>-<version>.tmp`; the settings reset wrote over an earlier `.bak`. Each now uses names of its own. | jxl_photo.py | Fixed |
+| 983 | U-16 (D-4): a PNG -> JXL kept a PNG's pHYs, tIME, sBIT, bKGD and text chunks nowhere (the PNG was kept for them), and a PNG export of the JXL got colour chunks the PNG never had (sRGB + gAMA + cHRM, or a profile djxl made for a gamma). They ride as tokens and come back; what does not fit 4 KB stays left out. | jxl_jpeg_transcoder.py | Fixed |
+| 984 | Round 121's check M-1: a JPEG whose XMP packet ExifTool refuses (NULs, not XML, cut, a wrong closing tag) was an error since 2.31.1-dev22. Its XMP is copied by name (dev21's copy), an INFO line says so. | jxl_jpeg_transcoder.py | Fixed |
+| 985 | Round 121's check N-1: `--compress-metadata` no longer made the lossy route's EXIF Brotli. It does again. | jxl_jpeg_transcoder.py | Fixed |
+| 986 | Round 121's check N-2: only a "[minor]" warning was taken for an XMP write ExifTool left out; "Invalid XMP" and "Error parsing XMP" are too, and the marks the last command writes are read back from the file. | jxl_jpeg_transcoder.py | Fixed |
+| 987 | U-17 (D-9 b): a TIFF page's private tags over 4 KB and its Photoshop image resources over 4 KB (Lightroom's and Photoshop's, with a preview) never reached the JXL, and every delete gate held such a TIFF. They ride in the toolkit's tag box (a `uuid` box, up to `PRIVATE_TAG_BOX_MAX_BYTES`, 64 MB each), come back into the decoded TIFF byte for byte, and the box is compared with the TIFF before a delete (missing, unreadable or different: KEEP). The IPTC of such a block rides as a 33723 token only when the box cannot carry the block. Layers (37724) stay out. | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_photo_common.py | Fixed |
+| 988 | U-30 (D-7): the lossy round-trip check of a master took 20 dB of PSNR at every distance, a margin that a d=0.05 master never comes near. The floor goes by the distance: 32 dB up to 0.1, 25 up to 0.25, 22 up to 0.5, 20 above (`_LOSSY_PSNR_FLOORS`, never below `VERIFY_LOSSY_MIN_PSNR`). | jxl_tiff_encoder.py, jxl_recompressor.py, jxl_photo_common.py | Fixed |
+| 989 | The round's check B-1: a JXL exported to a 16-bit PNG with `--delete-source` was deleted when its tag box held the TIFF's Photoshop block: the gate looked at the `jxlphoto-tifftag` tokens only. A master with a tag box (or its mark, or a box that cannot be read) is kept: a PNG has no place for those tags. | jxl_jpeg_transcoder.py | Fixed |
+| 990 | The round's check M-1: the recompressor had no gate on the tag box: a re-encode that lost it, or held other bytes, replaced the master in place or let `--delete-source` delete it, exit 0. The new file must hold the source's box and its mark (a derivative neither), checked after its last change, before an in-place swap and in the delete gate (`--delete-skipped` too); else the file's error. | jxl_recompressor.py, jxl_photo_common.py | Fixed |
+| 991 | The round's check M-2: a tag box removed, emptied or changed with a valid digest of its own (`exiftool -all=` removes it) was accepted, and the decoder deleted the JXL. The encoder writes a `jxlphoto-tagbox` mark with the box; a mark without its box, a box without its mark or with other records is the group's error, the JXL kept; the encoder's gate and the verifier check the same. | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_photo_common.py | Fixed |
+| 992 | The round's check N-5: the decoder's gate looked for a JXL's tag box tags on any page of the TIFF. It compares the page that JXL was written into. | jxl_tiff_decoder.py | Fixed |
+| 993 | The round's check N-2: an output that could not be looked at was taken for "no output" before a write (and its partial deleted after a failed one), and a move out of staging read an unreadable staged file or output name as absent. Both ask `_path_state`; such a file is kept and the move does not begin. | jxl_photo_common.py, jxl_jpeg_transcoder.py | Fixed |
+| 994 | The round's check N-7: a PNG with `sBIT` under 8 (a 6-bit JXL) was exported as a 16-bit PNG, where its 8-bit `bKGD` had no place. A master of 8 bits or fewer is exported as an 8-bit PNG (as the PNG it came from). | jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-121 — the transcoder writes EXIF and XMP as stored (2026-12-09)
 

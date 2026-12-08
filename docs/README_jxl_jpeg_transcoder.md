@@ -62,7 +62,7 @@ The settings at the top of the script. A flag wins over a setting for one run; t
 | `JPEG_DEFAULT_QUALITY` | `95` | `--quality` | overlay | Quality, 1 to 100, of a JPEG written from a JXL by the lossy path |
 | `PNG_DEFAULT_BIT_DEPTH` | `16` | `--bit-depth` | overlay | Depth of a PNG written from a JXL: the ceiling for a master deeper than 8 bits. An 8-bit master gives an 8-bit PNG unless `--bit-depth` is typed |
 | `FORCE_CONTAINER_FOR_LOSSY` | `True` | none | overlay | A lossy JPEG to JXL (distance above 0) is written in the container format, which ExifTool needs to write its metadata and IrfanView needs to show the EXIF. A PNG's JXL always gets it |
-| `COMPRESS_METADATA_BOXES` | `False` | `--compress-metadata` | overlay | JPEG to JXL: store the copied EXIF and XMP Brotli-compressed (a few KB smaller per photo) instead of plain; IrfanView then shows no EXIF |
+| `COMPRESS_METADATA_BOXES` | `False` | `--compress-metadata` | overlay | JPEG/PNG to JXL (lossless and lossy): store the copied EXIF and XMP Brotli-compressed (a few KB smaller per photo) instead of plain; IrfanView then shows no EXIF |
 | `JPEG_ORIENTATION` | `"original"` | `--jpeg-orientation` | overlay | A JPEG made from the JXL of a rotated JPEG: `"original"` (as the camera wrote it) or `"upright"` ([the section below](#a-jxl-made-from-a-rotated-jpeg)) |
 
 ### Deleting, checking and repair
@@ -168,7 +168,7 @@ These write a derivative: [what that means](README_jxl_recompressor.md#derivativ
 | `--sharpen` | `none` | `none`, `screen` or `print`: sharpening after the resize, on the Lab L channel only (a grey image directly) |
 | `--sharpen-sigma`, `--sharpen-gain`, `--sharpen-threshold` | the preset's | Expert overrides of the preset; only with `--sharpen screen` or `print` (alone they warn and do nothing). Not part of the recipe label: after changing one, redo with `--overwrite` |
 | `--jpeg-orientation` | `JPEG_ORIENTATION` | `original` or `upright` ([below](#a-jxl-made-from-a-rotated-jpeg)) |
-| `--compress-metadata` | `COMPRESS_METADATA_BOXES` | JPEG to JXL: Brotli-compress the copied EXIF and XMP |
+| `--compress-metadata` | `COMPRESS_METADATA_BOXES` | JPEG/PNG to JXL: Brotli-compress the copied EXIF and XMP |
 
 ### Deleting
 
@@ -286,6 +286,7 @@ A JXL that cannot be read (held by another program, or gone) is "cannot tell", a
 - a JXL this tool converted from a PNG or JPEG of the same run (its `jxlphoto-src` names that file) is left as it is, not decoded back;
 - mode 3 does not decode the archives in its own `converted_jxl` folders while the run encodes too;
 - `photo.jpeg` next to its archive is up to date both ways: the recovery is never written again as `photo.jpg`.
+- A recovered JPEG is always named `<stem>.jpg`, whatever its original's extension (`.JPG`, `.jpeg`): the bytes are the original's, the name's extension is not kept. `checksums.md5` still names the original file.
 
 **Overrides.**
 
@@ -327,7 +328,7 @@ The bit-exact recovery returns the original JPEG, Orientation included. A master
 
 **Metadata of a decoded file.**
 
-- A decoded JPEG or PNG carries one EXIF block and one XMP block, both written from the JXL as it stores them: the EXIF block byte for byte (its only edits, the orientation, the EXIF thumbnail and the sizes, are made in the block, each value where it was), the XMP whole. What djxl itself wrote into the file (EXIF, XMP, the PNG's `Raw profile type` chunks) is removed first.
+- A decoded JPEG or PNG carries one EXIF block and one XMP block, both written from the JXL as it stores them: the EXIF block byte for byte (its only edits, the orientation, the EXIF thumbnail and the sizes, are made in the block, each value where it was), the XMP whole. What djxl itself wrote into the file (EXIF, XMP, the PNG's `Raw profile type` chunks) is removed first. A PNG exported from a JXL that was made from a PNG gets that PNG's `pHYs`, `tIME`, `sBIT`, `bKGD`, text and colour chunks back from the JXL's markers ([the markers](metadata_written.md#markers-in-xmp-dcrelation)).
 - A JXL whose EXIF block is larger than a JPEG's EXIF segment holds (a PNG's or a TIFF's can be) gives a JPEG whose EXIF is copied tag by tag (log line `EXIF copied tag by tag`); an XMP over 64 KB goes into a JPEG field by field, as Extended XMP (`XMP copied by name`).
 
 ## What this script proves before it deletes
@@ -345,7 +346,7 @@ A source whose output already exists is reported as SKIP, and a skip normally bl
 
 Before a pixel encode (`--force-convert`, except a JPEG at `--distance 0`) the source must be whole: a PNG's every chunk CRC-checked and its image data inflated to exactly the size its header asks for; a JPEG's main image ending in its end marker, read by cjxl's strict JPEG parser (without reconstruction data: a Motion Photo's video after the picture is not judged) and, when ImageMagick is on the PATH, by libjpeg ("Corrupt JPEG data" is damage; "Invalid SOS parameters for sequential JPEG" is not); a CMYK, 12-bit, arithmetic-coded or 4:1:1 JPEG by ImageMagick only (without it such a JPEG is an error: it cannot be checked). A JPEG cjxl's strict reader refuses is an error that says "the image cannot be proven whole": damaged, or a sound one cjxl cannot rebuild (a progressive JPEG with a restart marker every row) ([limits](behavior_and_limitations.md#a-damaged-jpeg-or-png-is-an-error-never-converted-or-deleted)). A damage warning cjxl prints while it encodes (libpng's `ADLER32`, libjpeg's `Premature end of JPEG`) is damage too. Damage is an `ERROR` for that file: nothing is written and the source stays.
 
-Before the source goes, the JXL is decoded (djxl) and compared with the source decoded by imagecodecs, turned upright by its EXIF orientation: every frame of an animation; a lossless JXL must be pixel-identical (for a PNG whose `sBIT` says it holds fewer bits, at that precision); a lossy one must be the same picture (`VERIFY_LOSSY_MIN_MEAN_RATIO`, `VERIFY_LOSSY_MIN_PSNR`, the encoder's floors; colour under a fully transparent pixel is not compared). A JXL that keeps its source's profile as a lossy ICC blob (djxl decodes it as linear sRGB) is compared after its decode is converted to that profile with littleCMS; a conversion that fails keeps the source. It cannot be compared without numpy and imagecodecs, or for a CMYK JPEG: the source is kept, with the reason. A source that holds something the JXL does not carry (a JPEG's comment, a phone's own APP segment, Photoshop resources other than IPTC; a PNG's `pHYs`, `tIME` or text chunks) is named per file and kept too ([what is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)). A 16-bit PNG export is checked the same way before its JXL goes: whole, its image data the one the run recorded when it wrote it, its pixels identical to the JXL's.
+Before the source goes, the JXL is decoded (djxl) and compared with the source decoded by imagecodecs, turned upright by its EXIF orientation: every frame of an animation; a lossless JXL must be pixel-identical (for a PNG whose `sBIT` says it holds fewer bits, at that precision); a lossy one must be the same picture (`VERIFY_LOSSY_MIN_MEAN_RATIO`, `VERIFY_LOSSY_MIN_PSNR`, the encoder's floors; colour under a fully transparent pixel is not compared). A JXL that keeps its source's profile as a lossy ICC blob (djxl decodes it as linear sRGB) is compared after its decode is converted to that profile with littleCMS; a conversion that fails keeps the source. It cannot be compared without numpy and imagecodecs, or for a CMYK JPEG: the source is kept, with the reason. A source that holds something the JXL does not carry (a JPEG's comment, a phone's own APP segment, Photoshop resources other than IPTC; a PNG's private chunk, or more than 4 KB of `pHYs`, `tIME` and text chunks) is named per file and kept too ([what is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)). A 16-bit PNG export is checked the same way before its JXL goes: whole, its image data the one the run recorded when it wrote it, its pixels identical to the JXL's.
 
 Nothing is stored for a lossy conversion, and its output cannot reproduce its source. What ties the existing output to the source you are about to delete is the `jxlphoto-src` / `jxlphoto-srcsum` marker every lossy output carries:
 

@@ -407,12 +407,33 @@ def _mutate_jpeg_segment(tmp, unit):
 def _mutate_png_chunk(tmp, unit):
     src = _jxl_with_tokens(tmp / "a", "src", [])
     return src, (_png(tmp / "base.png"),
-                 _png(tmp / "dst.png", ("Comment", "a comment nobody carries"))), "jxl->png"
+                 # Round 123 (U-16): a short text chunk rides as a token now;
+                 # one past the 4 KB budget is still carried by nothing.
+                 _png(tmp / "dst.png", ("Comment", "a comment nobody carries " * 200))), \
+        "jxl->png"
 
 
 MUTATORS = {u: _mutate_tiff for u in ("IFD0", "ExifIFD", "GPS", "Interop", "MakerNotes",
                                        "IPTC", "Photoshop", "ICC", "pages", *XMP_FAMILIES)}
+def _mutate_tag_box(tmp, unit):
+    """Round 123 (U-17): the toolkit's tag box of the output damaged (one byte
+    of a record changed, its digest left as it was): a box that cannot be
+    read is an unread difference of its own group."""
+    c = _common()
+    recs = [(34377, 1, b"8BIM" + bytes(range(256)) * 20, "II")]
+    src = _jxl_with_tokens(tmp / "a", "src", [c._tagbox_mark(recs)])
+    c._add_box_before_codestream(src, c._tagbox_bytes(recs))
+    dst = tmp / "b" / "dst.jxl"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    data = bytearray(src.read_bytes())
+    at = data.find(c.TAGBOX_MARKER) + len(c.TAGBOX_MARKER) + 65 + 12 + 100
+    data[at] ^= 0xFF
+    dst.write_bytes(bytes(data))
+    return src, dst, "jxl->jxl"
+
+
 MUTATORS["tifftag"] = _mutate_tifftag
+MUTATORS["tag box"] = _mutate_tag_box
 MUTATORS["tokens"] = _mutate_tokens
 MUTATORS["JPEG segment"] = _mutate_jpeg_segment
 MUTATORS["PNG chunk"] = _mutate_png_chunk

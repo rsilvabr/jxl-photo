@@ -40,6 +40,26 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A master with a tag box, decoded or exported by an older version — any version up to v2.31.1-dev22 (#987, #991)
+
+**What:** since v2.31.1-dev23 a TIFF page's large private tags and its
+Photoshop block over 4 KB (Photoshop's and Lightroom's, with their preview)
+ride in a box of their own in the master (the *tag box*), named by a
+`jxlphoto-tagbox` mark in its XMP. A version up to v2.31.1-dev22 does not
+know that box: its decoder writes a TIFF without those tags, and its
+`--delete-source` deletes the master all the same; its transcoder's 16-bit
+PNG export can delete the master too, and its recompressor re-encodes the
+master without checking the box. The box is then gone with the master.
+**Which files:** masters written by v2.31.1-dev23 or later from a TIFF
+whose page had such tags, handled later by an older copy of the toolkit
+(another PC, an old backup of the scripts, an old jxl-photo-exe).
+**How to tell:** in `cmd`, the masters that carry the box:
+`exiftool -r -ext jxl -if "$Relation =~ /jxlphoto-tagbox:/" -p "$Directory/$FileName" "D:\Photos"`.
+**What to do:** decode, export and recompress those masters only with
+v2.31.1-dev23 or later, and never with `--delete-source` from an older copy.
+A TIFF an older decoder already wrote from such a master lacks those tags:
+decode the master again with a current version, if you still have it.
+
 ### A lossy JXL, JPEG or PNG made by the JPEG transcoder with its EXIF or XMP rewritten — before v2.31.1-dev22 (#972–#976)
 
 **What:** the transcoder's lossy routes (a JPEG or PNG converted to JXL

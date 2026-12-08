@@ -256,34 +256,74 @@ def test_643_an_iptc_block_inside_the_photoshop_block_reaches_the_xmp(tmp_path, 
 
 
 @needs_tools
-def test_643_a_large_block_is_left_out_said_once_and_keeps_the_tiff(tmp_path):
-    """A Lightroom/Photoshop TIFF: most of the block is a preview. Not
-    carried, one summary line, and since round 116 (the owner's decision
-    D-9, revoking #620's call for tag 34377) the TIFF is KEPT on a delete,
-    said once per file."""
+def test_643_a_large_block_is_left_out_said_once_and_keeps_the_tiff(tmp_path, monkeypatch):
+    """A Lightroom/Photoshop TIFF: most of the block is a preview. Since
+    round 123 (U-17, the owner's D-9 b) it rides whole in the tag box and
+    the TIFF goes on a delete; a block over PRIVATE_TAG_BOX_MAX_BYTES (64 MB,
+    lowered here in process) is still left out and keeps the TIFF (round
+    116, D-9)."""
     src = _folder(tmp_path, "ps_big")
     tif = _write_tiff(src / "DSC_0001 (2).tif",
                       [(34377, 1, len(PREVIEW_IRB), PREVIEW_IRB, True)])
+    enc = _mod("jxl_tiff_encoder.py")
+    monkeypatch.setattr(enc, "PRIVATE_TAG_BOX_MAX_BYTES", len(PREVIEW_IRB) - 1)
+    enc._unarchived_content_sources.clear()
+    with tifffile.TiffFile(str(tif)) as t:
+        enc._note_unarchivable_content(t, tif)
+    held = enc._unarchived_content_sources.get(os.path.normcase(str(tif)))
+    assert held and "Photoshop image resources too large to carry" in str(held), held
+    enc._unarchived_content_sources.clear()
+    monkeypatch.undo()
     rc, out = _encode(tmp_path, src, "--delete-source", "--delete-confirm-off")
     flat = " ".join(out.split())
     jxl = src / "converted_jxl" / "DSC_0001 (2).jxl"
     assert rc == 0 and jxl.exists(), out
     assert "34377" not in _tifftags(jxl)
-    assert "Photoshop resources: 1 page(s)" in flat, out
-    assert "WARNING" not in out or "Photoshop resource block" not in out, out
-    assert tif.exists(), out
-    assert flat.count("Not carried | DSC_0001 (2).tif | this TIFF holds Photoshop image "
-                      "resources too large to carry") == 1, out
-    assert "KEEP source (Photoshop image resources too large to carry" in flat, out
+    assert [(c, r) for c, _t, r, _o in enc._tagbox_records(jxl)] == [(34377, PREVIEW_IRB)]
+    assert "Not carried" not in flat and "Photoshop resource block" not in flat, out
+    assert not tif.exists(), out
+
+
+# The encoder run as a program with its tag box limit lowered (round 123: the
+# block rides in the tag box up to 64 MiB, so "left out" needs a lower limit;
+# PRIVATE_TAG_BOX_MAX_BYTES is not in the overlay). The module is loaded as
+# the program would load it, the setting changed, then main() runs.
+_LOW_BOX_LIMIT_LAUNCHER = r"""
+import importlib.util, sys
+from pathlib import Path
+scripts, limit = sys.argv[1], int(sys.argv[2])
+sys.path.insert(0, scripts)
+spec = importlib.util.spec_from_file_location("jxl_tiff_encoder",
+                                              str(Path(scripts) / "jxl_tiff_encoder.py"))
+m = importlib.util.module_from_spec(spec)
+sys.modules["jxl_tiff_encoder"] = m
+spec.loader.exec_module(m)
+m.PRIVATE_TAG_BOX_MAX_BYTES = limit
+sys.argv = ["jxl_tiff_encoder.py"] + sys.argv[3:]
+m.main()
+"""
 
 
 @needs_tools
 def test_643_saved_paths_in_a_block_left_out_are_named(tmp_path):
     src = _folder(tmp_path, "ps_paths")
     _write_tiff(src / "DSC_0001 (2).tif", [(34377, 1, len(PATHS_IRB), PATHS_IRB, True)])
-    rc, out = _encode(tmp_path, src)
+    rc, out = _encode(tmp_path, src)            # the block rides in the tag box
+    assert rc == 0 and "saved paths" not in " ".join(out.split()), out
+    shutil.rmtree(src / "converted_jxl")
+    launcher = tmp_path / "low_box_limit.py"
+    launcher.write_text(_LOW_BOX_LIMIT_LAUNCHER, encoding="utf-8")
+    env = {**os.environ, "JXLPHOTO_LOG_DIR": str(tmp_path / "logs"),
+           "JXLPHOTO_SETTINGS": "", "JXLPHOTO_JXL_THUMB": "0",
+           "JXLPHOTO_NO_UPDATE_CHECK": "1"}
+    r = subprocess.run([sys.executable, str(launcher), str(SCRIPTS), str(len(PATHS_IRB) - 1),
+                        str(src), "--mode", "1", "--distance", "0", "--effort", "2",
+                        "--no-preflight"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=900, env=env,
+                       stdin=subprocess.DEVNULL)
+    out = r.stdout + r.stderr
     flat = " ".join(out.split())
-    assert rc == 0, out
+    assert r.returncode == 0, out
     assert "WARNING" in out and "DSC_0001 (2).tif" in flat and "saved paths" in flat, out
 
 

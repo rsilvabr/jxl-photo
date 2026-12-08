@@ -313,7 +313,27 @@ def _no_worker_memory_cap():
 
 
 @pytest.fixture
-def codesum_unchecked(monkeypatch):
+def tagbox_unchecked(monkeypatch):
+    """Round 123 (the checker's M-2): every gate that decodes, replaces,
+    recompresses or deletes a JXL reads its marks to hold its tag box against
+    its jxlphoto-tagbox mark. A test whose JXLs are stubs (bytes ExifTool
+    cannot read) is not about the tag box: with this fixture the mark is
+    taken as agreeing with the box. codesum_unchecked asks for it (the same
+    stubs). The box and its mark are pinned by
+    tests/test_crossfix_r123_tag_box.py and test_crossfix_r123_tag_box_mark.py
+    with real files."""
+    import importlib
+    for name in ("jxl_tiff_encoder", "jxl_tiff_decoder", "jxl_recompressor",
+                 "jxl_jpeg_transcoder"):
+        mod = importlib.import_module(name)
+        for fn in ("_tagbox_mark_problem", "_tagbox_why"):
+            if hasattr(mod, fn):
+                monkeypatch.setattr(mod, fn, lambda *a, **k: None)
+    yield
+
+
+@pytest.fixture
+def codesum_unchecked(monkeypatch, tagbox_unchecked):
     """Round 115 (U-04): every script checks a JXL's integrity record
     (jxlphoto-codesum) before it decodes, replaces or trusts it, and every
     writer reads its own record back. A test whose JXLs are stubs (bytes that

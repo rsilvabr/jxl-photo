@@ -1229,14 +1229,21 @@ def test_roundtrip_mode7_decoder_finds_encoder_output(tmp_path, monkeypatch):
         f"decoder lost the encoder's output: {found}"
 
 
-def test_magick_icc_args_srgb_uses_profile():
+def test_magick_icc_args_srgb_uses_profile(tmp_path):
     args = tr._magick_icc_args("sRGB", ["-quality", "95"])
     assert args[0] == "-profile"
     assert args[1].endswith(".icc")
     assert Path(args[1]).exists()
-    # file path input passes through
-    args2 = tr._magick_icc_args(r"C:\icc\AdobeRGB.icc", ["-depth", "16"])
-    assert args2 == ["-profile", r"C:\icc\AdobeRGB.icc", "-depth", "16"]
+    # Round 122 (U-33): a profile file goes to ImageMagick as a copy with a
+    # fixed name in the file's temp folder, never under its own name.
+    src = tmp_path / "icc [v2]" / "AdobeRGB [x].icc"
+    src.parent.mkdir()
+    src.write_bytes(b"profile bytes")
+    work = tmp_path / "work"
+    work.mkdir()
+    args2 = tr._magick_icc_args(str(src), ["-depth", "16"], work)
+    assert args2 == ["-profile", str(work / "target.icc"), "-depth", "16"]
+    assert (work / "target.icc").read_bytes() == b"profile bytes"
 
 
 # ---------------------------------------------------------------------------
@@ -1387,7 +1394,7 @@ def test_encoder_dry_run_works_without_cjxl(monkeypatch, tmp_path):
 # tenth-pass fixes
 # ---------------------------------------------------------------------------
 
-def test_step5_preserves_auto_mode_subfolder_seed():
+def test_step5_preserves_auto_mode_subfolder_seed(monkeypatch):
     """The Auto Mode seed of export_subfolder must survive Step 5 — before
     the fix, a fresh dict wiped it and mode 7 silently ran as mode 6."""
     cfg = wp.ConfigManager()
@@ -1403,16 +1410,17 @@ def test_step5_preserves_auto_mode_subfolder_seed():
     assert mc.get('export_subfolder') == '16bit'
     # And the actual function must not drop it
     import jxl_photo
-    orig_ask = jxl_photo.Prompt.ask if jxl_photo.RICH_AVAILABLE else None
-    if orig_ask is not None:
+    if jxl_photo.RICH_AVAILABLE:
         # marker, subfolder, then the modes 6/7 output folder question (answer
         # the script default so nothing extra is stored).
+        # Round 121's N-5: monkeypatch, never `Prompt.ask = <the bound
+        # classmethod read before>` -- that left a classmethod bound to
+        # Prompt on Prompt itself, and every later test in the same worker
+        # that asked through a subclass (_BackPrompt) ran Prompt's.
         answers = iter([jxl_photo.console and "_EXPORT", "16bit", "16B_JXL"])
-        jxl_photo.Prompt.ask = lambda *a, **k: next(answers)
-        try:
-            assert menu._wizard_mode_specific_config(workflow) is True
-        finally:
-            jxl_photo.Prompt.ask = orig_ask
+        monkeypatch.setattr(jxl_photo.Prompt, "ask",
+                            classmethod(lambda cls, *a, **k: next(answers)))
+        assert menu._wizard_mode_specific_config(workflow) is True
         assert workflow['mode_config'].get('export_subfolder') == '16bit'
 
 

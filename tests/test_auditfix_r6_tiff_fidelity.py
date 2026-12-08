@@ -567,24 +567,37 @@ def _irb(*resources):
 
 @real
 @pytest.mark.parametrize("route", ["plain", "pct"])
-def test_a030_an_iim_only_inside_a_big_photoshop_block_rides_apart(tmp_path, route):
+def test_a030_an_iim_only_inside_a_big_photoshop_block_rides_apart(tmp_path, route,
+                                                                   monkeypatch):
+    """Since round 123 (U-17) a block up to PRIVATE_TAG_BOX_MAX_BYTES rides
+    whole in the tag box, its IPTC with it (no 33723 token taken out of it);
+    only a block over that limit still sends its IIM apart (lowered here, in
+    process)."""
+    import jxl_tiff_encoder as enc
     src = _folder(tmp_path, route, "TIFF16")
     iim = _iim_of(tmp_path, "-IPTC:Writer-Editor=編集者 花子", "-IPTC:Keywords=菜の花")
     block = _irb((0x0404, iim), (0x0409, bytes(range(256)) * 24))      # a 6 KB "preview"
     tif = src / "DSC_0021 (2).tif"
     tifffile.imwrite(str(tif), _pixels(30, 40), photometric="rgb", metadata=None,
                      extratags=[(34377, 7, len(block), block, True)])
+    monkeypatch.setattr(enc, "PRIVATE_TAG_BOX_MAX_BYTES", len(block) - 1)
+    with tifffile.TiffFile(str(tif)) as t:
+        tags, _why = enc._private_tiff_tags(t, t.pages[0])
+    assert [(c, ty, raw) for c, ty, raw in tags] == [(33723, 7, iim)]
+    monkeypatch.undo()
     jxl = src.parent / "JXL"
     rc, log = _encode(tmp_path, src, jxl)
     assert rc == 0, log
-    assert "carried apart" in " ".join(log.split()), log[-2000:]
+    assert "carried apart" not in " ".join(log.split()), log[-2000:]
     rel = _relation(tmp_path, jxl / (tif.stem + ".jxl"))
-    assert f"jxlphoto-tifftag:33723:7:{iim.hex()}" in rel, rel
-    assert not any(str(t).startswith("jxlphoto-tifftag:34377:") for t in rel)
+    assert not any(str(t).startswith("jxlphoto-tifftag:") for t in rel), rel
+    assert [(c, r) for c, _t, r, _o in enc._tagbox_records(jxl / (tif.stem + ".jxl"))] \
+        == [(34377, block)]
     back = src.parent / "BACK"
     rc, log = _decode(tmp_path, jxl, back)
     assert rc == 0, log
-    assert _tag_bytes(back / tif.name, 33723) == iim
+    assert _tag_bytes(back / tif.name, 34377) == block
+    assert _tag_bytes(back / tif.name, 33723) is None
     e = _exiftool(tmp_path, back / tif.name, "-IPTC:Writer-Editor")
     assert e.get("Writer-Editor") == "編集者 花子", e
 

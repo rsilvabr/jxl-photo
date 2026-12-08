@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev22"
+TOOLKIT_VERSION = "2.31.1-dev23"
 
 
 class Script:
@@ -318,7 +318,8 @@ def _carry_source_boxes(g, src_path, dst_path, derivative: bool = False) -> int:
     holding one of them), the Explorer thumbnail (made again from the new
     file) — silently; the boxes of _BOXES_OF_THE_OLD_CODESTREAM — with a
     WARNING each; and, for a `derivative`, every other box too, with a
-    WARNING each (a derivative is a new image). A `brob` is judged by the
+    WARNING each (a derivative is a new image) -- the toolkit's tag box
+    (TAGBOX_UUID, U-17) at DEBUG: it belongs to an archive. A `brob` is judged by the
     box it holds. Raises when a file cannot be read: a box must not go
     missing in silence.
 
@@ -353,7 +354,14 @@ def _carry_source_boxes(g, src_path, dst_path, derivative: bool = False) -> int:
                 continue
             if typ == b"uuid":
                 f.seek(pos + hdr)
-                if f.read(16) == THUMB_BOX_UUID:
+                _uuid = f.read(16)
+                if _uuid == THUMB_BOX_UUID:
+                    continue
+                if _uuid == TAGBOX_UUID and derivative:
+                    # U-17: the TIFF page's large tags are the archive's, and
+                    # a derivative is no archive (it drops jxlphoto-src too).
+                    g.logger.debug(f"  >the tag box of the source is not carried into a "
+                                   f"derivative | {src_path.name}")
                     continue
             name = inner.decode("latin-1")
             why = _BOXES_OF_THE_OLD_CODESTREAM.get(inner)
@@ -510,6 +518,254 @@ def _box_list(data):
         out.append((typ, bytes(data[i:i + hdr]), view[i + hdr:i + size]))
         i += size
     return out
+
+
+# === The toolkit's tag box (round 123, U-17, the owner's D-9 b) ===
+#
+# A TIFF page's private tags larger than a token may be (the encoder's
+# PRIVATE_TAG_MAX_BYTES) and its Photoshop image resources (34377) larger
+# than that ride in ONE `uuid` box of the master, before the codestream,
+# byte for byte as the TIFF stores them -- never in the XMP (a 300 KB block
+# of hex would bloat every reading). The decoder writes each back as the
+# page's tag (same code, type, count and bytes); the encoder's delete gate
+# compares the box with the TIFF page before a delete (_tagbox_problem) and
+# keeps the TIFF when the box is missing, cannot be read or differs. A
+# recompression carries the box (_carry_source_boxes); a derivative does
+# not. Layers (37724) never go in. Payload: TAGBOX_UUID, TAGBOX_MARKER, the
+# SHA-256 of the records (hex), "\n", then per tag ">HH2sI" (code, TIFF
+# type, the TIFF's byte order b"II"/b"MM", length) and its bytes as stored.
+TAGBOX_UUID = bytes.fromhex("3ec2d701d332420e97ba9a67bdf338ce")
+TAGBOX_MARKER = b"jxlphoto-tifftags:v1:"
+_TAGBOX_RECORD = struct.Struct(">HH2sI")
+
+
+class _TagBoxError(ValueError):
+    """A tag box that is there but cannot be read as one: "cannot tell"."""
+
+
+def _tagbox_bytes(records) -> bytes:
+    """The whole `uuid` box (header included) holding `records`, a list of
+    (code, type, bytes as stored, "II"|"MM")."""
+    body = b"".join(_TAGBOX_RECORD.pack(int(code), int(typ), str(order).encode("ascii"),
+                                        len(raw)) + bytes(raw)
+                    for code, typ, raw, order in records)
+    payload = (TAGBOX_UUID + TAGBOX_MARKER
+               + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n" + body)
+    if 8 + len(payload) > 0xFFFFFFFF:
+        raise ValueError("the tag box would be over 4 GiB")
+    return struct.pack(">I4s", 8 + len(payload), b"uuid") + payload
+
+
+def _tagbox_digest(records) -> str:
+    """The SHA-256 (hex) of the records' body as _tagbox_bytes lays it out:
+    the value of the box's own digest line and of its mark."""
+    return hashlib.sha256(b"".join(
+        _TAGBOX_RECORD.pack(int(code), int(typ), str(order).encode("ascii"), len(raw))
+        + bytes(raw) for code, typ, raw, order in records)).hexdigest()
+
+
+# The mark that says a master HAS a tag box, and which one (post-checker
+# fix of round 123: M-1, M-2, B-1). The encoder writes it into dc:Relation
+# with the box; a recompression carries both, a derivative, an export and a
+# decoded TIFF neither. Every gate that deletes or replaces a JXL asks
+# _tagbox_mark_problem: a mark without its box (removed, emptied), a box
+# without its mark, or a box whose records are not the ones the mark names
+# (altered, even with its own digest line made again) keeps the file.
+TAGBOX_PREFIX = "jxlphoto-tagbox:"
+_TAGBOX_MARK_VALUE = re.compile(r"[0-9a-f]{64}")
+
+
+def _tagbox_mark(records) -> str:
+    """The dc:Relation token naming the tag box that holds `records`."""
+    return TAGBOX_PREFIX + _tagbox_digest(records)
+
+
+def _tagbox_marks(tokens) -> list:
+    """The values of the jxlphoto-tagbox tokens among `tokens`."""
+    return [str(t).strip()[len(TAGBOX_PREFIX):] for t in tokens or ()
+            if str(t).strip().startswith(TAGBOX_PREFIX)]
+
+
+def _tagbox_state(path, tokens):
+    """None when the JXL at `path` and its dc:Relation `tokens` agree: no
+    tag box and no mark, or one box whose records the one mark names; else
+    why not, in words. A box that cannot be read is a reason (fail closed)."""
+    marks = _tagbox_marks(tokens)
+    try:
+        read = _tagbox_read(path)
+    except _TagBoxError as e:
+        return f"its tag box cannot be read ({e})"
+    if read is None:
+        return (None if not marks else
+                f"its mark {TAGBOX_PREFIX}... names a tag box the file does not hold "
+                f"(removed or emptied since it was written)")
+    if not marks:
+        return (f"it holds a tag box without the mark ({TAGBOX_PREFIX}...) that names it: "
+                f"not a box this version wrote with the file")
+    if len(set(marks)) > 1:
+        return f"it carries {len(set(marks))} different {TAGBOX_PREFIX} marks"
+    if not _TAGBOX_MARK_VALUE.fullmatch(marks[0]):
+        return f"its {TAGBOX_PREFIX} mark is not one this toolkit writes"
+    if marks[0] != _tagbox_digest(read):
+        return "its tag box does not hold the tags its mark names (changed since it was written)"
+    return None
+
+
+def _tagbox_mark_problem(g, jxl_path, tokens=None):
+    """_tagbox_state of a JXL, its dc:Relation read here when the caller has
+    not (the run's cached reading, _read_creator_and_relation). Marks that
+    cannot be read are a reason: "cannot tell" keeps the file."""
+    if tokens is None:
+        try:
+            _creator, tokens = g._read_creator_and_relation(Path(jxl_path))
+        except Exception as e:
+            return f"its marks could not be read to check its tag box ({e})"
+    return _tagbox_state(jxl_path, tokens)
+
+
+def _tagbox_carry_problem(src, dst, derivative=False):
+    """None when the JXL `dst` made from the JXL `src` holds the tag box it
+    must: the source's records exactly for a re-encode or a copy, no box at
+    all for a derivative; else why not. Either box that cannot be read is a
+    reason. The marks are judged apart (_tagbox_mark_problem on `dst`)."""
+    try:
+        want = None if derivative else _tagbox_read(src)
+    except _TagBoxError as e:
+        return f"the source's tag box cannot be read ({e})"
+    try:
+        have = _tagbox_read(dst)
+    except _TagBoxError as e:
+        return f"the new file's tag box cannot be read ({e})"
+    if want is None and have is None:
+        return None
+    if have is None:
+        return "the new file lost the source's tag box (the TIFF's large tags)"
+    if want is None:
+        return ("a derivative carries a tag box" if derivative
+                else "the new file holds a tag box its source does not")
+    if have != want:
+        return "the new file's tag box does not hold the source's tags as they are"
+    return None
+
+
+def _tagbox_records(path):
+    """The records of the toolkit's tag box of the JXL at `path`: a list of
+    (code, type, bytes, "II"|"MM"), or None when the file has no such box
+    (a bare codestream has none). _TagBoxError when the box is there but is
+    not one this version can read (two of them, another marker, a digest
+    that does not match, records that do not fill it) or the file cannot be
+    read: the caller's "cannot tell", never "no box"."""
+    return _tagbox_read(path)
+
+
+def _tagbox_read(path):
+    """_tagbox_records' reading (one copy)."""
+    try:
+        with open(path, "rb") as f:
+            end = f.seek(0, 2)
+            f.seek(0)
+            if f.read(2) == b"\xff\x0a":
+                return None
+            found = []
+            for typ, pos, hdr, size in _jxl_boxes(f, end):
+                if typ != b"uuid" or size - hdr < 16:
+                    continue
+                f.seek(pos + hdr)
+                if f.read(16) == TAGBOX_UUID:
+                    found.append((pos + hdr + 16, size - hdr - 16))
+            if not found:
+                return None
+            if len(found) > 1:
+                raise _TagBoxError("the file holds two tag boxes")
+            at, length = found[0]
+            f.seek(at)
+            payload = f.read(length)
+    except OSError as e:
+        raise _TagBoxError(f"the file cannot be read ({e})") from e
+    if len(payload) != length:
+        raise _TagBoxError("the tag box is cut short")
+    if not payload.startswith(TAGBOX_MARKER):
+        raise _TagBoxError("the tag box is not of a version this one reads")
+    head_end = payload.find(b"\n", len(TAGBOX_MARKER))
+    if head_end < 0:
+        raise _TagBoxError("the tag box has no digest line")
+    digest = payload[len(TAGBOX_MARKER):head_end]
+    body = payload[head_end + 1:]
+    if hashlib.sha256(body).hexdigest().encode("ascii") != digest:
+        raise _TagBoxError("the tag box's digest does not match its records")
+    out, i, size = [], 0, _TAGBOX_RECORD.size
+    while i < len(body):
+        if i + size > len(body):
+            raise _TagBoxError("a record of the tag box is cut short")
+        code, typ, order, n = _TAGBOX_RECORD.unpack_from(body, i)
+        i += size
+        if order not in (b"II", b"MM") or i + n > len(body):
+            raise _TagBoxError("a record of the tag box is malformed")
+        out.append((code, typ, bytes(body[i:i + n]), order.decode("ascii")))
+        i += n
+    if len({c for c, _t, _r, _o in out}) != len(out):
+        raise _TagBoxError("the tag box names one tag twice")
+    return out
+
+
+def _tagbox_problem(tiff_path, page_idx, jxl_path, want=None):
+    """None when every tag of the JXL's tag box is on page `page_idx` of the
+    TIFF with the same type, count and bytes (a numeric type's values in
+    either byte order) -- and, when `want` (codes) is given, every one of
+    those is in the box; else why not, in words. A box or a TIFF that
+    cannot be read is a reason too (fail closed). The encoder's delete gate
+    asks it with `want` = the page's tags that belong in the box; the
+    decoder's TIFF is compared without it."""
+    want = set(want or ())
+    try:
+        recs = _tagbox_records(jxl_path)
+    except _TagBoxError as e:
+        return f"its tag box cannot be read ({e})"
+    if recs is None:
+        recs = []
+        if want:
+            return (f"it has no tag box for tag(s) {', '.join(map(str, sorted(want)))}")
+    box = {code: (typ, raw, order) for code, typ, raw, order in recs}
+    missing = sorted(want - set(box))
+    if missing:
+        return f"its tag box does not hold tag(s) {', '.join(map(str, missing))}"
+    if not box:
+        return None
+    try:
+        tags, bo, _n = _tiff_page_tags(tiff_path, page_idx)
+    except (_RawTiffError, OSError) as e:
+        return f"the TIFF page cannot be read to compare its tags ({e})"
+    for code in sorted(box):
+        typ, raw, order = box[code]
+        a = tags.get(code)
+        if a is None:
+            return f"tag {code} of the tag box is not on the TIFF page"
+        if a.type != typ:
+            return f"tag {code} is of type {a.type} in the TIFF, {typ} in the tag box"
+        if a.value is None:
+            return f"tag {code} is too large to compare ({a.size:,} bytes)"
+        if (_raw_canonical(a.type, bytes(a.value), bo)
+                != _raw_canonical(typ, raw, ">" if order == "MM" else "<")):
+            return f"tag {code} holds other bytes in the TIFF than in the tag box"
+    return None
+
+
+def _add_box_before_codestream(path, box: bytes) -> None:
+    """Put `box` (a whole box, header included) into the container at
+    `path` right before its first codestream box, the file rewritten
+    through a temp and os.replace (_write_box_parts). RuntimeError for a
+    bare codestream or a box chain that does not read."""
+    path = Path(path)
+    data = path.read_bytes()
+    if data[:2] == b"\xff\x0a":
+        raise RuntimeError("a bare codestream has no place for a box")
+    boxes = _box_list(data)
+    first_cs = next((i for i, b in enumerate(boxes) if b[0] in (b"jxlc", b"jxlp")), None)
+    if first_cs is None:
+        raise RuntimeError("no codestream box")
+    hdr = 16 if int.from_bytes(box[:4], "big") == 1 else 8
+    new = (bytes(box[4:8]), bytes(box[:hdr]), memoryview(box)[hdr:])
+    _write_box_parts(path, boxes[:first_cs] + [new] + boxes[first_cs:])
 
 
 def _stub_assembly(real_f, real_end, stub_path):
@@ -1306,6 +1562,12 @@ def _cjxl_bytes_per_pixel(distance, effort, buffering=None, modular=False):
 # === ICC and PNG ===
 
 ICC_PROFILE_PREFIX = "jxlphoto-iccprofile:"
+# Round 123 (U-16, the owner's decision D-4): a PNG's chunks a JXL has no
+# place for, one token per chunk (`jxlphoto-pngchunk:<type>:<base64>`), and
+# the PNG's chunk types (`jxlphoto-pngchunks:d<bits>c<colour type>:<types>`):
+# written by the transcoder's PNG -> JXL, read back by its PNG export.
+PNGCHUNK_PREFIX = "jxlphoto-pngchunk:"
+PNGCHUNKS_PREFIX = "jxlphoto-pngchunks:"
 
 # A-026 (the owner's decision #17, 2.31.1-dev9): a thumbnail page the encoder
 # left out of the JXL (a Capture One export's preview), recorded on the TIFF's
@@ -2832,16 +3094,30 @@ _INTEGER_DECODE_UNKNOWN = ("could not tell what the JXL holds (jxlinfo missing o
                            "failed, header not readable)")
 
 
+# Round 123 (the checker's N-2): the identity of an output that could not be
+# looked at. _delete_partial_if_written never deletes a file captured so:
+# "nothing there" it is not.
+_IDENTITY_UNREAD = ("unread",)
+
+
 def _capture_output_identity(write_path: Path, final_path: Path):
     """Capture (mtime_ns, size) of a pre-existing output (non-staging only).
-    Returns None for staging paths or nonexistent outputs."""
-    if write_path != final_path or not final_path.exists():
+    Returns None for staging paths or nonexistent outputs, _IDENTITY_UNREAD
+    for an output that cannot be looked at (_path_state)."""
+    if write_path != final_path:
         return None
+    state = _path_state(final_path)
+    if state == PATH_ABSENT:
+        return None
+    if state != PATH_PRESENT:
+        return _IDENTITY_UNREAD
     try:
         st = final_path.stat()
         return (st.st_mtime_ns, st.st_size)
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError:
+        return _IDENTITY_UNREAD
 
 
 def _linux_mem_available():
@@ -2903,9 +3179,12 @@ def _delete_partial_if_written(write_path: Path, final_path: Path, pre_identity)
       startup with rc!=0) -> the good pre-existing file is KEPT.
     """
     try:
+        if write_path == final_path and pre_identity == _IDENTITY_UNREAD:
+            # Round 123 (N-2): a file this run could not look at before it
+            # wrote is not known to be its own partial: kept.
+            return
         if write_path != final_path or pre_identity is None:
-            if write_path.exists():
-                write_path.unlink()
+            write_path.unlink(missing_ok=True)
             return
         st = write_path.stat()
         if (st.st_mtime_ns, st.st_size) != pre_identity:
@@ -3173,10 +3452,15 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
     # Step 3's rule: an output that was not there when the move began is never
     # replaced, whatever appears there meanwhile (_swap_into_place's rule for
     # an output planned as absent; it holds without a checker too).
-    try:
-        existed = os.path.lexists(final_path)
-    except OSError:
-        existed = False
+    # Round 123 (the checker's N-2): an output name that cannot be looked at
+    # is neither "there" nor "not there": the move does not begin.
+    _final_state = _path_state(final_path)
+    if _final_state == PATH_UNREADABLE:
+        g.logger.error(f"  MOVE FAILED, kept in staging | {write_path.name} -> "
+                       f"{final_path} | the output path cannot be looked at (access "
+                       f"denied, a drive not ready?); nothing was overwritten")
+        return False
+    existed = _final_state == PATH_PRESENT
     renamed = False          # the temp IS the staged file (one volume)
     placed = False           # the final name holds the output (step 3 done)
     compare = False
@@ -3206,7 +3490,7 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
             os.rename(str(write_path), str(tmp))
             renamed = True
         except OSError:
-            if not write_path.exists():
+            if _path_state(write_path) != PATH_PRESENT:
                 raise
             # rc8 (Fable's L4) and R3 (#12): a move to another volume is a
             # copy; the copy is compared with the staged file BEFORE the
@@ -3252,11 +3536,18 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
             g._abort_if_disk_full(final_path.parent, size)
             return False
         try:
-            landed = tmp.stat().st_size if tmp.exists() else None
+            landed = tmp.stat().st_size
         except OSError:
             landed = None
-        if landed is not None:
-            if write_path.exists():
+        # Round 123 (the checker's N-2): a staged file that cannot be looked
+        # at is not "gone": both copies stay where they are.
+        _staged = _path_state(write_path)
+        if landed is not None and _staged == PATH_UNREADABLE:
+            g.logger.error(f"    The staged file {write_path} cannot be looked at, and "
+                           f"the copy at {tmp} is left as it is: neither is removed nor "
+                           f"put in place.")
+        elif landed is not None:
+            if _staged == PATH_PRESENT:
                 try:
                     tmp.unlink()
                     g.logger.error("    Removed the copy in the destination folder; the "
@@ -7392,15 +7683,49 @@ def _staging_used_by_another_run(g, staging_dir) -> bool:
 # === Source identity and planned outputs ===
 
 
+PATH_ABSENT, PATH_PRESENT, PATH_UNREADABLE = "absent", "present", "unreadable"
+
+
+def _path_state(path) -> str:
+    """Round 122 (U-31): what is at `path`, in three words, for every check
+    that decides to WRITE OVER or DELETE a file: "absent" (nothing there:
+    FileNotFoundError, or a component of the path is a file), "present"
+    (os.stat answered; a link whose target is gone counts too: something is
+    there), "unreadable" (any other OSError -- access denied, a drive not
+    ready, a name the system refuses -- or a ValueError such as a NUL in the
+    name). `Path.exists()` and `os.path.exists` answer False for the last
+    case (the first raises on some errors, the second never), and a
+    "nothing there" that is really "cannot look" let a run write over a file
+    it could not see or say a source was gone. A caller treats "unreadable"
+    as the file's error or a KEEP, never as "absent"."""
+    try:
+        os.stat(path)
+        return PATH_PRESENT
+    except (FileNotFoundError, NotADirectoryError):
+        try:
+            os.lstat(path)          # a link whose target is gone: still a name
+            return PATH_PRESENT
+        except (FileNotFoundError, NotADirectoryError):
+            return PATH_ABSENT
+        except (OSError, ValueError):
+            return PATH_UNREADABLE
+    except (OSError, ValueError):
+        return PATH_UNREADABLE
+
+
 def _record_source_identity(g, path) -> None:
     """Remember a source's (size, mtime_ns) before this run reads it. The
-    first record wins: a multi-page file is read page by page."""
+    first record wins: a multi-page file is read page by page. Round 122
+    (U-31): a stat that fails records None, "not read", which
+    _source_changed_since_read answers as changed (it used to record nothing,
+    the answer of a source this run never read: not changed)."""
     key = os.path.normcase(os.path.abspath(str(path)))
     if key in g._source_identity:
         return
     try:
         st = os.stat(path)
-    except OSError:
+    except (OSError, ValueError):
+        g._source_identity[key] = None
         return
     g._source_identity[key] = (st.st_size, st.st_mtime_ns)
 
@@ -7408,15 +7733,19 @@ def _record_source_identity(g, path) -> None:
 def _source_changed_since_read(g, path) -> bool:
     """Is the file at `path` no longer the one this run recorded before
     reading it (rewritten, re-exported or replaced since)? A vanished file
-    counts as changed. A source this run never recorded (an already-archived
-    one admitted by --delete-skipped, which was never read) returns False:
-    its own proof lives elsewhere in the gate."""
-    rec = g._source_identity.get(os.path.normcase(os.path.abspath(str(path))))
-    if rec is None:
+    counts as changed, and so does one whose record could not be made
+    (round 122, U-31: its stat failed). A source this run never recorded (an
+    already-archived one admitted by --delete-skipped, which was never read)
+    returns False: its own proof lives elsewhere in the gate."""
+    key = os.path.normcase(os.path.abspath(str(path)))
+    if key not in g._source_identity:
         return False
+    rec = g._source_identity[key]
+    if rec is None:
+        return True
     try:
         st = os.stat(path)
-    except OSError:
+    except (OSError, ValueError):
         return True
     return (st.st_size, st.st_mtime_ns) != rec
 
@@ -8957,6 +9286,34 @@ def _orient_upright(a, orientation):
     return a
 
 
+# Round 122 (U-30, the owner's D-7 of 2026-12-09, "more margin"): the PSNR a
+# lossy round trip must reach, by the distance it was encoded at -- one table
+# for the masters: the encoder's and the recompressor's checks (the
+# transcoder's JPEG/PNG conversions keep VERIFY_LOSSY_MIN_PSNR). Measured on 107 real
+# pages (the battery's TIFF fixtures, cjxl 0.13): the lowest PSNR was 39.9 dB
+# at d=0.1 (an 8-bit grainy film scan), 32.8 at 0.25, 29.4 at 0.5 and 27.9 at
+# 1.0. Each bound is "at most this distance". Above the last one, and for a
+# distance that is not known, the script's VERIFY_LOSSY_MIN_PSNR alone; the
+# floor is never below that setting.
+_LOSSY_PSNR_FLOORS = ((0.1, 32.0), (0.25, 25.0), (0.5, 22.0), (1.0, 20.0))
+
+
+def _lossy_psnr_floor(g, distance) -> float:
+    """The dB floor of a lossy round trip at `distance` (_LOSSY_PSNR_FLOORS,
+    never below g.VERIFY_LOSSY_MIN_PSNR)."""
+    setting = float(g.VERIFY_LOSSY_MIN_PSNR)
+    try:
+        d = float(distance)
+    except (TypeError, ValueError):
+        return setting
+    if d != d:                                   # NaN: not known
+        return setting
+    for bound, db in _LOSSY_PSNR_FLOORS:
+        if d <= bound + 1e-9:
+            return max(setting, db)
+    return setting
+
+
 def _compare_stats(g, src, dec):
     """(source mean, decoded mean, MSE), accumulated over row blocks."""
     return _pixel_stats(src, dec, g._VERIFY_CHUNK_ROWS)
@@ -9048,7 +9405,7 @@ _VERIFIER_UNITS = (
     "IFD0", "ExifIFD", "GPS", "Interop", "MakerNotes",
     "XMP-dc", "XMP-xmp", "XMP-crs", "XMP-photoshop", "XMP-exif", "XMP-tiff",
     "XMP-aux", "XMP-xmpMM", "XMP-iptcCore", "XMP-unknown",
-    "IPTC", "Photoshop", "ICC", "tifftag", "pages", "tokens",
+    "IPTC", "Photoshop", "ICC", "tifftag", "tag box", "pages", "tokens",
     "JPEG segment", "PNG chunk", "EXIF",
 )
 
@@ -9139,6 +9496,13 @@ _DERIVED_TOKENS_MAY_CHANGE = {
                                   "(round 118)", None),
     ("tokens", "jxlphoto-extrasamples"): ("a derivative leaves a scanner's IR channel out "
                                           "(#695)", "if_ir"),
+    # Round 123 (U-17, the owner's D-9 b): a derivative never carries the
+    # master's tag box (_carry_source_boxes); only a tag that came from that
+    # box -- a tag whose TOKEN is lost still shows.
+    ("tifftag", "*"): ("a derivative does not carry the master's tag box (round 123)",
+                       "if_lost_tag_box"),
+    ("tokens", "jxlphoto-tagbox"): ("the mark of the master's tag box, which a derivative "
+                                    "does not carry (round 123)", None),
 }
 
 # Per route: (group, key) -> (reason, condition). A key "*" covers the group.
@@ -11403,11 +11767,13 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                                            "jxlphoto-extrasamples") or ())}
 
     padding = False                          # set once the source's EXIF is read (N-3)
+    src_boxed = set()                        # codes of the source's tag box (round 123)
 
     def add(group, key, kind, detail):
         if kind != "unread" and allowed(group, key, dict(
                 conds, if_lost=kind == "lost",
-                if_lost_padding=kind == "lost" and padding and str(key) == "59932")):
+                if_lost_padding=kind == "lost" and padding and str(key) == "59932",
+                if_lost_tag_box=kind == "lost" and str(key) in src_boxed)):
             return
         diffs.append((group, str(key), kind, detail))
 
@@ -11467,6 +11833,29 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
     dtt = _tifftag_tokens(dtokens) if dkind == "jxl" else {}
     for bad in (stt.pop(None, []) + dtt.pop(None, [])):
         add("tifftag", bad[:40], "unread", "a jxlphoto-tifftag token that does not parse")
+    # Round 123 (U-17, D-9 b): the tags of the toolkit's tag box are compared
+    # like the tokens (a tag of the TIFF page in neither is lost; one written
+    # back with other bytes is changed). A box that cannot be read: unread.
+    # A box and its jxlphoto-tagbox mark that do not agree (_tagbox_state:
+    # one without the other, or other records than the mark names): changed.
+    for label, kind, path, tt, toks in (("src", skind, src, stt, stokens),
+                                        ("dst", dkind, dst, dtt, dtokens)):
+        if kind != "jxl":
+            continue
+        try:
+            _recs = _tagbox_records(path)
+        except _TagBoxError as e:
+            add("tag box", label, "unread", str(e))
+            continue
+        _why = _tagbox_state(path, toks)
+        if _why:
+            add("tag box", f"{label} mark", "changed", _why)
+        for _code, _typ, _raw, _order in _recs or ():
+            if _code in tt:
+                add("tag box", _code, "changed", "the tag is in a token AND in the tag box")
+            tt[_code] = (_typ, _raw_canonical(_typ, _raw, ">" if _order == "MM" else "<"))
+            if label == "src":
+                src_boxed.add(str(_code))
 
     def comparable_ifd0(dirs, kind, bo):
         out = {}
@@ -11578,7 +11967,7 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             if dkind == "jxl":
                 got = dtt.get(code)
                 if got is None:
-                    add(group, code, "lost", f"{a.size} bytes, no jxlphoto-tifftag token")
+                    add(group, code, "lost", f"{a.size} bytes, no jxlphoto-tifftag token, not in the tag box")
                 elif got[1] != want:
                     add(group, code, "changed", "the token holds other bytes")
             elif dkind == "tiff":
@@ -11757,6 +12146,45 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             continue
         for item in items or ():
             add(group, str(item)[:60], "lost" if lost else "added", str(item))
+
+    # Round 123 (U-16): a PNG's chunks ride as tokens. The JXL holds every
+    # token its PNG gives (_png_chunk_plan), and a faithful PNG export holds
+    # every chunk its JXL's tokens carry -- and no colour chunk its PNG did not
+    # have (_png_chunk_round_trip_problems). The transcoder's helpers, read
+    # through g like _png_left_out.
+    _plan_of = getattr(g, "_png_chunk_plan", None)
+    _tokens_of = getattr(g, "_png_chunk_tokens_of", None)
+    _round_trip = getattr(g, "_png_chunk_round_trip_problems", None)
+    if skind == "png" and dkind == "jxl" and _plan_of and _tokens_of:
+        try:
+            want, want_layout, _left = _plan_of(Path(src))
+            have_layout, have = _tokens_of(dtokens)
+        except Exception as e:
+            add("PNG chunk", "tokens", "unread", f"cannot be read ({type(e).__name__}: {e})")
+        else:
+            have = list(have)
+            for k, d in want:
+                if (k, d) in have:
+                    have.remove((k, d))
+                else:
+                    add("PNG chunk", k, "lost", f"{len(d)} bytes, not in the JXL's tokens")
+            for k, d in have:
+                add("PNG chunk", k, "added", f"{len(d)} bytes the PNG does not hold")
+            if have_layout is None:
+                add("PNG chunk", "layout", "lost", "no " + PNGCHUNKS_PREFIX + " token")
+            elif want_layout != "d%dc%d:%s" % (have_layout[0], have_layout[1],
+                                                 ",".join(have_layout[2])):
+                add("PNG chunk", "layout", "changed", f"{want_layout} -> {have_layout}")
+    elif (route == "jxl->png" and skind == "jxl" and dkind == "png"
+            and _round_trip
+            and any(t.startswith(PNGCHUNKS_PREFIX) for t in stokens)):
+        try:
+            problems = _round_trip(stokens, Path(src), Path(dst))
+        except Exception as e:
+            add("PNG chunk", "tokens", "unread", f"cannot be read ({type(e).__name__}: {e})")
+        else:
+            for k, kind, detail in problems:
+                add("PNG chunk", k, kind, detail)
 
     # --- b. the readings, group by group: every key either side holds.
     def empty(v):

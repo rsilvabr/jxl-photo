@@ -315,16 +315,24 @@ def test_620_photoshop_resources_tag_alone_does_not_block(tmp_path):
 
 
 @needs_tools
-def test_620_oversized_private_tag_keeps_the_source(tmp_path):
+def test_620_oversized_private_tag_keeps_the_source(tmp_path, monkeypatch):
+    """Round 123 (U-17, the owner's D-9 b): a private tag over 4 KB rides in
+    the tag box, so the TIFF goes; one over PRIVATE_TAG_BOX_MAX_BYTES (64 MB,
+    lowered here) still keeps it."""
     d = _folder(tmp_path)
     data = os.urandom(5000)
     src = _tif16(d / "big tag (2).tif", extratags=[(50000, 7, len(data), data, True)])
+    m = _script_module("jxl_tiff_encoder")
+    monkeypatch.setattr(m, "PRIVATE_TAG_BOX_MAX_BYTES", 4999)
+    assert "private TIFF tag too large to carry" in (_held_by_encoder(src) or "")
+    monkeypatch.setattr(m, "PRIVATE_TAG_BOX_MAX_BYTES", 5000)
+    assert not _held_by_encoder(src)
     rc, out = _enc(tmp_path, d, "--mode", "1", "--distance", "0",
                    "--delete-source", "--delete-confirm-off")
     assert rc == 0, out
-    assert _only(d, "*.jxl").exists()
-    assert src.exists(), out
-    assert "KEEP source" in out, out
+    jxl = _only(d, "*.jxl")
+    assert [(c, len(r)) for c, _t, r, _o in m._common._tagbox_records(jxl)] == [(50000, 5000)]
+    assert not src.exists(), out
 
 
 @needs_tools

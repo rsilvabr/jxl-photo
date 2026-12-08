@@ -168,19 +168,24 @@ def test_recompressed_master_still_carries_them(tmp_path):
 
 
 @needs_tools
-def test_an_oversized_private_tag_keeps_none_of_the_page(tmp_path):
-    """All or nothing: a header tag without its big partner is worse than
-    neither (Affinity's 51168 + a 230 MB 51169)."""
+def test_a_large_private_tag_rides_in_the_tag_box_beside_its_partner_token(tmp_path):
+    """Round 123 (U-17): Affinity's 51168 header rides as a token and its
+    5000-byte 51169 in the tag box, both carried. (All or nothing above
+    PRIVATE_TAG_BOX_MAX_BYTES: test_crossfix_r123_tag_box.py.)"""
     d = tmp_path / HOSTILE
     (d / "jxl").mkdir(parents=True)
     src = d / "affinity (1).tif"
     _scan(src, software="Affinity Photo", ir=False,
           private=[(51168, b"\x00\xffKS" + bytes(106)), (51169, bytes(5000))])
+    # Round 123 (U-17): a 5000-byte 51169 rides in the tag box now, its
+    # partner as a token; all or nothing holds at PRIVATE_TAG_BOX_MAX_BYTES
+    # (tests/test_crossfix_r123_tag_box.py lowers it in process).
     log = _run(tmp_path, "jxl_tiff_encoder.py", src, d / "jxl", "--distance", "0",
                "--effort", "3", "--no-preflight")
-    assert "private TIFF tags are not kept" in log and "51169" in log
+    assert "private TIFF tags are not kept" not in log, log[-2000:]
     rel, _h = _relation(d / "jxl" / "affinity (1).jxl")
-    assert not any(t.startswith("jxlphoto-tifftag:") for t in rel), rel
+    assert [t.split(":")[1] for t in rel if t.startswith("jxlphoto-tifftag:")] == ["51168"]
+    assert [code for code, *_ in enc._tagbox_records(d / "jxl" / "affinity (1).jxl")] == [51169]
 
 
 @needs_tools

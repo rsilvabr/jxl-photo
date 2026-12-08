@@ -383,7 +383,13 @@
   the block is replaced by the copy by name (`-XMP= -tagsfromfile <src>
   -xmp:all`) and everything after the copy runs again, else the file's
   error -- before that, the markers were missing and the codesum check
-  failed the file. A lossy JPEG → JXL also writes the JPEG's IPTC record as
+  failed the file. Since 2.31.1-dev23 (round 121's check M-1, N-2) a
+  block ExifTool REFUSES ("Invalid XMP": NULs, text that is not XML, a cut
+  packet) or cannot read back is copied by name the same way (INFO `XMP
+  copied by name`), "Invalid XMP"/"Error parsing XMP" count as a skipped
+  write, and the dc:Relation marks of the last command are read back
+  (`_marks_not_written`). `--compress-metadata` makes that command's boxes
+  Brotli (`_compress_api`, N-1). A lossy JPEG → JXL also writes the JPEG's IPTC record as
   `jxlphoto-tifftag:33723:7:<hex>` (`_iptc_token_lines`) and a profile cjxl
   turned into an enum as `jxlphoto-iccprofile` (`_icc_token_lines`,
   `_header_fields(...)["icc"] is False`). The #639 retry (`_CJXL_STRIP_EXIF`,
@@ -1221,6 +1227,75 @@ changes first.
   check: same order of checks, same lines; a source's check still comes before
   its own delete. A check that raises keeps its own source ("the check itself
   failed") and the loop goes on judging the others.
+- **A path is absent, present or cannot be looked at (`_path_state`, round
+  122, 2.31.1-dev23).** `os.path.exists` (and `Path.exists` up to 3.11)
+  says False on ANY error, so a file held or denied read as "not there" and
+  a guard waved its overwrite through. Every function that decides to
+  write over, swap, skip or delete asks `_path_state` (common:
+  `_PATH_ABSENT`/`_PATH_PRESENT`/`_PATH_UNREADABLE` in each backend, private
+  names: the settings doc test reads the public ones as settings) and
+  treats "unreadable" as the file's error or a KEEP, never as absent;
+  `tests/test_crossfix_r122_counters_residues.py` lists those functions
+  (`_DECIDERS`) and refuses an `.exists()` in them — a new decider goes in
+  that list. A temp of the run's own is removed with
+  `unlink(missing_ok=True)`, not `exists()` first. A staged output gone
+  when its folder leaves staging is an ERROR (`STAGING FILE MISSING`,
+  #978), counted like a failed move.
+- **A PNG's chunks ride as tokens (round 123, U-16, the owner's D-4).** A
+  PNG → JXL writes `jxlphoto-pngchunks:d<bits>c<type>:<types>` and one
+  `jxlphoto-pngchunk:<type>:<base64>` per colour chunk (sRGB, gAMA, cHRM,
+  cICP) and per chunk a JXL has no place for (pHYs, tIME, sBIT, bKGD, a
+  text chunk that is not EXIF/XMP) up to `_PNG_TOKEN_BUDGET` (4096) bytes
+  (`_png_chunk_plan`, the transcoder's `_PNG_CHUNK_POLICY`); a faithful PNG
+  export puts them back and drops djxl's colour chunks the PNG did not have
+  (`_restore_png_chunks`, right after `_drop_djxl_png_profiles`, before
+  `_copy_metadata`); the verifier compares both ways (common,
+  `_png_chunk_round_trip_problems`) and the 16-bit PNG export's delete gate
+  keeps a JXL whose chunks did not all come back. Dropped from every other
+  export, every derivative, the decoder's TIFF and the encoder's master;
+  carried by a recompressor re-encode.
+- **The tag box (round 123, U-17, the owner's D-9 b).** A TIFF page's
+  private tags over `PRIVATE_TAG_MAX_BYTES` (4 KB) and its Photoshop block
+  (34377) over 4 KB ride in ONE `uuid` box of the master (`TAGBOX_UUID`,
+  payload `jxlphoto-tifftags:v1:<sha256>\n` + records code/type/order/bytes,
+  `_tagbox_bytes`/`_tagbox_records`, common), up to
+  `PRIVATE_TAG_BOX_MAX_BYTES` (64 MiB) each (`_boxed_tiff_tags`; never
+  33723, layers 37724, pointers, `_PRIVATE_TAG_SKIP`; none of the private
+  tags when one is over the box limit). Written on the stub (or after the
+  fallback's reorder) and checked after the integrity check
+  (`_tagbox_problem`); the encoder's gate keeps the TIFF when the box is
+  missing, unreadable or differs (`_tag_box_keep_reason`), the decoder writes
+  the records back (`_tagbox_tifftags`, a bad box = the group's error) and
+  keeps a JXL whose TIFF lacks them (`_tag_box_not_in_tiff`). The verifier
+  merges the box into the tifftag comparison (unit `tag box`; two copies of
+  one code = `changed`); `_carry_source_boxes` keeps it on a re-encode and
+  drops it for a derivative (`_DERIVED_TOKENS_MAY_CHANGE`'s
+  `if_lost_tag_box`: only the box's tags may go). A-030's 33723 token is
+  taken out of a Photoshop block only when the box cannot carry it.
+  **The box's mark (after the round's check, B-1/M-1/M-2):** the encoder
+  writes `jxlphoto-tagbox:<sha256 of the records>` (`TAGBOX_PREFIX`,
+  `_tagbox_mark`) with the box, in `_INTERNAL_RELATION_PREFIXES`; the
+  decoder's `_is_internal_marker`, every derivative's and every export's drop
+  list take it out. Box and mark must agree (`_tagbox_state`: none of either,
+  or ONE valid mark equal to the box's digest), read by EVERY gate that
+  decodes, replaces, recompresses or deletes: `_tagbox_mark_problem` (the
+  encoder after its integrity check and in `_tag_box_keep_reason`; the
+  decoder's `_tagbox_why`, from this run's marker batch), the recompressor's
+  `_tagbox_carry_problem` + mark after the last change, in
+  `_replace_in_place` and `_gate_cheap_checks`, the transcoder's
+  `_lossy_decode_keep_reason` (a 16-bit PNG never deletes a master with a
+  box or mark at all), the verifier (group `tag box`, `src/dst mark`). A
+  new reader of the box asks `_tagbox_state` too. The decoder compares the
+  box with the TIFF page the JXL was WRITTEN into (`_tagbox_file_page`, N-5),
+  never any page. `exiftool -all=` removes box AND mark: nothing of the tags
+  is left in such a JXL; the encoder's overwrite guard and gate keep its TIFF.
+- **The lossy PSNR floor goes by the distance (round 123, U-30, the owner's
+  D-7).** `_LOSSY_PSNR_FLOORS` (common, ONE table): 32 dB up to d=0.1, 25 up
+  to 0.25, 22 up to 0.5, 20 up to 1.0 and above; `_lossy_psnr_floor(g, d)`
+  never goes below `VERIFY_LOSSY_MIN_PSNR`. The encoder's
+  `_verify_roundtrip_page` (unless a `min_psnr` is passed: the adopt scan's
+  `ADOPT_MIN_PSNR`) and the recompressor's `_verify_roundtrip_jxl` read it;
+  the transcoder keeps the setting alone.
 - **"Cannot tell" is not "no marker" (#563).** `_read_source_markers_batch`
   (parity-pinned in the four backends) marks a file whose batch failed,
   stalled or returned no entry with `unread: True`; its src/srcsum stay None.

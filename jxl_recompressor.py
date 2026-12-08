@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev22"
+TOOLKIT_VERSION = "2.31.1-dev23"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -181,6 +181,13 @@ def _record_source_identity(*a, **k): return _common._record_source_identity(_G,
 
 
 def _source_changed_since_read(*a, **k): return _common._source_changed_since_read(_G, *a, **k)
+
+
+# Round 122 (U-31): what is at a path a write or a delete decides on --
+# absent, present or unreadable (never "absent" for a path it cannot see).
+_path_state = _common._path_state
+_PATH_ABSENT, _PATH_PRESENT = _common.PATH_ABSENT, _common.PATH_PRESENT
+_PATH_UNREADABLE = _common.PATH_UNREADABLE
 
 
 _changed_since = _common._changed_since
@@ -737,6 +744,9 @@ VERIFY_ROUNDTRIP = True
 # PSNR sanity floors below. Needs djxl, numpy and imagecodecs.
 VERIFY_LOSSY_MIN_MEAN_RATIO = 0.7
 VERIFY_LOSSY_MIN_PSNR = 20.0
+# The lowest PSNR floor (dB). Since 2.31.1-dev23 (round 122, the owner's D-7)
+# the new encode's distance raises it: 32 dB up to d=0.1, 25 up to 0.25, 22
+# up to 0.5, 20 up to 1.0 (_LOSSY_PSNR_FLOORS in jxl_photo_common.py).
 
 DELETE_SKIPPED = False
 # Also delete sources whose output already existed (archive interrupted between
@@ -1364,8 +1374,12 @@ def _sweep_swap_leftovers(finals) -> None:
             except OSError:
                 continue
             page = Path(folder) / m.group("page")
+            # Round 122 (U-31): the page's state decides a delete -- never
+            # "missing" for a page that cannot be looked at.
+            _page_state = _path_state(page)
             try:
-                same = page.exists() and os.path.samefile(e.path, str(page))
+                same = (_page_state == _PATH_PRESENT
+                        and os.path.samefile(e.path, str(page)))
             except OSError:
                 same = False
             if same:
@@ -1376,7 +1390,11 @@ def _sweep_swap_leftovers(finals) -> None:
                 except OSError as exc:
                     logger.warning(f"Could not remove {e.path}, a second name of "
                                    f"{page.name} ({exc})")
-            elif page.exists():
+            elif _page_state == _PATH_UNREADABLE:
+                logger.warning(f"{e.path} was left by an interrupted in-place "
+                               f"recompression and {page.name} cannot be looked at: "
+                               f"both kept, check them")
+            elif _page_state == _PATH_PRESENT:
                 logger.warning(f"{e.path} is the original of {page.name}, kept by an "
                                f"in-place recompression that was interrupted: "
                                f"{page.name} is its re-encode. If the pages of that "
@@ -2337,6 +2355,9 @@ def _decode_jxl_for_verify(*a, **k): return _common._decode_jxl_for_verify(_G, *
 def _compare_stats(*a, **k): return _common._compare_stats(_G, *a, **k)
 
 
+def _lossy_psnr_floor(*a, **k): return _common._lossy_psnr_floor(_G, *a, **k)
+
+
 def _verify_roundtrip_jxl(src_jxl: Path, out_jxl: Path, src_distance,
                           new_distance: float):
     """Does `out_jxl` really hold what `src_jxl` held?
@@ -2379,8 +2400,11 @@ def _verify_roundtrip_jxl(src_jxl: Path, out_jxl: Path, src_distance,
     detail = f"mean ratio {ratio:.3f}, PSNR {psnr:.1f} dB"
     if not (lo <= ratio <= hi):
         return False, f"{detail} — brightness is not the source's"
-    if psnr < VERIFY_LOSSY_MIN_PSNR:
-        return False, f"{detail} — below the {VERIFY_LOSSY_MIN_PSNR} dB floor"
+    # Round 122 (U-30, the owner's D-7): the floor of the new encode's
+    # distance (_lossy_psnr_floor), never below VERIFY_LOSSY_MIN_PSNR.
+    floor = _lossy_psnr_floor(new_distance)
+    if psnr < floor:
+        return False, f"{detail} — below the {floor} dB floor"
     return True, detail
 
 
@@ -2393,8 +2417,9 @@ def _would_skip(jxl_path: Path, final_path: Path) -> bool:
     destructive option no longer promises deletions the run performs only for
     outputs it actually (re)writes. Skips that --delete-skipped widens are
     counted again by the caller.
+    Round 122 (U-31): an output that cannot be looked at is no skip.
     """
-    if not final_path.exists():
+    if _path_state(final_path) != _PATH_PRESENT:
         return False
     if OVERWRITE is False:
         return True
@@ -3007,6 +3032,9 @@ _codesum_tokens_of = _common._codesum_tokens_of
 def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
 def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
 def _own_codesum_problem(*a, **k): return _common._own_codesum_problem(_G, *a, **k)
+TAGBOX_PREFIX = _common.TAGBOX_PREFIX
+_tagbox_carry_problem = _common._tagbox_carry_problem
+def _tagbox_mark_problem(*a, **k): return _common._tagbox_mark_problem(_G, *a, **k)
 # Round 117 (U-29): the metadata verifier, in report mode (common).
 def _metadata_diff(*a, **k): return _common._metadata_diff(_G, *a, **k)
 def _metadata_check(*a, **k): return _common._metadata_check(_G, *a, **k)
@@ -3945,7 +3973,9 @@ def _derivative_metadata_args(jxl_path: Path, converted: bool = True,
     creator, tokens = _read_creator_and_relation(jxl_path)
     # Round 115: the master's integrity record names ITS codestream; the
     # derivative gets its own (convert_one).
-    drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, CODESUM_PREFIX)
+    # Round 123: a derivative carries no tag box (_carry_source_boxes), so
+    # not its mark either.
+    drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, CODESUM_PREFIX, TAGBOX_PREFIX)
     if converted:
         drop = drop + (ICC_PROFILE_PREFIX,)
     if _extrasamples_not_alpha(tokens):
@@ -4148,7 +4178,17 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
 
         # Captured BEFORE any write: without staging the output IS written at
         # final_path, so checking existence afterwards would always read True.
-        existed_before = final_path.exists()
+        # Round 122 (U-31): an output whose state cannot be read is the file's
+        # error, nothing written (never "absent").
+        _out_state = _path_state(final_path)
+        if _out_state == _PATH_UNREADABLE:
+            logger.error(f"[{n}/{total}] ERROR | {jxl_path.name} | the existing output "
+                         f"{final_path.name} cannot be looked at (access denied?): "
+                         f"nothing was written and the source is kept")
+            return (str(jxl_path), "error",
+                    f"the existing output {final_path.name} cannot be looked at: "
+                    f"nothing written, source kept")
+        existed_before = _out_state == _PATH_PRESENT
 
         # Round 115 (U-04): nothing is made from a master whose codestream is
         # not the one its integrity record names (a bit changed in a lossless
@@ -4464,6 +4504,14 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
             _cs_own = _own_codesum_problem(write_path)
             if _cs_own:
                 raise RuntimeError(_cs_own)
+            # Round 123 (the checker's M-1): a re-encode holds its source's
+            # tag box as it was and the mark that names it; a derivative
+            # holds neither. Otherwise the file's error: nothing is replaced
+            # or deleted on the strength of it.
+            _tb_why = (_tagbox_carry_problem(jxl_path, write_path, DERIVATIVE)
+                       or _tagbox_mark_problem(write_path))
+            if _tb_why:
+                raise RuntimeError(f"the tag box: {_tb_why}")
             # Round 117 (U-29, report mode): what the new file carries of its
             # source, tag by tag: one INFO line, no verdict (round 124).
             _metadata_check(jxl_path, write_path,
@@ -4605,6 +4653,11 @@ def process_group(items, workers: int):
             return
         # Round 115: what replaces the only copy names its own codestream.
         _cs_own = _own_codesum_problem(it["write"])
+        # Round 123 (the checker's M-1): and holds its tag box and mark.
+        if not _cs_own:
+            _cs_own = _tagbox_carry_problem(it["src"], it["write"])
+            _cs_own = _cs_own or _tagbox_mark_problem(it["write"])
+            _cs_own = _cs_own and f"the tag box: {_cs_own}"
         if _cs_own:
             _discard_in_place_temp(it)
             results[src_str] = ("error", str(final_path))
@@ -4635,8 +4688,7 @@ def process_group(items, workers: int):
                 logger.error(f"  REPLACE FAILED, original kept | "
                              f"{final_path.name} | {e}")
                 try:
-                    if dest_tmp.exists():
-                        dest_tmp.unlink()
+                    dest_tmp.unlink(missing_ok=True)
                 except OSError:
                     pass
                 moved = False
@@ -5279,7 +5331,7 @@ def _foreign_overwrite_refusals(items):
     targets = [it for it in items
                if not it["in_place"]
                and _action_runs(it["action"])
-               and it["final"].exists()
+               and _path_state(it["final"]) != _PATH_ABSENT
                and not _would_skip(it["src"], it["final"])]
     if not targets:
         return []
@@ -5458,7 +5510,7 @@ def _gate_cheap_checks(it, status, final_path, processed_this_run, prov):
     if _source_changed_since_read(src):
         return False, ("source changed since this run read it (re-exported or rewritten "
                        "during the run?) — its current version was never archived"), False
-    if not final_path.exists():
+    if _path_state(final_path) != _PATH_PRESENT:
         return False, "output missing", False
     if _replaced:
         return False, _replaced, False                       # #618
@@ -5482,6 +5534,12 @@ def _gate_cheap_checks(it, status, final_path, processed_this_run, prov):
         _cs_why = _codesum_refusal(src)
         if _cs_why:
             return False, f"the source: {_cs_why}", False
+    # Round 123 (the checker's M-1): the output holds the source's tag box as
+    # it was, with the mark that names it (a box that cannot be read, a mark
+    # without its box or a box without its mark keeps the source).
+    _tb_why = _tagbox_carry_problem(src, final_path) or _tagbox_mark_problem(final_path)
+    if _tb_why:
+        return False, f"the tag box: {_tb_why}", False
     if _origin_unread_of(src):
         # rc8 (Fable's W3): the re-encode got no jxlphoto-origin, and only
         # this file can give it one; a page kept so keeps its group.
@@ -5611,8 +5669,8 @@ def _delete_gate(items, results, promoted, workers=1):
                     if DELETE_SKIPPED
                     and results.get(str(it["src"]), ("error",))[0] == "skipped"
                     and it["action"] == "convert"
-                    and Path(results.get(str(it["src"]),
-                                          ("error", str(it["final"])))[1]).exists()]
+                    and _path_state(Path(results.get(str(it["src"]),
+                                          ("error", str(it["final"])))[1])) == _PATH_PRESENT]
     _prov_info = {}
     if _prov_needed:
         _prov_paths = []
@@ -7203,7 +7261,8 @@ def main():
     derived_refused = []
     if DERIVATIVE:
         existing = [it for it in items
-                    if it["action"] in ("convert",) and it["final"].exists()]
+                    if it["action"] in ("convert",)
+                    and _path_state(it["final"]) != _PATH_ABSENT]
         # The up-to-date ones skipped above were judged on the same rules.
         _n_unrecorded = n_derived_unrecorded
         _n_better = n_derived_better
@@ -7253,7 +7312,7 @@ def main():
             and _run_collapses_structure(args.mode, args.output, args.input)):
         existing = [it for it in items
                     if _action_runs(it["action"]) and not it["in_place"]
-                    and it["final"].exists()]
+                    and _path_state(it["final"]) != _PATH_ABSENT]
         if existing:
             marker_info = _read_source_markers_batch(
                 [it["final"] for it in existing] + [it["src"] for it in existing])
@@ -7335,7 +7394,8 @@ def main():
         _dry_prov_ok = {}
         if DELETE_SOURCE and DELETE_SKIPPED:
             _sk = [it for it in _plan if _plan_item_would_skip(it)
-                   and it["action"] == "convert" and it["final"].exists()]
+                   and it["action"] == "convert"
+                   and _path_state(it["final"]) != _PATH_ABSENT]
             if _sk:
                 _pm = _read_source_markers_batch(
                     [it["final"] for it in _sk] + [it["src"] for it in _sk])
@@ -7419,7 +7479,7 @@ def main():
                 return True
             if not _would_skip(it["src"], it["final"]):
                 return True
-            if DELETE_SKIPPED and it["final"].exists():
+            if DELETE_SKIPPED and _path_state(it["final"]) != _PATH_ABSENT:
                 return True
         return False
 

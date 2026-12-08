@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev22"
+TOOLKIT_VERSION = "2.31.1-dev23"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -6894,7 +6894,9 @@ class InteractiveMenu:
         fails)."""
         config = self.config
         _n_presets = len(config.config.presets or {})
-        _bak = config.config_path.with_name(config.config_path.name + ".bak")
+        # Round 122 (U-34): never over an earlier copy -- .bak, then .bak2,
+        # .bak3, ... the first name that is free.
+        _bak = _free_backup_name(config.config_path)
         _what = (f"This erases all saved settings, {_n_presets} preset(s) and the "
                  f"memory of the last jobs. A copy of the file is kept as {_bak}.")
         self.ui.markup(f"[red]{_rich_safe(_what)}[/red]", f"\n{_what}")
@@ -6905,12 +6907,13 @@ class InteractiveMenu:
             return False
         try:
             if config.config_path.exists():
-                shutil.copy2(str(config.config_path), str(_bak))
+                _bak = _copy_to_free_backup(config.config_path)
                 config.config_path.unlink()
                 if RICH_AVAILABLE and console:
-                    console.print("[green]✓ Settings erased![/green]")
+                    console.print(f"[green]✓ Settings erased![/green] "
+                                  f"(copy: {_rich_safe(str(_bak))})")
                 else:
-                    print("✓ Settings erased!")
+                    print(f"✓ Settings erased! (copy: {_bak})")
             config.config = ToolConfig()
             config.save_config()
         except Exception as e:
@@ -14875,6 +14878,38 @@ def _clear_read_only(path) -> None:
         pass
 
 
+def _free_backup_name(path) -> Path:
+    """Round 122 (U-34): <path>.bak, else <path>.bak2, .bak3, ... -- the first
+    name nothing holds (a name that cannot be looked at is not free)."""
+    path = Path(path)
+    n = 1
+    while True:
+        cand = path.with_name(path.name + (".bak" if n == 1 else f".bak{n}"))
+        if _common._path_state(cand) == _common.PATH_ABSENT:
+            return cand
+        n += 1
+
+
+def _copy_to_free_backup(path) -> Path:
+    """Copy `path` to the first free backup name, created exclusively (a copy
+    that appeared meanwhile is never written over). Raises OSError."""
+    path = Path(path)
+    data = path.read_bytes()
+    for _attempt in range(100):
+        cand = _free_backup_name(path)
+        try:
+            with open(cand, "xb") as f:
+                f.write(data)
+        except FileExistsError:
+            continue
+        try:
+            shutil.copystat(str(path), str(cand))
+        except OSError:
+            pass
+        return cand
+    raise OSError(f"no free backup name for {path.name}")
+
+
 def _rmtree_force(path) -> None:
     """shutil.rmtree that also removes read-only entries: ExifTool's zip
     extracts its folders read-only, and Windows refuses to remove those."""
@@ -14949,7 +14984,11 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
             return vdir
     opener = opener or urllib.request.urlopen
     request = urllib.request.Request(spec["url"], headers={"User-Agent": "jxl-photo-setup"})
-    part, archive = base / (spec["archive"] + ".part"), base / spec["archive"]
+    # Round 122 (U-34): every file and folder this setup writes in `base`
+    # has a name made for it here (mkstemp/mkdtemp) and is the only thing it
+    # removes: a file the user keeps there under the archive's name, its
+    # ".part" or the version's ".tmp" is never replaced nor deleted.
+    part = None
     try:
         response = opener(request, timeout=300)
     except Exception as e:
@@ -14976,7 +15015,10 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
         base.mkdir(parents=True, exist_ok=True)
         done, shown_at, shown_pct = 0, time.monotonic(), 0
         try:
-            with open(part, "wb") as f:
+            _fd, _part_name = tempfile.mkstemp(prefix=f".{spec['archive']}.",
+                                               suffix=".part", dir=str(base))
+            part = Path(_part_name)
+            with os.fdopen(_fd, "wb") as f:
                 while True:
                     chunk = response.read(1 << 20)
                     if not chunk:
@@ -14994,7 +15036,8 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
             if size and done != size:
                 raise OSError(f"incomplete: {done} of {size} bytes")
         except Exception as e:
-            part.unlink(missing_ok=True)
+            if part is not None:
+                part.unlink(missing_ok=True)
             ui.warn(f"The download failed ({e}): nothing was installed.")
             return None
     finally:
@@ -15009,13 +15052,22 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
                 f"nothing was run or installed.")
         return None
     ui.line(f"SHA-256 checked: {got}.")
-    os.replace(part, archive)
+    archive = part
     tar = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "tar.exe"
     if not tar.is_file():
+        # Kept for the user: under the archive's own name only when that name
+        # is free (os.link fails on a name that is taken), else as it is.
+        named = base / spec["archive"]
+        try:
+            os.link(part, named)
+            part.unlink()
+            archive = named
+        except OSError:
+            pass
         ui.warn(f"No {tar} to extract {archive}: extract it yourself and use [p] with the "
                 f"folder.")
         return None
-    stage = vdir.with_name(vdir.name + ".tmp")
+    stage = None
     # A name no "<unit>-<version>" listing below can take for a version.
     extract = Path(tempfile.mkdtemp(prefix=f".extract-{unit.key}-", dir=str(base)))
     try:
@@ -15023,11 +15075,11 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
                            stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=900)
         if r.returncode != 0:
-            ui.warn(f"tar could not extract {archive.name} "
+            ui.warn(f"tar could not extract {spec['archive']} "
                     f"({_common._stderr_tail(r.stderr or r.stdout)}): nothing was installed.")
             return None
-        _rmtree_force(stage)
-        stage.mkdir()
+        stage = Path(tempfile.mkdtemp(prefix=f".{vdir.name}.", suffix=".tmp",
+                                      dir=str(base)))
         _lay_out_tool(unit.key, extract, stage)
         (stage / "VERSION.txt").write_text(f"{spec['version']}\n{spec['sha256']}\n",
                                            encoding="utf-8")
@@ -15042,7 +15094,8 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
         return None
     finally:
         _rmtree_force(extract)
-        _rmtree_force(stage)
+        if stage is not None:
+            _rmtree_force(stage)
         archive.unlink(missing_ok=True)
     problem, info, _ = _check_tool_folder(unit, vdir, probe)
     if problem:

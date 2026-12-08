@@ -126,7 +126,9 @@ def test_every_script_tracks_delete_stats(mod):
 def test_mixed_source_is_not_labelled_already_archived(tmp_path, monkeypatch, caplog):
     """One page skipped, one freshly converted: a normal delete with a note."""
     src = tmp_path / "scan.tif"
-    _tiff(src)
+    # Three pages: the group names pages 0 and 2, and the tag box gate (round
+    # 123) opens each page it judges -- a page the TIFF lacks keeps it.
+    tifffile.imwrite(str(src), np.full((3, 16, 16, 3), 1000, np.uint16), photometric="rgb")
     out = tmp_path / "out"
     out.mkdir()
     f0, f2 = out / "scan.jxl", out / "scan_page2.jxl"

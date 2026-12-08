@@ -70,6 +70,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 import threading
@@ -1532,14 +1533,14 @@ def _iim_block(path, code=33723):
         return t.filehandle.read(int(tg.valuebytecount))
 
 
-def _iim_round_trip(pairs, code=33723):
+def _iim_round_trip(pairs, code=33723, limit=4096):
     """(how many sources carry an IPTC block, the names whose decoded TIFF does
     not hold the same bytes) for (source TIFF, decoded TIFF) pairs. A block
-    over the encoder's 4 KB limit is not carried and is not counted."""
+    over `limit` is not carried and is not counted."""
     have, bad = 0, []
     for s, t in pairs:
         a = _iim_block(s, code)
-        if a is None or len(a) > 4096 or not Path(t).exists():
+        if a is None or len(a) > limit or not Path(t).exists():
             continue
         have += 1
         if _iim_block(t, code) != a:
@@ -1704,6 +1705,65 @@ def varied_checks(varied):
               f"{min(ratios):.1%}-{max(ratios):.1%}")
 
 
+# Round 123 (the checker's N-4): the encoder run as a program with its tag
+# box limit lowered (PRIVATE_TAG_BOX_MAX_BYTES is not in the overlay): the
+# module loaded as the program loads it, the setting changed, then main().
+_LOW_BOX_LIMIT_LAUNCHER = r"""
+import importlib.util, sys
+from pathlib import Path
+scripts, limit = sys.argv[1], int(sys.argv[2])
+sys.path.insert(0, scripts)
+spec = importlib.util.spec_from_file_location("jxl_tiff_encoder",
+                                              str(Path(scripts) / "jxl_tiff_encoder.py"))
+m = importlib.util.module_from_spec(spec)
+sys.modules["jxl_tiff_encoder"] = m
+spec.loader.exec_module(m)
+m.PRIVATE_TAG_BOX_MAX_BYTES = limit
+sys.argv = ["jxl_tiff_encoder.py"] + sys.argv[3:]
+m.main()
+"""
+
+
+def _photoshop_over_limit_check():
+    """#643/#987, the branch "over the limit": a planted TIFF whose Photoshop
+    block (with saved paths) is larger than a lowered PRIVATE_TAG_BOX_MAX_BYTES
+    -- its JXL carries the block neither as a token nor in a tag box, the run
+    says it (WARNING, the file named), and a deleting run keeps the TIFF."""
+    import struct as _st
+    d = B / "ps_over_limit"
+    d.mkdir(parents=True, exist_ok=True)
+    name = "ps over [limit] (1).tif"
+
+    def _res(rid, data):
+        return (b"8BIM" + _st.pack(">H", rid) + b"\x00\x00" + _st.pack(">I", len(data))
+                + data + (b"\x00" if len(data) % 2 else b""))
+    block = _res(0x07D0, bytes(range(256)) * 24) + _res(0x0425, bytes(16))
+    px = (np.arange(48 * 64 * 3, dtype=np.uint32) % 65536).astype(np.uint16).reshape(48, 64, 3)
+    tifffile.imwrite(str(d / name), px, photometric="rgb", metadata=None,
+                     extratags=[(34377, 1, len(block), block, True)])
+    launcher = B / "low_box_limit.py"
+    launcher.write_text(_LOW_BOX_LIMIT_LAUNCHER, encoding="utf-8")
+    rc, out = run("scan_ps_over_limit", [launcher, REPO, len(block) - 1, d, "--mode", "1",
+                                         "--distance", "0", "--effort", "2",
+                                         "--no-preflight", "--delete-source",
+                                         "--delete-confirm-off"])
+    jxl = d / "converted_jxl" / "ps over [limit] (1).jxl"
+    flat = " ".join(out.split())
+    sys.path.insert(0, str(REPO))
+    import jxl_photo_common as _c
+    try:
+        boxed = _c._tagbox_read(jxl) if jxl.exists() else "no JXL"
+    except Exception as e:      # an unreadable box is not "no box"
+        boxed = f"unreadable: {e}"
+    tokens = [r for r in relation(jxl) if r.startswith("jxlphoto-tifftag:34377:")] \
+        if jxl.exists() else []
+    check("scans: a Photoshop block over the tag box's limit is left out of the JXL, said "
+          "by name, and its TIFF kept (planted, #643, #987)",
+          rc == 0 and jxl.exists() and boxed is None and not tokens
+          and "saved paths" in flat and name in flat and (d / name).exists(),
+          f"rc={rc} box={boxed!r} tokens={len(tokens)} TIFF kept={(d / name).exists()}")
+
+
 def scan_checks(scans):
     """Every TIFF in <fixtures>/TIFF_scans_varied (8/16-bit gray and RGB,
     LZW/Deflate/none, no ICC, scanner and EPSON gamma-1.8 profiles, linear
@@ -1782,16 +1842,30 @@ def scan_checks(scans):
             if n_iim:
                 check("scans: every IPTC block (tag 33723) comes back byte for byte (#640)",
                       not bad_iim, f"{n_iim} with a block, bad={bad_iim[:4]}")
-            # #643: the Photoshop image resources (tag 34377) of 4 KB or less
-            # come back too; a larger block (a preview) is left out, no error.
+            # #643, round 123 (U-17): the Photoshop image resources (tag
+            # 34377) come back byte for byte -- as a marker up to 4 KB, in the
+            # tag box above it, up to the encoder's PRIVATE_TAG_BOX_MAX_BYTES;
+            # a block over that is left out and said.
+            sys.path.insert(0, str(REPO))
+            import jxl_tiff_encoder as _enc
+            box_max = _enc.PRIVATE_TAG_BOX_MAX_BYTES
             n_ps, bad_ps = _iim_round_trip(
-                ((s, dd / "converted_tiff" / (s.stem + ".tif")) for s in srcs), code=34377)
-            if n_ps:
-                big = [s.name for s in srcs if len(_iim_block(s, 34377) or b"") > 4096]
-                check("scans: every Photoshop resource block of 4 KB or less (tag 34377) "
-                      "comes back byte for byte, a larger one is left out and said (#643)",
-                      not bad_ps and (not big or "Photoshop resources:" in out),
-                      f"{n_ps} with a small block, {len(big)} larger, bad={bad_ps[:4]}")
+                ((s, dd / "converted_tiff" / (s.stem + ".tif")) for s in srcs), code=34377,
+                limit=box_max)
+            sizes = [len(_iim_block(s, 34377) or b"") for s in srcs]
+            boxed = sum(1 for n in sizes if 4096 < n <= box_max)
+            over = sum(1 for n in sizes if n > box_max)
+            # Round 123 (the checker's N-4): at least one real block rides in
+            # the tag box, and the branch "over the limit" is proven on a
+            # planted TIFF (_photoshop_over_limit_check), never by 0 cases.
+            check("scans: every Photoshop resource block (tag 34377) up to the tag box's "
+                  "limit comes back byte for byte, a larger one is left out and said "
+                  "(#643, #987)",
+                  n_ps > 0 and boxed > 0 and not bad_ps
+                  and (not over or "Photoshop resources:" in out),
+                  f"{n_ps} with a block ({boxed} in the tag box), {over} over the limit, "
+                  f"bad={bad_ps[:4]}")
+            _photoshop_over_limit_check()
             # #644: the zeros Windows Photos reserves (tag 59932) are not a marker.
             padded = [p.name for p in jx.values()
                       if any(r.startswith("jxlphoto-tifftag:59932:") for r in relation(p))]
@@ -2153,6 +2227,19 @@ def png_checks(pngs):
     j = B / "png"
     for s in srcs:
         cp(s, j / s.name)
+    # Round 123 (the checker's N-4): a planted PNG whose text chunk is over
+    # the 4 KB token budget, so "names the chunks" and "keeps the PNGs with
+    # chunks" never pass on 0 cases.
+    planted = j / "planted over budget [N4] (1).png"
+    with Image.open(valid[0]) as _im:
+        _im.convert("RGB").save(planted)
+    _pd = planted.read_bytes()
+    _at = _pd.rindex(b"IEND") - 4
+    _body = b"Comment\x00" + b"x" * 5000
+    planted.write_bytes(_pd[:_at] + struct.pack(">I", len(_body)) + b"tEXt" + _body
+                        + struct.pack(">I", zlib.crc32(b"tEXt" + _body) & 0xFFFFFFFF)
+                        + _pd[_at:])
+    valid = valid + [planted]
     rc, out = run("png_encode", [TR, j, "--mode", "1", "--force-convert", "--distance", "0"])
     made = {p.stem: p for p in (j / "converted_jxl").glob("*.jxl")}
     missing = [s.name for s in valid if s.stem not in made]
@@ -2172,36 +2259,89 @@ def png_checks(pngs):
            and (s.stem not in got or rgba(got[s.stem]) != rgba(s))]
     check("PNGs: every JXL decodes back to a PNG with the same pixels (palette and alpha too)",
           rc == 0 and bool(made) and not bad, f"rc={rc} bad={bad[:4]}")
-    # Round 116 (U-10): the battery's OWN reading of each PNG's chunks. A JXL
-    # carries the pixels (and their structure: PLTE, tRNS, an APNG's frames,
-    # Apple's iDOT), the colour (iCCP, cICP, sRGB, gAMA, cHRM, sBIT), the EXIF
-    # and the XMP (eXIf, and the text chunks ExifTool reads as them); any other
-    # chunk keeps the PNG, and its name is said per file.
+    # Round 116 (U-10), round 123 (U-16, D-4): the battery's OWN reading of
+    # each PNG's chunks. A JXL carries the pixels (and their structure: PLTE,
+    # tRNS, an APNG's frames, Apple's iDOT), the profile (iCCP), the EXIF and
+    # the XMP (eXIf, and the text chunks ExifTool reads as them); the colour
+    # chunks (cICP, sRGB, gAMA, cHRM) and -- up to 4 KB of chunk data in all,
+    # in file order -- pHYs, tIME, sBIT, bKGD and the other text chunks ride
+    # as jxlphoto-pngchunk tokens. Anything else, or past those 4 KB, or data
+    # after IEND, keeps the PNG, and its name is said per file.
     carried = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"acTL", b"fcTL", b"fdAT",
-               b"iDOT", b"iCCP", b"cICP", b"sRGB", b"gAMA", b"cHRM", b"sBIT", b"eXIf"}
+               b"iDOT", b"iCCP", b"eXIf"}
+    colour = {b"cICP", b"sRGB", b"gAMA", b"cHRM"}
+    tokened = {b"pHYs", b"tIME", b"sBIT", b"bKGD"}
     texts = {b"XML:com.adobe.xmp", b"Raw profile type exif", b"Raw profile type APP1",
              b"Raw profile type xmp"}
 
-    def png_left_out(path):
+    def png_chunks(path):
         data, pos, out_ = path.read_bytes(), 8, []
         while pos + 8 <= len(data):
             n, kind = struct.unpack(">I4s", data[pos:pos + 8])
-            body = data[pos + 8:pos + 8 + n]
-            if kind in (b"tEXt", b"zTXt", b"iTXt"):
-                if body.split(b"\x00", 1)[0] not in texts:
-                    out_.append(kind)
-            elif kind not in carried:
-                out_.append(kind)
+            out_.append((kind, data[pos + 8:pos + 8 + n]))
+            pos += 12 + n
             if kind == b"IEND":
                 break
-            pos += 12 + n
+        return out_, data[pos:]
+
+    def png_rides(kind, body):
+        """'carried', 'token' (counted in the 4 KB), 'colour' or 'left'."""
+        if kind in (b"tEXt", b"zTXt", b"iTXt"):
+            return "carried" if body.split(b"\x00", 1)[0] in texts else "token"
+        if kind in carried:
+            return "carried"
+        if kind in colour:
+            return "colour"
+        return "token" if kind in tokened else "left"
+
+    def png_left_out(path):
+        chunks, after = png_chunks(path)
+        budget, out_ = 4096, []
+        for kind, body in chunks:
+            how = png_rides(kind, body)
+            if how == "token":
+                if len(body) <= budget:
+                    budget -= len(body)
+                else:
+                    out_.append(kind)
+            elif how == "left":
+                out_.append(kind)
+        if after.strip(b"\x00"):
+            out_.append(b"after IEND")
         return out_
+
+    def png_restorable(path):
+        """The (kind, bytes) a faithful PNG export must hold again."""
+        return [(k, b) for k, b in png_chunks(path)[0]
+                if png_rides(k, b) in ("token", "colour")]
+
+    # Round 123: the export of a JXL made from a PNG whose chunks all ride
+    # holds them again, and no colour chunk the PNG did not have.
+    lost_back, invented = [], []
+    for src_png in valid:
+        if src_png.stem not in made or src_png.stem not in got or png_left_out(src_png):
+            continue
+        want = png_restorable(src_png)
+        have = [(k, b) for k, b in png_chunks(got[src_png.stem])[0]]
+        if any(k not in have for k in want):
+            lost_back.append(src_png.name)
+        if any(k in colour and (k, b) not in want for k, b in have):
+            invented.append(src_png.name)
+        # The checker's N-4: an iCCP the PNG did not have is invented too.
+        if (any(k == b"iCCP" for k, _b in have)
+                and not any(k == b"iCCP" for k, _b in png_chunks(src_png)[0])):
+            invented.append(src_png.name)
+    check("PNGs: each PNG export gets its PNG's chunks back, and no colour chunk the PNG "
+          "did not have (round 123)",
+          not lost_back and not invented, f"lost={lost_back[:4]} invented={invented[:4]}")
 
     chunky = {s.name for s in valid if s.stem in made and png_left_out(s)}
     unsaid = [n for n in sorted(chunky)
               if not re.search(r"Not carried \| " + re.escape(n) + r" \|", out)]
     check("PNGs: a convert names, per file, the chunks its JXL does not carry (round 116)",
-          not unsaid, f"{len(chunky)} with such chunks, unsaid={unsaid[:4]}")
+          planted.name in chunky and not unsaid,
+          f"{len(chunky)} with such chunks (the planted one included: "
+          f"{planted.name in chunky}), unsaid={unsaid[:4]}")
     rc, out = run("png_delete", [TR, j, "--mode", "1", "--force-convert", "--distance", "0",
                                  "--delete-source", "--delete-skipped", "--delete-confirm-off"])
     left = {p.name for p in j.iterdir() if p.suffix.lower() == ".png"}
@@ -2209,7 +2349,8 @@ def png_checks(pngs):
         r"KEEP \(the PNG holds [^\n]*\| " + re.escape(n), out)]
     check("PNGs: a second, deleting run removes the archived PNGs and keeps the other file "
           "and the PNGs with chunks their JXL does not carry (round 116)",
-          left == invalid | chunky and not unkept and "Traceback" not in out,
+          bool(chunky) and left == invalid | chunky and not unkept
+          and "Traceback" not in out,
           f"rc={rc} left={sorted(left)[:6]} with chunks={sorted(chunky)} unkept={unkept[:4]}")
 
 

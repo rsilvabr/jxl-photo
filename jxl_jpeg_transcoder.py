@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev22"
+TOOLKIT_VERSION = "2.31.1-dev23"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -358,6 +358,13 @@ def _record_source_identity(*a, **k): return _common._record_source_identity(_G,
 def _source_changed_since_read(*a, **k): return _common._source_changed_since_read(_G, *a, **k)
 
 
+# Round 122 (U-31): what is at a path a write or a delete decides on --
+# absent, present or unreadable (never "absent" for a path it cannot see).
+_path_state = _common._path_state
+_PATH_ABSENT, _PATH_PRESENT = _common.PATH_ABSENT, _common.PATH_PRESENT
+_PATH_UNREADABLE = _common.PATH_UNREADABLE
+
+
 _changed_since = _common._changed_since
 
 
@@ -407,10 +414,9 @@ def _record_source_ids_at_planning(pairs) -> None:
     for src, out in pairs:
         if Path(src).suffix.lower() in JXL_EXTS:
             continue
-        try:
-            if not os.path.lexists(out):
-                continue
-        except OSError:
+        # Round 122 (U-31): an output that cannot be looked at is recorded
+        # like one that exists (it used to be skipped as "absent").
+        if _path_state(out) == _PATH_ABSENT:
             continue
         key = os.path.normcase(os.path.abspath(str(src)))
         if key in _planned_source_ids:
@@ -451,7 +457,7 @@ def _refuse_if_source_changed(src, final_path) -> None:
     """Raise (the worker's handler removes the temp and reports the file as an
     error) when an EXISTING output would be replaced from a source that changed
     after this run planned it (A-017)."""
-    if not os.path.lexists(final_path):
+    if _path_state(final_path) == _PATH_ABSENT:
         return
     why = _source_changed_since_planned(src)
     if why:
@@ -822,6 +828,15 @@ def _cjxl_buffering_flag():
 _PLAIN_BOXES_FLAG = ["--compress_boxes=0"]
 
 
+def _compress_api(dkind: str) -> str:
+    """Round 121's check N-1: the ExifTool `-api Compress=` of the commands
+    that lay a JXL's boxes out (the EXIF block and the XMP edits):
+    `--compress-metadata` (COMPRESS_METADATA_BOXES) makes them Brotli (`brob`)
+    on the lossy route too, as on the lossless one (_metadata_boxes_flag);
+    plain otherwise (IrfanView reads no `brob`, #562). A JPEG/PNG: 0."""
+    return "Compress=1" if (COMPRESS_METADATA_BOXES and dkind == "jxl") else "Compress=0"
+
+
 def _metadata_boxes_flag():
     """cjxl's --compress_boxes as COMPRESS_METADATA_BOXES asks."""
     return ["--compress_boxes=1"] if COMPRESS_METADATA_BOXES else _PLAIN_BOXES_FLAG
@@ -1176,6 +1191,22 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                              _mt, name)
             plan.run_early()
             xmp = _xmp_copy_args(src_path, skind, _mt)
+            by_name = [False]
+
+            def _copy_by_name(why):
+                # Round 121's check M-1: the XMP ExifTool itself writes from
+                # the source's (dev21's copy), when it refused the block or
+                # cannot read it back; said in an INFO line, done once.
+                logger.info(f"XMP copied by name ({why}) | {name}")
+                r = _run_exiftool_argfile(
+                    ["-overwrite_original", "-XMP=", "-tagsfromfile",
+                     _exiftool_source(src_path, _mt), "-xmp:all", str(dst_path)],
+                    timeout=EXIFTOOL_TIMEOUT)
+                if r.returncode != 0:
+                    raise RuntimeError(f"metadata copy failed (exiftool rc={r.returncode}): "
+                                       f"{_stderr_tail(r.stderr or r.stdout)}")
+                by_name[0] = True
+
             if xmp:
                 r_copy = _run_exiftool_argfile(["-overwrite_original"] + xmp + [str(dst_path)],
                                                timeout=EXIFTOOL_TIMEOUT)
@@ -1190,10 +1221,21 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                         ["-overwrite_original", "-tagsfromfile",
                          _exiftool_source(src_path, _mt), "-xmp:all", str(dst_path)],
                         timeout=EXIFTOOL_TIMEOUT)
-                if r_copy.returncode != 0:
-                    raise RuntimeError(f"metadata copy failed (exiftool rc={r_copy.returncode}): "
-                                       f"{_stderr_tail(r_copy.stderr or r_copy.stdout)}")
-            strip = _copied_token_cleanup(skind, dst_path)
+                    if r_copy.returncode != 0:
+                        raise RuntimeError(
+                            f"metadata copy failed (exiftool rc={r_copy.returncode}): "
+                            f"{_stderr_tail(r_copy.stderr or r_copy.stdout)}")
+                    by_name[0] = True
+                elif r_copy.returncode != 0:
+                    _copy_by_name("ExifTool refused the block: "
+                                  + _stderr_tail(r_copy.stderr or r_copy.stdout))
+            try:
+                strip = _copied_token_cleanup(skind, dst_path)
+            except RuntimeError as e:
+                if not xmp or by_name[0]:
+                    raise
+                _copy_by_name(f"the block copied cannot be read back: {e}")
+                strip = _copied_token_cleanup(skind, dst_path)
             if before_final is not None:
                 before_final()
             tail = list(final_lines()) if final_lines is not None else []
@@ -1202,7 +1244,8 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                 # No output of this path holds an HDR gain map (#641): the
                 # XMP that announces one must not describe a file that has
                 # none. Nor a Motion Photo's video (rc8, L3).
-                return (["-overwrite_original", "-api", "Compress=0", "-api", "NoMandatory=1"]
+                return (["-overwrite_original", "-api", _compress_api(dkind),
+                         "-api", "NoMandatory=1"]
                         + _GAIN_MAP_XMP_REMOVAL + _MOTION_PHOTO_XMP_REMOVAL
                         + reset_lines + strip + extra_lines + tail
                         + plan.final_args() + [str(dst_path)])
@@ -1217,8 +1260,9 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                 return r
 
             r = _run_last()
-            skipped = _xmp_edits_skipped(r, src_path, dst_path)
-            if xmp and skipped:
+            skipped = (_xmp_edits_skipped(r, src_path, dst_path)
+                       or _marks_not_written(_last_command(), dst_path))
+            if xmp and skipped and not by_name[0]:
                 # ExifTool reads such a packet without a word but will not
                 # edit it ("[Minor] Duplicate XMP property": the whole XMP
                 # write of the command is left out, exit 0): copied by name
@@ -1238,7 +1282,8 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                     before_final()
                 tail = list(final_lines()) if final_lines is not None else []
                 r = _run_last()
-                skipped = _xmp_edits_skipped(r, src_path, dst_path)
+                skipped = (_xmp_edits_skipped(r, src_path, dst_path)
+                           or _marks_not_written(_last_command(), dst_path))
             if skipped:
                 raise RuntimeError(f"metadata write failed: ExifTool left the XMP edits out "
                                    f"({skipped})")
@@ -1253,14 +1298,37 @@ def _xmp_edits_skipped(r, *paths) -> str:
     """ExifTool's warning when a write left the file's XMP out ('' if none):
     a "[Minor]" problem of the packet it would rewrite (a duplicated
     property) makes it skip the whole XMP write of that command, with exit
-    0 and the other groups written. Judged without `paths` (A-1)."""
+    0 and the other groups written; so do "Invalid XMP" and "Error parsing
+    XMP" (round 121's check N-2: a packet of NULs or of text that is not
+    XML). Judged without `paths` (A-1)."""
     text = _without_paths((getattr(r, "stderr", "") or "") + "\n"
                           + (getattr(r, "stdout", "") or ""),
                           *(str(p) for p in paths))
     for line in text.splitlines():
-        if re.search(r"\[minor\]", line, re.IGNORECASE) and "XMP" in line:
+        if ((re.search(r"\[minor\]", line, re.IGNORECASE) and "XMP" in line)
+                or re.search(r"Invalid XMP|Error parsing XMP|XMP format error", line,
+                             re.IGNORECASE)):
             return line.strip().removeprefix("Warning:").strip()[:200]
     return ""
+
+
+def _marks_not_written(command: list, dst_path: Path) -> str:
+    """Round 121's check N-2: the dc:Relation marks the last command adds
+    (`-XMP-dc:Relation+=<mark>`), read back from the output: '' when every
+    one is there, else what is missing -- whatever ExifTool said or did not
+    say (a warning not known to _xmp_edits_skipped). A read that fails
+    raises (cannot tell = the file's error)."""
+    added = [a[len("-XMP-dc:Relation+="):] for a in command
+             if isinstance(a, str) and a.startswith("-XMP-dc:Relation+=")]
+    if not added:
+        return ""
+    _creator, toks = _read_creator_and_relation(dst_path)
+    have = {_argfile_safe(t) for t in toks}
+    missing = [m for m in added if m not in have]
+    if not missing:
+        return ""
+    return (f"{len(missing)} of the {len(added)} marks written are not in the file "
+            f"(first: {missing[0][:60]})")
 
 
 def _copied_token_cleanup(skind: str, dst_path: Path) -> list:
@@ -1283,6 +1351,12 @@ def _copied_token_cleanup(skind: str, dst_path: Path) -> list:
         # A-026: the record of a thumbnail page left out of the master
         # follows the jxlphoto-tifftag rule (a TIFF decode reads it).
         _drop += (TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX)
+        # Round 123: the mark of a master's tag box names that box, which
+        # no export or copy made here carries.
+        _drop += (_common.TAGBOX_PREFIX,)
+        # Round 123 (U-16): a PNG's chunks go back as chunks
+        # (_restore_png_chunks), never as tokens into an export.
+        _drop += _PNG_CHUNK_TOKEN_PREFIXES
     strip = ["-XMP-dc:Relation-=" + _argfile_safe(t)
              for t in dict.fromkeys(_toks)
              if t.startswith(_drop)]
@@ -1387,7 +1461,8 @@ def _write_converted_metadata(src_path: Path, write_path: Path,
     record = ("" if distance is None or effort is None
               else _append_encode_entry("", distance, effort)[0])
     tokens = (["-XMP-dc:Relation+=" + codesum] + _iptc_token_lines(src_path, skind)
-              + _icc_token_lines(src_path, skind, write_path))
+              + _icc_token_lines(src_path, skind, write_path)
+              + _png_chunk_token_lines(src_path, skind))               # U-16
     _copy_metadata(
         src_path, write_path,
         before_final=lambda: _iptc_fill_into_xmp(src_path, write_path),     # A-035
@@ -1613,7 +1688,7 @@ class _ExifPlan:
                 other = [f"its directories could not be edited: {e}"]
         if other:
             self.route = "early"
-            self.early = (["-overwrite_original", "-api", "Compress=0",
+            self.early = (["-overwrite_original", "-api", _compress_api(dst_kind),
                            "-api", "NoMandatory=1", self._block_arg(blob), str(self.dst)])
             logger.info(f"EXIF edited by ExifTool after the block ({len(other)} edit(s) not "
                         f"made on the block itself) | {name}")
@@ -1636,7 +1711,7 @@ class _ExifPlan:
 
     def final_args(self) -> list:
         """The EXIF part of the output's last metadata command (its options
-        `-api Compress=0 -api NoMandatory=1` are the caller's)."""
+        `-api Compress=<_compress_api> -api NoMandatory=1` are the caller's)."""
         if self.route == "block":
             return [self._arg]
         if self.route == "tags":
@@ -2831,8 +2906,12 @@ def should_process(src: Path, dst: Path, smart: bool, reconvert_val: bool) -> bo
     """Check if file should be processed based on reconvert settings.
     smart=True: only process if src is newer than dst (or dst doesn't exist)
     smart=False: process based on reconvert_val (True=reconvert, False=skip)
+
+    Round 122 (U-31): an output that cannot be looked at is processed, and
+    the worker reports it as the file's error (_existing_output_or_error):
+    never a skip, never written over unjudged.
     """
-    if not dst.exists():
+    if _path_state(dst) != _PATH_PRESENT:
         return True
     if smart:
         # Check if source is newer than destination. A file vanishing between
@@ -3042,6 +3121,21 @@ def resolve_output_transcode(src_path: Path, mode: int, input_root: Path, decode
     else:
         raise ValueError(f"Invalid mode: {mode}")
 
+def _existing_output_or_error(src_path: Path, final_path: Path):
+    """Round 122 (U-31): (overwritten, None) for an output that is there or
+    absent, (None, error result) for one whose state cannot be read: the
+    file's error, nothing written (it used to be read as "absent" and
+    written over without the guards' judgement)."""
+    _state = _path_state(final_path)
+    if _state != _PATH_UNREADABLE:
+        return _state == _PATH_PRESENT, None
+    n, total = next_count()
+    why = (f"the existing output {Path(final_path).name} cannot be looked at (access "
+           f"denied?): nothing was written and the source is kept")
+    logger.error(f"[{n}/{total}] ERROR | {Path(src_path).name} | {why}")
+    return None, (str(src_path), "error", why, None)
+
+
 def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path, 
                          reconvert_val: bool, effort: int, smart: bool) -> tuple:
     # The pool submits every task up front, so a run that has given up cannot
@@ -3060,7 +3154,9 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
             logger.info(f"[{n}/{total}] SKIP (exists) | {src_path.name}")
         return (str(src_path), "skipped", str(final_path), None)
     
-    overwritten = final_path.exists()
+    overwritten, _unreadable = _existing_output_or_error(src_path, final_path)
+    if _unreadable:
+        return _unreadable
 
     # Initialized BEFORE any statement that can raise (md5 read, mkdir, the
     # codec itself) so the except handler always has them (same pattern as
@@ -3234,7 +3330,9 @@ def decode_one_transcode(jxl_path: Path, write_path: Path, final_path: Path,
     # recovery. Without jbrd, djxl would re-encode lossy and silently label it as
     # lossless, risking data loss (especially with --delete-source). Reject these
     # files early and log them for review.
-    overwritten = final_path.exists()
+    overwritten, _unreadable = _existing_output_or_error(jxl_path, final_path)
+    if _unreadable:
+        return _unreadable
 
     # Initialized before ANY early raise (jbrd check, mkdir) so the except
     # handler never hits unbound variables.
@@ -3370,8 +3468,7 @@ def decode_one_transcode(jxl_path: Path, write_path: Path, final_path: Path,
                     # Verification failed: delete the bad output so a re-run is
                     # not skipped by should_process seeing the file exists.
                     try:
-                        if write_path.exists():
-                            write_path.unlink()
+                        write_path.unlink(missing_ok=True)
                     except OSError:
                         pass
                     logger.error(f"[{n}/{total}] MD5 FAIL (output deleted) | {jxl_path.name}")
@@ -4224,6 +4321,7 @@ def process_group_transcode(group_pairs: list, workers: int, decode: bool,
     moved_finals = set()
     refused_moves = {}      # str(src) -> why (#615)
     failed_moves = set()    # str(src) (#624)
+    missing_staged = {}     # str(src) -> "absent"/"unreadable" (U-27)
 
     def _move_dest_from_staging(dest_tasks, status_map):
         """Bulk-move one destination folder's outputs out of staging."""
@@ -4235,20 +4333,24 @@ def process_group_transcode(group_pairs: list, workers: int, decode: bool,
                 # and one line per never-attempted file is the wall of noise
                 # the abort exists to prevent.
                 if status not in ("skipped", "aborted"):
-                    if write_out.exists():
+                    if _path_state(write_out) != _PATH_ABSENT:
                         logger.warning(f"  KEEP in staging ({status}) | {write_out.name}")
                     # else: the worker already deleted the bad output itself
                     # (e.g. md5_fail) — logging KEEP for a file that no longer
                     # exists sends the user hunting for nothing.
                 continue
-            if not write_out.exists():
-                _delete_stats["kept"] += 1
-                logger.warning(f"  KEEP (staging file missing) | {write_out.name}")
+            _staged = _path_state(write_out)
+            if _staged != _PATH_PRESENT:
+                # Round 122 (U-27): an ERROR, never a quiet KEEP counted as
+                # success -- nothing reached the folder.
+                missing_staged[str(src)] = _staged
+                logger.error(f"  STAGING FILE MISSING, nothing moved | {write_out.name} -> "
+                             f"{final_out} | the staged file is {_staged}")
                 continue
             # A locked/readonly destination must not abort the whole batch:
             # the file stays in staging and is logged for manual recovery.
             _why = (_output_changed_since_planned(final_out)
-                    or (os.path.lexists(final_out)
+                    or (_path_state(final_out) != _PATH_ABSENT
                         and _source_changed_since_planned(src)))       # A-017
             if _why:
                 refused_moves[str(src)] = _why
@@ -4354,7 +4456,7 @@ def process_group_transcode(group_pairs: list, workers: int, decode: bool,
                 # source hash (the staging copy dies with the staging db).
                 _file_checksum_lines(_final, _r[3], _r[4] if len(_r) > 4 else None)
             staging_db = staging_dir / CHECKSUMS_FILENAME
-            if staging_db.exists():
+            if _path_state(staging_db) == _PATH_PRESENT:
                 if _stranded:
                     # Something did not leave staging (a failed move). Its md5
                     # was deliberately NOT filed at the destination — but
@@ -4386,6 +4488,13 @@ def process_group_transcode(group_pairs: list, workers: int, decode: bool,
                     f"(MOVE FAILED above says what the folder holds now) — the source "
                     f"is kept", None)
                    if r[0] in failed_moves else r for r in results]
+    if missing_staged:
+        # Round 122 (U-27): counted as an error like a failed move.
+        results = [(r[0], "error",
+                    f"STAGING FILE MISSING: the staged {Path(r[2]).name} was "
+                    f"{missing_staged[r[0]]} when its folder left staging -- nothing "
+                    f"reached the folder and the source is kept", None)
+                   if r[0] in missing_staged else r for r in results]
 
     # Any mode, not just 8: the mode decides where the output lands, deleting
     # the source is a separate opt-in. Every gate below certifies THIS run's
@@ -4416,7 +4525,7 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
             logger.warning(f" KEEP (interrupted with Ctrl+C) | {Path(result[0]).name}")
             continue
         src_path, final_file = src_map.get(result[0], (None, None))
-        if src_path is None or not final_file.exists():
+        if src_path is None or _path_state(final_file) != _PATH_PRESENT:
             # Every other refusal in this gate logs KEEP(reason) and counts;
             # a bare continue made an unverifiable output vanish from the
             # report entirely — a silent bypass of the fail-closed rule.
@@ -4425,7 +4534,13 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                 f" KEEP (final output missing) | "
                 f"{src_path.name if src_path is not None else result[0]}")
             continue
-        if not src_path.exists():
+        _src_state = _path_state(src_path)
+        if _src_state == _PATH_UNREADABLE:
+            # Round 122 (U-31): a source that cannot be looked at is not gone.
+            _delete_stats["kept"] += 1
+            logger.warning(f" KEEP (the source cannot be looked at) | {src_path.name}")
+            continue
+        if _src_state == _PATH_ABSENT:
             # #619: nothing left to delete. Said as such — it used to
             # reach the reconstruction check and blame the jbrd box.
             logger.warning(f" {_SOURCE_GONE} | {src_path.name}")
@@ -4678,7 +4793,7 @@ def _damaged_output_why(out) -> Optional[str]:
     recorded for", and the user had to guess. Only the wording changes: the
     file is refused either way."""
     try:
-        if out.exists() and not _verify_file_integrity(out):
+        if _path_state(out) == _PATH_PRESENT and not _verify_file_integrity(out):
             return ("the existing output is DAMAGED (it fails the integrity check — "
                     "truncated by a crash or a power cut?): check it, delete it and "
                     "re-run")
@@ -4727,11 +4842,13 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
         return pairs, []
     targets = []
     for src, out in pairs:
+        # Round 122 (U-31): an output that cannot be looked at is a target
+        # (its marks unread = refused), never skipped as "absent".
         try:
-            if out.exists() and would_write(src, out):
+            if _path_state(out) != _PATH_ABSENT and would_write(src, out):
                 targets.append((src, out))
         except OSError:
-            continue
+            targets.append((src, out))
     if not targets:
         return pairs, []
     marks = _read_source_markers_batch(sorted({out for _s, out in targets}))
@@ -4918,7 +5035,7 @@ def _provenance_filter(pairs, mode, decode_lossless=False,
     if not (DELETE_SOURCE and _run_collapses_structure(mode, output_arg, source_root)):
         return _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run,
                                          explicit_overwrite, lossless_route)
-    existing = sorted({out for _s, out in pairs if out.exists()})
+    existing = sorted({out for _s, out in pairs if _path_state(out) != _PATH_ABSENT})
     if not existing:
         return pairs, []
     logger.info(f"Provenance: checking {len(existing)} existing output(s) "
@@ -4926,7 +5043,7 @@ def _provenance_filter(pairs, mode, decode_lossless=False,
     marks = {} if decode_lossless else _read_source_markers_batch(existing)
     kept, refused = [], []
     for src, out in pairs:
-        if not out.exists():
+        if _path_state(out) == _PATH_ABSENT:
             kept.append((src, out))
             continue
         if decode_lossless:
@@ -5089,7 +5206,7 @@ def _plan_would_delete_source(pairs, smart_mode, reconvert_explicit) -> bool:
     for src, out in pairs:
         if should_process(src, out, smart_mode, reconvert_explicit):
             return True
-        if DELETE_SKIPPED and out.exists():
+        if DELETE_SKIPPED and _path_state(out) != _PATH_ABSENT:
             return True
     return False
 
@@ -5440,9 +5557,7 @@ def cmd_transcode(args, auto_decode: bool = False):
     # on a dry run for the same reason as the sweep above: it is a deletion.
     if TEMP2_DIR is not None and not args.dry_run:
         try:
-            stale = Path(TEMP2_DIR) / CHECKSUMS_FILENAME
-            if stale.exists():
-                stale.unlink()
+            (Path(TEMP2_DIR) / CHECKSUMS_FILENAME).unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -5790,7 +5905,9 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             logger.info(f"[{n}/{total}] SKIP (exists) | {src_path.name}")
         return (str(src_path), "skipped", str(final_path), None)
     
-    overwritten = final_path.exists()
+    overwritten, _unreadable = _existing_output_or_error(src_path, final_path)
+    if _unreadable:
+        return _unreadable
 
     # Initialized BEFORE any statement that can raise (mkdir, the codec
     # itself) so the except handler always has them.
@@ -6748,6 +6865,13 @@ def _magick_icc_args(output_icc: str, extra: list, tmp_dir: Path = None) -> list
     File path -> `-profile <file>`. The 'sRGB' built-in alias prefers a real
     sRGB profile via `-profile` (proper ICC transform); falls back to
     `-colorspace sRGB` if Pillow is unavailable.
+
+    Round 122 (U-33): a profile FILE the user names goes to ImageMagick as a
+    copy with a fixed name in this file's temp folder (`target.icc`):
+    ImageMagick globs `[ ]` and `*?` in an input name (`Printer [v2].icc`
+    opened `Printer 2.icc` beside it), and a path past 260 characters or one
+    the ANSI code page cannot hold does not open. A copy that cannot be made
+    raises (the file's error) -- never the original path as a fallback.
     """
     if output_icc == "sRGB":
         icc_path = _get_srgb_icc_path()
@@ -6757,7 +6881,18 @@ def _magick_icc_args(output_icc: str, extra: list, tmp_dir: Path = None) -> list
         return ["-colorspace", "sRGB"] + extra
     if output_icc == "AdobeRGB":
         return ["-profile", _get_adobergb_icc_path()] + extra
-    return ["-profile", output_icc] + extra
+    if tmp_dir is None:
+        raise RuntimeError(f"--icc-profile {Path(output_icc).name}: no temp folder to "
+                           f"copy the profile into (internal error)")
+    target = Path(tmp_dir) / "target.icc"
+    try:
+        data = Path(output_icc).read_bytes()
+        if not (target.is_file() and target.read_bytes() == data):
+            target.write_bytes(data)
+    except OSError as e:
+        raise RuntimeError(f"--icc-profile {Path(output_icc).name}: could not copy the "
+                           f"profile into the temp folder ({e})") from e
+    return ["-profile", str(target)] + extra
 
 
 _png_is_grayscale = _common._png_is_grayscale
@@ -7426,40 +7561,63 @@ def _segments_keep_reason(src_path: Path, final_file: Path):
     return None
 
 
-# Round 116 (U-16, the owner's decision D-4 until round 123 carries them): what
-# a PNG -> JXL encode does with each chunk of the PNG, in ONE table, like
-# _JPEG_SEGMENT_POLICY. "carried": the profile and the colour description
-# cjxl turns into the JXL's own colour encoding (iCCP, cICP, sRGB, gAMA, cHRM),
-# the significant bits it keeps as the JXL's bit depth (sBIT: "12-bit RGB",
-# measured in round 114), the EXIF (eXIf) and XMP _copy_metadata copies;
-# "structure": the image itself, its palette, transparency and animation
-# (cjxl writes an animated JXL), and Apple's iDOT (where the IDAT chunks
-# start, for a parallel decode: it describes the image data, nothing more).
-# A text chunk is judged by its keyword (_PNG_TEXT_POLICY). Everything else
-# -- pHYs, tIME, bKGD, an unknown or private chunk -- is left out: said per
-# file, and the PNG is kept.
+# Round 116 (U-16) and round 123 (the owner's decision D-4): what a PNG ->
+# JXL encode does with each chunk of the PNG, in ONE table, like
+# _JPEG_SEGMENT_POLICY. "structure": the image itself, its palette,
+# transparency and animation (cjxl writes an animated JXL), and Apple's iDOT
+# (where the IDAT chunks start, for a parallel decode: it describes the image
+# data, nothing more). "carried": the profile (iCCP: the JXL's own colour
+# encoding, and the jxlphoto-iccprofile token when cjxl turned it into an
+# enum) and the EXIF (eXIf) _copy_metadata copies. "colour": the colour
+# description cjxl turns into the JXL's colour encoding (cICP, sRGB, gAMA,
+# cHRM) -- carried that way AND as a token of its bytes, so an export puts
+# back exactly the chunks the PNG had (djxl writes sRGB + gAMA + cHRM, or a
+# profile of its own, for the same encoding). "token": the chunks a JXL has
+# no place for (pHYs, tIME, sBIT -- the JXL also keeps it as its bit depth --,
+# bKGD), carried as `jxlphoto-pngchunk:<type>:<base64>` up to
+# _PNG_TOKEN_BUDGET bytes of chunk data in all, in file order. A text chunk
+# is judged by its keyword (_PNG_TEXT_POLICY: the EXIF and XMP ExifTool
+# copies are "carried", every other keyword a "token"). Anything else -- an
+# unknown or private chunk, hIST, sPLT, oFFs, pCAL, sCAL, a token past the
+# budget, data after IEND -- is left out: said per file, and the PNG is kept.
 _PNG_CHUNK_POLICY = {
     b"IHDR": "structure", b"PLTE": "structure", b"IDAT": "structure",
     b"IEND": "structure", b"tRNS": "structure", b"acTL": "structure",
     b"fcTL": "structure", b"fdAT": "structure", b"iDOT": "structure",
-    b"iCCP": "carried", b"cICP": "carried", b"sRGB": "carried", b"gAMA": "carried",
-    b"cHRM": "carried", b"sBIT": "carried", b"eXIf": "carried",
+    b"iCCP": "carried", b"eXIf": "carried",
+    b"cICP": "colour", b"sRGB": "colour", b"gAMA": "colour", b"cHRM": "colour",
+    b"pHYs": "token", b"tIME": "token", b"sBIT": "token", b"bKGD": "token",
     b"tEXt": "text", b"zTXt": "text", b"iTXt": "text",
 }
 # The text chunks ExifTool reads as EXIF or XMP (copied into the JXL by
-# _copy_metadata's -exif:all / -xmp:all); any other keyword (Title, Author,
-# Software, Comment, an IPTC or Photoshop profile) is left out.
+# _copy_metadata); any other keyword (Title, Author, Software, Comment, an
+# IPTC or Photoshop profile) is a token.
 _PNG_TEXT_POLICY = {b"XML:com.adobe.xmp": "carried", b"Raw profile type exif": "carried",
                     b"Raw profile type APP1": "carried", b"Raw profile type xmp": "carried"}
+# Round 123 (D-4): at most this many bytes of chunk data ride as tokens (the
+# colour chunks, 41 bytes at most, are not counted); a chunk that does not fit
+# is left out (the PNG is kept, as before).
+_PNG_TOKEN_BUDGET = 4096
+PNGCHUNK_PREFIX = _common.PNGCHUNK_PREFIX
+PNGCHUNKS_PREFIX = _common.PNGCHUNKS_PREFIX
+_PNG_CHUNK_TOKEN_PREFIXES = (PNGCHUNK_PREFIX, PNGCHUNKS_PREFIX)
+_PNG_COLOUR_TYPES = ("iCCP", "sRGB", "gAMA", "cHRM", "cICP")
+# The sBIT bytes of each PNG colour type (PNG 1.2, 11.3.3.4).
+_SBIT_LENGTH = {0: 1, 2: 3, 3: 3, 4: 2, 6: 4}
 
 
-def _png_left_out(src_path: Path) -> list:
-    """What a PNG holds that its pixel encode does not carry (round 116,
-    U-16), in words, one item per kind: "pHYs (9 bytes)", "tEXt 'Software'
-    (25 bytes)". [] when everything is carried or structure. Raises
-    OSError/RuntimeError/struct.error when the chunks cannot be walked: the
-    caller keeps the PNG."""
-    found = {}
+def _png_chunk_plan(src_path: Path) -> tuple:
+    """Round 123 (U-16): (tokens, layout, left_out) of a PNG -- tokens the
+    [(type, data)] its JXL carries as `jxlphoto-pngchunk` (file order: the
+    colour chunks, then the tokens that fit _PNG_TOKEN_BUDGET), layout the
+    `jxlphoto-pngchunks` value ("d<bits>c<colour type>:<type>,...", every
+    chunk type in file order, a run of IDAT once), left_out what nothing
+    carries, in words ("pHYs (9 bytes)", "tEXt 'Software' (25 bytes)").
+    Raises OSError/RuntimeError/struct.error when the chunks cannot be
+    walked: the caller keeps the PNG."""
+    tokens, types, found = [], [], {}
+    budget = _PNG_TOKEN_BUDGET
+    ihdr = None
     with open(src_path, "rb") as f:
         if f.read(8) != _PNG_SIGNATURE:
             raise RuntimeError("not a PNG")
@@ -7470,17 +7628,37 @@ def _png_left_out(src_path: Path) -> list:
             size, kind = struct.unpack(">I4s", head)
             cls = _PNG_CHUNK_POLICY.get(kind, "left_out")
             name = kind.decode("latin-1")
-            if cls == "text":
-                key = f.read(min(size, 80)).split(b"\x00")[0]
-                f.seek(size - min(size, 80), 1)
-                cls = _PNG_TEXT_POLICY.get(key, "left_out")
-                name = f"{name} '{key.decode('latin-1', 'replace')}'"
+            if not (name == "IDAT" and types and types[-1] == "IDAT"):
+                types.append(name)
+            data = None
+            if cls in ("colour", "token", "text") or kind == b"IHDR":
+                data = f.read(size)
+                if len(data) < size:
+                    raise RuntimeError("the PNG ends inside a chunk")
             else:
                 f.seek(size, 1)
             if len(f.read(4)) < 4:
                 raise RuntimeError("the PNG ends inside a chunk")
-            if cls == "left_out":
-                found[name] = found.get(name, 0) + size
+            label = name
+            if kind == b"IHDR":
+                if size < 13:
+                    raise RuntimeError("an IHDR chunk too short")
+                ihdr = (data[8], data[9])
+            if cls == "text":
+                key = data.split(b"\x00")[0]
+                cls = "carried" if key in _PNG_TEXT_POLICY else "token"
+                label = f"{name} '{key[:79].decode('latin-1', 'replace')}'"
+            if cls == "colour":
+                tokens.append((name, data))
+            elif cls == "token":
+                if size <= budget:
+                    tokens.append((name, data))
+                    budget -= size
+                else:
+                    found[label + " (past what the JXL carries)"] = (
+                        found.get(label + " (past what the JXL carries)", 0) + size)
+            elif cls == "left_out":
+                found[label] = found.get(label, 0) + size
             if kind == b"IEND":
                 break
         # Round 116 (checker N-4): data after IEND is no part of the image;
@@ -7488,7 +7666,253 @@ def _png_left_out(src_path: Path) -> list:
         after = f.read()
         if after.strip(b"\x00"):
             found["data after IEND"] = len(after)
-    return [f"{k} ({v:,} bytes)" for k, v in found.items()]
+    if ihdr is None:
+        raise RuntimeError("no IHDR chunk")
+    layout = f"d{ihdr[0]}c{ihdr[1]}:" + ",".join(types)
+    return tokens, layout, [f"{k} ({v:,} bytes)" for k, v in found.items()]
+
+
+def _png_left_out(src_path: Path) -> list:
+    """What a PNG holds that its pixel encode does not carry (round 116,
+    U-16; round 123: what no token carries either), in words, one item per
+    kind: "hIST (12 bytes)", "tEXt 'Comment' (9,000 bytes) (past what the
+    JXL carries)". [] when everything is carried, a token or structure.
+    Raises OSError/RuntimeError/struct.error when the chunks cannot be
+    walked: the caller keeps the PNG."""
+    return _png_chunk_plan(src_path)[2]
+
+
+def _png_chunk_token_lines(src_path: Path, skind: str) -> list:
+    """Round 123 (U-16): the dc:Relation lines carrying a PNG source's chunks
+    (_png_chunk_plan) into its JXL; [] for any other source, or a PNG whose
+    chunks cannot be walked (its keep reason keeps it, its note says so)."""
+    if skind != "png":
+        return []
+    try:
+        tokens, layout, _left = _png_chunk_plan(src_path)
+    except (OSError, RuntimeError, struct.error):
+        return []
+    return (["-XMP-dc:Relation+=" + PNGCHUNKS_PREFIX + layout]
+            + ["-XMP-dc:Relation+=" + PNGCHUNK_PREFIX + t + ":"
+               + base64.b64encode(d).decode("ascii") for t, d in tokens])
+
+
+def _png_chunk_tokens_of(relation) -> tuple:
+    """((bits, colour type, [types]) or None, [(type, data)]) from a JXL's
+    dc:Relation tokens; (None, []) for a JXL that did not come from a PNG.
+    A token that does not parse raises ValueError (cannot tell)."""
+    layout, chunks = None, []
+    for t in relation or ():
+        t = str(t).strip()
+        if t.startswith(PNGCHUNKS_PREFIX):
+            head, _, rest = t[len(PNGCHUNKS_PREFIX):].partition(":")
+            m = re.fullmatch(r"d(\d+)c(\d+)", head)
+            if not m or not rest:
+                raise ValueError(f"a {PNGCHUNKS_PREFIX} token that does not parse")
+            layout = (int(m.group(1)), int(m.group(2)), rest.split(","))
+        elif t.startswith(PNGCHUNK_PREFIX):
+            kind, sep, b64 = t[len(PNGCHUNK_PREFIX):].partition(":")
+            if not sep or len(kind) != 4:
+                raise ValueError(f"a {PNGCHUNK_PREFIX} token that does not parse")
+            chunks.append((kind, base64.b64decode(b64, validate=True)))
+    return layout, chunks
+
+
+def _png_chunks_read(path: Path) -> list:
+    """[(type, data)] of a PNG's chunks (IDAT data left out: b"")."""
+    out = []
+    with open(path, "rb") as f:
+        if f.read(8) != _PNG_SIGNATURE:
+            raise RuntimeError(f"not a PNG: {Path(path).name}")
+        while True:
+            head = f.read(8)
+            if len(head) < 8:
+                raise RuntimeError("the PNG ends before its IEND chunk")
+            size, kind = struct.unpack(">I4s", head)
+            name = kind.decode("latin-1")
+            if name in ("IDAT", "fdAT"):
+                f.seek(size + 4, 1)
+                out.append((name, b""))
+            else:
+                data = f.read(size)
+                f.read(4)
+                out.append((name, data))
+            if name == "IEND":
+                break
+    return out
+
+
+def _png_restore_plan(relation, jxl_path: Path, export_ihdr) -> tuple:
+    """Round 123 (U-16): what a faithful PNG export of `jxl_path` puts back
+    of its PNG's chunks -- (wanted [(type, data)], colour_fixed, not_back
+    [(type, why)]): wanted the chunks the export must hold; colour_fixed
+    True when the colour chunks are the PNG's own (the export's other colour
+    chunks go); not_back the ones that cannot apply to this export. (None,
+    False, []) for a JXL that did not come from a PNG. Raises ValueError for
+    tokens that do not parse."""
+    layout, chunks = _png_chunk_tokens_of(relation)
+    if layout is None:
+        return None, False, []
+    bits, ctype, types = layout
+    e_bits, e_ctype = export_ihdr
+    toks = [str(t).strip() for t in relation or ()]
+    derived = any(t.startswith(DERIVED_XMP_PREFIX) for t in toks)
+    has_icc_token = any(t.startswith(ICC_PROFILE_PREFIX) for t in toks)
+    fields = _header_fields(jxl_path) or {}
+    jxl_icc = fields.get("icc")
+    # The colour chunks are the PNG's only while the JXL's colour is what the
+    # PNG described: no derivative, and a profile exactly when the PNG had one.
+    colour_fixed = (not derived and jxl_icc is not None
+                    and ("iCCP" in types) == bool(jxl_icc or has_icc_token))
+    wanted, not_back = [], []
+    for kind, data in chunks:
+        if kind in _PNG_COLOUR_TYPES:
+            if colour_fixed:
+                wanted.append((kind, data))
+            else:
+                not_back.append((kind, "the JXL's colour is not the PNG's own description"))
+            continue
+        if kind == "sBIT":
+            if (_SBIT_LENGTH.get(e_ctype) != len(data)
+                    or not all(1 <= b <= (8 if e_ctype == 3 else e_bits) for b in data)):
+                not_back.append((kind, f"it does not fit a {e_bits}-bit colour type "
+                                       f"{e_ctype} PNG"))
+                continue
+        elif kind == "bKGD":
+            if (e_bits, e_ctype) != (bits, ctype) or ctype == 3:
+                not_back.append((kind, f"it names a colour of the {bits}-bit colour type "
+                                       f"{ctype} PNG, not of this export"))
+                continue
+        wanted.append((kind, data))
+    return wanted, colour_fixed, not_back
+
+
+def _restore_png_chunks(jxl_path: Path, png_path: Path) -> None:
+    """Round 123 (U-16): put back into a faithful PNG export of a JXL made
+    from a PNG the chunks its tokens carry, and -- when the colour is still
+    the PNG's own -- take out the colour chunks djxl wrote that the PNG did
+    not have (sRGB/gAMA/cHRM, or a profile djxl made for the encoding). The
+    pixels are untouched; streamed through a temp beside the file and
+    os.replace. Run before _copy_metadata (ExifTool keeps these chunks).
+    Raises (the file's error) when the tokens cannot be read or applied."""
+    # Read in Python first: a JXL whose plain XMP box does not name the
+    # token costs no ExifTool run (None = only ExifTool can tell).
+    if _xmp_box_mentions(jxl_path, PNGCHUNKS_PREFIX.encode("ascii")) is False:
+        return
+    _creator, relation = _read_creator_and_relation(jxl_path)
+    if not any(str(t).startswith(PNGCHUNKS_PREFIX) for t in relation):
+        return
+    chunks = _png_chunks_read(png_path)
+    if not chunks or chunks[0][0] != "IHDR" or len(chunks[0][1]) < 13:
+        raise RuntimeError("the export has no IHDR chunk")
+    ihdr = chunks[0][1]
+    wanted, colour_fixed, not_back = _png_restore_plan(relation, jxl_path,
+                                                       (ihdr[8], ihdr[9]))
+    if wanted is None:
+        return
+    _layout, _c = _png_chunk_tokens_of(relation)
+    src_types = _layout[2]
+    have = [(k, d) for k, d in chunks]
+    drop = set()
+    if colour_fixed:
+        keep_colour = {(k, d) for k, d in wanted if k in _PNG_COLOUR_TYPES}
+        for i, (k, d) in enumerate(have):
+            if k in _PNG_COLOUR_TYPES and (k, d) not in keep_colour:
+                if k == "iCCP" and "iCCP" in src_types:
+                    continue            # the PNG's own profile, put back already
+                drop.add(i)
+    missing_before, missing_after = [], []
+    idat_at = src_types.index("IDAT") if "IDAT" in src_types else len(src_types)
+    seen = {}
+    for k, d in wanted:
+        if (k, d) in have and not any(have[i] == (k, d) for i in drop):
+            continue
+        n = seen.get(k, 0)
+        seen[k] = n + 1
+        # Where it stood in the PNG: before or after the image data.
+        where = [j for j, t in enumerate(src_types) if t == k]
+        pos = where[min(n, len(where) - 1)] if where else 0
+        (missing_before if pos < idat_at or k in _PNG_COLOUR_TYPES
+         else missing_after).append((k, d))
+    if not drop and not missing_before and not missing_after:
+        if not_back:
+            logger.info(f"  >PNG chunks not put back | {png_path.name} | "
+                        + "; ".join(f"{k}: {why}" for k, why in not_back))
+        return
+    tmp = png_path.with_name(f".{uuid.uuid4().hex[:8]}.pngchunks.tmp")
+    try:
+        with open(png_path, "rb") as fin, open(tmp, "wb") as fout:
+            fout.write(fin.read(8))
+            i = 0
+            colour_put = False
+            idat_seen = False
+            while True:
+                head = fin.read(8)
+                size, kind = struct.unpack(">I4s", head)
+                body = fin.read(size + 4)
+                name = kind.decode("latin-1")
+                if name == "IDAT" and not idat_seen:
+                    idat_seen = True
+                    for k, d in missing_before:
+                        if k not in _PNG_COLOUR_TYPES:
+                            fout.write(_png_chunk(k.encode("latin-1"), d))
+                if name == "IEND":
+                    for k, d in missing_after:
+                        fout.write(_png_chunk(k.encode("latin-1"), d))
+                if i not in drop:
+                    fout.write(head + body)
+                if name == "IHDR" and not colour_put:
+                    colour_put = True
+                    for k, d in missing_before:
+                        if k in _PNG_COLOUR_TYPES:
+                            fout.write(_png_chunk(k.encode("latin-1"), d))
+                i += 1
+                if name == "IEND":
+                    break
+        os.replace(tmp, png_path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    logger.debug(f"  >PNG chunks put back | {png_path.name} | "
+                 + ", ".join(k for k, _d in missing_before + missing_after)
+                 + (" | colour chunks as the PNG had them" if colour_fixed else ""))
+    if not_back:
+        logger.info(f"  >PNG chunks not put back | {png_path.name} | "
+                    + "; ".join(f"{k}: {why}" for k, why in not_back))
+
+
+def _png_chunk_round_trip_problems(relation, jxl_path: Path, png_path: Path) -> list:
+    """Round 123 (U-16): [(key, kind, detail)] -- the chunks a PNG export of
+    `jxl_path` lacks of what its tokens carry ("lost": not there, or not
+    put back for this export), and the colour chunks it holds that its PNG
+    did not ("added"). [] for a JXL that did not come from a PNG. Read by
+    the metadata verifier (jxl->png) and the 16-bit PNG export's delete
+    gate. Raises (cannot tell) when either side cannot be read."""
+    if not any(str(t).strip().startswith(PNGCHUNKS_PREFIX) for t in relation or ()):
+        return []
+    chunks = _png_chunks_read(png_path)
+    ihdr = chunks[0][1]
+    wanted, colour_fixed, not_back = _png_restore_plan(relation, jxl_path,
+                                                       (ihdr[8], ihdr[9]))
+    if wanted is None:
+        return []
+    out = []
+    have = list(chunks)
+    for k, d in wanted:
+        if (k, d) in have:
+            have.remove((k, d))
+        else:
+            out.append((k, "lost", f"{len(d)} bytes"))
+    for k, why in not_back:
+        out.append((k, "lost", why))
+    if colour_fixed:
+        src_types = _png_chunk_tokens_of(relation)[0][2]
+        for k, d in have:
+            if k in _PNG_COLOUR_TYPES and not (k == "iCCP" and "iCCP" in src_types):
+                out.append((k, "added", f"{len(d)} bytes"))
+    return out
 
 
 def _png_chunks_keep_reason(src_path: Path, final_file: Path):
@@ -7531,8 +7955,9 @@ def _note_png_chunks_left_out(src_path: Path) -> None:
         return
     if what:
         logger.warning(f"  >Not carried | {src_path.name} | {'; '.join(what)}: the JXL holds "
-                       f"the picture, its EXIF, XMP and colour only. This PNG is never "
-                       f"deleted by its conversion")
+                       f"the picture, its EXIF, XMP, colour and up to "
+                       f"{_PNG_TOKEN_BUDGET:,} bytes of its other chunks only. This PNG is "
+                       f"never deleted by its conversion")
 
 
 def _note_jpeg_left_out(src_path: Path) -> None:
@@ -7675,6 +8100,16 @@ def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
         if any(t.startswith(TIFFTAG_PREFIX) for t in _relation):
             return ("KEEP (the JXL carries TIFF tags a PNG cannot hold — IPTC, Photoshop "
                     "or scanner data its TIFF had; only the decoder writes them back)")
+        # Round 123 (the checker's B-1): the same for the tags of its tag box
+        # (a TIFF's Photoshop block or private tags over 4 KB) -- and a box
+        # or a mark that cannot be read, or that do not agree, keeps it too.
+        try:
+            _box = _common._tagbox_records(src_path)
+        except _common._TagBoxError as e:
+            return f"KEEP (its tag box cannot be read: {e})"
+        if _box is not None or any(t.startswith(_common.TAGBOX_PREFIX) for t in _relation):
+            return ("KEEP (the JXL's tag box holds TIFF tags a PNG cannot hold — Photoshop "
+                    "or scanner data its TIFF had; only the decoder writes them back)")
         # The owner's decision #5: a page of a split multi-page TIFF (only the
         # decoder puts the pages back together) or a master whose extra
         # channel is a scanner's IR (a PNG calls it alpha) is not archived by
@@ -7685,6 +8120,18 @@ def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
         if _extrasamples_not_alpha(_relation):
             return ("KEEP (its extra channel is a scanner's infrared, which a PNG holds "
                     "as alpha — only the decoder writes it back as it was)")
+        # Round 123 (U-16): a JXL made from a PNG carries that PNG's chunks
+        # as tokens; this PNG replaces it only when it holds them all again
+        # (and none of the colour chunks the PNG did not have). A read that
+        # fails keeps it.
+        try:
+            _chunk_problems = _png_chunk_round_trip_problems(_relation, src_path,
+                                                             final_file)
+        except Exception as e:
+            return f"KEEP (the PNG's chunks could not be compared with the JXL's: {e})"
+        if _chunk_problems:
+            return ("KEEP (the PNG does not hold every chunk the JXL carries of its PNG: "
+                    + ", ".join(f"{k} {kind}" for k, kind, _d in _chunk_problems[:4]) + ")")
     return None
 
 
@@ -8337,7 +8784,8 @@ def _dry_edited_exports(dry_pairs, explicit_overwrite) -> list:
     out = []
     for f, o, go in dry_pairs:
         if (go and f.suffix.lower() in JXL_EXTS
-                and o.suffix.lower() in (JPEG_EXTS | PNG_EXTS) and o.exists()):
+                and o.suffix.lower() in (JPEG_EXTS | PNG_EXTS)
+                and _path_state(o) != _PATH_ABSENT):
             why = _export_edited(o, ask_exiftool=False)
             if why:
                 out.append((f, o, why))
@@ -8498,12 +8946,15 @@ def _master_bits(jxl_path: Path):
 
 def _png_output_depth(jxl_path: Path, bit_depth: int) -> int:
     """The depth of this file's PNG (the owner's decision #25): the run's
-    `bit_depth` when --bit-depth was typed; else 8 for an 8-bit master and
+    `bit_depth` when --bit-depth was typed; else 8 for a master of 8 bits or
+    fewer (round 123, the checker's N-7: a PNG with sBIT 5/6/5 gives a 6-bit
+    JXL, and its 8-bit PNG comes back as it was, bKGD included) and
     PNG_DEFAULT_BIT_DEPTH (the ceiling) for any other, or when the master's
     depth cannot be told."""
     if not _PNG_DEPTH_FROM_MASTER:
         return bit_depth
-    return 8 if _master_bits(jxl_path) == 8 else PNG_DEFAULT_BIT_DEPTH
+    bits = _master_bits(jxl_path)
+    return 8 if bits is not None and bits <= 8 else PNG_DEFAULT_BIT_DEPTH
 
 
 def _current_derived_label(output_icc, png_bits=None, grey=False) -> str:
@@ -8575,7 +9026,7 @@ def _check_derivative_targets(pairs, output_icc, dry_run=False):
     """
     if not (_is_derivative() or output_icc):
         return pairs, []
-    existing = [(s, o) for s, o in pairs if o.exists()]
+    existing = [(s, o) for s, o in pairs if _path_state(o) != _PATH_ABSENT]
     if not existing:
         return pairs, []
     labels = _read_derived_markers_batch([o for _s, o in existing])
@@ -8645,7 +9096,7 @@ def _derivative_metadata_args(jxl_path: Path, label: str, size) -> list:
     # codestream; a JPEG/PNG carries none.
     drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, ICC_PROFILE_PREFIX,
             ORIENTATION_PREFIX, TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX, PIXSUM_PREFIX,
-            CODESUM_PREFIX)
+            CODESUM_PREFIX, _common.TAGBOX_PREFIX) + _PNG_CHUNK_TOKEN_PREFIXES
     if _extrasamples_not_alpha(tokens):
         # D3 (rc6): _output_magick_args left that channel (a scanner's IR) out.
         drop = drop + (_common._EXTRASAMPLES_TOKEN,)
@@ -8728,7 +9179,7 @@ def _output_magick_args(jxl_path: Path, tmp_png: Path, tmp_dir: Path,
             args += ["-profile", str(float_icc)]
             src_profile = float_icc
             if output_icc:
-                args += _magick_icc_args(output_icc, [])
+                args += _magick_icc_args(output_icc, [], tmp_dir)
             else:
                 args += ["-intent", "Relative", "-black-point-compensation",
                          "-profile", str(orig_target)]
@@ -8737,7 +9188,7 @@ def _output_magick_args(jxl_path: Path, tmp_png: Path, tmp_dir: Path,
             src_args, src_profile = _source_profile_args(jxl_path, tmp_png, tmp_dir)
             args += src_args
             if output_icc:
-                args += _magick_icc_args(output_icc, [])
+                args += _magick_icc_args(output_icc, [], tmp_dir)
     size = None
     if derivative and RESIZE_MODE:
         w, h = (image[0], image[1]) if image is not None else _png_size(tmp_png)
@@ -8756,7 +9207,7 @@ def _output_magick_args(jxl_path: Path, tmp_png: Path, tmp_dir: Path,
             # B2: `-colorspace Lab ... -colorspace sRGB` drops the ICC profile;
             # re-assign the profile that describes the (converted) pixels.
             if output_icc:
-                args += _magick_icc_args(output_icc, [])
+                args += _magick_icc_args(output_icc, [], tmp_dir)
             elif src_profile is not None:
                 args += ["-profile", str(src_profile)]
     if unrotate:
@@ -8798,7 +9249,7 @@ def _icc_args_for(png_path: Path, output_icc: str, extra: list) -> list:
                     f"({png_path.name} has no colour to map, and an RGB profile "
                     f"on a single-channel file is invalid)")
         return list(extra)
-    return _magick_icc_args(output_icc, extra)
+    return _magick_icc_args(output_icc, extra, png_path.parent)
 
 
 def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
@@ -8824,7 +9275,9 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
             logger.info(f"[{n}/{total}] SKIP (exists) | {jxl_path.name}")
         return (str(jxl_path), "skipped", str(final_path), None)
     
-    overwritten = final_path.exists()
+    overwritten, _unreadable = _existing_output_or_error(jxl_path, final_path)
+    if _unreadable:
+        return _unreadable
     _replaces_edited = False
     _replaces_unchecked = False
     if overwritten:
@@ -9108,6 +9561,12 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
         # stored, and its XMP block replace them (_copy_metadata).
         if is_png:
             _drop_djxl_png_profiles(actual_out)
+            # Round 123 (U-16): a faithful export of a JXL made from a PNG
+            # gets that PNG's chunks back (its tokens), and loses the colour
+            # chunks djxl wrote that the PNG did not have. Before the
+            # metadata copy: ExifTool keeps these chunks.
+            if not marks_derivative:
+                _restore_png_chunks(jxl_path, actual_out)
         else:
             _drop_jpeg_codec_metadata(actual_out)
         # A-036: a JPEG turned back into its stored order keeps the copied
@@ -9239,6 +9698,7 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
     moved_finals = set()
     refused_moves = {}      # str(src) -> why (#615)
     failed_moves = set()    # str(src) (#624)
+    missing_staged = {}     # str(src) -> "absent"/"unreadable" (U-27)
 
     def _move_dest_from_staging(dest_tasks, status_map):
         """Bulk-move one destination folder's outputs out of staging."""
@@ -9246,17 +9706,19 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
         for src, write_out, final_out in dest_tasks:
             status = status_map.get(str(src), "error")
             if status in ("ok", "reconvert", "overwrite"):
-                if not write_out.exists():
-                    # A "successful" worker whose staged output is gone must be
-                    # reported, not dropped — same KEEP (staging file missing)
-                    # the transcode mover logs and counts.
-                    _delete_stats["kept"] += 1
-                    logger.warning(f"  KEEP (staging file missing) | {write_out.name}")
+                _staged = _path_state(write_out)
+                if _staged != _PATH_PRESENT:
+                    # Round 122 (U-27): a "successful" worker whose staged
+                    # output is gone is an ERROR (it was a KEEP counted as
+                    # success: "0 errors", exit 0, nothing in the folder).
+                    missing_staged[str(src)] = _staged
+                    logger.error(f"  STAGING FILE MISSING, nothing moved | {write_out.name} "
+                                 f"-> {final_out} | the staged file is {_staged}")
                     continue
                 # A locked/readonly destination must not abort the whole batch:
                 # the file stays in staging and is logged for manual recovery.
                 _why = (_output_changed_since_planned(final_out)
-                        or (os.path.lexists(final_out)
+                        or (_path_state(final_out) != _PATH_ABSENT
                             and _source_changed_since_planned(src)))       # A-017
                 if _why:
                     refused_moves[str(src)] = _why
@@ -9270,7 +9732,7 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
                         _file_checksums(final_out, result_by_src.get(str(src)))
                 else:
                     failed_moves.add(str(src))
-            elif write_out.exists():
+            elif _path_state(write_out) != _PATH_ABSENT:
                 # Failed conversion: do not promote a partial/corrupt file to the
                 # final destination. Leave it in staging so the user can inspect.
                 logger.warning(f"Staging: not promoting {write_out.name} (status={status})")
@@ -9349,7 +9811,7 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
                 continue                        # filed at its move (#556)
             _file_checksum_lines(_final, _r[3], _r[4] if len(_r) > 4 else None)  # a retry
         staging_db = staging_dir / CHECKSUMS_FILENAME
-        if staging_db.exists():
+        if _path_state(staging_db) == _PATH_PRESENT:
             if _stranded:
                 logger.warning(
                     f"  Keeping {staging_db}: {_stranded} output(s) did not leave "
@@ -9376,6 +9838,13 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
                     f"(MOVE FAILED above says what the folder holds now) — the source "
                     f"is kept", None)
                    if r[0] in failed_moves else r for r in results]
+    if missing_staged:
+        # Round 122 (U-27): counted as an error like a failed move.
+        results = [(r[0], "error",
+                    f"STAGING FILE MISSING: the staged {Path(r[2]).name} was "
+                    f"{missing_staged[r[0]]} when its folder left staging -- nothing "
+                    f"reached the folder and the source is kept", None)
+                   if r[0] in missing_staged else r for r in results]
     # moved_finals lets the mode-8 delete gate distinguish "this run's output
     # arrived at the final path" from a stale pre-existing file whose
     # overwrite FAILED (the gate's integrity check would otherwise certify
@@ -9778,8 +10247,20 @@ def _delete_converted_sources(results, pairs, moved_finals):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (final output missing) | {result[0]}")
             continue
-        if not src_path.exists():
+        _src_state = _path_state(src_path)
+        if _src_state == _PATH_UNREADABLE:
+            # Round 122 (U-31): a source that cannot be looked at is not gone.
+            _delete_stats["kept"] += 1
+            logger.warning(f" KEEP (the source cannot be looked at) | {src_path.name}")
+            continue
+        if _src_state == _PATH_ABSENT:
             logger.warning(f" {_SOURCE_GONE} | {src_path.name}")      # #619
+            continue
+        if _path_state(final_file) != _PATH_PRESENT:
+            # Round 122 (U-31): as the transcode gate -- never certify a file
+            # that is not there or cannot be looked at.
+            _delete_stats["kept"] += 1
+            logger.warning(f" KEEP (final output missing) | {src_path.name}")
             continue
         # Fail closed on a failed staging move: the file at the final
         # path would be a stale pre-existing one, not this run's output.
@@ -10040,9 +10521,7 @@ def cmd_auto(args):
     # on a dry run for the same reason as the sweep: it is a deletion.
     if TEMP2_DIR is not None and not args.dry_run:
         try:
-            stale = Path(TEMP2_DIR) / CHECKSUMS_FILENAME
-            if stale.exists():
-                stale.unlink()
+            (Path(TEMP2_DIR) / CHECKSUMS_FILENAME).unlink(missing_ok=True)
         except OSError:
             pass
     
@@ -10373,10 +10852,7 @@ def _existing_jpeg_twin(out):
     if out is None or Path(out).suffix.lower() not in JPEG_EXTS:
         return None
     out = Path(out)
-    try:
-        if out.exists():
-            return None
-    except OSError:
+    if _path_state(out) != _PATH_ABSENT:
         return None
     for ext in sorted(JPEG_EXTS):
         if ext == out.suffix.lower():
@@ -10476,7 +10952,7 @@ def _archives_onto_their_jpeg(pairs) -> list:
             continue
         # By stem across the JPEG extensions too (A-051): foto.jpeg is the
         # JPEG the copy named foto.jpg would stand beside.
-        target = o if o.exists() else _existing_jpeg_twin(o)
+        target = o if _path_state(o) != _PATH_ABSENT else _existing_jpeg_twin(o)
         if target is not None and _archive_of(s, target):
             found.append(s)
     return found

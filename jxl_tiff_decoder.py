@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev22"
+TOOLKIT_VERSION = "2.31.1-dev23"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -145,6 +145,13 @@ def _record_source_identity(*a, **k): return _common._record_source_identity(_G,
 def _source_changed_since_read(*a, **k): return _common._source_changed_since_read(_G, *a, **k)
 
 
+# Round 122 (U-31): what is at a path a write or a delete decides on --
+# absent, present or unreadable (never "absent" for a path it cannot see).
+_path_state = _common._path_state
+_PATH_ABSENT, _PATH_PRESENT = _common.PATH_ABSENT, _common.PATH_PRESENT
+_PATH_UNREADABLE = _common.PATH_UNREADABLE
+
+
 # The existing TIFF each conversion judged safe to replace (this decoder's
 # own, unedited output — or --overwrite), as os.stat saw it at that moment;
 # None when there was none. Keyed by normcased final path, reset per run.
@@ -164,7 +171,9 @@ def _output_changed_since_judged(final_path) -> bool:
         return False
     st = _judged_outputs[key]
     if st is None:
-        return os.path.exists(final_path)
+        # Round 122 (U-31): a destination that cannot be looked at now is not
+        # "still absent" (os.path.exists said False on any error: fail open).
+        return _path_state(final_path) != _PATH_ABSENT
     try:
         now = os.stat(final_path)
     except OSError:
@@ -405,7 +414,8 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_dropped_pages_by_jxl",                # A-026: per run
                       "_exif_inherited_jxls",                 # round 119: per run
                       "_UNOPENABLE_NAMES_SAID",               # A-098: per run
-                      "_codesum_tokens_by_jxl", "_CODESUM_NONE")   # round 115
+                      "_codesum_tokens_by_jxl", "_CODESUM_NONE",   # round 115
+                      "_tagbox_tokens_by_jxl", "_tagbox_file_page")  # round 123
 # The decoded TIFFs an --overwrite run replaced although they had been edited
 # since this decoder wrote them (A-059): their paths, said again at the end of
 # the run (_log_edited_replaced). Run state, cleared per run.
@@ -1522,6 +1532,7 @@ _jbrd_box_state = _common._jbrd_box_state
 
 # Round 115 (U-04): the master's integrity record (jxlphoto-codesum).
 CODESUM_PREFIX = _common.CODESUM_PREFIX
+TAGBOX_PREFIX = _common.TAGBOX_PREFIX
 def _codesum_problem(*a, **k): return _common._codesum_problem(_G, *a, **k)
 def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
 # Round 117 (U-29): the metadata verifier, in report mode (common).
@@ -2333,6 +2344,9 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                             # codestream, never a TIFF (nor a master encoded
                             # from it, which gets its own).
                             or t.startswith(CODESUM_PREFIX)
+                            # Round 123: the mark of the JXL's tag box names
+                            # that box; the TIFF holds the tags themselves.
+                            or t.startswith(TAGBOX_PREFIX)
                             # A derivative's recipe marker describes THAT
                             # file; the TIFF (and any master encoded from it)
                             # is not a derivative (E8/D4, 2026-10-08 audit).
@@ -2348,6 +2362,10 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                             # Written back as a rebuilt page (A-026).
                             or t.startswith(DROPPEDPAGE_PREFIX)
                             or t.startswith(SCAN_PREFIX)
+                            # Round 123 (U-16): a PNG's chunks, for a PNG
+                            # export only.
+                            or t.startswith(_common.PNGCHUNK_PREFIX)
+                            or t.startswith(_common.PNGCHUNKS_PREFIX)
                             # The JXL's copy of the original ICC: the TIFF
                             # has its real ICC tag (kept with --no-icc-cleanup,
                             # like the old CreatorTool marker).
@@ -3397,12 +3415,15 @@ def _would_overwrite_group(page_entries, final_path: Path) -> bool:
     --overwrite case, or the smart sync's "JXL newer" direction? Timestamps
     only; the marker checks happen in main() (batched) and at conversion. An
     unreadable stat means the run would attempt it, so it counts (fail closed
-    for the provenance check that consumes this)."""
-    try:
-        if not final_path.exists():
-            return False
-    except (OSError, ValueError):
+    for the provenance check that consumes this).
+
+    Round 122 (U-31): a TIFF that cannot be looked at counts too (it used to
+    be "absent" here, and its provenance was never read)."""
+    _state = _path_state(final_path)
+    if _state == _PATH_ABSENT:
         return False
+    if _state == _PATH_UNREADABLE:
+        return True
     if OVERWRITE is True:
         return True
     if OVERWRITE == "smart":
@@ -3494,8 +3515,9 @@ def _would_skip_group(page_entries, final_path: Path) -> bool:
     jxlphoto-src marker — a marker-less original master comes back "refused",
     never "skipped". Used only by the dry-run preview of --delete-skipped: a
     destructive option that cannot be previewed is the wrong kind of opt-in.
+    Round 122 (U-31): a TIFF that cannot be looked at is no skip.
     """
-    if not final_path.exists():
+    if _path_state(final_path) != _PATH_PRESENT:
         return False
     if OVERWRITE is False:
         return True
@@ -3540,7 +3562,17 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
     if _why:
         return str(main_jxl), "aborted", _why
 
-    already_exists = final_path.exists()
+    # Round 122 (U-31): a TIFF whose state cannot be read is the group's error
+    # (never "absent": the decode would then be written over it unjudged).
+    _out_state = _path_state(final_path)
+    if _out_state == _PATH_UNREADABLE:
+        n, total = next_count()
+        logger.error(f"[{n}/{total}] ERROR | {main_jxl.name} | the existing output "
+                     f"{final_path.name} cannot be looked at (access denied?): nothing "
+                     f"was written and the JXLs are kept")
+        return str(main_jxl), "error", (f"the existing output {final_path.name} cannot "
+                                        f"be looked at: nothing written, JXLs kept")
+    already_exists = _out_state == _PATH_PRESENT
     # The JXLs whose decode an existing TIFF must record to count as "ours"
     # (see _decode_output_is_ours): page order, as the marker was written.
     _group_srcs = [e[0] for e in page_entries]
@@ -3896,6 +3928,12 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                         logger.info(f" >Added JPEG preview ({_preview[1][0]}x{_preview[1][1]})"
                                     + (" with ICC" if _preview_icc else " (no ICC on this page)"))
             _pixsum = _pixel_sum(_written_pages)
+            # Round 123 (the checker's N-5): the page each JXL's pixels -- and
+            # its tag box's tags -- went into, for the delete gate.
+            for _pe in page_entries:
+                _fp = _file_page_of.get((_pe[1], _pe[2]))
+                if _fp is not None:
+                    _tagbox_file_page[os.path.normcase(str(_pe[0]))] = _fp[0]
             del _written_pages
 
             if ADD_JPEG_PREVIEW and is_multipage:
@@ -4042,8 +4080,7 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 # ok/overwrite), and the source is NOT deleted.
                 if write_path != final_path:
                     try:
-                        if write_path.exists():
-                            write_path.unlink()
+                        write_path.unlink(missing_ok=True)
                     except OSError:
                         pass
                 n, total = next_count()
@@ -4103,8 +4140,7 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             # name is preserved by construction on any failure.
             if write_path != final_path:
                 try:
-                    if write_path.exists():
-                        write_path.unlink()
+                    write_path.unlink(missing_ok=True)
                 except OSError:
                     pass
             # Was the disk the real cause? djxl exits 0 while writing a
@@ -4178,6 +4214,7 @@ def process_group(group_tasks, workers, target_icc=None):
     moved_finals = set()
     changed_at_move = set()      # main JXLs whose destination changed (#560)
     failed_moves = set()         # main JXLs whose move out of staging failed (#624)
+    missing_staged = {}          # main JXL -> "absent"/"unreadable" (U-27)
 
     def _move_dest_from_staging(dest_tasks, status_map):
         """Bulk-move one destination folder's outputs out of staging."""
@@ -4192,14 +4229,19 @@ def process_group(group_tasks, workers, target_icc=None):
                 # written, and one line per never-attempted file is
                 # the wall of noise the abort exists to prevent.
                 if status not in ("skipped", "aborted", "refused"):
-                    if write_path.exists():
+                    if _path_state(write_path) != _PATH_ABSENT:
                         logger.warning(f"  KEEP in staging ({status}) | {write_path.name}")
                     else:
                         # Partial output was already discarded by the error handler
                         logger.warning(f"  Partial output discarded ({status}) | {main_jxl.name}")
                 continue
-            if not write_path.exists():
-                logger.warning(f"  KEEP (staging file missing) | {write_path.name}")
+            _staged = _path_state(write_path)
+            if _staged != _PATH_PRESENT:
+                # Round 122 (U-27): an ERROR, never a quiet KEEP counted as
+                # success -- nothing reached the folder.
+                missing_staged[str(main_jxl)] = _staged
+                logger.error(f"  STAGING FILE MISSING, nothing moved | {write_path.name} -> "
+                             f"{final_tiff} | the staged file is {_staged}")
                 continue
             if _output_changed_since_judged(final_tiff):
                 # Not moved; reported as refused once the pool is done, like
@@ -4280,6 +4322,13 @@ def process_group(group_tasks, workers, target_icc=None):
                     f"reach its folder cleanly (MOVE FAILED above says what the folder "
                     f"holds now) — the source is kept")
                    if r[0] in failed_moves else r for r in results]
+    if missing_staged:
+        # Round 122 (U-27): counted as an error like a failed move.
+        results = [(r[0], "error",
+                    f"STAGING FILE MISSING: the staged TIFF of "
+                    f"{Path(r[0]).name} was {missing_staged[r[0]]} when its folder "
+                    f"left staging -- nothing reached the folder and the source is kept")
+                   if r[0] in missing_staged else r for r in results]
 
     # Any mode, not just 8: the mode decides where the TIFF lands, deleting the
     # source JXL is a separate opt-in. Every gate below certifies THIS run's
@@ -4309,6 +4358,46 @@ def _unlink_group_whole(entries, unlink_one) -> None:
         lambda: [unlink_one(e) for e in entries],
         on_deferred=lambda: logger.warning(
             "  Ctrl+C waited until this group's deletes were done"))
+
+
+def _tagbox_why(jxl_path):
+    """None when the JXL's tag box and its jxlphoto-tagbox mark agree
+    (_common._tagbox_state), else why not: the tokens of this run's marker
+    batch when it answered for the file, else read here (cannot be read = a
+    reason)."""
+    toks = _tagbox_tokens_by_jxl.get(os.path.normcase(str(jxl_path)))
+    if toks is None:
+        return _common._tagbox_mark_problem(_G, jxl_path)
+    return _common._tagbox_state(jxl_path, toks)
+
+
+def _tag_box_not_in_tiff(jxl_path, tiff_path, pages=None):
+    """Round 123 (U-17): why the TIFF does not hold the tags of the JXL's
+    tag box as they are (same type, count and bytes, _common._tagbox_problem)
+    on the JXL's OWN page (the checker's N-5): `pages`, the page(s) that
+    page can be in the TIFF -- the one this run wrote it into
+    (_tagbox_file_page) is the only one when it is known --, or None -- None
+    too for a JXL without a tag box or mark. A box, a mark that does not
+    agree with it (_tagbox_why) or a TIFF that cannot be read is a reason."""
+    why = _tagbox_why(jxl_path)
+    if why:
+        return why
+    try:
+        recs = _common._tagbox_records(jxl_path)
+    except _common._TagBoxError as e:
+        return f"its tag box cannot be read ({e})"
+    if not recs:
+        return None
+    known = _tagbox_file_page.get(os.path.normcase(str(jxl_path)))
+    if known is not None:
+        pages = [known]
+    first = None
+    for k in dict.fromkeys(pages or [0]):
+        why = _common._tagbox_problem(tiff_path, k, jxl_path)
+        if why is None:
+            return None
+        first = first or why
+    return f"its page of the TIFF does not hold the tags of its tag box as they are ({first})"
 
 
 def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
@@ -4351,7 +4440,7 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                              f"these) | {task['main_jxl'].name}")
             continue
         final_tiff = task["final_tiff"]
-        if not final_tiff.exists():
+        if _path_state(final_tiff) != _PATH_PRESENT:
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (final output missing) | {task['main_jxl'].name}")
@@ -4583,6 +4672,28 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                 f"{_arch[0].name} is {_arch[1]}: a TIFF of its pixels leaves out the "
                 f"original JPEG's bytes — only the transcoder's bit-exact recovery "
                 f"(--force-transcode --decode) deletes it")
+            continue
+        # Round 123 (U-17, the owner's D-9 b): a JXL whose tag box holds a
+        # TIFF page's large tags goes only when the TIFF holds them back as
+        # they are (a TIFF decoded before the box, or one edited since, does
+        # not vouch for it).
+        _box = None
+        _ranked = sorted(task["entries"], key=lambda e: (e[1], bool(e[2])))
+        for _e in task["entries"]:
+            # The entry's page: where this run wrote it (_tagbox_file_page),
+            # else (a TIFF left as it was) its page index or its rank among
+            # the group's pages -- never any other page (N-5).
+            _box_why = _tag_box_not_in_tiff(
+                _e[0], task["final_tiff"], pages=[_e[1], _ranked.index(_e)])
+            if _box_why:
+                _box = (_e[0], _box_why)
+                break
+        if _box:
+            _delete_stats["kept"] += (len(task["entries"])
+                                      + len(task.get("ignored_thumbs", [])))
+            logger.warning(
+                f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"{_box[0].name}: {_box[1]}, so the JXL stays the archive")
             continue
         # D2 (2026-10-08 audit): a decode the user degraded on purpose
         # (--depth 8 from 16 bits, --basic dropping the XMP profile) is a
@@ -4876,6 +4987,12 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
                 t for t in (str(v).strip() for v in
                             (rel if isinstance(rel, list) else ([] if rel is None else [rel])))
                 if t.startswith(CODESUM_PREFIX)]
+            # Round 123: the tag box mark of every file answered ([] = none),
+            # for _tagbox_why.
+            _tagbox_tokens_by_jxl[os.path.normcase(str(Path(src)))] = [
+                t for t in (str(v).strip() for v in
+                            (rel if isinstance(rel, list) else ([] if rel is None else [rel])))
+                if t.startswith(TAGBOX_PREFIX)]
             if rel is None:
                 continue
             # Relation may be a string or a list depending on cardinality.
@@ -5070,6 +5187,11 @@ _page_ifd_unread: set = set()
 # every file the batch read ANSWERED (a file it did not answer is read again
 # by _codesum_why). Cleared with the sets above.
 _codesum_tokens_by_jxl: dict = {}
+# Round 123 (the checker's M-2): normcase(JXL) -> its jxlphoto-tagbox tokens
+# as this run's marker batch read them, and -> the page of the TIFF this run
+# wrote its pixels and its tag box's tags into (N-5). Run state.
+_tagbox_tokens_by_jxl: dict = {}
+_tagbox_file_page: dict = {}
 # The JXLs this run checked that carry no integrity record (_codesum_problem
 # "none"): said once at the end (_log_codesum_none). Cleared with the sets above.
 _CODESUM_NONE: set = set()
@@ -5138,12 +5260,38 @@ def _parse_tifftag(token: str):
         return None
 
 
+def _tagbox_tifftags(jxl_path) -> list:
+    """The tags of the JXL's tag box (round 123, U-17) as _parse_tifftag
+    gives a token's: (code, type, bytes) for a byte type, (code, type, values)
+    for a numeric one -- [] when the file has none. A box that cannot be read
+    gives one entry (None, None, why): _tifftag_extratags raises it."""
+    try:
+        recs = _common._tagbox_records(jxl_path)
+    except _common._TagBoxError as e:
+        return [(None, None, f"its tag box cannot be read ({e})")]
+    out = []
+    for code, dtype, raw, order in recs or ():
+        if dtype in (1, 2, 6, 7):
+            out.append((code, dtype, raw))
+            continue
+        token = f"{TIFFTAG_PREFIX}{code}:{dtype}:{raw.hex()}:{order}"
+        parsed = _parse_tifftag(token)
+        if parsed is None:
+            return [(None, None, f"tag {code} of its tag box is of type {dtype}, which "
+                                 f"this version does not write back")]
+        out.append(parsed)
+    return out
+
+
 def _tifftag_extratags(jxl_path) -> list:
     """tifffile `extratags` restoring the page's private tags: bytes as they
     were, numeric values with their type and count (a RATIONAL counts its
-    pairs)."""
+    pairs). RuntimeError when the page's tag box could not be read (round
+    123): the group's error, the JXL kept."""
     out = []
     for code, dtype, payload in _tifftags_by_jxl.get(os.path.normcase(str(jxl_path)), ()):
+        if code is None:
+            raise RuntimeError(f"{payload} | {Path(jxl_path).name}")
         if dtype in (16, 17):
             # LONG8/SLONG8 exist in a BigTIFF only; the decoder writes a
             # classic TIFF, which ExifTool then refuses to touch ("Bad
@@ -5702,6 +5850,8 @@ def collect_multipage_groups(jxls: list) -> dict:
     _exif_inherited_jxls.clear()
     _codesum_tokens_by_jxl.clear()
     _CODESUM_NONE.clear()
+    _tagbox_tokens_by_jxl.clear()
+    _tagbox_file_page.clear()
     _pending_incomplete: list = []
 
     # Read markers first; they are needed even when reconstruction is disabled
@@ -5718,6 +5868,20 @@ def collect_multipage_groups(jxls: list) -> dict:
         if _es:
             _extrasamples_by_jxl[os.path.normcase(str(j))] = _es
         _tt = (marker_map.get(str(j)) or {}).get('tifftags')
+        # Round 123 (U-17, the owner's D-9 b): the page's large private tags
+        # and Photoshop block ride in the tag box, read here in Python; a box
+        # that cannot be read is the group's error when it is decoded
+        # (_tifftag_extratags), never a TIFF without them.
+        _box = _tagbox_tifftags(j)
+        # The box and its mark must agree (the checker's M-2): a mark whose
+        # box is gone, a box without its mark, other records than the mark
+        # names -- the group's error, the JXL kept. A file the batch did not
+        # answer is held by the delete gate (_mpg_marker_failures).
+        _why = _tagbox_why(j)
+        if _why and not any(c is None for c, _t, _p in _box):
+            _box = [(None, None, _why)]
+        if _box:
+            _tt = list(_tt or []) + _box
         if _tt:
             _tifftags_by_jxl[os.path.normcase(str(j))] = _tt
 
@@ -6652,7 +6816,8 @@ def main():
     # master; an explicit --overwrite replaces it).
     _strict_guard = DELETE_SOURCE and _run_collapses_structure(args.mode, args.output, _src_root)
     if _strict_guard:
-        _existing = sorted({t["final_tiff"] for t in tasks if t["final_tiff"].exists()})
+        _existing = sorted({t["final_tiff"] for t in tasks
+                            if _path_state(t["final_tiff"]) != _PATH_ABSENT})
     else:
         _existing = sorted({t["final_tiff"] for t in tasks
                             if _would_overwrite_group(t["entries"], t["final_tiff"])})
@@ -6768,10 +6933,7 @@ def main():
             _prov_refused = {_p for _p, _ in provenance_failures}
             for task in tasks:
                 _ft = task["final_tiff"]
-                try:
-                    if not _ft.exists():
-                        continue
-                except (OSError, ValueError):
+                if _path_state(_ft) == _PATH_ABSENT:
                     continue
                 if str(task["main_jxl"]) in _prov_refused:
                     continue    # already previewed by the provenance check
