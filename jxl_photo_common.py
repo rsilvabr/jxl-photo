@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev20"
+TOOLKIT_VERSION = "2.31.1-dev21"
 
 
 class Script:
@@ -5536,24 +5536,39 @@ def _visible_record_args(g, mode, record, desc, software, comment, label="a file
     (user text kept). A field is written only when its value changes.
     "history" and "off" show it nowhere. Pure apart from the orphan-token
     warnings."""
-    mode = "history" if mode == "xmp" else mode
     lines = []
     for tag, name, value, shown_in in (
             ("-XMP-dc:Description=", "dc:Description", desc, "title"),
             ("-Software=", "Software", software, "software"),
             ("-XMP-exif:UserComment=", "exif:UserComment", comment, "comment")):
         value = str(value or "")
-        user, orphans = g._strip_encode_params(value)
+        new, orphans = _record_field_value(g, mode, record, value, shown_in)
         if orphans:
             g.logger.warning(f"Stripped {orphans} orphaned gen= token(s) from {name} "
                            f"of {label} — the field was written badly earlier")
-        if mode == shown_in and record:
-            new = f"{user} | {record}" if user else record
-        else:
-            new = user
         if new != value:
             lines.append(tag + g._argfile_safe(new))
     return lines
+
+
+def _record_field_value(g, mode, record, value, shown_in):
+    """(new value, orphans) of ONE field that may show the encode record
+    (_visible_record_args): its user text with the machine block taken out,
+    plus the record when `mode` shows it there. Also the recompressor's
+    Software edit made on the raw EXIF block (round 120's check, N-3)."""
+    mode = "history" if mode == "xmp" else mode
+    value = str(value or "")
+    user, orphans = g._strip_encode_params(value)
+    # The user's text keeps the spaces it ended with before " | <record>"
+    # (round 120's re-check, N-6: a firmware's padded Software lost them at
+    # the second --encode-tag software); _strip_encode_params trims them.
+    rest = value[len(user):] if user and value.startswith(user) else ""
+    pad = len(rest) - len(rest.lstrip(" "))
+    if pad > 1 and rest[pad:pad + 1] == "|":
+        user = value[:len(user) + pad - 1]
+    if mode == shown_in and record:
+        return (f"{user} | {record}" if user else record), orphans
+    return user, orphans
 
 
 def _encode_tag_mode(g) -> str:
@@ -9265,6 +9280,265 @@ def _exif_blob_dirs(blob):
         raise _RawTiffError(f"cannot parse the EXIF block ({type(e).__name__}: {e})") from e
 
 
+def _exif_block_edited(blob, orientation_one=False, drop_ifd1=False, swap_sizes=False,
+                       sizes=None, software=False):
+    """The EXIF block `blob` with the recompressor's own edits made in it,
+    raw (round 120's check, M-1/M-2/N-3): ExifTool rewrote the whole block
+    for any of them, rebuilt maker notes it could parse and refused the
+    files whose maker notes it could not.
+
+    APPEND ONLY: every byte of the block stays where it is (a maker note and
+    every offset in it with it); a value that grows, and a directory that
+    gains or loses an entry, are written again after the block's end, and
+    the one pointer to them changes. A block that then outgrows a JPEG's
+    EXIF segment (_EXIF_BLOCK_JPEG_MAX) while the source's fitted -- djxl
+    cannot write a JPEG of it: "Bogus marker length" -- is written over
+    its unreferenced tail instead (_exif_block_free_tail: the dropped
+    thumbnail, a camera's zero padding), else refused. What it does:
+    - `orientation_one`: IFD0's Orientation (274) set to 1, in its own type;
+      none added (no tag means 1);
+    - `drop_ifd1`: IFD0's next-IFD pointer set to 0 (the thumbnail's bytes
+      stay, unreferenced);
+    - `swap_sizes`: ExifIFD's 40962/40963 exchanged whole (type, count,
+      value: a LONG stays a LONG); one alone takes the other's code;
+    - `sizes` (w, h): 40962/40963 set, each in its own type when SHORT or
+      LONG and the value fits, else SHORT up to 65535, LONG above; added when
+      absent (an ExifIFD made when there is none);
+    - `software`: False = untouched; bytes = IFD0's Software (305) set to
+      them (ASCII, a NUL added), added when absent; b"" = removed.
+    _RawTiffError on a block whose directories do not parse, or that would
+    not fit a JPEG's EXIF segment any more."""
+    bo, _dirs = _exif_blob_dirs(blob)
+    edits = dict(orientation_one=orientation_one, drop_ifd1=drop_ifd1,
+                 swap_sizes=swap_sizes, sizes=sizes, software=software)
+    out = _exif_block_edits_at(blob, bo, len(blob), **edits)
+    if len(out) > _EXIF_BLOCK_JPEG_MAX >= len(blob):
+        free = _exif_block_free_tail(blob, bo, drop_ifd1)
+        if free is not None:
+            out = _exif_block_edits_at(blob, bo, free, **edits)
+        if len(out) > _EXIF_BLOCK_JPEG_MAX:
+            raise _RawTiffError(f"the edited block ({len(out)} bytes) would not fit a "
+                                f"JPEG's EXIF segment ({_EXIF_BLOCK_JPEG_MAX})")
+    return out
+
+
+# The most an EXIF block can be inside a JPEG's APP1 (65535 less the
+# segment's length field and its "Exif\0\0"): djxl copies a JXL's block
+# into the JPEG it writes, and fails on a larger one ("Bogus marker
+# length", measured, libjxl 0.13).
+_EXIF_BLOCK_JPEG_MAX = 65535 - 2 - 6
+
+
+def _exif_block_free_tail(blob, bo, drop_ifd1):
+    """Where the EXIF block's unreferenced tail starts, or None: past the
+    end of everything something in it points at -- the header, every
+    directory of IFD0, ExifIFD, GPS and Interop and every value they hold,
+    the maker note (each offset its own directory holds inside it:
+    _maker_note_inner_pointers; a note whose directory is not found, or one
+    such offset outside it = None, cannot tell; so is a SubIFD or another
+    directory pointer) and, unless `drop_ifd1`, IFD1 and its values. What may
+    be written over is ZEROS ONLY, or -- when IFD1 is dropped -- IFD1's
+    directory, its values and its thumbnail (513/514): any other byte that
+    is not zero (data a maker note points at that its own directory does not
+    say, a camera's own) is kept, and the free tail starts after the last
+    one (round 120's re-check, M-3: a Nikon preview past its note was
+    written over, NEFBitDepth with it). None when nothing can be taken."""
+    try:
+        f = io.BytesIO(blob)
+        size = len(blob)
+        first = struct.unpack(bo + "I", blob[4:8])[0]
+        ifd0 = _raw_ifd(f, bo, False, first, 0, size, check_next=False, allow_empty=True)
+        ends = [8, first + 2 + 12 * len(ifd0.tags) + 4]
+        dirs = _exif_subdirs(f, bo, False, ifd0.tags, size)
+        for code, name in ((34665, "ExifIFD"), (34853, "GPS")):
+            t = ifd0.tags.get(code)
+            if t is not None:
+                at = int(_raw_numbers(t, bo)[0])
+                ends.append(at + 2 + 12 * len(dirs[name]) + 4)
+        t = dirs["ExifIFD"].get(40965)
+        if t is not None:
+            at = int(_raw_numbers(t, bo)[0])
+            ends.append(at + 2 + 12 * len(dirs["Interop"]) + 4)
+        for tags in dirs.values():
+            for code, t in tags.items():
+                if code == 330 or (t.type == 13 and code not in (34665, 34853, 40965)):
+                    return None                 # a directory this does not follow
+                ends.append(t.offset + t.size)
+        mn = dirs["ExifIFD"].get(37500)
+        if mn is not None:
+            # Its own directory's offsets must all point inside it (their
+            # values' sizes are not read): one outside, or a note whose
+            # directory is not found, is "cannot tell".
+            if mn.value is None:
+                return None
+            ptrs = _maker_note_inner_pointers(mn.value, bo)
+            if ptrs is None or any(not mn.offset <= v < mn.offset + mn.size for v in ptrs):
+                return None
+        if ifd0.next_offset and not drop_ifd1:
+            ifd1 = _raw_ifd(f, bo, False, ifd0.next_offset, 0, size, check_next=False)
+            if ifd1.next_offset:
+                return None
+            ends.append(ifd0.next_offset + 2 + 12 * len(ifd1.tags) + 4)
+            ends += [t.offset + t.size for t in ifd1.tags.values()]
+            for code, length in ((513, 514),):
+                if code in ifd1.tags and length in ifd1.tags:
+                    ends.append(int(_raw_numbers(ifd1.tags[code], bo)[0])
+                                + int(_raw_numbers(ifd1.tags[length], bo)[0]))
+        # The dropped IFD1's own bytes: the only ones besides zeros that
+        # may be written over.
+        # (An IFD1 that does not parse, or is followed by another IFD,
+        # gives none: its bytes are kept like any other.)
+        ifd1_parts = []
+        if ifd0.next_offset and drop_ifd1:
+            try:
+                ifd1 = _raw_ifd(f, bo, False, ifd0.next_offset, 0, size, check_next=False)
+                parts = [(ifd0.next_offset, ifd0.next_offset + 2 + 12 * len(ifd1.tags) + 4)]
+                parts += [(t.offset, t.offset + t.size) for t in ifd1.tags.values()]
+                if 513 in ifd1.tags and 514 in ifd1.tags:
+                    at = int(_raw_numbers(ifd1.tags[513], bo)[0])
+                    parts.append((at, at + int(_raw_numbers(ifd1.tags[514], bo)[0])))
+                if not ifd1.next_offset:
+                    ifd1_parts = parts
+            except (_RawTiffError, TypeError, IndexError, struct.error):
+                ifd1_parts = []
+    except (_RawTiffError, TypeError, IndexError, struct.error):
+        return None
+    end = max(ends)
+    # Past `end`, the last byte that is neither zero nor the dropped IFD1's.
+    tail = bytearray(blob[end:]) if end < size else bytearray()
+    for a, b in ifd1_parts:
+        a, b = max(a, end), min(b, size)
+        if a < b:
+            tail[a - end:b - end] = bytes(b - a)
+    kept = len(tail.rstrip(b"\x00"))
+    end += kept
+    end += end % 2
+    if end >= size:
+        return None
+    return end
+
+
+def _exif_block_edits_at(blob, bo, keep, orientation_one=False, drop_ifd1=False,
+                         swap_sizes=False, sizes=None, software=False):
+    """_exif_block_edited's edits on the block's first `keep` bytes (what
+    is appended goes after them)."""
+    out = bytearray(blob[:keep])
+    size_of = _RAW_TIFF_TYPE_SIZES
+
+    def u16(at):
+        return struct.unpack_from(bo + "H", out, at)[0]
+
+    def u32(at):
+        return struct.unpack_from(bo + "I", out, at)[0]
+
+    def append(data):
+        if len(out) % 2:
+            out.append(0)
+        at = len(out)
+        out.extend(data)
+        return at
+
+    def load(at):
+        n = u16(at)
+        if at + 2 + 12 * n + 4 > keep:
+            raise _RawTiffError(f"the IFD at byte {at} lies outside the EXIF block")
+        ents = [[u16(at + 2 + 12 * i), u16(at + 4 + 12 * i), u32(at + 6 + 12 * i),
+                 bytes(out[at + 10 + 12 * i:at + 14 + 12 * i])] for i in range(n)]
+        return ents, u32(at + 2 + 12 * n)
+
+    def field(typ, count, value):
+        if count * size_of[typ] <= 4:
+            return bytes(value).ljust(4, b"\x00")
+        return struct.pack(bo + "I", append(value))
+
+    def put(ents, code, typ, count, value):
+        for e in ents:
+            if e[0] == code:
+                e[1:] = [typ, count, field(typ, count, value)]
+                return False
+        ents.append([code, typ, count, field(typ, count, value)])
+        return True
+
+    def store(at, ents, nxt, grown):
+        """The IFD back in place, or written anew (its new offset) when its
+        number of entries changed."""
+        if grown:
+            ents = sorted(ents, key=lambda e: e[0])
+            data = struct.pack(bo + "H", len(ents))
+            for code, typ, count, fld in ents:
+                data += struct.pack(bo + "HHI", code, typ, count) + fld
+            return append(data + struct.pack(bo + "I", nxt))
+        for i, (code, typ, count, fld) in enumerate(ents):
+            out[at + 2 + 12 * i:at + 14 + 12 * i] = struct.pack(bo + "HHI", code, typ,
+                                                                 count) + fld
+        struct.pack_into(bo + "I", out, at + 2 + 12 * len(ents), nxt)
+        return at
+
+    first = u32(4)
+    ifd0, next0 = load(first)
+    grown0 = False
+
+    ptr = next((e for e in ifd0 if e[0] == 34665), None)
+    if ptr is not None and (swap_sizes or sizes):
+        if ptr[1] not in (4, 13) or ptr[2] != 1:
+            raise _RawTiffError("the ExifIFD pointer is not one LONG")
+        exif_at = struct.unpack(bo + "I", ptr[3])[0]
+        if first <= exif_at < first + 2 + 12 * len(ifd0) + 4:
+            # round 120's re-check, N-9: a loop back into IFD0
+            raise _RawTiffError("the ExifIFD pointer points into IFD0")
+        exif, next_e = load(exif_at)
+    elif sizes:
+        exif_at, exif, next_e = None, [], 0         # an ExifIFD made for them
+    else:
+        exif_at = None                              # nothing to swap
+    if ptr is not None and (swap_sizes or sizes) or sizes:
+        grown_e = exif_at is None
+        if swap_sizes:
+            w = next((e for e in exif if e[0] == 40962), None)
+            h = next((e for e in exif if e[0] == 40963), None)
+            if w is not None and h is not None:
+                w[1:], h[1:] = h[1:], w[1:]
+            elif w is not None or h is not None:
+                # One alone takes the other's code (no code lies between the
+                # two: the entries stay in their order).
+                (w or h)[0] = 40963 if w is not None else 40962
+        for code, value in zip((40962, 40963), sizes or ()):
+            value = int(value)
+            old = next((e for e in exif if e[0] == code), None)
+            typ = old[1] if old is not None and old[1] in (3, 4) else 3
+            if typ == 3 and value > 0xFFFF:
+                typ = 4
+            grown_e = put(exif, code, typ, 1,
+                          struct.pack(bo + ("H" if typ == 3 else "I"), value)) or grown_e
+        new_at = store(exif_at, exif, next_e, grown_e)
+        if new_at != exif_at:
+            grown0 = put(ifd0, 34665, ptr[1] if ptr is not None else 4, 1,
+                         struct.pack(bo + "I", new_at)) or grown0
+
+    if orientation_one:
+        o = next((e for e in ifd0 if e[0] == 274), None)
+        if o is not None:
+            if o[1] not in (3, 4) or o[2] != 1:
+                # round 120's re-check, N-9: not the one SHORT it should be
+                raise _RawTiffError("the Orientation is not one SHORT or LONG")
+            typ = o[1]
+            put(ifd0, 274, typ, 1, struct.pack(bo + ("H" if typ == 3 else "I"), 1))
+    if software is not False:
+        if software:
+            grown0 = put(ifd0, 305, 2, len(software) + 1, bytes(software) + b"\x00") or grown0
+        elif any(e[0] == 305 for e in ifd0):
+            ifd0 = [e for e in ifd0 if e[0] != 305]
+            grown0 = True
+    if drop_ifd1:
+        next0 = 0
+    new_first = store(first, ifd0, next0, grown0)
+    if new_first != first:
+        struct.pack_into(bo + "I", out, 4, new_first)
+    out = bytes(out)
+    _exif_blob_dirs(out)
+    return out
+
+
 def _jpeg_app_segments(path):
     """[(marker, payload)] of a JPEG's segments up to its first SOS."""
     out = []
@@ -9388,7 +9662,13 @@ def _exif_blob_of(g, path, kind):
                 if len(payload) < 4:
                     raise _RawTiffError("the Exif box is cut short")
                 off = struct.unpack(">I", payload[:4])[0]
-                return payload[4 + off:]
+                if 4 + off > len(payload):
+                    # an offset past the box's end: cannot tell what it
+                    # held (one pointing AT the end holds nothing = no EXIF)
+                    raise _RawTiffError("the Exif box's offset points past its end")
+                # nothing after the offset = no EXIF (round 120's check, N-2,
+                # and its re-check, N-7: the writer and the verifier agree)
+                return payload[4 + off:] or None
             if typ == b"brob" and f.read(4) == b"Exif":
                 return _exif_blob_via_exiftool(g, path)
     return None
@@ -11042,7 +11322,15 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             return False
         ta = bytes(a.value).rstrip(b"\x00").decode("utf-8", "replace")
         tb = bytes(b.value).rstrip(b"\x00").decode("utf-8", "replace")
-        return _without_record(ta) == _without_record(tb)
+        ua, ub = _without_record(ta), _without_record(tb)
+        if ua == ub:
+            return True
+        # Round 120's check (N-3): the record is joined with " | " after the
+        # field's text AS STORED (a firmware's padding spaces kept), and the
+        # reading of a field that holds the record strips the spaces before
+        # the separator. Only then are trailing spaces not a difference: a
+        # field without the record still compares exactly.
+        return (ta != ua or tb != ub) and ua.rstrip(" ") == ub.rstrip(" ")
 
     if sdirs is not None and ddirs is not None:
         s_ifd0 = comparable_ifd0(sdirs, skind, sbo)

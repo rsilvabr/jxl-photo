@@ -35,6 +35,14 @@ v2.31.1-dev18 or older had the EXIF copied tag by tag by ExifTool, with a
 few values rewritten and tags added or dropped
 ([known issues](known_issues.md)).
 
+The recompressor carries the source JXL's EXIF block the same way, as
+stored, into a re-encode, a derivative and a file replaced in place; the
+only EXIF edits it makes (the orientation reset of a JXL made from a JPEG,
+a derivative's sizes, `ENCODE_TAG_MODE = "software"`) are made in that
+block, each value where it was and the maker note untouched.
+Recompressed files written by v2.31.1-dev20 or older had the EXIF copied
+tag by tag ([known issues](known_issues.md)).
+
 The encoder, the decoder and the recompressor copy the XMP as **one block**, so
 it keeps namespaces ExifTool can read but not write (SilverFast keeps its IR
 and dust-removal settings in one; a scan decoded without it is no longer

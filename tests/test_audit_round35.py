@@ -450,11 +450,17 @@ def test_convert_one_reorders_boxes_after_restamp(tmp_path, monkeypatch):
     calls = []
 
     def _fake_run(cmd, **kw):
-        Path(cmd[2]).write_bytes(b"JXL container bytes")
+        # A container cjxl could write (round 120: its boxes are walked to
+        # take cjxl's copy of the EXIF out; bytes that are no JXL are refused).
+        Path(cmd[2]).write_bytes(b"\x00\x00\x00\x0cJXL \r\n\x87\n"
+                                 + (16).to_bytes(4, "big") + b"jxlc" + b"\x00" * 8)
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
     def _fake_exif(lines, **kw):
-        calls.append("exiftool")
+        # Only the writes: the metadata check (round 117) reads the output
+        # after the reorder, a read of its own.
+        if "-overwrite_original" in lines:
+            calls.append("exiftool")
         return subprocess.CompletedProcess([], 0, "", "")
 
     rec.setup_logger()

@@ -370,6 +370,54 @@
   gates, `_gate_check_worth_starting`, `_gate_check_workers`, #812). A
   source of the run is never another item's output (`_abort_on_output_over_a_source`,
   exit 2, #811).
+  **Since 2.31.1-dev21 (round 120) the new file's EXIF is the source JXL's
+  block AS STORED** (`_source_exif_block`: `_exif_blob_of` in Python, written
+  with `-api NoMandatory=1 -Exif<=<tmp>/src.exif.bin`; never `-exif:all#`
+  again: it rewrote rationals, added the mandatory tags and moved 65000+
+  IFD0 tags, #971). cjxl's own copy of the Exif box is taken out of the new
+  file first (`_drop_exif_boxes`: with it there, a maker note ExifTool cannot
+  parse made it refuse the next write). ExifTool lays the Exif box out again
+  at ANY later write, even an XMP edit (measured, 13.59: same values,
+  pointers moved), rebuilds the maker notes it can parse and refuses every
+  write after those it cannot, so the block is ALWAYS the file's LAST
+  ExifTool write, and the metadata command (`r2`) runs on a file with no
+  EXIF yet (what it writes there the block replaces). Its EXIF edits -- the
+  #623 orientation reset (274 = 1, IFD1 dropped, 40962/40963 swapped whole:
+  a LONG stays a LONG), a derivative's sizes, the visible Software of
+  `--encode-tag software` (from the block's OWN value, padding spaces kept)
+  -- are made on the block itself, raw, in Python (`_exif_edits_of` reads
+  them out of `r2`, `_edited_exif_block`, common `_exif_block_edited`):
+  APPEND ONLY, every byte of the block where it was, the maker note at its
+  offset; a grown value or a directory that gains an entry goes after the
+  end, one pointer changes (round 120's check, M-1/M-2/N-3: dev21 let
+  ExifTool make them after the block and lost 5 of the 70 real JPEGs as
+  derivatives). A block that would then outgrow a JPEG's APP1
+  (`_EXIF_BLOCK_JPEG_MAX`, 65527: djxl cannot write a JPEG of a larger one,
+  "Bogus marker length") while the source's fitted is written over its
+  unreferenced tail (`_exif_block_free_tail`: past every directory, value
+  and maker-note offset; it writes over ZEROS ONLY, or the dropped IFD1's
+  directory, values and thumbnail: any other byte that is not zero is
+  kept and the tail starts after the last one -- the re-check's M-3, a
+  Nikon preview past its note written over; a note whose directory is not
+  found or points outside it = cannot tell), else
+  -- and for an EXIF edit `_exif_edits_of` does not know -- the old route:
+  the block before `r2`, ExifTool's edits after it (an INFO line `EXIF
+  edited by ExifTool after the block`); only there can a maker note
+  ExifTool cannot parse still be the file's error naming
+  `--exiftool-ignore-minor` (`EXIFTOOL_IGNORE_MINOR`, the decoder's D-8
+  setting: `-m`, `METADATA WRITTEN UNCHECKED (-m)` per file; refused with
+  `--delete-source` and in place, exit 2 -- and by the wizard before the
+  HHMM wherever it comes from, `_ignore_minor_source`; not in the
+  overlay). An Exif box that cannot be read is the file's error (never a
+  file without EXIF); one holding nothing after its offset is no EXIF
+  (`_exif_blob_of` gives None: the writer and the verifier agree, N-7), one
+  whose offset points past its end an error. The editor refuses (fallback)
+  an ExifIFD pointer into IFD0 and an Orientation that is not one SHORT or
+  LONG (N-9). The
+  metadata check (`_metadata_check`, in `convert_one`) runs before
+  `process_group`'s in-place swap. The verifier reads a Software holding the
+  record without the spaces before ` | `: only then are trailing spaces no
+  difference (`own_record_equal`).
   `--delete-skipped` without `--delete-source` is inert (warning only), like
   the other scripts. An encode record the planning batch could not read is
   "cannot tell", never "no record": the file is left as it is and counted as
@@ -803,7 +851,7 @@ changes first.
     that group, or the exact list left) -- a bare `assert not finding` also
     passes when the verifier stops seeing. Never remove a mark because the
     count changed for another reason.
-  - **Known blind spots at 2.31.1-dev20** (after round 119; remove
+  - **Known blind spots at 2.31.1-dev21** (after round 120; remove
     each here when closed): not compared at all: IFD1, SubIFDs (330), a
     JXL's other boxes (`jumb`, `uuid`, `jhgm`), and whether an export's IPTC
     fields really reached its XMP; an ICC blob held only in a JXL's

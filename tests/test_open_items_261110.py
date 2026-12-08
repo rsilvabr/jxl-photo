@@ -633,7 +633,8 @@ def test_review_minus_m_reaches_exiftool_only_from_the_decoder_with_the_setting(
         tmp_path, module, monkeypatch):
     """`-m` is written into the argfile by _run_exiftool_argfile (four
     identical copies) only when the script's own EXIFTOOL_IGNORE_MINOR is on,
-    and only the decoder defines that setting."""
+    and only the decoder and (round 120, D-8) the recompressor define that
+    setting."""
     m = _script_module(module)
     seen = []
 
@@ -652,7 +653,7 @@ def test_review_minus_m_reaches_exiftool_only_from_the_decoder_with_the_setting(
     # F6): -m once per command with the setting, never without it.
     m._common._exiftool_one_process(m._G, [["-ver"], ["-ver"]], 60)
     assert "-m" not in seen[-1], seen[-1]
-    if module == "jxl_tiff_decoder":
+    if module in ("jxl_tiff_decoder", "jxl_recompressor"):
         assert m.EXIFTOOL_IGNORE_MINOR is False
         monkeypatch.setattr(m, "EXIFTOOL_IGNORE_MINOR", True)
         m._run_exiftool_argfile(["-ver"])

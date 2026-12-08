@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev21](#v2311-dev21) | 2026-12-08 | Development version, not published (tag only). A recompressed JXL, a derivative and a file replaced in place carry the master's EXIF as stored: nothing rewritten, added or moved (#971); new `--exiftool-ignore-minor` for the recompressor. |
 | [v2.31.1-dev20](#v2311-dev20) | 2026-12-08 | Development version, not published (tag only). The TIFF that comes back from a JXL carries each page's EXIF as the master holds it: nothing rewritten or added, a later page's own tags kept, the original's `Software` and `ImageDescription` no longer removed (#961–#965). |
 | [v2.31.1-dev19](#v2311-dev19) | 2026-12-08 | Development version, not published (tag only). The master's EXIF is the TIFF page's own, as stored: nothing rewritten, added or left out by the copy; a later page without EXIF of its own carries page 0's and says so; a TIFF whose maker note ExifTool cannot parse is archived. |
 | [v2.31.1-dev18](#v2311-dev18) | 2026-12-08 | Development version, not published (tag only). A conversion reads back the file it wrote and compares its metadata with its source's, tag by tag, and says how many differences it found in the log; a report only, nothing is refused, kept or deleted for it (#954). |
@@ -141,6 +142,36 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev21
+
+**Not published: a development version** (2026-12-08), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev21` in
+its `xmpMM:History`. Round 120 of the cross-review fixes, the
+recompressor's EXIF:
+
+- A re-encode, a derivative and a file replaced in place get the source
+  JXL's EXIF block as stored (`-Exif<=` with `-api NoMandatory=1`), not a
+  copy tag by tag: rationals keep their numbers, the tags the standard
+  calls mandatory are no longer added, and the private tags an older
+  master or another program's JXL holds in IFD0 stay where they were
+  (#971). cjxl's own copy of the EXIF is taken out of the new file first.
+  The block is the file's last write: byte for byte when the run edits
+  nothing in it; the orientation reset of a JXL made from a JPEG, a
+  derivative's sizes and `--encode-tag software` are made in the block
+  itself, each value where it was (a size stays a LONG, a firmware's padded
+  Software keeps its spaces) and the maker note untouched. On the owner's 70
+  test JPEGs as resized derivatives this writes as many files as dev20, with
+  every maker note at its own place.
+- A source whose EXIF box cannot be read is the file's error (an in-place
+  group is left as it was), never a file without EXIF; an empty one is no
+  EXIF.
+- `--exiftool-ignore-minor` (`EXIFTOOL_IGNORE_MINOR`), as in the decoder:
+  ExifTool's `-m` for a master whose maker notes it cannot parse, needed
+  only when the block cannot be edited in Python (it would no longer fit a
+  JPEG) and ExifTool edits it; refused with `--delete-source` and in place
+  (exit 2), and by the wizard before the HHMM. The wizard offers it for
+  JXL → JXL.
 
 ## v2.31.1-dev20
 

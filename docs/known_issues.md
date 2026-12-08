@@ -40,6 +40,32 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A recompressed JXL's EXIF with values rewritten, tags added or moved — before v2.31.1-dev21 (#971)
+
+**What:** the recompressor copied the source JXL's EXIF into the new file
+tag by tag with ExifTool, which rewrote some values (a rational stored
+with another denominator: `10/2500` as `1/250`, a camera's white point,
+GPS), added the tags the EXIF standard calls mandatory when the source had
+none, and left out or moved the private tags it does not know (65000 and
+above in IFD0, which a master written before v2.31.1-dev19 or another
+program's JXL may hold: one came back inside the ExifIFD under another
+name). A file replaced in place kept only that copy. The pixels, the XMP
+and the colours are not concerned.
+**Which files:** the re-encodes, derivatives and in-place replacements
+written by the recompressor of every version up to v2.31.1-dev20, and of
+v2.31.1-rc1. A verbatim copy is not concerned.
+**How to tell:** in `cmd`, the files whose History has an entry by the
+recompressor and one by those versions (a file written by an older
+encoder and recompressed by a newer version is listed too):
+
+```
+exiftool -r -ext jxl -if "$HistoryParameters =~ /jxl_recompressor:/ and $HistorySoftwareAgent =~ /jxl-photo (2\.(1\d|2\d|30)\.\S+|2\.31\.0\S*|2\.31\.1-(dev(\d|1\d|20)|rc1)) /" -p "$Directory/$FileName" "D:\Photos"
+```
+
+**What to do:** nothing is needed for the picture. While the source the
+copy was made from is still there, recompress it again with `--overwrite`;
+a file replaced in place keeps the values it has.
+
 ### A decoded TIFF's EXIF with values rewritten, tags added, or a later page's tags lost — before v2.31.1-dev20 (#961–#965)
 
 **What:** the decoder wrote the TIFF's EXIF tag by tag with ExifTool and

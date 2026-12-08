@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev20"
+TOOLKIT_VERSION = "2.31.1-dev21"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -772,6 +772,18 @@ OVERWRITE_GUARD = True
 # run's own outputs. Details: docs/behavior_and_limitations.md, "Renamed
 # folders and the overwrite guard".
 
+EXIFTOOL_IGNORE_MINOR = False
+# What to do when exiftool refuses to write a recompressed JXL over an error
+# it calls "minor" - in practice maker notes it cannot parse (the source's
+# EXIF carries them, and every write to a file holding them is refused).
+# False (default) - the file is an ERROR, its source stays as it is, and the
+#   error names this setting.
+# True - exiftool runs with -m: it writes anyway and carries the block it
+#   could not read over AS IT IS, without checking it (said per file). Never
+#   together with --delete-source nor in place (mode 8, mode 0 without an
+#   output folder): that run exits 2.
+# Per run: --exiftool-ignore-minor. Not taken from the settings overlay.
+
 # ─────────────────────────────────────────────
 # USER SETTINGS - MODES CONFIGURATION
 # ─────────────────────────────────────────────
@@ -987,6 +999,7 @@ _DERIVED_LABEL = None        # jxlphoto-derived:<recipe> for this run
 # have it silently revert at the top of every run. New parameters go last.
 _RUN_DEFAULTS = {
     "OVERWRITE": OVERWRITE,
+    "EXIFTOOL_IGNORE_MINOR": EXIFTOOL_IGNORE_MINOR,
     "DELETE_SOURCE": DELETE_SOURCE,
     "DELETE_CONFIRM": DELETE_CONFIRM,
     "DELETE_SKIPPED": DELETE_SKIPPED,
@@ -2252,6 +2265,9 @@ def _encode_tag_mode(*a, **k): return _common._encode_tag_mode(_G, *a, **k)
 
 
 def _visible_record_args(*a, **k): return _common._visible_record_args(_G, *a, **k)
+
+
+def _record_field_value(*a, **k): return _common._record_field_value(_G, *a, **k)
 
 
 def _next_record(desc: str, software: str, history: str = "",
@@ -3954,6 +3970,166 @@ def _derivative_metadata_args(jxl_path: Path, converted: bool = True,
     return lines
 
 
+def _source_exif_block(jxl_path: Path) -> "bytes | None":
+    """Round 120 (U-18, B-2a): the source's EXIF block AS STORED (TIFF
+    header first), None when it has none -- an Exif box holding nothing
+    after its offset too (round 120's check, N-2: dev20 recompressed such a
+    file). A source whose EXIF cannot be read as stored (a Brotli box
+    ExifTool could not open, a box cut short, content that is no TIFF
+    header) is the file's error: "cannot tell" is never "no EXIF", and the
+    old tag copy rewrote what it read."""
+    try:
+        blob = _common._exif_blob_of(_G, str(jxl_path), "jxl")
+    except (_common._RawTiffError, OSError) as e:
+        raise RuntimeError(f"the source's EXIF could not be read as stored ({e})") from e
+    if not blob:
+        return None
+    if blob[:2] not in (b"II", b"MM"):
+        raise RuntimeError("the source's Exif box holds no EXIF block (no TIFF header): "
+                           "its EXIF could not be read as stored")
+    return blob
+
+
+def _exif_block_arg(blob: bytes, tmp_dir) -> str:
+    """`-Exif<=<tmp_dir>/src.exif.bin`: a fixed name (ExifTool expands a '%'
+    in a `<=` name, #550, and the temp folder never holds one, JP-22)."""
+    path = Path(tmp_dir) / "src.exif.bin"
+    path.write_bytes(blob)
+    return f"-Exif<={path}"
+
+
+# Round 120's check (M-1/M-2): the metadata command's EXIF edits that
+# _exif_edits_of reads and _exif_block_edited makes on the block itself.
+_SWAP_SIZE_ARGS = ("-ExifImageWidth<ExifImageHeight", "-ExifImageHeight<ExifImageWidth")
+
+
+def _exif_edits_of(args):
+    """({edit: value} for _exif_block_edited, [the command's other EXIF
+    arguments]) of the metadata command `args` (its file last): the
+    orientation reset (#623, A-036), a derivative's size and the record's
+    visible Software. What is known NOT to touch the EXIF is left out of
+    both: the options, the source of a copy, the IPTC copy (a JXL holds no
+    IPTC) and every -XMP line; anything else is in the second list (the
+    block then goes before the command, as dev21 did, and the edit is never
+    undone)."""
+    edits, other, swaps = {}, [], 0
+    it = iter(args[:-1])
+    for a in it:
+        if a in ("-api", "-tagsfromfile", "-charset"):
+            next(it, None)
+            continue
+        if a in ("-overwrite_original", "-iptc:all") or a.lower().startswith("-xmp"):
+            continue
+        if a == "-IFD0:Orientation#=1":
+            edits["orientation_one"] = True
+        elif a == _common._IFD1_CLEAR:
+            edits["drop_ifd1"] = True
+        elif a in _SWAP_SIZE_ARGS:
+            swaps += 1
+        elif a.startswith(("-ExifImageWidth=", "-ExifImageHeight=")) and \
+                a.split("=", 1)[1].isdigit():
+            edits.setdefault("_sizes", {})[a[1:a.index("=")]] = int(a.split("=", 1)[1])
+        elif a.startswith("-Software="):
+            edits["software"] = a.split("=", 1)[1]
+        else:
+            other.append(a)
+    if swaps == 2:
+        edits["swap_sizes"] = True
+    elif swaps:
+        other += [a for a in args if a in _SWAP_SIZE_ARGS]
+    sizes = edits.pop("_sizes", None)
+    if sizes is not None:
+        if set(sizes) == {"ExifImageWidth", "ExifImageHeight"}:
+            edits["sizes"] = (sizes["ExifImageWidth"], sizes["ExifImageHeight"])
+        else:
+            other += [a for a in args if a.startswith(("-ExifImageWidth=",
+                                                      "-ExifImageHeight="))]
+    return edits, other
+
+
+def _edited_exif_block(blob: bytes, r2_args, mode: str, record: str) -> bytes:
+    """The source's block with the metadata command's EXIF edits made in it
+    (_exif_edits_of, _exif_block_edited). Software (`--encode-tag software`,
+    or an old record taken out of it) is computed from the block's OWN value,
+    as stored (N-3: the reading had lost a firmware's padding spaces); a
+    block without one gets the command's value. _RawTiffError when the block
+    cannot be edited."""
+    edits, _other = _exif_edits_of(r2_args)
+    if "software" in edits:
+        _bo, dirs = _common._exif_blob_dirs(blob)
+        t = dirs["IFD0"].get(305)
+        if t is None:
+            new = edits["software"].encode("utf-8")
+        elif t.type != 2 or t.value is None:
+            raise _common._RawTiffError("the block's Software is not text")
+        else:
+            raw = bytes(t.value).rstrip(b"\x00").decode("utf-8", "surrogateescape")
+            text, _orphans = _record_field_value(mode, record, raw, "software")
+            new = False if text == raw else text.encode("utf-8", "surrogateescape")
+        edits["software"] = new
+    return _common._exif_block_edited(blob, **edits)
+
+
+def _drop_exif_boxes(path) -> None:
+    """Round 120: take every Exif box (plain, or a brob holding one) out of
+    the JXL cjxl just wrote -- its copy of the source's, which the source's
+    own block replaces (convert_one) -- through a temp and os.replace
+    (_write_box_parts). A bare codestream holds none; boxes that cannot be
+    walked to the end of the file are the file's error."""
+    path = Path(path)
+    with open(path, "rb") as f:
+        end = f.seek(0, 2)
+        f.seek(0)
+        if f.read(2) == b"\xff\x0a":
+            return
+        boxes = _jxl_boxes(f, end)
+        if not boxes or boxes[-1][1] + boxes[-1][3] != end:
+            raise RuntimeError("the new JXL's boxes could not be read to the end of the "
+                               "file (to take cjxl's copy of the EXIF out)")
+        parts, dropped = [], False
+        for typ, pos, hdr, size in boxes:
+            f.seek(pos)
+            header = f.read(hdr)
+            payload = f.read(size - hdr)
+            if typ == b"Exif" or (typ == b"brob" and payload[:4] == b"Exif"):
+                dropped = True
+                continue
+            parts.append((typ, header, payload))
+    if dropped:
+        _common._write_box_parts(path, parts)
+
+
+def _minor_hint(r, write_path) -> str:
+    """ExifTool's words for a failed metadata write, plus the way out when it
+    refused over an error it calls minor (maker notes it cannot parse,
+    usually -- the owner's D-8) and EXIFTOOL_IGNORE_MINOR is off. Judged
+    without the output's path (A-1: a folder named "[minor] scans")."""
+    tail = _stderr_tail(r.stderr)
+    text = _common._without_paths(f"{r.stderr or ''}\n{r.stdout or ''}", str(write_path))
+    if "[minor]" in text and not EXIFTOOL_IGNORE_MINOR:
+        tail += (" -- an error ExifTool calls minor (maker notes it cannot parse, "
+                 "usually): --exiftool-ignore-minor writes past it (never with "
+                 "--delete-source or in place)")
+    return tail
+
+
+def _note_unchecked_maker_note(results, write_path, name) -> None:
+    """With EXIFTOOL_IGNORE_MINOR (-m), a write that went past maker notes
+    ExifTool could not parse: said once per file, because that block reached
+    the output unchecked (the decoder's METADATA WRITTEN UNCHECKED line)."""
+    if not EXIFTOOL_IGNORE_MINOR:
+        return
+    for r in results:
+        if r is None or r.returncode != 0:
+            continue
+        text = _common._without_paths(f"{r.stderr or ''}\n{r.stdout or ''}",
+                                      str(write_path))
+        if re.search(r"maker ?notes?", text, re.IGNORECASE):
+            logger.warning(f"  METADATA WRITTEN UNCHECKED (-m) | {name} | exiftool could "
+                           f"not parse the maker notes and carried them over as they are")
+            return
+
+
 def _origin_marker_lines(jxl_path: Path, has_record: bool) -> list:
     """The dc:Relation line giving a re-encoded output its jxlphoto-origin when
     the source has none and is clean: 'jpeg' for a jbrd source (the JPEG it
@@ -4188,42 +4364,107 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
         _meta_tmp = tempfile.TemporaryDirectory(prefix="jxlrec_meta_", dir=TEMP_DIR)
         _src = _exiftool_source(jxl_path, _meta_tmp.name)
         _xmp_args = _xmp_block_args(jxl_path, _meta_tmp.name)
+        # Round 120 (U-18, B-2a): the source's EXIF goes across as ONE block,
+        # AS STORED -- read from its Exif box in Python and written whole
+        # (`-Exif<=`, the plan's M7), never through ExifTool's tag copy
+        # (-exif:all#), which rewrote rationals (10/2500 -> 1/250), dropped
+        # the IFD0 tags it does not know and moved Adobe Camera Raw's IFD0
+        # tags 65000+ into the ExifIFD under the camera's own names; in
+        # place that copy was the only one. The block holds the byte order
+        # and the maker note at its own offset; the PNG route (cjxl wrote no
+        # EXIF) gets it the same way.
+        try:
+            _exif_blob = _source_exif_block(jxl_path)
+            # cjxl's own copy of the source's Exif box (plain or brob) goes
+            # first, in Python: the block takes its place, and ExifTool
+            # refuses every write to a file whose EXIF holds maker notes it
+            # cannot parse ("[minor] Maker notes could not be parsed"), an
+            # XMP edit too. A source with no EXIF leaves none.
+            _drop_exif_boxes(write_path)
+        except Exception:
+            _meta_tmp.cleanup()
+            raise
+        # The XMP block is in the file when this runs, so a derivative's
+        # dc:Relation reset must be all-`=` lines to replace it
+        # (_collapse_list_reset).
+        _r2_args = _collapse_list_reset(
+            ["-overwrite_original", "-api", "Compress=0",
+             # Round 118 (B-2a): no tag ExifTool calls mandatory is invented
+             # by the edits below (ColorSpace 65535 came with every copy of a
+             # master whose EXIF had none).
+             "-api", "NoMandatory=1",
+             "-tagsfromfile", _src,
+             # The EXIF goes as a block (round 120): nothing of it is copied
+             # here by name.
+             "-iptc:all"]
+            # #623: the re-encode already turned the pixels by the
+            # codestream orientation; the copied tag would turn them again.
+            + _orientation_reset_args(jxl_path)
+            + _restamp_args(desc, software, label=jxl_path.name, history=history,
+                            comment=comment, record=_record)
+            + _extra
+            + [str(write_path)])
+        # WHERE the block goes: LAST, always (round 120's check, M-1/M-2).
+        # ExifTool lays the Exif box out again at every later write of the
+        # file (an XMP edit too: the same tags and values, the pointers
+        # moved; measured, 13.59), rebuilds the maker notes it can parse and
+        # refuses every write after those it cannot. So the command's own
+        # EXIF edits -- #623's orientation reset, a derivative's size, the
+        # record's visible Software -- are made on the block itself, raw, in
+        # Python (_edited_exif_block: every byte of the source's block stays
+        # where it is), and the command runs on a file with no EXIF yet (what
+        # it writes there the block replaces). Only a block whose
+        # directories cannot be edited, or an EXIF edit _exif_edits_of does
+        # not know, goes before the command, as dev21 did: the edits then
+        # by ExifTool, on such maker notes the file's error that names
+        # --exiftool-ignore-minor (D-8).
+        _block_last = True
+        _exif_arg = None
+        if _exif_blob is not None:
+            _edits, _other_exif = _exif_edits_of(_r2_args)
+            if _other_exif:
+                _block_last = False
+                logger.info(f"EXIF edited by ExifTool after the block ({len(_other_exif)} "
+                            f"edit(s) not made on the block itself) | {final_path.name}")
+            elif _edits:
+                try:
+                    _exif_blob = _edited_exif_block(_exif_blob, _r2_args,
+                                                    _encode_tag_mode(), _record)
+                except _common._RawTiffError as _e_blk:
+                    _block_last = False
+                    logger.info(f"EXIF edited by ExifTool after the block (its "
+                                f"directories could not be edited: {_e_blk}) | "
+                                f"{final_path.name}")
+            _exif_arg = _exif_block_arg(_exif_blob, _meta_tmp.name)
+
+        def _write_block():
+            r = _run_exiftool_argfile(
+                ["-overwrite_original", "-api", "Compress=0", "-api", "NoMandatory=1",
+                 _exif_arg, str(write_path)], timeout=EXIFTOOL_TIMEOUT)
+            if r.returncode != 0:
+                _meta_tmp.cleanup()
+                raise RuntimeError(f"exiftool EXIF block write: {_minor_hint(r, write_path)}")
+            return r
+
         r_xmp = (_run_exiftool_argfile(
             ["-overwrite_original", "-api", "Compress=0"] + _xmp_args + [str(write_path)],
             timeout=EXIFTOOL_TIMEOUT) if _xmp_args else None)
         if r_xmp is not None and r_xmp.returncode != 0:
             _meta_tmp.cleanup()
-            raise RuntimeError(f"exiftool XMP copy: {_stderr_tail(r_xmp.stderr)}")
-        # The block is in the file now, so a derivative's dc:Relation reset
-        # must be all-`=` lines to replace it (_collapse_list_reset).
-        r2 = _run_exiftool_argfile(
-            _collapse_list_reset(
-                ["-overwrite_original", "-api", "Compress=0",
-                 # Round 118 (B-2a): no tag ExifTool calls mandatory is
-                 # invented (ColorSpace 65535 came with every copy of a
-                 # master whose EXIF had none).
-                 "-api", "NoMandatory=1",
-                 "-tagsfromfile", _src,
-                 # ExifByteOrder: the output's EXIF keeps the source's II/MM
-                 # (cjxl wrote none, and a new EXIF block is MM by default).
-                 # The EXIF VALUES, not their printed form (#684).
-                 "-exif:all#", "-ExifByteOrder<ExifByteOrder", "-iptc:all",
-                 # M-2 of round 118's check: a group copy leaves out these two
-                 # (ExifTool rebuilt them as mandatory until NoMandatory):
-                 # by name, so a master's values come and none is invented.
-                 "-IFD0:YCbCrPositioning#", "-ExifIFD:ComponentsConfiguration#"]
-                # #623: the re-encode already turned the pixels by the
-                # codestream orientation; the copied tag would turn them again.
-                + _orientation_reset_args(jxl_path)
-                + _restamp_args(desc, software, label=jxl_path.name, history=history,
-                                comment=comment, record=_record)
-                + _extra
-                + [str(write_path)]), timeout=EXIFTOOL_TIMEOUT)
-        _meta_tmp.cleanup()
+            raise RuntimeError(f"exiftool XMP copy: {_minor_hint(r_xmp, write_path)}")
+        r_exif = None
+        if _exif_arg is not None and not _block_last:
+            r_exif = _write_block()
+        r2 = _run_exiftool_argfile(_r2_args, timeout=EXIFTOOL_TIMEOUT)
         if r2.returncode != 0:
+            _meta_tmp.cleanup()
             # A failed metadata copy is an ERROR, not a warning: the output
             # would silently miss the ICC/EXIF this whole tool exists to keep.
-            raise RuntimeError(f"exiftool metadata copy: {_stderr_tail(r2.stderr)}")
+            raise RuntimeError(f"exiftool metadata copy: {_minor_hint(r2, write_path)}")
+        if _exif_arg is not None and _block_last:
+            r_exif = _write_block()
+        _meta_tmp.cleanup()
+        _note_unchecked_maker_note((r_xmp, r_exif, r2), write_path, final_path.name)
 
         # exiftool re-appends its metadata boxes AFTER the codestream, which
         # hides the Exif/XMP from viewers that only scan the boxes before it
@@ -6063,6 +6304,14 @@ def build_parser():
                      action="store_const", const=False,
                      help="Derivatives: keep an existing derivative encoded at a "
                           "higher effort than this run's at the same distance")
+    parser.add_argument("--exiftool-ignore-minor", action="store_true",
+                        help="Recompress a JXL whose maker notes exiftool cannot parse "
+                             "(an old phone's JPEG, say): by default such a file is an "
+                             "ERROR, because exiftool refuses to write the new file. With "
+                             "this, exiftool runs with -m and carries that block over AS "
+                             "IT IS, without checking it; the rest of the metadata is "
+                             "copied as usual. Refused together with --delete-source and "
+                             "in place. Same as EXIFTOOL_IGNORE_MINOR = True.")
     parser.add_argument("--output-icc", type=str, default=None,
                         help="Write a colour-converted DERIVATIVE: sRGB, AdobeRGB, or a "
                              "path to an RGB .icc file. 16-bit, converted from the "
@@ -6172,7 +6421,7 @@ def _configure_run(parser, args):
     global REDERIVE_ON_LOWER_EFFORT, RESIZE_MODE, RESIZE_VALUE, SCAN_SCOPE, SHARPEN
     global SHARPEN_GAIN, SHARPEN_SIGMA, SHARPEN_THRESHOLD, TEMP2_DIR, _VERIFY_TYPED
     global _DERIVED_LABEL, _OUTPUT_ICC_BYTES, _OUTPUT_ICC_LABEL, _OUTPUT_ICC_PATH
-    global _SRGB_ICC_PATH
+    global _SRGB_ICC_PATH, EXIFTOOL_IGNORE_MINOR
     if args.input is None:
         parser.error("input is required")
 
@@ -6264,6 +6513,18 @@ def _configure_run(parser, args):
               "copy of another photo and then delete the file that could "
               "rebuild it, so it is refused. Turn the guard back on for "
               "delete runs.")
+        sys.exit(2)
+    if args.exiftool_ignore_minor:
+        EXIFTOOL_IGNORE_MINOR = True
+    # -m lets exiftool write metadata it could not check: never behind a
+    # delete (D-8, like the decoder); in place is checked once the items are
+    # planned (main()).
+    if EXIFTOOL_IGNORE_MINOR and DELETE_SOURCE:
+        print("ERROR: exiftool is told to ignore minor errors (--exiftool-ignore-minor "
+              "or EXIFTOOL_IGNORE_MINOR = True) and this run deletes sources "
+              "(--delete-source). A source would be deleted behind a JXL whose maker "
+              "notes nobody checked, so the combination is refused. Recompress "
+              "without the delete, look at those files, then delete.")
         sys.exit(2)
     if args.delete_confirm_off:
         DELETE_CONFIRM = False
@@ -6793,6 +7054,21 @@ def main():
     # A derivative is written NEXT TO the master, never over it: an in-place
     # item (mode 8, or mode 0 without an output folder) would replace the
     # source with the shaped file and destroy the master.
+    # The same for -m (round 120, D-8): an in-place item replaces the only
+    # copy with a file whose maker notes nobody checked.
+    if EXIFTOOL_IGNORE_MINOR and any(it["in_place"] for it in items):
+        logger.error("exiftool is told to ignore minor errors (--exiftool-ignore-minor or "
+                     "EXIFTOOL_IGNORE_MINOR = True) and this run replaces files in place "
+                     "(mode 8, or mode 0 without an output folder): the only copy would be "
+                     "replaced by a file whose maker notes nobody checked, so it is "
+                     "refused. Write to another folder (modes 1-7), look at those files, "
+                     "then replace.")
+        sys.exit(2)
+    if EXIFTOOL_IGNORE_MINOR:
+        logger.warning("exiftool runs with -m (--exiftool-ignore-minor): it writes past "
+                       "errors it calls minor, and maker notes it cannot parse reach the "
+                       "new JXL as they are, unchecked")
+
     if DERIVATIVE and any(it["in_place"] for it in items):
         logger.error(f"{_der_what} cannot run in place (mode 8, or mode 0 without an "
                      f"output folder): it writes a derivative, and replacing the "

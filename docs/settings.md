@@ -203,7 +203,7 @@ What is written into the files besides pixels. [Every field](metadata_written.md
 | `JPEG_ORIENTATION` | `--jpeg-orientation` | T | `"original"` | A JPEG made from a rotated one: `"original"` (as the camera wrote it) or `"upright"` | overlay | [rotated JPEGs](guide_jpeg_archive.md#rotated-jpegs) |
 | `PRIVATE_TAG_MAX_BYTES` | — | E | `4096` | Largest private TIFF tag the encoder carries into the JXL; a page with a larger one keeps none of its private tags (the IPTC block is carried whatever its size) | script | [metadata written](metadata_written.md#the-fields-at-a-glance) |
 | `IPTC_TO_XMP_FILL` | — | E | 15 IPTC to XMP field pairs | The 15 IPTC fields copied into the XMP when the XMP lacks them (keywords, caption, author, title, copyright, location and so on) | script | [IPTC copied into the XMP](metadata_written.md#iptc-copied-into-the-xmp) |
-| `EXIFTOOL_IGNORE_MINOR` | `--exiftool-ignore-minor` | D | `False` | Run ExifTool with `-m` so a TIFF with unreadable maker notes still decodes; refused with a delete | script | [decoder options](README_jxl_tiff_decoder.md#options) |
+| `EXIFTOOL_IGNORE_MINOR` | `--exiftool-ignore-minor` | D R | `False` | Run ExifTool with `-m` so a JXL whose maker notes it cannot parse still decodes or recompresses; refused with a delete (and, in the recompressor, in place) | script | [decoder options](README_jxl_tiff_decoder.md#options), [recompressor options](README_jxl_recompressor.md#options) |
 
 ## Resize and sharpening
 

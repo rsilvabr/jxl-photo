@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev20"
+TOOLKIT_VERSION = "2.31.1-dev21"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2947,6 +2947,22 @@ def _script_deletes(origin: Optional[str], dest: Optional[str]) -> Tuple[bool, b
     return (src, src and _child_bool_setting(module, 'DELETE_SKIPPED', False))
 
 
+def _ignore_minor_source(workflow: Dict) -> str:
+    """Where a JXL -> JXL run gets --exiftool-ignore-minor (-m), "" when it
+    does not: the review's option, the expert flags (the child's own parse)
+    or EXIFTOOL_IGNORE_MINOR = True at the top of the recompressor (round
+    120's check, N-4: the child refuses each of them in place, exit 2, after
+    the HHMM)."""
+    if (workflow.get('extra_options') or {}).get('exiftool_ignore_minor'):
+        return "--exiftool-ignore-minor"
+    ns = _child_flags('jxl', 'jxl', workflow.get('expert_flags'))
+    if ns is not None and getattr(ns, 'exiftool_ignore_minor', False):
+        return "--exiftool-ignore-minor in the expert flags"
+    if _child_bool_setting('jxl_recompressor', 'EXIFTOOL_IGNORE_MINOR', False):
+        return "EXIFTOOL_IGNORE_MINOR = True in jxl_recompressor.py"
+    return ""
+
+
 def _job_deletes(workflow: Dict) -> bool:
     """Does this run delete its sources — [D], --delete-source in the expert
     flags (rc6, D15: both count the same before the HHMM), or DELETE_SOURCE
@@ -4221,10 +4237,11 @@ REGISTRY: Tuple[Opt, ...] = (
         "advanced", "Compress EXIF/XMP",
         "Keep cjxl's compressed metadata boxes: a smaller file, but IrfanView shows "
         "no EXIF.", legacy_key="extra.compress_metadata"),
-    Opt("exiftool_ignore_minor", "--exiftool-ignore-minor", _JXL2TIFF, "flag", "metadata",
-        "expert", "Write past minor metadata errors",
-        "Decode a JXL whose maker notes exiftool cannot parse: that block reaches the "
-        "TIFF as it is, unchecked. Never with Delete originals.",
+    Opt("exiftool_ignore_minor", "--exiftool-ignore-minor", _JXL2TIFF | _JXL2JXL, "flag",
+        "metadata", "expert", "Write past minor metadata errors",
+        "Decode or recompress a JXL whose maker notes exiftool cannot parse: that block "
+        "reaches the new file as it is, unchecked. Never with Delete originals, never "
+        "in place.",
         legacy_key="extra.exiftool_ignore_minor",
         conflicts=("delete_source", "delete_skipped"), danger=True),
     Opt("jpeg_orientation", "--jpeg-orientation", _D({"jxl2jpeg"}), "value", "metadata",
@@ -5816,6 +5833,18 @@ def _gate_direct_derivatives(menu, wf, ctx) -> bool:
                 menu._print_error("A derivative never deletes its source — drop the "
                                   "delete option.")
                 return True
+        # Round 120 (D-8): the recompressor refuses -m in place (exit 2): the
+        # only copy would be replaced by a file whose maker notes nobody
+        # checked. Before the HHMM: the option, the expert flags and the
+        # script's own setting (N-4 of its check).
+        _minor_pre = _ignore_minor_source(wf) if _in_place_pre else ""
+        if _minor_pre:
+            menu._print_error(f"Write past minor metadata errors ({_minor_pre}) "
+                              "cannot run in place (modes 0/8, or an output folder inside "
+                              "the input that already holds JXLs): the only copy would be "
+                              "replaced by a file whose maker notes nobody checked — pick "
+                              "another mode or output folder.")
+            return True
         if _adv_pre.get('rename_from') and _in_place_pre:
             menu._print_error("--rename-from cannot be used in place (modes 0/8, or an "
                               "output folder inside the input that already holds "
@@ -5954,6 +5983,20 @@ def _gate_manifest_derivatives(menu, wf, ctx) -> bool:
                 f"{', '.join(map(str, _never_rows[:10]))} never delete their source (a "
                 "lossy decode or a derivative). Use 'Delete originals' ([D]) instead — "
                 "the wizard leaves it out of those rows — or remove it.")
+            return True
+    _minor = _ignore_minor_source(wf) if origin == 'jxl' and dest == 'jxl' else ""
+    if _minor:
+        # Round 120's check (N-4): -m reaches every row, and the recompressor
+        # refuses it in place (exit 2 per row, after the HHMM).
+        _minor_rows = [_i + 1 for _i, _e in enumerate(resolved_entries)
+                       if _derivative_in_place_rows([_e])]
+        if _minor_rows:
+            menu._print_error(f"Write past minor metadata errors ({_minor}) cannot run "
+                              f"in place, and manifest row(s) "
+                              f"{', '.join(map(str, _minor_rows[:10]))} would (mode 8, "
+                              f"mode 0 with Destination = Source, or a mode-2 Destination "
+                              f"inside the Source that holds JXLs): give them another "
+                              f"mode or Destination, or drop it.")
             return True
     if origin == 'jxl' and dest == 'jxl' and (_derived_rows or _rename_rows):
         if _derived_rows and _manifest_delete:

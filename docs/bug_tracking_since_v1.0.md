@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #971.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #972.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-120 — the recompressor writes the master's EXIF as stored](#round-120--the-recompressor-writes-the-masters-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev21 (not published) | #971 (1) |
 | [Round-119 — the decoder writes each page's EXIF as stored](#round-119--the-decoder-writes-each-pages-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev20 (not published) | #961–#970 (10) |
 | [Round-118 — the encoder writes the TIFF's EXIF as stored](#round-118--the-encoder-writes-the-tiffs-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev19 (not published) | #955–#960 (6) |
 | [Round-117 — every output read back: the metadata check, report mode](#round-117--every-output-read-back-the-metadata-check-report-mode-2026-12-08) | 2026-12-08 | v2.31.1-dev18 (not published) | #954 (1) |
@@ -137,6 +138,39 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-120 — the recompressor writes the master's EXIF as stored (2026-12-08)
+
+Round 120 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, item U-18 and
+the recompressor's side of U-28 / decision D-8). A re-encode, a derivative
+and an in-place replacement get the source JXL's EXIF block as stored
+(read in Python, `_exif_blob_of`, written with `-api NoMandatory=1
+-Exif<=`), after cjxl's own copy of it is taken out of the new file
+(`_drop_exif_boxes`). The block is always the LAST write; the run's own
+EXIF edits (the orientation reset of #623, a derivative's sizes,
+`--encode-tag software`) are made in it first, raw, in Python, every byte
+of the source's block where it was (`_exif_block_edited`): the round's
+check found that letting ExifTool make them after the block lost 5 of 70
+real JPEG archives as resized derivatives (maker notes or an IFD0 it calls
+minor errors) and rebuilt the maker notes it could parse (M-1, M-2). A
+block that would outgrow a JPEG's EXIF segment once edited uses its
+unreferenced tail -- zeros, or the IFD1 thumbnail it drops, never another
+byte (the re-check's M-3: data past a Nikon maker note was written over) --,
+else ExifTool edits it as before. A source whose Exif
+box cannot be read is the file's error (an in-place group is left as it
+was); an empty one is no EXIF. New flag `--exiftool-ignore-minor` (the
+decoder's, D-8): ExifTool's `-m` for that last case, refused with
+`--delete-source` and in place (exit 2; the wizard refuses it before the
+HHMM from the option, the expert flags and the script's setting). Pinned by
+`tests/test_crossfix_r120_recompressor_exif.py` (a hostile folder with `%`,
+`[ ]`, Japanese and a path past 260 characters; real codecs; the owner's
+masters when present), which fails on 8c1c23c but for its guard of a
+master without EXIF.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 971 | U-18/B-2a: the recompressor copied the source's EXIF tag by tag with ExifTool (`-exif:all#`, `-ExifByteOrder<ExifByteOrder`): rationals came back with another denominator (`10/2500` as `1/250`, a camera's `WhitePoint`, signed rationals, GPS), the tags the standard calls mandatory were added, and tags ExifTool does not know (a master's or a third-party JXL's 65000+ private tags in IFD0) were left out or moved into the ExifIFD under a name (`Lens`); an in-place replacement left that EXIF as the only copy; a turned JPEG's quarter turn wrote its LONG sizes as SHORTs, `--encode-tag software` cut a firmware's padding spaces, and a maker note ExifTool knew was rebuilt. The block is now written as stored, the run's own edits made in it. | jxl_recompressor.py | Fixed |
 
 ## Round-119 — the decoder writes each page's EXIF as stored (2026-12-08)
 
