@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev20](#v2311-dev20) | 2026-12-08 | Development version, not published (tag only). The TIFF that comes back from a JXL carries each page's EXIF as the master holds it: nothing rewritten or added, a later page's own tags kept, the original's `Software` and `ImageDescription` no longer removed (#961–#965). |
 | [v2.31.1-dev19](#v2311-dev19) | 2026-12-08 | Development version, not published (tag only). The master's EXIF is the TIFF page's own, as stored: nothing rewritten, added or left out by the copy; a later page without EXIF of its own carries page 0's and says so; a TIFF whose maker note ExifTool cannot parse is archived. |
 | [v2.31.1-dev18](#v2311-dev18) | 2026-12-08 | Development version, not published (tag only). A conversion reads back the file it wrote and compares its metadata with its source's, tag by tag, and says how many differences it found in the log; a report only, nothing is refused, kept or deleted for it (#954). |
 | [v2.31.1-rc1](#v2311-rc1) | 2026-12-08 | Pre-release. Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; a JPEG, PNG or JXL is deleted only after its pixels are compared; what a conversion leaves out is said per file and keeps the source; a file that could not be read is never taken for one without a mark; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish; the wizard says and sends what the script does; everything in the seventeen development versions (#765–#953) |
@@ -138,6 +139,44 @@ GitHub release notes before v1.8.2:
 [v1.7.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.1) ·
 [v1.7.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.0).
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
+
+---
+
+## v2.31.1-dev20
+
+**Not published: a development version** (2026-12-08), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev20` in
+its `xmpMM:History`. Round 119 of the cross-review fixes, the decoder's EXIF:
+
+- Each page of a decoded TIFF gets the EXIF block its JXL holds, as stored:
+  every tag of IFD0, ExifIFD, GPS and Interop with its type, count and
+  bytes, written in Python right after the pixels and read back before
+  anything else runs. ExifTool no longer rewrites values or adds the tags
+  the standard calls mandatory, tifffile's resolution of 1/1 is gone from a
+  page that had none, and a `SampleFormat` of 4 (void) comes back (the
+  encoder now keeps it in the master's block).
+- The pages after the first keep their own tags (`Software`,
+  `ImageDescription`, `PageName`, their own ExifIFD), and page 0 takes
+  none of theirs. A later page whose ExifIFD or GPS was page 0's in the
+  original (`jxlphoto-exif:inherited`) gets none again.
+- A `Software` or `ImageDescription` of the original is no longer removed
+  when its value looks like tifffile's default.
+- Page 0's maker note is copied by ExifTool; a later page's goes in as
+  stored with its offsets moved, or is left out with a WARNING (`Not
+  carried into the TIFF`) and the JXL kept (`jxlphoto-reduced:exif`). A
+  maker note that does not land whole, or a patch that does not read back,
+  is the file's error. A page-0 note ExifTool rebuilt on its copy (most
+  cameras' JPEGs) is judged by what ExifTool reads in both files: the same
+  values, apart from the offsets and a preview kept outside the note.
+- The layout tags of a JPEG's EXIF (`YCbCrSubSampling`, the old JPEG
+  tables) never go into the TIFF; a pointer's tag inside an EXIF directory
+  and a later page's maker note that may count its offsets from itself are
+  left out with the WARNING; a later page marked inherited whose group has
+  no page 0 keeps its own EXIF (#966–#970, found by the round's check).
+- A JXL whose EXIF cannot be read as stored is copied tag by tag as before,
+  with a WARNING.
+- The metadata check of the decoder (`jxl->tiff`) counts no EXIF
+  difference on the cross-review's files and the owner's real TIFFs.
 
 ---
 

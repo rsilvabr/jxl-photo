@@ -49,7 +49,7 @@ A source in this list is kept with a `KEEP` (or `KEPT`) line that names the reas
 - A TIFF whose marks could not be read during the run (its JXL then lacks the record only the TIFF can give).
 
 **JXLs decoded to a TIFF or a PNG (decoder, transcoder)**
-- A **reduced decode**: `--depth 8` from a deeper page, `--matrix`, `--basic` with another profile than the master's, a scanner profile stored as a lossy blob (the colours are an approximation). A later run keeps the JXL too: the TIFF records it ([a reduced decode](behavior_and_limitations.md#a-reduced-decode-never-deletes-its-master-in-a-later-run-either)).
+- A **reduced decode**: `--depth 8` from a deeper page, `--matrix`, `--basic` with another profile than the master's, a scanner profile stored as a lossy blob (the colours are an approximation), a later page whose maker note could not come back (`Not carried into the TIFF`). A later run keeps the JXL too: the TIFF records it ([a reduced decode](behavior_and_limitations.md#a-reduced-decode-never-deletes-its-master-in-a-later-run-either)).
 - A JXL with floating-point or deeper-than-16-bit samples, or an animation decoded to a TIFF ([details](behavior_and_limitations.md#a-float-deeper-than-16-bit-or-animated-jxl-is-not-deleted-by-a-decode)).
 - A **lossless JPEG archive** decoded by its pixels, to a TIFF or a PNG: only the bit-exact recovery of the JPEG deletes it.
 - A multi-page split with a page missing (the decoder's `--allow-incomplete-groups`, default off, releases it when the page is gone for good), and the thumbnail JXLs left out by `--thumbnail-handling ignore`.

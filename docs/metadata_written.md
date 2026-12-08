@@ -279,7 +279,9 @@ which has the details.
     deeper master), `matrix` (`--matrix`), `basic` (`--basic` replaced the
     profile the master carries), `a2b` (a scanner profile without a B2A table
     stored as a lossy ICC blob: the colours are an approximation),
-    `target-icc` (converted to another profile). The TIFF keeps its
+    `target-icc` (converted to another profile), `exif` (a later page's
+    EXIF tag, its maker note, could not come back: said per file as
+    `Not carried into the TIFF`). The TIFF keeps its
     `src`/`srcsum` (it is still the decoder's output), but a later
     `--delete-skipped` never deletes the JXL on its strength. Reveals nothing
     beyond the option used. Replaced by the next decode; the encoder never

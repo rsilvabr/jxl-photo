@@ -149,13 +149,50 @@
   pages than its group's JXLs is decoded again, not "up to date"
   (`_fewer_pages_than_group`, #703; thumbnail entries are not counted).
   `extract_icc_from_xmp` raises on a failed read (#746): "cannot tell" is
-  never "no profile" (the group is an error, its JXLs kept). The
-  EXIF copy leaves out, by NAME, the tags the `jxlphoto-tifftag` tokens
+  never "no profile" (the group is an error, its JXLs kept). **Since
+  2.31.1-dev20 (round 119, decision #18 revoked) each page's EXIF is its
+  OWN JXL's block AS STORED** (`_page_exif_block`, `_page_patch_plan`):
+  after tifffile writes the pixels and BEFORE ExifTool, `_tiff_patch_page`
+  (common) writes the page's IFD again at the end of the file with the
+  block's IFD0 tags (tifffile ignores an extratag of a code it writes
+  itself, so they never go through `extratags`), takes out 282/283/296
+  when the block lacks them (tifffile's 1/1), appends GPS, Interop and
+  ExifIFD (a later page's maker note moved with its offsets,
+  `_maker_note_moved`, else left out: WARNING `Not carried into the TIFF`,
+  `jxlphoto-reduced:exif`, the JXL kept), changes the pointer LAST, reads
+  everything back (`_verify_patched`: other pages untouched, even offsets,
+  every value) and puts the file back on any failure (`_patch_undo`); a
+  failed patch is METADATA COPY FAILED. Classic TIFF only, under
+  `_PATCH_SIZE_LIMIT`. Page 0's maker note is copied by ExifTool
+  (`_raw_exif_write_args`: `-api NoMandatory=1 -tagsfromfile <src>
+  -MakerNotes`, and a bare `-tagsfromfile` is never sent: it copies
+  everything) and `_maker_notes_landed` checks every page's note after it
+  (the same bytes with no offset outside, or `_maker_note_relocated`; page
+  0's note ExifTool REBUILT -- most camera JPEGs: values reordered, a
+  preview outside the note dropped -- by ExifTool's reading of both files,
+  `_maker_note_readings_problem`: no value read on both sides differs but
+  an offset or `_MAKER_NOTE_PREVIEW_SIZES`; none read, or a failed reading,
+  is an error -- round 119's check, B-1, #966; else the file's error; the
+  same bytes with offsets outside stay an error without a reading). A
+  later page's note moves only when its offsets cannot also count from the
+  note itself (`_maker_note_moved`, #968). IFD0's layout tags of another
+  image (`_PATCH_FOREIGN_LAYOUT_TAGS`: 530, 512, 515-521, 288/289, #967)
+  are never patched; a pointer's code inside an EXIF directory is left out
+  (#970). A later page's ExifIFD/GPS equal to page 0's in a JXL
+  marked `jxlphoto-exif:inherited` is not written (`_exif_dirs_inherited`,
+  `_exif_inherited_jxls`; with no page 0 to compare, everything is, #969). `SampleFormat` (339) rides in the block only when
+  every value is 1 or 4 and one is 4 (`_sample_format_kept`), and goes back
+  only when its count is the page's samples. A rebuilt dropped page
+  (`_rebuild_dropped_pages`) loses tifffile's 1/1 and gets no EXIF. A block
+  that cannot be read: WARNING "EXIF copied tag by tag" and the old route,
+  which still leaves out, by NAME, the tags the `jxlphoto-tifftag` tokens
   restore (`_restored_tag_exclusions`, #698: ExifTool knows 65000+ by name
-  and moved them), and a command of its own puts back the camera's ExifIFD
-  tags of those names (`_restored_tag_exif_copy`, `-wm cg`: a group-qualified
-  exclusion deleted the raw ones — ExifTool writes a name in one IFD by
-  removing it from the others). Its delete gate keeps a lossless JPEG archive
+  and moved them) and puts back the camera's ExifIFD tags of those names
+  with a command of its own (`_restored_tag_exif_copy`, `-wm cg`: a
+  group-qualified exclusion deleted the raw ones — ExifTool writes a name
+  in one IFD by removing it from the others). The pixel proof
+  (`_written_tiff_problem`) and the metadata check run after all of it.
+  Its delete gate keeps a lossless JPEG archive
   (a jbrd JXL) and a JXL whose box cannot be read (`_jbrd_box_state`, #745): a
   TIFF of its pixels is not the archive — only the transcoder's bit-exact
   recovery deletes one
@@ -766,7 +803,7 @@ changes first.
     that group, or the exact list left) -- a bare `assert not finding` also
     passes when the verifier stops seeing. Never remove a mark because the
     count changed for another reason.
-  - **Known blind spots at 2.31.1-dev19** (after round 118; remove
+  - **Known blind spots at 2.31.1-dev20** (after round 119; remove
     each here when closed): not compared at all: IFD1, SubIFDs (330), a
     JXL's other boxes (`jumb`, `uuid`, `jhgm`), and whether an export's IPTC
     fields really reached its XMP; an ICC blob held only in a JXL's
@@ -786,7 +823,16 @@ changes first.
     reading that is not in `_XMP_READING_NAMES` (14 names, checked against
     a real reading) is said twice; only the first ExifTool warning is read;
     a hung ExifTool holds a worker up to `EXIFTOOL_TIMEOUT` before it is
-    `unread`.
+    `unread`; on `jxl->tiff` a later page is compared with ITS JXL, whose
+    XMP is page 0's (the encoder gives every page's master the file's XMP
+    when the page has none) while the decoded TIFF holds XMP on page 0
+    only: those XMP keys show as `lost` on pages >= 1 (12 to 67 on the
+    owner's multi-page scans), a count that is not an EXIF difference;
+    a page rebuilt from a dropped-page record has no JXL of its own and is
+    not compared; on `jxl->tiff` page N >= 1 of a JXL marked
+    `jxlphoto-exif:inherited`, a directory equal to page 0's is taken as
+    inherited (not written, not counted) -- a page whose OWN ExifIFD
+    happens to equal page 0's byte for byte cannot be told from it.
 - **djxl returns a lossy ICC-blob file in LINEAR sRGB**: never paste/assign the
   original ICC without checking `--icc_out` == `--orig_icc_out`
   (`_djxl_icc_args`/`_decoded_in_original_space`, parity-pinned in all four
@@ -1182,9 +1228,10 @@ changes first.
   this run's `jxlphoto-src` is there (Fable's review: a block file ExifTool
   could not open gave a TIFF with the EXIF only and an OK). The
   dc:Relation the edits decide from is the JXL's own (read
-  before). The Software/ImageDescription clean-ups read the TIFF after it and
-  run only when they find tifffile's defaults (a master made from a TIFF
-  tifffile wrote); they are cosmetic and never fail the copy. The encoder's PNG for cjxl is
+  before). There is no Software/ImageDescription clean-up any more (#962,
+  round 119: it removed the original's own values); the EXIF block was
+  patched into the TIFF in Python BEFORE this batch (see the decoder's
+  entry in "Active scripts"). The encoder's PNG for cjxl is
   zlib level 0 (B2: 16-bit photo data barely compresses; 6.55 s → 0.40 s of
   Python per 43 MP file). Peak Python memory per pixel is the same for an
   RGB page and ~1.3–2.9 B/px higher for a 16-bit page of 4 channels (RGB+IR,

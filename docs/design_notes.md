@@ -151,6 +151,14 @@ Not compared yet: the EXIF thumbnail directory (IFD1), a TIFF's SubIFDs and a JX
 
 **What it costs.** One more ExifTool reading per output (0.04-0.12 s with ExifTool kept open). For now it only reports -- one log line per output, the detail at DEBUG; each route becomes a verdict once its differences are fixed.
 
+## The decoded TIFF's tags are written as stored
+
+**The problem.** The decoder wrote a TIFF with tifffile and then its EXIF with ExifTool. tifffile writes a resolution of 1/1 pixel when it is given none and refuses the tags it writes itself; ExifTool, as above, rewrites values and adds tags. So a TIFF that came back from its JXL differed from the original in small ways, and the pages after the first got only a fixed short list of tags (an earlier choice, to keep the code simple). The decoded TIFF is what lets a run delete the JXL: it should be the original's tags.
+
+**What was chosen.** Each page gets the EXIF block its JXL holds, as stored, written into the TIFF in Python right after tifffile has written the pixels and before ExifTool runs: the page's directory is written again at the end of the file with every tag of the block (the tags tifffile added and the block does not have are taken out), the EXIF, GPS and Interop directories after it, and the pointer that led to the old directory is changed last. The file is then read back, every page and every value compared, and any difference puts the file back as it was (the patch is an error of the file, never a TIFF half written). ExifTool still copies page 0's maker note, which it knows how to move, and writes the XMP and IPTC. Only a classic TIFF (not BigTIFF) is patched, and only up to 4 GB. A JXL whose block cannot be read is copied tag by tag as before, with a warning.
+
+**What it costs.** The old directory of each page stays in the file, unused (a few hundred bytes). A later page's maker note whose offsets cannot be proven to follow it is left out, and the JXL kept.
+
 ## Safety settings stay out of the settings file
 
 **The problem.** Every script's settings can be changed in a JSON file that the wizard edits (the overlay). That is convenient, and it is a risk: a file left in a user folder is read by every later run of every script, from any program that starts them. A deletion switched on, a confirmation switched off or a check relaxed there would apply to a run nobody looked at.

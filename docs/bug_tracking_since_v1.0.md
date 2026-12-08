@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #961.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #971.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-119 — the decoder writes each page's EXIF as stored](#round-119--the-decoder-writes-each-pages-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev20 (not published) | #961–#970 (10) |
 | [Round-118 — the encoder writes the TIFF's EXIF as stored](#round-118--the-encoder-writes-the-tiffs-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev19 (not published) | #955–#960 (6) |
 | [Round-117 — every output read back: the metadata check, report mode](#round-117--every-output-read-back-the-metadata-check-report-mode-2026-12-08) | 2026-12-08 | v2.31.1-dev18 (not published) | #954 (1) |
 | [Round-116 — what a conversion leaves out is said per file and keeps the source](#round-116--what-a-conversion-leaves-out-is-said-per-file-and-keeps-the-source-2026-12-08) | 2026-12-08 | v2.31.1-dev17 (not published), v2.31.1-rc1 | #948–#953 (6) |
@@ -136,6 +137,42 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-119 — the decoder writes each page's EXIF as stored (2026-12-08)
+
+Round 119 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, items U-14,
+U-21, U-23, U-24 and the decoder's side of U-19 and U-22; decision #18
+revoked). Each page of a decoded TIFF gets its JXL's EXIF block as stored,
+written in Python after tifffile's pixels and before ExifTool
+(`_tiff_patch_page`, common: the page's directory written again at the end
+of the file, its EXIF, GPS and Interop directories after it, the pointer
+to it changed last, every page and value read back, the file put back as
+it was on any failure); page 0's maker note is copied by ExifTool, a later
+page's is moved with its offsets or left out (`jxlphoto-reduced:exif`, the
+JXL kept); a maker note that does not land whole is the file's error. The
+cross-review findings B-4a and B-4b are positive tests now. Pinned by
+`tests/test_crossfix_r119_decoder_raw_tiff.py` (a hostile folder with `%`,
+`[ ]`, Japanese and a long path; real codecs; II, MM, strips and tiles;
+the owner's TIFFs when present), which fails on 474b09c. The round's check
+(REJECTED for #966) found #966 to #970, never released, and closed in the
+same commit. Pinned by `tests/test_crossfix_r119_checker_fixes.py` (a
+hostile folder, real codecs, six camera JPEGs of the owner's when present),
+which fails on 44de7f0 but for its two tests of what stays strict, and by
+the battery's new "JPEGs -> TIFF" check.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 961 | U-14/B-4a: the pages after the first of a decoded multi-page TIFF got only a fixed list of IFD0 tags (decision #18): their own `Software`, `ImageDescription`, `PageName` and ExifIFD were lost, and page 0 could take EXIF tags of another page (the copy read the group's main JXL). Each page now gets its own JXL's block; a page whose ExifIFD or GPS was page 0's (`jxlphoto-exif:inherited`) gets none, as in the original. | jxl_tiff_decoder.py, jxl_photo_common.py | Fixed |
+| 962 | U-21/B-4b: the decoder removed a `Software` or `ImageDescription` the original TIFF held when its value looked like tifffile's default (its clean-up of tifffile's own tags could not tell them apart). The clean-up is gone: tifffile's tags are not in the block, and the patch takes them out. | jxl_tiff_decoder.py | Fixed |
+| 963 | U-19/U-22 (B-3a, B-2b), decoder side: the decoded TIFF's EXIF was copied tag by tag with ExifTool (`-exif:all#`), which rewrote rationals with another denominator, added the tags the standard calls mandatory (`ExifVersion`, `ComponentsConfiguration`, `FlashpixVersion`, `YCbCrPositioning`, `ColorSpace`) and left out the ones it does not know; the restored private tags needed exclusions and a copy of their own (`_restored_tag_exclusions`, `_restored_tag_exif_copy`, now run only by the tag-by-tag fallback). The block is written as stored; ExifTool runs with `-api NoMandatory=1`. | jxl_tiff_decoder.py | Fixed |
+| 964 | U-23/B-3b: a page without a resolution came back with tifffile's 1/1 and no unit. The patch takes 282, 283 and 296 out when the block does not have them. | jxl_tiff_decoder.py | Fixed |
+| 965 | U-24/B-5: a `SampleFormat` of 4 (void) came back absent (read as 1). The encoder keeps 339 in the master's block when every value is 1 or 4 and one is 4, and the decoder writes it back when its count is the page's samples. | jxl_photo_common.py, jxl_tiff_decoder.py | Fixed |
+| 966 | The check's B-1 and N-3: the decoder refused page 0's maker note whenever ExifTool had REBUILT it on its copy into the TIFF (values reordered, padding gone, a preview kept outside the note not carried): fourteen camera JPEGs (Canon, Nikon, Olympus, Pentax, Ricoh, Casio, Sony, Panasonic) -> JXL -> TIFF became METADATA COPY FAILED, and a note whose inner offsets could not be found passed unjudged. A page-0 note that is neither moved with its offsets nor the same bytes in place is now judged by ExifTool's reading of both files (`_maker_note_readings_problem`: no value read on both sides may differ but an offset, a preview's size or Olympus's `PreviewImageValid`; none read in the TIFF, or a reading that fails, is the file's error); the same bytes with offsets now pointing outside the note stay an error without a reading. | jxl_tiff_decoder.py | Fixed |
+| 967 | The check's M-1: IFD0 tags of a JPEG's EXIF that describe another kind of image (`YCbCrSubSampling` 530, the old JPEG tables 512 and 515-521, `FreeOffsets`/`FreeByteCounts` 288/289) were patched into the decoded TIFF: tifffile then refused the page (530) or ExifTool the file (519-521), and a JXL that 2.31.1-dev19 decoded failed. They are never patched (`_PATCH_FOREIGN_LAYOUT_TAGS`), as ExifTool never wrote them. | jxl_tiff_decoder.py | Fixed |
+| 968 | The check's M-2: a later page's maker note whose offsets count from its own start and that has no TIFF header (Pentax's) could be moved with its offsets shifted as if they counted from the TIFF's, and pass the check. `_maker_note_moved` refuses a note whose every offset would also make sense counted from its own start; such a note is left out (`Not carried`, `jxlphoto-reduced:exif`, the JXL kept). | jxl_photo_common.py | Fixed |
+| 969 | The check's N-4: a later page marked `jxlphoto-exif:inherited` whose group has no readable page 0 lost its own ExifIFD and GPS (every directory was taken for inherited). With no page 0 to compare with, the page's directories are written. | jxl_photo_common.py | Fixed |
+| 970 | The check's N-9: a tag with a pointer's code (513, 514, ...) inside an ExifIFD, GPS or Interop directory (a phone's JPEG) failed the page's patch, and the file. It is left out and said (`Not carried into the TIFF`). | jxl_tiff_decoder.py | Fixed |
 
 ## Round-118 — the encoder writes the TIFF's EXIF as stored (2026-12-08)
 

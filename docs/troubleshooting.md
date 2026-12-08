@@ -26,6 +26,9 @@ The EXIF is in the file (ExifTool, XnView MP and digiKam read it, and the JPEG r
 **XnView MP says the colour profile is sRGB for a lossy JXL.**
 It is a display error in XnView's properties panel, not a conversion. A lossy JXL signals the original colour space as compact numeric primaries rather than an ICC blob; XnView reads the blob field, finds nothing and shows "sRGB" as a fallback label. The colours are right in every conforming viewer. To check, run `jxlinfo photo.jxl` and read the white point and the red primary: ProPhoto has a D50 white point (x about 0.3457) and a red primary near x 0.7347, sRGB has D65 (x about 0.3127) and red at x 0.6400 ([how JXL stores colour](jxl_color_internals.md)).
 
+**Lightroom Classic does not open a decoded 16-bit TIFF.**
+Reported for Lightroom Classic 15.3 to 15.4.1 with 16-bit TIFFs compressed with Deflate (the decoder's default, `TIFF_COMPRESSION = "zip"`); not checked with this toolkit's files. If it happens, decode again with `--compression lzw` (or `none`): the pixels and the metadata are the same.
+
 **IrfanView shows wrong colours on a calibrated monitor.**
 This was reported to IrfanView's developer and fixed in an updated JXL plugin; download the latest plugin from IrfanView's site. With the old plugin a lossless JXL (which embeds the profile as a blob) was colour-managed twice on a calibrated system, while a lossy one looked right. The files are correct: check them in XnView MP, GIMP, darktable or a browser, or use lossy at `d=0.1` (an imperceptible difference) until the plugin is updated.
 
@@ -90,7 +93,7 @@ The usual reasons: its JXL is above `MASTER_MAX_DISTANCE` (0.1), a page was drop
 A JPEG with an HDR gain map, a Motion Photo or data after the picture is kept after a lossy conversion (the JXL does not hold that part). A lossless archive is kept until the rebuilt JPEG matches its `checksums.md5` line in the same run. [What is never deleted](guide_delete_safely.md#what-is-never-deleted).
 
 **A JXL was not deleted after a decode.**
-A JPEG or 8-bit PNG made from a JXL never deletes it; neither does a float, animated or deeper-than-16-bit JXL, a reduced decode (`--depth 8`, `--matrix`), or one page of a multi-page TIFF decoded to PNG. [Deleting](behavior_and_limitations.md#deleting).
+A JPEG or 8-bit PNG made from a JXL never deletes it; neither does a float, animated or deeper-than-16-bit JXL, a reduced decode (`--depth 8`, `--matrix`, a later page whose maker note could not come back: `jxlphoto-reduced:exif`), or one page of a multi-page TIFF decoded to PNG. [Deleting](behavior_and_limitations.md#deleting).
 
 ## "metadata check: N difference(s)" in the log
 

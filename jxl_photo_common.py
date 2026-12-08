@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev19"
+TOOLKIT_VERSION = "2.31.1-dev20"
 
 
 class Script:
@@ -9540,7 +9540,9 @@ def _exif_blob_from_tiff_page(tiff_path, page_idx, raw_maker_note=False, softwar
     def pick(name, tags):
         out = {}
         for code, t in tags.items():
-            if name == "IFD0" and (code in skip_ifd0 or (
+            if name == "IFD0" and code == 339 and _sample_format_kept(t, bo):
+                pass                        # round 119 (U-24): a SampleFormat that is not 1
+            elif name == "IFD0" and (code in skip_ifd0 or (
                     code >= 32768 and code not in _EXIF_BLOCK_PRIVATE_TAGS)):
                 continue
             if name == "ExifIFD" and code in _VERIFY_EXIF_POINTERS:
@@ -9639,6 +9641,390 @@ def _exif_blob_from_tiff_page(tiff_path, page_idx, raw_maker_note=False, softwar
         point(at0[34853])
         write_ifd(d["GPS"], [])
     return bytes(buf), left_out, info
+
+
+def _sample_format_kept(tag, bo):
+    """True when a page's SampleFormat (339) is one the master keeps in its
+    EXIF block and the decoder writes back (round 119, U-24): every value 1
+    or 4 (void, which every reader takes as unsigned integers) and at least
+    one 4. A signed or float format is never kept: the encoder refuses such
+    a TIFF, and a tag saying it over unsigned samples would change the
+    pixels' meaning."""
+    try:
+        vals = _raw_numbers(tag, bo)
+    except Exception:
+        return False
+    return bool(vals) and set(int(v) for v in vals) <= {1, 4} and 4 in vals
+
+
+def _exif_dirs_inherited(dirs, bo, first, first_bo):
+    """The EXIF directories ('ExifIFD', 'Interop', 'GPS') of a later page's
+    EXIF that are page 0's (round 118's D-6: the encoder gives a page without
+    an ExifIFD or GPS IFD of its own page 0's, and the master says
+    jxlphoto-exif:inherited): those equal to page 0's (`first`, its byte
+    order `first_bo`), tag by tag as stored -- the maker note equal or
+    moved with its offsets (_maker_note_relocated). `first` None (no page 0
+    to compare with): none -- the page's directories are written as dev19
+    did (round 119's check, N-4: taking them all lost a page's OWN ExifIFD
+    when only its GPS was inherited). The Interop IFD goes
+    with its ExifIFD. Pure (round 119: the decoder writes none of them on the
+    page; the verifier then compares the page with the output's page 0)."""
+    if first is None:
+        return set()
+
+    def equal(a_tags, b_tags, skip=()):
+        a = {c: t for c, t in a_tags.items() if c not in skip}
+        b = {c: t for c, t in b_tags.items() if c not in skip}
+        if not a or set(a) != set(b):
+            return False
+        for c, t in a.items():
+            u = b[c]
+            if t.value is None or u.value is None or (t.type, t.count) != (u.type, u.count):
+                return False
+            if c == _VERIFY_MAKER_NOTE:
+                if bytes(t.value) == bytes(u.value) or _maker_note_relocated(t, u):
+                    continue
+                return False
+            if _raw_canonical(t.type, t.value, bo) != _raw_canonical(u.type, u.value, first_bo):
+                return False
+        return True
+
+    out = set()
+    if equal(dirs["ExifIFD"], first["ExifIFD"], skip=(40965,)) and (
+            not dirs["Interop"] and not first["Interop"]
+            or equal(dirs["Interop"], first["Interop"])):
+        out |= {"ExifIFD", "Interop"}
+    if equal(dirs["GPS"], first["GPS"]):
+        out.add("GPS")
+    return out
+
+
+# === Patching a TIFF page's tags in place (round 119, U-14/U-21/U-23/U-24) ===
+#
+# The decoder writes a page's pixels with tifffile, then gives the page the
+# tags its master's EXIF block holds, AS STORED: _tiff_patch_page appends the
+# new values, the new ExifIFD / GPS / Interop directories and a new IFD for
+# the page at the end of the file, then points the page's pointer (the
+# header's, or the page before's next pointer) at that IFD. Nothing already
+# in the file moves: every entry the page keeps is copied as its 12 bytes,
+# so its strips, tiles and values stay where they were. Ported from
+# tiff-workflow's tiffraw.py (`append_tags` + `_verify_appended`) and
+# extended: a tag replaced, a tag removed, the EXIF directories written with
+# their pointers, a maker note moved with its inner offsets corrected.
+# After the write the file is read again raw and compared with what was
+# meant (_verify_patched); any difference, or any failure of the write, puts
+# the old pointer back and cuts the file to its old size (_patch_undo).
+# Classic TIFF only (a BigTIFF raises: its tags are "not carried"); every
+# value at an even offset; the file must stay under _PATCH_SIZE_LIMIT.
+_PATCH_POINTERS = {34665: "ExifIFD", 34853: "GPS"}
+_PATCH_REFUSED_CODES = frozenset({34665, 34853, 40965, 330, 513, 514})
+_PATCH_REFUSED_TYPES = frozenset({13, 16, 17, 18})
+_PATCH_SIZE_LIMIT = 1 << 32          # a classic TIFF's offsets are 32-bit
+
+
+def _raw_swapped(typ, value):
+    """`value` (bytes of TIFF type `typ`) in the other byte order."""
+    unit = _RAW_SWAP_UNIT.get(typ)
+    if unit is None:
+        return bytes(value)
+    return b"".join(value[i:i + unit][::-1] for i in range(0, len(value), unit))
+
+
+def _maker_note_pointer_fields(value, bo):
+    """[(position, offset, byte order)] of the value fields inside a maker
+    note that hold an offset (a value of more than 4 bytes) counted from the
+    TIFF's start; [] for a note whose offsets count from itself
+    (_maker_note_self_relative); None when no IFD is found at the usual
+    places, or an entry is of a type that may hold a pointer (13): such a
+    note cannot be moved safely."""
+    value = bytes(value)
+    if _maker_note_self_relative(value):
+        return []
+    n = len(value)
+    for order in (bo, ">" if bo == "<" else "<"):
+        for start in _MN_IFD_STARTS:
+            if start + 2 > n:
+                break
+            count = struct.unpack(order + "H", value[start:start + 2])[0]
+            if not 2 <= count <= _MN_IFD_MAX_ENTRIES or start + 2 + 12 * count > n:
+                continue
+            out, ok = [], True
+            for i in range(count):
+                at = start + 2 + 12 * i
+                _code, typ, cnt = struct.unpack(order + "HHI", value[at:at + 8])
+                size = _RAW_TIFF_TYPE_SIZES.get(typ)
+                if size is None or typ > 13 or cnt > (1 << 28):
+                    ok = False
+                    break
+                if typ == 13:
+                    return None
+                if size * cnt > 4:
+                    out.append((at + 8, struct.unpack(order + "I", value[at + 8:at + 12])[0],
+                                order))
+            if ok:
+                return out
+    return None
+
+
+def _maker_note_moved(value, bo, old_at, new_at):
+    """The maker note `value`, which sat at byte `old_at`, with its inner
+    offsets made right for byte `new_at`; None when it cannot be moved
+    safely (no IFD found, an offset that points outside the note, or one
+    that would not fit 32 bits), and when every offset would also make
+    sense counted from the note's own start (past its entries, inside it):
+    a note of that kind without a TIFF header (Pentax's, which starts
+    "PENTAX", a space, a NUL byte and "II") is then as likely as one counted
+    from the TIFF's start, and nothing tells them apart (round 119's check,
+    M-2)."""
+    value = bytes(value)
+    fields = _maker_note_pointer_fields(value, bo)
+    if fields is None:
+        return None
+    n = len(value)
+    if fields and all(max(p for p, _v, _o in fields) + 4 <= v < n for _p, v, _o in fields):
+        return None
+    out = bytearray(value)
+    for pos, v, order in fields:
+        if not old_at <= v < old_at + n:
+            return None
+        nv = v - old_at + new_at
+        if not 0 <= nv <= 0xFFFFFFFF:
+            return None
+        out[pos:pos + 4] = struct.pack(order + "I", nv)
+    return bytes(out)
+
+
+def _tiff_patch_page(path, page_idx, set_tags=None, remove=(), subdirs=None,
+                     maker_note=None, src_bo=None):
+    """Give page `page_idx` of the classic TIFF at `path` other tags, in
+    place (see above). `set_tags` {code: (type, count, bytes)}: tags added or
+    replaced in the page's IFD; `remove`: codes taken out; `subdirs` None =
+    the page's ExifIFD and GPS pointers kept as they are, else {'ExifIFD',
+    'GPS', 'Interop'} -> {code: (type, count, bytes)}: the page's new EXIF
+    directories (an empty one is not written, and its pointer goes); its
+    pointers (34665, 34853, 40965) are made here and may not be given.
+    `maker_note` (type, count, bytes, offset it sat at in its source): the
+    ExifIFD's 37500, moved with its inner offsets (_maker_note_moved).
+    `src_bo`: the byte order of the values given ('<' or '>'), the file's by
+    default; values of another order are swapped element by element.
+    _RawTiffError when the page cannot be patched, nothing changed then;
+    when the write or its read-back fails, the file is put back as it was
+    (the old pointer, the old size) before the error is raised."""
+    s = _raw_tiff(path)
+    if s.bigtiff:
+        raise _RawTiffError("a BigTIFF: its tags are not patched")
+    if not 0 <= page_idx < len(s.pages):
+        raise _RawTiffError(f"the TIFF has no page {page_idx}")
+    bo = s.byteorder
+    src_bo = src_bo or bo
+    page = s.pages[page_idx]
+
+    def norm(code, typ, count, value):
+        if code in _PATCH_REFUSED_CODES:
+            raise _RawTiffError(f"tag {code} is a pointer, never patched")
+        if typ not in _RAW_TIFF_TYPE_SIZES or typ in _PATCH_REFUSED_TYPES:
+            raise _RawTiffError(f"tag {code} has type {typ}, which is not written")
+        value = bytes(value)
+        if len(value) != count * _RAW_TIFF_TYPE_SIZES[typ]:
+            raise _RawTiffError(f"tag {code}: {len(value)} bytes for {count} x type {typ}")
+        return (typ, count, value if src_bo == bo else _raw_swapped(typ, value))
+
+    new0 = {c: norm(c, *v) for c, v in (set_tags or {}).items()}
+    dirs = None
+    if subdirs is not None:
+        dirs = {k: {c: norm(c, *v) for c, v in (subdirs.get(k) or {}).items()}
+                for k in ("ExifIFD", "GPS", "Interop")}
+        if 37500 in dirs["ExifIFD"]:
+            raise _RawTiffError("the maker note goes through maker_note=, never as a tag")
+        if maker_note is not None:
+            if src_bo != bo:
+                raise _RawTiffError("a maker note in another byte order is not moved")
+            dirs["ExifIFD"][37500] = None
+    elif maker_note is not None:
+        raise _RawTiffError("a maker note without its ExifIFD")
+    rm = set(remove)
+    base = s.file_size
+    blob = bytearray(b"\0" * (base & 1))
+
+    def at():
+        return base + len(blob)
+
+    def place(value):
+        if len(value) <= 4:
+            return value + b"\0" * (4 - len(value))
+        where = at()
+        blob.extend(value)
+        if at() & 1:                     # the next value at an even offset
+            blob.extend(b"\0")
+        return struct.pack(bo + "I", where)
+
+    def write_ifd(entries, nxt):
+        where = at()
+        blob.extend(struct.pack(bo + "H", len(entries)))
+        for code in sorted(entries):
+            blob.extend(entries[code])
+        blob.extend(struct.pack(bo + "I", nxt))
+        return where
+
+    def entry(code, typ, count, field):
+        return struct.pack(bo + "HHI", code, typ, count) + field
+
+    def write_dir(tags, ptrs):
+        """The values first, then the IFD; `ptrs` {code: offset}."""
+        ents, moved = {}, None
+        for code in sorted(tags):
+            if tags[code] is None:
+                continue
+            typ, count, value = tags[code]
+            ents[code] = entry(code, typ, count, place(value))
+        if tags.get(37500, 0) is None:
+            typ, count, value, old_at = maker_note
+            mn_at = at()
+            moved = (bytes(value) if mn_at == old_at else
+                     _maker_note_moved(value, bo, old_at, mn_at))
+            if moved is None:
+                raise _RawTiffError("the maker note's inner offsets cannot follow it")
+            ents[37500] = entry(37500, typ, count, place(moved))
+        for code, off in ptrs.items():
+            ents[code] = entry(code, 4, 1, struct.pack(bo + "I", off))
+        return write_ifd(ents, 0), moved
+
+    want_mn = None
+    ptr0 = {}
+    if dirs is not None:
+        if dirs["GPS"]:
+            ptr0[34853], _ = write_dir(dirs["GPS"], {})
+        if dirs["ExifIFD"] or dirs["Interop"]:
+            iptr = {}
+            if dirs["Interop"]:
+                iptr[40965], _ = write_dir(dirs["Interop"], {})
+            ptr0[34665], want_mn = write_dir(dirs["ExifIFD"], iptr)
+    with open(path, "rb") as f:
+        raw_old = _raw_read_at(f, page.offset + 2, len(page.tags) * 12, s.file_size)
+    old = {struct.unpack(bo + "H", raw_old[i * 12:i * 12 + 2])[0]: raw_old[i * 12:(i + 1) * 12]
+           for i in range(len(page.tags))}
+    ents = {}
+    for code, e in old.items():
+        if code in rm or code in new0:
+            continue
+        if dirs is not None and code in _PATCH_POINTERS:
+            continue
+        ents[code] = e
+    for code, (typ, count, value) in new0.items():
+        ents[code] = entry(code, typ, count, place(value))
+    for code, off in ptr0.items():
+        ents[code] = entry(code, 4, 1, struct.pack(bo + "I", off))
+    if not ents:
+        raise _RawTiffError("the page would have no tag left")
+    ifd_at = write_ifd(ents, page.next_offset)
+    if base + len(blob) >= _PATCH_SIZE_LIMIT:
+        raise _RawTiffError(f"the file would reach {_PATCH_SIZE_LIMIT:,} bytes, beyond what a "
+                            f"classic TIFF's offsets can name")
+    try:
+        with open(path, "r+b") as f:
+            f.seek(base)
+            f.write(bytes(blob))
+            f.flush()
+            os.fsync(f.fileno())
+            f.seek(page.pointer_at)
+            f.write(struct.pack(bo + "I", ifd_at))
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as e:
+        _patch_undo(path, page, base, bo)
+        raise _RawTiffError(f"cannot write the TIFF ({e})") from e
+    want = {"tags": new0, "dirs": dirs, "mn": want_mn, "remove": rm}
+    try:
+        _verify_patched(path, s, page_idx, want)
+    except Exception as e:
+        _patch_undo(path, page, base, bo)
+        if isinstance(e, _RawTiffError):
+            raise
+        raise _RawTiffError(f"read back failed ({type(e).__name__}: {e})") from e
+
+
+def _patch_undo(path, page, base, bo):
+    """Put the page's old pointer back and cut the file to its old size."""
+    try:
+        with open(path, "r+b") as f:
+            f.seek(page.pointer_at)
+            f.write(struct.pack(bo + "I", page.offset))
+            f.truncate(base)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+
+
+def _verify_patched(path, before, page_idx, want):
+    """Read the patched TIFF again raw: the same byte order and pages, every
+    other page untouched (its IFD, tags and values where they were; the page
+    before the patched one points at its new IFD), the patched page holding
+    exactly the tags kept (unchanged, values where they were), the tags
+    written and the pointers, and its EXIF directories exactly what was
+    written (the maker note as moved). _RawTiffError on any difference."""
+    after = _raw_tiff(path)
+    if (after.byteorder != before.byteorder or after.bigtiff != before.bigtiff
+            or len(after.pages) != len(before.pages)):
+        raise _RawTiffError("read back: the file's pages changed")
+    bo = after.byteorder
+
+    def same(a, b):
+        return ((a.type, a.count, a.value, a.size) == (b.type, b.count, b.value, b.size)
+                and (a.size <= 4 or a.offset == b.offset))
+
+    new0, dirs = want["tags"], want["dirs"]
+    for i, (old, now) in enumerate(zip(before.pages, after.pages)):
+        if i != page_idx:
+            nxt = after.pages[page_idx].offset if i == page_idx - 1 else old.next_offset
+            if (now.offset != old.offset or now.next_offset != nxt
+                    or set(now.tags) != set(old.tags)):
+                raise _RawTiffError(f"read back: page {i} is not what it was")
+            for code, t in old.tags.items():
+                if not same(now.tags[code], t):
+                    raise _RawTiffError(f"read back: tag {code} of page {i} changed")
+            continue
+        keep = {c for c in old.tags if c not in want["remove"] and c not in new0
+                and not (dirs is not None and c in _PATCH_POINTERS)}
+        ptrs = set()
+        if dirs is not None:
+            if dirs["GPS"]:
+                ptrs.add(34853)
+            if dirs["ExifIFD"] or dirs["Interop"]:
+                ptrs.add(34665)
+        if set(now.tags) != keep | set(new0) | ptrs or now.next_offset != old.next_offset:
+            raise _RawTiffError(f"read back: page {i} does not hold the tags written")
+        if now.offset & 1:
+            raise _RawTiffError(f"read back: page {i}'s IFD is at an odd offset")
+        for code in keep:
+            if not same(now.tags[code], old.tags[code]):
+                raise _RawTiffError(f"read back: tag {code} of page {i} changed")
+        for code, (typ, count, value) in new0.items():
+            t = now.tags[code]
+            if (t.type, t.count, t.value) != (typ, count, value) or (t.size > 4 and t.offset & 1):
+                raise _RawTiffError(f"read back: tag {code} of page {i} is not what was "
+                                    f"written")
+        if dirs is None:
+            continue
+        with open(path, "rb") as f:
+            got = _exif_subdirs(f, bo, False, now.tags, after.file_size)
+        for name in ("ExifIFD", "GPS", "Interop"):
+            exp = dirs[name]
+            have = {c: t for c, t in got[name].items() if c != 40965}
+            if set(have) != set(exp):
+                raise _RawTiffError(f"read back: the {name} of page {i} does not hold "
+                                    f"the tags written")
+            for code, v in exp.items():
+                t = have[code]
+                if v is None:
+                    if t.value is None or bytes(t.value) != want["mn"]:
+                        raise _RawTiffError("read back: the maker note is not what was "
+                                            "written")
+                elif (t.type, t.count, t.value) != v:
+                    raise _RawTiffError(f"read back: {name} tag {code} of page {i} is "
+                                        f"not what was written")
+        if bool(dirs["Interop"]) != (40965 in got["ExifIFD"]):
+            raise _RawTiffError(f"read back: the Interop pointer of page {i} is wrong")
 
 
 def _tifftag_tokens(tokens):
@@ -10612,18 +10998,33 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             else:
                 add("tokens", EXIF_INHERITED_FLAG, "added",
                     "the page has its own ExifIFD and GPS IFD, or page 0 has none")
+    if (skind == "jxl" and dkind == "tiff" and dst_page and sdirs is not None
+            and ddirs is not None and EXIF_INHERITED_FLAG in stokens):
+        # Round 119: the decoder writes no inherited ExifIFD or GPS IFD on a
+        # later page (it is page 0's, D-6). The page's are compared with the
+        # output's page 0: the same there, and none on the page = carried.
+        try:
+            _b0, d0 = _exif_dirs(dst, 0, g)
+        except _RawTiffError as e:
+            add("EXIF", "output", "unread", f"the output's page 0 EXIF cannot be read ({e})")
+        else:
+            for name in _exif_dirs_inherited(sdirs, sbo, d0, _b0):
+                if not ddirs[name]:
+                    sdirs = dict(sdirs, **{name: {}})
     stt = _tifftag_tokens(stokens) if skind == "jxl" else {}
     dtt = _tifftag_tokens(dtokens) if dkind == "jxl" else {}
     for bad in (stt.pop(None, []) + dtt.pop(None, [])):
         add("tifftag", bad[:40], "unread", "a jxlphoto-tifftag token that does not parse")
 
-    def comparable_ifd0(dirs, kind):
+    def comparable_ifd0(dirs, kind, bo):
         out = {}
         for code, t in dirs["IFD0"].items():
             if code in _VERIFY_EXIF_POINTERS or code in _VERIFY_OTHER_POINTERS:
                 continue
-            if kind == "tiff" and (code in _TIFF_STRUCTURAL_TAGS
-                                   or code in _VERIFY_TIFF_ELSEWHERE):
+            if kind == "tiff" and code == 339 and _sample_format_kept(t, bo):
+                pass        # round 119 (U-24): a SampleFormat the master keeps
+            elif kind == "tiff" and (code in _TIFF_STRUCTURAL_TAGS
+                                     or code in _VERIFY_TIFF_ELSEWHERE):
                 continue
             out[code] = t
         return out
@@ -10644,8 +11045,8 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
         return _without_record(ta) == _without_record(tb)
 
     if sdirs is not None and ddirs is not None:
-        s_ifd0 = comparable_ifd0(sdirs, skind)
-        d_ifd0 = comparable_ifd0(ddirs, dkind)
+        s_ifd0 = comparable_ifd0(sdirs, skind, sbo)
+        d_ifd0 = comparable_ifd0(ddirs, dkind, dbo)
         for name in ("IFD0", "ExifIFD", "GPS", "Interop"):
             a_tags = s_ifd0 if name == "IFD0" else {
                 c: t for c, t in sdirs[name].items() if c not in _VERIFY_EXIF_POINTERS}
@@ -10964,8 +11365,12 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             continue
         if empty(va):
             twin = xmp_twin_of.get(key)
-            if twin and dkind == "jxl" and twin_holds(sread.get(twin, siptc.get(twin)), vb):
-                continue                         # filled from the source's IPTC
+            # Filled from the source's IPTC (#640): into a master, and so into
+            # the TIFF decoded from it (round 119: "tiff->tiff" compares a
+            # TIFF with the one its master decodes to).
+            if (twin and (dkind == "jxl" or route == "tiff->tiff")
+                    and twin_holds(sread.get(twin, siptc.get(twin)), vb)):
+                continue
             add(group, key, "added", _short_value(vb))
         elif empty(vb):
             add(group, key, "lost", _short_value(va))

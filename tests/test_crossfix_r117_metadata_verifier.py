@@ -875,24 +875,31 @@ def test_finding_B_2a_the_recompressor_drops_acr_ifd0_tags(runs):
 
 
 @needs_tools
-@FIND
 def test_finding_B_4a_later_pages_lose_their_own_tags(runs):
     back = runs["root"] / "back" / "D_pages.tif"
     dec = _load("jxl_tiff_decoder")
     found = []
-    for page, jxl in ((1, "D_pages_page1_thumbnail.jxl"), (2, "D_pages_page2.jxl")):
-        found += _finding(_diff(_master(runs, jxl), back, "jxl->tiff", 0, page, mod=dec),
-                          ("IFD0", "270", "lost"), ("IFD0", "285", "lost"))
+    for page, jxl in ((0, "D_pages.jxl"), (1, "D_pages_page1_thumbnail.jxl"),
+                      (2, "D_pages_page2.jxl")):
+        found += [(page,) + x for x in _diff(_master(runs, jxl), back, "jxl->tiff", 0, page,
+                                             mod=dec) if x[0] in _EXIF_GROUPS]
+    # Round 119: each page of the TIFF holds its JXL's EXIF block as stored
+    # -- nothing of the finding left, and nothing else in the EXIF groups.
     assert not found, found
+    # And against the original TIFF, page by page: nothing at all.
+    for page in (0, 1, 2):
+        d = _diff(_src(runs, "D_pages.tif"), back, "tiff->tiff", page, page, mod=dec)
+        assert not [x for x in d if x[0] in _EXIF_GROUPS], (page, d)
 
 
 @needs_tools
-@FIND
 def test_finding_B_4b_the_decoder_erases_a_tifffile_software(runs):
     d = _diff(_master(runs, "app_using_tifffile.jxl"),
               runs["root"] / "back" / "app_using_tifffile.tif", "jxl->tiff",
               mod=_load("jxl_tiff_decoder"))
-    assert not _finding(d, ("IFD0", "305", "lost")), d
+    # Round 119: no clean-up of Software/ImageDescription (U-21) -- the
+    # program's "tifffile" and the caption come back, nothing else differs.
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools

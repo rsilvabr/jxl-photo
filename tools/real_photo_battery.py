@@ -2278,6 +2278,22 @@ def jpeg_checks(jpegs):
         check(f"JPEGs: every archive decodes to {fmt.upper()} with its metadata (#630/#631)",
               rc == 0 and jx_made and not lost, f"rc={rc} missing={lost[:4]}")
 
+    # Round 119's check (B-1): every archive decoded to a TIFF. ExifTool
+    # REBUILDS a camera's maker note on its copy into the TIFF; the decoder
+    # must judge that note by what ExifTool reads, never fail the file on its
+    # bytes. Other errors here are older and known (an EXIF Orientation 0
+    # tifffile cannot read, maker notes ExifTool calls minor): only the maker
+    # note's own failure and a traceback are checked.
+    dt = B / "jpg_dec_tiff"
+    for p in jx_made:
+        cp(p, dt / p.name)
+    rc, out = run("jpg_decode_tiff", [DEC, dt, dt / "tiff", "--mode", "0", "--no-preview"])
+    tiffs = list((dt / "tiff").glob("*.tif"))
+    failed = re.findall(r"the camera's maker note: [^|\n]*\| ([^\n]+)", out)
+    check("JPEGs -> TIFF: no archive fails on its camera's maker note (round 119, B-1)",
+          jx_made and tiffs and not failed and "Traceback" not in out,
+          f"rc={rc} {len(tiffs)} TIFFs of {len(jx_made)}, maker-note failures={failed[:4]}")
+
     # #639: the LOSSY JPEG -> JXL of every valid JPEG. A malformed EXIF (a
     # broken IFD1) is retried without the EXIF cjxl copies and converts with
     # its EXIF; maker notes exiftool cannot parse stay an error that names

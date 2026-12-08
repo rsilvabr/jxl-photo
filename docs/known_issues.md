@@ -40,6 +40,39 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A decoded TIFF's EXIF with values rewritten, tags added, or a later page's tags lost — before v2.31.1-dev20 (#961–#965)
+
+**What:** the decoder wrote the TIFF's EXIF tag by tag with ExifTool and
+tifffile, from the master's EXIF. ExifTool rewrote some values (a rational
+stored with another denominator), added the tags the EXIF standard calls
+mandatory when the master had none (`ExifVersion`,
+`ComponentsConfiguration`, `FlashpixVersion`, `YCbCrPositioning`,
+`ColorSpace`) and left out the ones it does not know; tifffile wrote a
+resolution of 1/1 pixel without unit on a page that had none; a
+`SampleFormat` of 4 (void) came back as unsigned. The pages after the
+first of a multi-page TIFF got only a short list of IFD0 tags (no
+`Software`, `ImageDescription`, `PageName` nor EXIF of their own), and
+page 0 could take EXIF tags of another page. The decoder also removed a
+`Software` or `ImageDescription` that the original TIFF itself held when
+its value looked like tifffile's. The pixels, the XMP and the colours are
+not concerned.
+**Which files:** the TIFFs decoded from a JXL by every version up to
+v2.31.1-dev19, and by v2.31.1-rc1 (the History's last entry by
+`jxl_tiff_decoder`).
+**How to tell:** in `cmd`, the TIFFs whose last History entry is a decode
+by one of those versions (a TIFF saved by another program since then may
+not be listed):
+
+```
+exiftool -r -ext tif -ext tiff -if "$HistoryParameters =~ /jxl_tiff_decoder: [^,]*\z/ and $HistorySoftwareAgent =~ /jxl-photo (2\.(1\d|2\d|30)\.\S+|2\.31\.0\S*|2\.31\.1-(dev(\d|1\d)|rc1)) [^,]*\z/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+**What to do:** while the JXL is still there, decode it again with
+`--overwrite` (a TIFF you edited since is refused, or replaced with a
+warning: see the decoder's guide). The EXIF that comes back is what the
+master holds: a master written before v2.31.1-dev19 carries the values its
+own encode rewrote (the entry below).
+
 ### A master's EXIF with a few values rewritten, tags added or left out — before v2.31.1-dev19 (#955, #956)
 
 **What:** the encoder copied a TIFF's EXIF into the master tag by tag with

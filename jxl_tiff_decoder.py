@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev19"
+TOOLKIT_VERSION = "2.31.1-dev20"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -403,6 +403,7 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_EDITED_REPLACED",   # A-059: per run
                       "_page_ifd_tags", "_page_ifd_unread",   # A-023: per run
                       "_dropped_pages_by_jxl",                # A-026: per run
+                      "_exif_inherited_jxls",                 # round 119: per run
                       "_UNOPENABLE_NAMES_SAID",               # A-098: per run
                       "_codesum_tokens_by_jxl", "_CODESUM_NONE")   # round 115
 # The decoded TIFFs an --overwrite run replaced although they had been edited
@@ -802,10 +803,12 @@ REDUCED_PREFIX = "jxlphoto-reduced:"
 # reason: depth8 (--depth 8 from a deeper source), matrix (--matrix), basic
 # (--basic replaced the profile recorded in XMP), a2b (a lossy ICC blob of an
 # A2B-only profile: the colours are an approximation), target-icc (converted
-# to another profile). The TIFF keeps its jxlphoto-src/srcsum (it is still
+# to another profile), exif (round 119: a tag of the page's EXIF block the
+# TIFF page could not take -- a maker note whose offsets cannot follow it, a
+# 64-bit type). The TIFF keeps its jxlphoto-src/srcsum (it is still
 # this decoder's output: the sync is unchanged), but a later --delete-skipped
 # never deletes the JXL on its strength. The encoder drops it from a master.
-REDUCED_CODES = ("depth8", "matrix", "basic", "a2b", "target-icc")
+REDUCED_CODES = ("depth8", "matrix", "basic", "a2b", "target-icc", "exif")
 
 DEPTH_FLAG = "jxlphoto-depth:"
 # Must match the encoder's DEPTH_XMP_PREFIX. Carries the original BitsPerSample
@@ -2192,7 +2195,8 @@ def _note_minor_metadata(r, tiff_path, paths=()) -> None:
 
 
 def copy_metadata(jxl_path, tiff_path, tmp_dir,
-                  provenance_sources=None, pixel_sum=None, reduced=None):
+                  provenance_sources=None, pixel_sum=None, reduced=None,
+                  raw_exif=False, maker_note=False):
     """Copy metadata from JXL to TIFF using exiftool.
 
     provenance_sources: every JXL of the group, in page order. Recorded on
@@ -2206,6 +2210,13 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
     reduced: the REDUCED_CODES of a decode that is not a full copy of the
     JXL, each written as a REDUCED_PREFIX token with the provenance marker
     (A-003): a later --delete-skipped keeps the JXL behind such a TIFF.
+
+    raw_exif: page 0's EXIF block is already in the TIFF, as stored (round
+    119, _patch_tiff_pages): no EXIF copy here -- only the maker note when
+    `maker_note` (`-MakerNotes`, which moves it with its offsets) and the
+    orientation reset of a turned codestream; False (a direct call, or a
+    block that could not be read raw) = the EXIF copied tag by tag, as
+    before.
 
     Returns False when the metadata COPY failed. exiftool answers a corrupt
     tag or a failed write with a non-zero exit code, not an exception, so
@@ -2405,12 +2416,21 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
             #    the next (stop_at_failure=False), as when each was a call of
             #    its own.
             cmds = []
-            _restored = _restored_tag_names(jxl_path, tiff_path)           # #698
-            write = (["-overwrite_original", "-tagsfromfile", _src, "-exif:all#"]
-                     # A-031: exiftool's unsafe tags arrive only by name.
-                     + [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]
-                     + _restored_tag_exclusions(_restored)
-                     + [a for a in _orient if not a.startswith("-XMP")])
+            if raw_exif:
+                # Round 119: nothing of the EXIF but the maker note and the
+                # orientation reset; NoMandatory: ExifTool adds none of the
+                # tags it calls mandatory (it does not persist between the
+                # commands of a kept-open ExifTool, round 118's N-5).
+                _restored = []
+                write = (_raw_exif_write_args(_src, jxl_path, maker_note)
+                         or ["-overwrite_original", "-api", "NoMandatory=1"])
+            else:
+                _restored = _restored_tag_names(jxl_path, tiff_path)       # #698
+                write = (["-overwrite_original", "-tagsfromfile", _src, "-exif:all#"]
+                         # A-031: exiftool's unsafe tags arrive only by name.
+                         + [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]
+                         + _restored_tag_exclusions(_restored)
+                         + [a for a in _orient if not a.startswith("-XMP")])
             i_edit = None
             if block is not None:
                 i_edit = len(cmds)
@@ -2433,15 +2453,14 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                 # also makes: they follow in a command of their own.
                 i_edit = len(cmds)
                 cmds.append(["-overwrite_original"] + edit + [str(tiff_path)])
-            # No clean-up of the JPEG preview page (IFD1) any more (#682): every
-            # page this decoder writes goes out without tifffile's default
-            # Software and shaped-JSON ImageDescription (metadata=None,
-            # software=''). A clean-up that may find nothing waits for a read.
-            cmds += [["-s", "-s", "-s", "-IFD0:Software", str(tiff_path)],
-                     ["-ImageDescription", str(tiff_path)],
-                     # Read back: the marker proves the edited XMP arrived,
-                     # whatever ExifTool printed (Fable's review, M1).
-                     ["-j", "-XMP-dc:Relation", str(tiff_path)]]
+            # No clean-up of Software or ImageDescription (round 119, U-21):
+            # every page this decoder writes goes out without tifffile's
+            # default ones (metadata=None, software=''), so a value there is
+            # the JXL's -- "tifffile" in a program's name, a caption that
+            # starts like tifffile's JSON -- and stays.
+            # Read back: the marker proves the edited XMP arrived, whatever
+            # ExifTool printed (Fable's review, M1).
+            cmds += [["-j", "-XMP-dc:Relation", str(tiff_path)]]
             res2 = _exiftool_commands(cmds, EXIFTOOL_TIMEOUT, stop_at_failure=False)
             r_write = res2[i_write]
             # What ExifTool said, without the command's paths (A-1: a folder
@@ -2504,27 +2523,6 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                         f"after the write: its XMP did not arrive) | {tiff_path.name} | "
                         f"{_stderr_tail(r_write.stderr)}")
 
-            # 3. The clean-ups, only when the reads found what they clear —
-            #    tifffile's own defaults, which a master made from a TIFF that
-            #    tifffile wrote carries in its EXIF. A failed clean-up is
-            #    cosmetic and never fails the copy.
-            r_sw, r = res2[-3], res2[-2]
-            cleanups = []
-            # Clear the page-0 Software tag if it holds tifffile's default
-            # (only when the JXL didn't supply its own: it still reads
-            # "tifffile").
-            if r_sw.returncode == 0 and r_sw.stdout and 'tifffile' in r_sw.stdout:
-                cleanups.append(["-overwrite_original", "-IFD0:Software=", str(tiff_path)])
-            # Also fix ImageDescription if it holds tifffile's shaped-JSON
-            # metadata. Match the actual tifffile pattern (JSON starting with
-            # "shape") — a substring check would wipe legitimate user captions
-            # like "Beautiful shapes at dawn".
-            if r.returncode == 0 and r.stdout:
-                _desc_value = r.stdout.split(":", 1)[1].strip() if ":" in r.stdout else r.stdout.strip()
-                if _desc_value.startswith('{"shape"') or _desc_value.startswith("{'shape'"):
-                    cleanups.append(["-overwrite_original", "-ImageDescription=", str(tiff_path)])
-            if cleanups:
-                _exiftool_commands(cleanups, EXIFTOOL_TIMEOUT, stop_at_failure=False)
         except Exception as e_rel:
             # Same verdict as a non-zero rc above: the block either wrote the
             # provenance marker or it did not. An exception here used to be
@@ -2539,6 +2537,26 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
         # the same fail-closed verdict as a non-zero exiftool exit.
         logger.error(f"Metadata copy FAILED: {e}")
         return False
+
+def _raw_exif_write_args(src, jxl_path, maker_note) -> list:
+    """The ExifTool arguments (without the TIFF) that finish page 0's EXIF
+    once its block is in the TIFF as stored (round 119): its maker note
+    copied by ExifTool when `maker_note` (`-MakerNotes` from `src`, which
+    moves it and corrects its offsets) and the orientation reset of a turned
+    codestream (#623, A-036; its XMP part rides with the XMP edits), under
+    NoMandatory. [] when there is nothing to do."""
+    orient = [a for a in _orientation_reset_args(jxl_path)
+              if a != _common._IFD1_CLEAR and not a.startswith("-XMP")]
+    copy = (["-MakerNotes"] if maker_note else []) + [a for a in orient if "<" in a]
+    sets = [a for a in orient if "<" not in a]
+    if not copy and not sets:
+        return []
+    out = ["-overwrite_original", "-api", "NoMandatory=1"]
+    if copy:
+        # Never a bare -tagsfromfile: without a tag after it, it copies all.
+        out += ["-tagsfromfile", str(src)] + copy
+    return out + sets
+
 
 def cleanup_xmp_icc(tiff_path):
     """Remove the ICC:base64 marker from XMP CreatorTool (JXLs written up to
@@ -3680,9 +3698,13 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             _page_tt = {}
             page_icc = None
             strategy = "unknown"
-            # (page_idx, is_thumb) -> the page's own IFD tags (A-023).
+            # (page_idx, is_thumb) -> the page's own IFD tags (A-023), for a
+            # page whose EXIF block cannot be read raw only (round 119).
             _page_res = {}
             _page_ifd = {}
+            # (page_idx, is_thumb) -> the page's EXIF block read raw, None when
+            # it cannot be (round 119: _page_exif_block).
+            _page_blk = {}
             # A-023 d.: a page whose tags the batch read could not read is
             # "cannot tell": no TIFF without them, the group is an error.
             _unread = [e[0] for e in page_entries
@@ -3729,8 +3751,10 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 page_arrays.append((pixels, page_idx, is_thumb, icc_data, icc_inherited, subfiletype, grayscale, target_depth))
                 _page_es[(page_idx, is_thumb)] = _extrasamples_kwarg(jxl_path)
                 _page_tt[(page_idx, is_thumb)] = _tifftag_extratags(jxl_path)
-                _page_res[(page_idx, is_thumb)] = _page_resolution_kwargs(jxl_path)
-                _page_ifd[(page_idx, is_thumb)] = _page_ifd_extratags(jxl_path)
+                _page_blk[(page_idx, is_thumb)] = _page_exif_block(jxl_path)
+                if _page_blk[(page_idx, is_thumb)] is None:
+                    _page_res[(page_idx, is_thumb)] = _page_resolution_kwargs(jxl_path)
+                    _page_ifd[(page_idx, is_thumb)] = _page_ifd_extratags(jxl_path)
                 # Use ICC/strategy from the first (main/anchor) page for the whole TIFF
                 if not is_thumb and page_icc is None:
                     page_icc = icc_data
@@ -3769,6 +3793,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             # EXIF/XMP to overwrite them (e.g. consumer JXLs, None mode).
             # The pages exactly as written, for the PIXSUM_PREFIX record.
             _written_pages = []
+            # (page_idx, is_thumb) -> (its page in the file, samples per pixel)
+            _file_page_of = {}
             # JPEG preview: only for single-page, non-None groups (None mode
             # keeps the v1.6.0 minimal-output contract; a multi-page TIFF has
             # no single image to preview). Written as page 1 by this same
@@ -3834,9 +3860,11 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     if _page_tt.get((page_idx, is_thumb)):
                         kwargs['extratags'] = (list(kwargs.get('extratags', ()))
                                                + _page_tt[(page_idx, is_thumb)])
-                    # The page's own resolution, every page (A-023, A-024);
-                    # its other IFD tags of the fixed list on a page after the
-                    # first — the first gets them from copy_metadata.
+                    # A page whose EXIF block cannot be read raw (round 119):
+                    # its own resolution, every page (A-023, A-024); its other
+                    # IFD tags of the fixed list on a page after the first --
+                    # the first gets them from copy_metadata. Any other page
+                    # gets its block's tags by _patch_tiff_pages below.
                     kwargs.update(_page_res.get((page_idx, is_thumb)) or {})
                     if i > 0 and _page_ifd.get((page_idx, is_thumb)):
                         kwargs['extratags'] = (list(kwargs.get('extratags', ()))
@@ -3859,6 +3887,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                             logger.debug(f"Preview error traceback: {traceback.format_exc()}")
                     write_method(pixels, **kwargs)
                     _written_pages.append(pixels)
+                    _file_page_of[(page_idx, is_thumb)] = (
+                        i, 1 if pixels.ndim == 2 else int(pixels.shape[2]))
                     if _preview is not None:
                         write_method(_preview[0], **_preview_page_kwargs(_preview[0]))
                         # "with ICC" only when one converted it: an INHERITED
@@ -3872,20 +3902,73 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 logger.info(f" >Skipping JPEG preview for multi-page TIFF ({len(page_arrays)} pages)")
 
             meta_ok = True
-            if strategy != 'none':
+            # Round 119: each page's EXIF block, as stored, into its page of
+            # the TIFF -- after tifffile, before ExifTool's one rewrite (which
+            # moves what it must and keeps the rest), before the pixel proof.
+            _jxl_by_key = {(e[1], e[2]): e[0] for e in page_entries}
+            _first_key = next((k for k in sorted(_page_blk, key=lambda k: (k[1], k[0]))
+                               if k[0] == 0), None)
+            _first_block = _page_blk.get(_first_key) if _first_key is not None else None
+            _patch_plans = {}
+            for _key, (_fp, _samples) in _file_page_of.items():
+                if _key[0] in _rebuilt_pos:
+                    # A page rebuilt from the main image (A-026) has no JXL
+                    # and no tags of its own: tifffile's 1/1 resolution goes
+                    # too (U-23), nothing else is written.
+                    _patch_plans[_fp] = {"set_tags": {}, "remove": set(_PATCH_RESOLUTION_TAGS),
+                                         "subdirs": None, "maker_note": None,
+                                         "src_bo": None, "mn0": None, "mn": None,
+                                         "left_out": [], "jxl": main_jxl, "rebuilt": True}
+                    continue
+                if _page_blk.get(_key) is None:
+                    continue
+                _patch_plans[_fp] = _page_patch_plan(_jxl_by_key[_key], _page_blk[_key], _fp,
+                                                     _samples, _first_block)
+                _patch_plans[_fp]["jxl"] = _jxl_by_key[_key]
+            _patch_problem = _patch_tiff_pages(write_path, _patch_plans)
+            if _patch_problem:
+                meta_ok = False
+                logger.error(f"  METADATA COPY FAILED (the EXIF of each page could not be "
+                             f"written into the TIFF: {_patch_problem}) | {main_jxl.name}")
+            for _plan in _patch_plans.values():
+                _note_exif_left_out(_plan["jxl"], _plan)
+            _plan0 = _patch_plans.get(0)
+            _raw0 = (_plan0 is not None and not _patch_problem and not _plan0.get("rebuilt")
+                     and os.path.normcase(str(_plan0["jxl"])) == os.path.normcase(str(main_jxl)))
+            if not meta_ok:
+                pass
+            elif strategy != 'none':
                 # Full metadata copy (order: preview already added above)
                 if copy_metadata(main_jxl, write_path, tmp_dir,
                                  provenance_sources=[e[0] for e in page_entries],
                                  pixel_sum=_pixsum,
                                  reduced=_group_reduced_codes(
-                                     page_entries, strategy, target_icc_path)) is False:
+                                     page_entries, strategy, target_icc_path),
+                                 raw_exif=_raw0,
+                                 maker_note=bool(_raw0 and _plan0["mn0"] is not None)) is False:
                     meta_ok = False
                 cleanup_xmp_icc(write_path)
+            elif _raw0:
+                # None mode, the EXIF block patched in: ExifTool only for page
+                # 0's maker note and a codestream orientation (#623).
+                _cmd = _raw_exif_write_args(
+                    _exiftool_source(main_jxl, tmp_dir) if (
+                        _plan0["mn0"] is not None
+                        or any("<" in a for a in _orientation_reset_args(main_jxl)))
+                    else None, main_jxl, _plan0["mn0"] is not None)
+                if _cmd:
+                    r_exif = _run_exiftool_argfile(_cmd + [str(write_path)],
+                                                   timeout=EXIFTOOL_TIMEOUT)
+                    if r_exif.returncode != 0:
+                        meta_ok = False
+                        _err = _stderr_tail(r_exif.stderr or r_exif.stdout or "no output")
+                        logger.error(f" METADATA COPY FAILED (None mode) | "
+                                     f"{main_jxl.name} | {_err.strip()}")
             else:
-                # Minimal metadata for None mode: EXIF only, no XMP/IPTC. Clear
-                # the tifffile-injected Software/ImageDescription tags ONLY if
-                # they still hold tifffile defaults — a legitimate value copied
-                # from the source JXL must survive.
+                # Minimal metadata for None mode: EXIF only, no XMP/IPTC; its
+                # EXIF block could not be read raw: copied tag by tag, as
+                # before round 119 (no clean-up of Software/ImageDescription:
+                # U-21, tifffile writes neither).
                 _restored = _restored_tag_names(main_jxl, write_path)      # #698
                 _exif_src = _exiftool_source(main_jxl, tmp_dir)          # '%' names: #550
                 r_exif = _run_exiftool_argfile(
@@ -3911,22 +3994,14 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     _err = _stderr_tail(r_exif.stderr or r_exif.stdout or "no output")
                     logger.error(f" METADATA COPY FAILED (None mode) | "
                                  f"{main_jxl.name} | {_err.strip()}")
-                r_sw0 = _run_exiftool_argfile(
-                    ["-s", "-s", "-s", "-IFD0:Software", str(write_path)], timeout=EXIFTOOL_TIMEOUT
-                )
-                if r_sw0.returncode == 0 and r_sw0.stdout and 'tifffile' in r_sw0.stdout:
-                    _run_exiftool_argfile(
-                        ["-overwrite_original", "-IFD0:Software=", "-Software=", str(write_path)], timeout=EXIFTOOL_TIMEOUT
-                    )
-                r_id0 = _run_exiftool_argfile(
-                    ["-ImageDescription", str(write_path)], timeout=EXIFTOOL_TIMEOUT
-                )
-                if r_id0.returncode == 0 and r_id0.stdout:
-                    _desc0 = r_id0.stdout.split(":", 1)[1].strip() if ":" in r_id0.stdout else r_id0.stdout.strip()
-                    if _desc0.startswith('{"shape"') or _desc0.startswith("{'shape'"):
-                        _run_exiftool_argfile(
-                            ["-overwrite_original", "-IFD1:ImageDescription=", "-ImageDescription=", str(write_path)], timeout=EXIFTOOL_TIMEOUT
-                        )
+            if meta_ok:
+                # Every maker note where it belongs, moved with its offsets --
+                # never the same bytes pointing outside it (round 118's B-1).
+                _mn_problem = _maker_notes_landed(write_path, _patch_plans)
+                if _mn_problem:
+                    meta_ok = False
+                    logger.error(f"  METADATA COPY FAILED (the camera's maker note: "
+                                 f"{_mn_problem}) | {main_jxl.name}")
 
             # Validate EVERY successful output, not just mode-8 delete gates:
             # a tool returning 0 does not guarantee a well-formed file (disk
@@ -4864,6 +4939,10 @@ def _read_multipage_markers_batch(jxls: list) -> dict:
                         pass
                 elif token == THUMB_FLAG:
                     info['thumb'] = True
+                elif token == _common.EXIF_INHERITED_FLAG:
+                    # Round 119: the page's ExifIFD (or GPS IFD) is page 0's
+                    # (round 118's D-6): never written on this page.
+                    _exif_inherited_jxls.add(os.path.normcase(str(Path(src))))
             # normcase, like _read_source_markers_batch: exiftool can hand
             # back a differently-cased drive letter or flipped separators,
             # and an exact-case miss wrote the info under a key no caller
@@ -4999,6 +5078,10 @@ _CODESUM_NONE: set = set()
 # SubfileType)] from its DROPPEDPAGE_PREFIX tokens: the thumbnail pages the
 # encoder left out of the TIFF it archived. Cleared with the sets above.
 _dropped_pages_by_jxl: dict = {}
+# Round 119: the JXLs (normcased) that carry jxlphoto-exif:inherited (a page
+# after the first whose ExifIFD or GPS IFD the encoder took from page 0, D-6).
+# Cleared with the sets above.
+_exif_inherited_jxls: set = set()
 
 
 def _parse_dropped_page(token: str):
@@ -5145,6 +5228,245 @@ def _page_ifd_extratags(jxl_path) -> list:
             continue
         out.append((code, 5, count, tuple(n for pair in vals for n in pair), True))
     return out
+
+
+# === Round 119 (U-14, U-21, U-23, U-24; revokes the owner's decision #18) ===
+# Each page of the TIFF gets exactly the tags its JXL's EXIF block holds, AS
+# STORED (the master's block is the TIFF page's own since round 118): its
+# IFD0 tags, its ExifIFD, GPS and Interop IFDs, written into the page by
+# _common._tiff_patch_page right after tifffile wrote the pixels and before
+# ExifTool writes the XMP. tifffile's own resolution (1/1, no unit: U-23) goes
+# when the block has none; nothing else of the decoder's is added (no
+# Software/ImageDescription clean-up: U-21). The layout tags stay tifffile's
+# (a SampleFormat of 4 comes back: U-24), the private tags come from their
+# jxlphoto-tifftag tokens (a token wins over the same code in the block), the
+# XMP, ICC, IPTC and Photoshop blocks from where they always came. Page 0's
+# maker note is copied by ExifTool (`-MakerNotes`, which moves it with its
+# offsets); a later page's goes in raw, moved with its offsets
+# (_maker_note_moved), or is LEFT OUT -- never with offsets that point
+# outside it -- and the TIFF is then a reduced decode ("exif"). A page that
+# inherited page 0's ExifIFD or GPS IFD (jxlphoto-exif:inherited) gets none.
+# A block that cannot be read raw: that page's EXIF is copied tag by tag, as
+# before (a WARNING); a patch that fails is a failed metadata copy.
+_PATCH_RESOLUTION_TAGS = (282, 283, 296)
+# IFD0 tags of a master's EXIF that describe the layout of ANOTHER kind of
+# image (a JPEG's chroma subsampling, the old JPEG-in-TIFF tables, a TIFF's
+# free space): never patched into the decoded TIFF, whose layout tifffile
+# wrote. ExifTool never wrote them into a TIFF either (dev19); patched raw,
+# 530 made tifffile refuse the page and 519-521 ExifTool refuse the file
+# (round 119's check, M-1). Not metadata: left out without a word.
+_PATCH_FOREIGN_LAYOUT_TAGS = frozenset({288, 289, 512, 515, 517, 518, 519, 520, 521, 530})
+
+
+def _page_exif_block(jxl_path):
+    """(byte order, dirs) of the JXL's EXIF block read raw (byte order None
+    and empty directories when it holds none), or None when it cannot be
+    read: that page's EXIF is then copied tag by tag (a WARNING)."""
+    try:
+        return _common._exif_dirs(jxl_path, 0, _G)
+    except _common._RawTiffError as e:
+        logger.warning(f"  >EXIF copied tag by tag: the EXIF block of "
+                       f"{Path(jxl_path).name} cannot be read raw ({e})")
+        return None
+
+
+def _page_patch_plan(jxl_path, block, page_no, samples, first_block):
+    """What _tiff_patch_page writes into the TIFF page made from `jxl_path`:
+    a dict with set_tags, remove, subdirs, maker_note, src_bo, 'mn0' (page
+    0's maker note, copied by ExifTool after the patch: its _RawTag or None),
+    'mn' (the raw maker note written on a later page: its _RawTag or None)
+    and left_out [(directory, code, why)]. `block` is _page_exif_block's,
+    `samples` the page's samples per pixel, `first_block` page 0's block
+    (None when the group has no readable page 0)."""
+    bo, dirs = block
+    tt_codes = {c for c, _t, _r in _tifftags_by_jxl.get(os.path.normcase(str(jxl_path)), ())}
+    skip0 = (set(_common._TIFF_STRUCTURAL_TAGS) | set(_common._VERIFY_EXIF_POINTERS)
+             | set(_common._VERIFY_OTHER_POINTERS) | set(_common._VERIFY_TIFF_ELSEWHERE)
+             | _PATCH_FOREIGN_LAYOUT_TAGS | tt_codes)
+    left = []
+
+    def usable(name, code, t):
+        if t.type in _common._PATCH_REFUSED_TYPES:
+            left.append((name, code, f"type {t.type}, which a classic TIFF does not hold"))
+            return False
+        if t.value is None:
+            left.append((name, code, f"{t.size:,} bytes, not loaded"))
+            return False
+        return True
+
+    set_tags = {}
+    for code, t in dirs["IFD0"].items():
+        if code == 339 and _common._sample_format_kept(t, bo):
+            if t.count != samples:
+                left.append(("IFD0", code, f"SampleFormat for {t.count} samples on a page "
+                                           f"of {samples}"))
+                continue
+        elif code in skip0:
+            continue
+        if usable("IFD0", code, t):
+            set_tags[code] = (t.type, t.count, bytes(t.value))
+    subdirs = {n: {} for n in ("ExifIFD", "GPS", "Interop")}
+    for name in subdirs:
+        for code, t in dirs[name].items():
+            if name == "ExifIFD" and code in (40965, _common._VERIFY_MAKER_NOTE):
+                continue
+            if code in _common._PATCH_REFUSED_CODES:
+                # A pointer's code inside an EXIF directory (a phone's 514
+                # in its ExifIFD): it points into the old file, never
+                # carried (round 119's check, N-9: it failed the page).
+                left.append((name, code, "a pointer's tag code inside this directory"))
+                continue
+            if usable(name, code, t):
+                subdirs[name][code] = (t.type, t.count, bytes(t.value))
+    mn = dirs["ExifIFD"].get(_common._VERIFY_MAKER_NOTE)
+    if page_no and os.path.normcase(str(jxl_path)) in _exif_inherited_jxls:
+        names = _common._exif_dirs_inherited(
+            dirs, bo, None if first_block is None else first_block[1],
+            None if first_block is None else first_block[0])
+        for n in names:
+            subdirs[n] = {}
+        if "ExifIFD" in names:
+            mn = None
+    plan = {"set_tags": set_tags,
+            "remove": {c for c in _PATCH_RESOLUTION_TAGS if c not in set_tags},
+            "subdirs": subdirs, "maker_note": None, "src_bo": bo,
+            "mn0": None, "mn": None, "left_out": left}
+    if mn is not None and not page_no:
+        plan["mn0"] = mn
+    elif mn is not None:
+        if not usable("ExifIFD", _common._VERIFY_MAKER_NOTE, mn):
+            pass
+        elif _common._maker_note_moved(mn.value, bo, mn.offset, mn.offset) is None:
+            left.append(("ExifIFD", 37500, "the camera's maker note: its inner offsets "
+                                           "cannot be proven to follow it"))
+        else:
+            plan["maker_note"] = (mn.type, mn.count, bytes(mn.value), mn.offset)
+            plan["mn"] = mn
+    return plan
+
+
+def _patch_tiff_pages(tiff_path, plans) -> str:
+    """Apply each page's _page_patch_plan to the TIFF ({file page: plan}),
+    page by page. A maker note in another byte order than the TIFF's is left
+    out like one that cannot move. Returns None, or what failed (the TIFF is
+    then as the failing patch found it: each patch undoes itself)."""
+    for page, plan in sorted(plans.items()):
+        try:
+            if plan["maker_note"] is not None:
+                file_bo = _common._raw_tiff(tiff_path).byteorder
+                if plan["src_bo"] != file_bo:
+                    plan["maker_note"] = plan["mn"] = None
+                    plan["left_out"].append(("ExifIFD", 37500, "the camera's maker note: "
+                                             "its byte order is not the TIFF's"))
+            _common._tiff_patch_page(tiff_path, page, plan["set_tags"], plan["remove"],
+                                     plan["subdirs"], plan["maker_note"], plan["src_bo"])
+        except _common._RawTiffError as e:
+            return f"page {page}: {e}"
+        except OSError as e:
+            return f"page {page}: {e}"
+    return None
+
+
+def _maker_notes_landed(tiff_path, plans) -> str:
+    """After ExifTool's write: every maker note the pages should hold is in
+    the TIFF and none points outside itself (round 118's B-1). None, or what
+    is wrong. A note passes when:
+    - it moved with its offsets (_maker_note_relocated), or
+    - it has the JXL's bytes and none of its inner offsets that pointed
+      inside it now points outside it (0 from _maker_note_pointers_outside);
+    - on page 0 only, when ExifTool REBUILT it (other bytes or size: it
+      re-lays out a camera's note when it copies it -- values reordered,
+      padding and a preview kept outside the note dropped; check B-1 of
+      round 119) or its offsets cannot be found (None: no IFD at the usual
+      places, a SilverFast blob), when ExifTool's own reading of the
+      maker note says the same in the TIFF as in the JXL
+      (_maker_note_readings_problem). ExifTool reads no maker note of a page
+      >= 1, so there the two strict rules above are the only ones."""
+    want = {p: (pl["mn0"] or pl["mn"], pl["src_bo"], pl.get("jxl"))
+            for p, pl in plans.items() if pl["mn0"] is not None or pl["mn"] is not None}
+    if not want:
+        return None
+    try:
+        for page, (a, abo, jxl) in sorted(want.items()):
+            bo, dirs = _common._exif_dirs(tiff_path, page)
+            b = dirs["ExifIFD"].get(_common._VERIFY_MAKER_NOTE)
+            if b is None or b.value is None:
+                return f"page {page}: the maker note is not in the TIFF"
+            if _common._maker_note_relocated(a, b):
+                continue
+            same = bytes(a.value) == bytes(b.value)
+            outside = _common._maker_note_pointers_outside(a, abo, b) if same else None
+            if same and outside == 0:
+                continue
+            if same and outside:
+                return (f"page {page}: the maker note has the JXL's bytes at another "
+                        f"place, {outside} offset(s) inside it now pointing outside it")
+            # Rebuilt by ExifTool, or offsets that cannot be found ("cannot
+            # tell" is never "fine" on its own: N-3 of round 119's check).
+            if page != 0 or jxl is None:
+                return (f"page {page}: the maker note is not the JXL's (other bytes, or "
+                        f"offsets inside it that cannot be found)")
+            why = _maker_note_readings_problem(jxl, tiff_path)
+            if why:
+                return f"page {page}: {why}"
+    except _common._RawTiffError as e:
+        return f"the TIFF cannot be read back ({e})"
+    return None
+
+
+# Maker note values ExifTool changes on purpose when it copies a note: the
+# size of a preview the camera kept OUTSIDE the note (ExifTool does not
+# carry it, and writes 0), next to its offset (_MAKER_NOTE_OFFSETS), and
+# Olympus's flag saying that preview is there (Yes -> No, measured on an
+# Olympus camera JPEG).
+_MAKER_NOTE_PREVIEW_SIZES = frozenset({"PreviewImageLength", "ThumbnailLength",
+                                       "JpgFromRawLength", "OtherImageLength",
+                                       "PreviewImageValid"})
+
+
+def _maker_note_readings_problem(jxl_path, tiff_path):
+    """None when ExifTool reads the TIFF's maker note (page 0) as it reads
+    the JXL's: no value present on both sides that differs, other than an
+    offset or the size of a preview ExifTool does not carry; or what is
+    wrong. A value only one side holds is not judged here (ExifTool drops a
+    preview, a curve it cannot rebuild, and reads an extra dump of a note it
+    rebuilt; the metadata check names each), except a TIFF in which ExifTool
+    reads none of the maker note the JXL holds. A reading that fails is a
+    problem (fail closed)."""
+    try:
+        sread, dread = (list(side.values())[0] for side in _common._exiftool_readings(
+            _G, [[str(jxl_path)], [str(tiff_path)]]))
+    except (RuntimeError, OSError, subprocess.SubprocessError, IndexError) as e:
+        return f"ExifTool's reading of the maker note could not be compared ({e})"
+    sm = {k: v for k, v in sread.items() if k.startswith("MakerNotes:")}
+    dm = {k: v for k, v in dread.items() if k.startswith("MakerNotes:")}
+    if sm and not dm:
+        return "ExifTool reads none of the JXL's maker note in the TIFF"
+    changed = []
+    for key in sorted(set(sm) & set(dm)):
+        name = key.rsplit(":", 1)[-1]
+        if name in _common._MAKER_NOTE_OFFSETS or name in _MAKER_NOTE_PREVIEW_SIZES:
+            continue
+        if not _common._same_reading(sm[key], dm[key]):
+            changed.append(name)
+    if changed:
+        return (f"ExifTool reads other values in the TIFF's maker note: "
+                f"{', '.join(changed[:6])}" + (" ..." if len(changed) > 6 else ""))
+    return None
+
+
+def _note_exif_left_out(jxl_path, plan) -> None:
+    """One WARNING per page for the EXIF tags its TIFF page could not take;
+    the decode is then not a full copy ("exif": --delete-skipped keeps the
+    JXL)."""
+    if not plan["left_out"]:
+        return
+    what = ", ".join(f"{d} {c} ({why})" for d, c, why in plan["left_out"][:4])
+    more = len(plan["left_out"]) - 4
+    _mark_degraded(jxl_path, f"EXIF tags not carried: {what}", "exif")
+    logger.warning(f"  >Not carried into the TIFF: {what}"
+                   + (f" and {more} more" if more > 0 else "")
+                   + f" | {Path(jxl_path).name}")
 
 
 def _restored_tag_names(jxl_path, tiff_path) -> list:
@@ -5377,6 +5699,7 @@ def collect_multipage_groups(jxls: list) -> dict:
     _page_ifd_tags.clear()
     _page_ifd_unread.clear()
     _dropped_pages_by_jxl.clear()
+    _exif_inherited_jxls.clear()
     _codesum_tokens_by_jxl.clear()
     _CODESUM_NONE.clear()
     _pending_incomplete: list = []

@@ -481,8 +481,10 @@ def test_copy_metadata_keeps_user_caption(monkeypatch, tmp_path):
     assert cleared == [], "user caption was cleared by the tifffile-JSON guard"
 
 
-def test_copy_metadata_clears_tifffile_json(monkeypatch, tmp_path):
-    """tifffile's shaped-JSON ImageDescription IS still cleared."""
+def test_copy_metadata_keeps_a_tifffile_json_description(monkeypatch, tmp_path):
+    """Round 119 (U-21, #962): a shaped-JSON ImageDescription is the
+    original's own value (a TIFF tifffile wrote, archived) -- never cleared.
+    The decoder's own pages carry none (metadata=None)."""
     tif = tmp_path / "a.tif"
     tif.write_bytes(b"\x00")
     cleared = []
@@ -496,7 +498,7 @@ def test_copy_metadata_clears_tifffile_json(monkeypatch, tmp_path):
 
     monkeypatch.setattr(dec, "_run_exiftool_argfile", fake_argfile)
     dec.copy_metadata(tmp_path / "a.jxl", tif, tmp_path)
-    assert len(cleared) == 1, "tifffile shaped-JSON was not cleared"
+    assert cleared == [], "the original's description was cleared"
 
 
 def test_mode4_case_insensitive_all_variants(tmp_path):

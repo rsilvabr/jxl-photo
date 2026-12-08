@@ -141,47 +141,39 @@ def _copy_metadata_doubles(monkeypatch, fake):
     dec.setup_logger()
 
 
-def test_copy_metadata_runs_every_command_when_a_cleanup_fails(tmp_path, monkeypatch):
-    """The decoder's copy_metadata on the one-process-per-command path (an
-    exiftool older than 12.15, or a test double): a cosmetic clean-up that
-    fails never fails the copy (stop_at_failure=False, review V2) — here the
-    IFD0 Software clean-up (the read says tifffile's default is still there).
-    Since v2.31.0 the provenance and History lines ride on the TIFF's one
-    rewrite, which runs BEFORE the clean-ups (they read its result); the
-    clean-up is still tried. (Until #682 the failing clean-up was the preview
-    page's `-ifd1:Software=`, which no longer runs.)"""
+def test_copy_metadata_runs_no_software_or_description_clean_up(tmp_path, monkeypatch):
+    """Round 119 (U-21, #962): the decoder no longer reads or clears the
+    TIFF's IFD0 Software / ImageDescription after its write -- a value that
+    looks like tifffile's default is the original's own (the decoder's pages
+    carry none). Until dev19 a clean-up ran here, and its failure never
+    failed the copy (stop_at_failure=False, review V2: the next test still
+    pins it). The provenance and History lines still ride on the TIFF's one
+    rewrite."""
     calls = []
 
     def fake(args, timeout=60):
         args = [str(a) for a in args]
         calls.append(args)
-        if "-IFD0:Software=" in args:
-            return subprocess.CompletedProcess(args, 1, "", "Error: cosmetic")
         if "-XMP-dc:Relation" in args and "-j" in args:
             return subprocess.CompletedProcess(args, 0, '[{"SourceFile": "x"}]', "")
-        if "-IFD0:Software" in args:
-            return subprocess.CompletedProcess(args, 0, "tifffile.py\n", "")
-        if "-ImageDescription" in args:
-            return subprocess.CompletedProcess(args, 0, "", "")
         return subprocess.CompletedProcess(args, 0, "    1 image files updated\n", "")
     _copy_metadata_doubles(monkeypatch, fake)
     folder = tmp_path / HOSTILE
     ok = dec.copy_metadata(folder / "a (1).jxl", folder / "a (1).tif", tmp_path)
     assert ok is True
-    cleanup = [i for i, c in enumerate(calls) if "-IFD0:Software=" in c]
-    history = [i for i, c in enumerate(calls)
-               if any(a.startswith("-XMP-xmpMM:History+=") for a in c)]
-    assert len(cleanup) == 1, calls                          # the clean-up was tried
-    assert history and history[0] < cleanup[0], "the provenance write never ran"
-    reads = [i for i, c in enumerate(calls) if c[:1] == ["-s"] and "-IFD0:Software" in c]
-    assert reads and history[0] < reads[0] < cleanup[0], calls   # read the result, then clean
+    flat = [a for c in calls for a in c]
+    for gone in ("-IFD0:Software=", "-IFD0:Software", "-ImageDescription=",
+                 "-ImageDescription", "-ifd1:Software="):
+        assert gone not in flat, (gone, calls)
+    assert any(any(a.startswith("-XMP-xmpMM:History+=") for a in c) for c in calls), calls
 
 
 def test_copy_metadata_runs_the_rest_when_the_exif_copy_fails(tmp_path, monkeypatch):
     """The first process too (stop_at_failure=False): a failed copy (the EXIF,
     the XMP block and the IPTC share one command since v2.31.0) is the file's
-    error (False), but the three reads after it and the provenance write
-    still run, as when each command was a call of its own."""
+    error (False), but the read after it and the provenance write still
+    run, as when each command was a call of its own. (Round 119 took out the
+    Software / ImageDescription reads, U-21.)"""
     calls = []
 
     def fake(args, timeout=60):
@@ -191,15 +183,11 @@ def test_copy_metadata_runs_the_rest_when_the_exif_copy_fails(tmp_path, monkeypa
             return subprocess.CompletedProcess(args, 1, "", "Error: corrupt tag")
         if "-XMP-dc:Relation" in args and "-j" in args:
             return subprocess.CompletedProcess(args, 0, '[{"SourceFile": "x"}]', "")
-        if "-IFD0:Software" in args or "-ImageDescription" in args:
-            return subprocess.CompletedProcess(args, 0, "", "")
         return subprocess.CompletedProcess(args, 0, "    1 image files updated\n", "")
     _copy_metadata_doubles(monkeypatch, fake)
     folder = tmp_path / HOSTILE
     ok = dec.copy_metadata(folder / "a (1).jxl", folder / "a (1).tif", tmp_path)
     assert ok is False
-    assert sum("-IFD0:Software" in c for c in calls) == 1        # the reads ran
-    assert sum("-ImageDescription" in c for c in calls) == 1
     # the JXL's dc:Relation, and the TIFF's read back after the write (Fable M1)
     assert sum("-j" in c and "-XMP-dc:Relation" in c for c in calls) == 2
     assert any(any(a.startswith("-XMP-xmpMM:History+=") for a in c) for c in calls), \
@@ -339,12 +327,14 @@ def test_the_decoder_copies_a_tiff_s_metadata_in_two_processes(tmp_path, monkeyp
     # was read into a file already: this folder has a '%', _xmp_block_args;
     # without one the block's `-o` extraction shares that read's process),
     # then ONE process with the block's XMP edits, the TIFF's ONE rewrite
-    # (EXIF, the edited block and IPTC since v2.31.0), the two reads the
-    # clean-ups decide from (no `-ifd1:` clean-up, #682) and the read back of
-    # the TIFF's dc:Relation (the marker proves the XMP arrived, Fable M1)
+    # (the edited block and IPTC since v2.31.0; the EXIF block was patched in
+    # before it since round 119, so no `-exif:all#` and NoMandatory) and the
+    # read back of the TIFF's dc:Relation (the marker proves the XMP arrived,
+    # Fable M1). No Software/ImageDescription reads since round 119 (U-21).
     assert len(batches[0]) == 1, batches
-    first = [b for b in batches if any("-exif:all#" in c for c in b)]
-    assert len(first) == 1 and len(first[0]) == 5, first
+    assert not any("-exif:all#" in c for b in batches for c in b), batches
+    first = [b for b in batches if any("NoMandatory=1" in c for c in b)]
+    assert len(first) == 1 and len(first[0]) == 3, first
     tiff_writes = [c for c in first[0] if "-overwrite_original" in c
                    and not c[-1].lower().endswith(".xmp")]
     assert len(tiff_writes) == 1, first[0]
@@ -360,8 +350,10 @@ def test_682_the_decoder_runs_no_empty_ifd1_cleanup(tmp_path, monkeypatch):
     the JPEG preview page too, #681), and ExifTool writes a whole temporary
     copy of a TIFF for any command, even one that changes nothing (241 MB and
     0.7 s for a 45 MP page, measured). So no `-ifd1:` clean-up runs — and
-    the preview page (IFD1) still comes out without those two tags, page 0
-    without tifffile's."""
+    the preview page (IFD1) still comes out without those two tags. Page 0
+    holds what the ORIGINAL's page 0 held (round 119, U-21: here a TIFF
+    tifffile wrote, so tifffile's Software and description are the
+    original's own values, never cleaned up)."""
     folder = tmp_path / HOSTILE
     src = _tif(folder / "DSC_0001 (2).tif")
     r = subprocess.run([sys.executable, str(REPO / "jxl_tiff_encoder.py"), str(folder),
@@ -371,6 +363,9 @@ def test_682_the_decoder_runs_no_empty_ifd1_cleanup(tmp_path, monkeypatch):
                        stdin=subprocess.DEVNULL)
     assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
     jxl = folder / "jxl" / "DSC_0001 (2).jxl"
+    orig = json.loads(enc._run_exiftool_argfile(
+        ["-j", "-G1", "-IFD0:Software", "-IFD0:ImageDescription", str(src)],
+        timeout=60).stdout)[0]
     src.unlink()
     seen = []
     real = common._exiftool_one_process
@@ -390,7 +385,7 @@ def test_682_the_decoder_runs_no_empty_ifd1_cleanup(tmp_path, monkeypatch):
         assert e.code in (0, None)
     tif = folder / "tif" / "DSC_0001 (2).tif"
     assert tif.is_file()
-    assert any("-exif:all#" in c for c in seen), seen        # copy_metadata ran batched
+    assert any("NoMandatory=1" in c for c in seen), seen     # copy_metadata ran batched
     ifd1 = [c for c in seen if any(a.lower().startswith("-ifd1:") for a in c)]
     assert ifd1 == [], ifd1
     out = enc._run_exiftool_argfile(["-j", "-G1", "-IFD1:all", "-IFD0:Software",
@@ -398,5 +393,5 @@ def test_682_the_decoder_runs_no_empty_ifd1_cleanup(tmp_path, monkeypatch):
     tags = json.loads(out.stdout)[0]
     assert "IFD1:SubfileType" in tags, tags                  # the preview page is there
     assert "IFD1:Software" not in tags and "IFD1:ImageDescription" not in tags, tags
-    assert "tifffile" not in str(tags.get("IFD0:Software", "")), tags
-    assert not str(tags.get("IFD0:ImageDescription", "")).startswith('{"shape"'), tags
+    for k in ("IFD0:Software", "IFD0:ImageDescription"):
+        assert tags.get(k) == orig.get(k), (k, tags, orig)
