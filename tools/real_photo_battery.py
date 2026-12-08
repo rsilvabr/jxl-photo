@@ -86,6 +86,8 @@ ENC, DEC, REC, TR = (str(REPO / n) for n in (
     "jxl_jpeg_transcoder.py"))
 
 results = []        # (section, name, ok, detail)
+# The JPEG section's stages side by side (--jpeg-jobs; 1 = the serial run).
+JPEG_JOBS = 1
 # The folder every check runs in (see the docstring). The owner's library has
 # all of these in one path: G:\2025\250118_吾妻山公園_菜の花 [FINAL]\01_Z7\...
 # "%off" and "%d": ImageMagick formats the name it writes like printf (%o, %d,
@@ -186,6 +188,13 @@ def run(tag, args, timeout=7200, env=None):
     """One script run as an unattended subprocess (stdin closed). `env`: extra
     environment variables for this run only (the settings overlay of the
     fast-colour section)."""
+    return _said(_run_quiet(tag, args, timeout, env))
+
+
+def _run_quiet(tag, args, timeout=7200, env=None):
+    """run() without its console line and its traceback check: safe in any
+    thread (the JPEG section's stages). _said() says them, in the section's
+    own thread, where the serial run said them."""
     t = time.time()
     r = subprocess.run([PY] + [str(a) for a in args], stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, encoding="utf-8",
@@ -196,10 +205,39 @@ def run(tag, args, timeout=7200, env=None):
     (LOGS / f"{tag}.log").write_text(
         f"$ {' '.join(map(str, args))}\nrc={r.returncode} ({time.time() - t:.0f}s)\n\n{out}",
         encoding="utf-8")
-    print(f"   [{tag}] rc={r.returncode} {time.time() - t:.0f}s", flush=True)
+    return tag, r.returncode, out, time.time() - t
+
+
+def _said(ran):
+    """The console line and the traceback check of a _run_quiet() result;
+    (rc, output) as run() returns them."""
+    tag, rc, out, secs = ran
+    print(f"   [{tag}] rc={rc} {secs:.0f}s", flush=True)
     if "Traceback (most recent call last)" in out:
         check(f"{tag}: no Python traceback", False, f"see {LOGS / (tag + '.log')}")
-    return r.returncode, out
+    return rc, out
+
+
+class _Later:
+    """A piece of work started now in `pool`, or, without a pool (the serial
+    run), done where its result is first asked for: the order of the serial
+    battery."""
+
+    def __init__(self, pool, fn):
+        self._fn, self._done = fn, False
+        self._future = pool.submit(fn) if pool is not None else None
+
+    def get(self):
+        if self._future is not None:
+            return self._future.result()
+        if not self._done:
+            self._value, self._done = self._fn(), True
+        return self._value
+
+
+def _each(pool, fn, items):
+    """fn over items, in items' order (in `pool` when there is one)."""
+    return [fn(x) for x in items] if pool is None else list(pool.map(fn, items))
 
 
 def exif(args):
@@ -2186,32 +2224,38 @@ def jpeg_checks(jpegs):
     through the transcoder: valid JPEGs come back bit for bit, invalid ones
     (under 1 KB, or named not_a_jpeg*) are refused without a traceback, and
     the deleting mode removes only what it proved -- twice, the second run
-    fed its own output."""
+    fed its own output.
+
+    --jpeg-jobs N > 1: the stages below that share no folder (the lossless
+    archives and what is made from them, the old archives, the lossy pair,
+    the rotated JPEGs, mode 8) run side by side, N at a time, and the
+    battery's own work per file (copies, cjxl, exiftool) in 2N threads. Every
+    script run is the serial run's own (same folder, same command line); its
+    console line, its traceback check and every check are said here, in the
+    serial order. ImageMagick runs with one thread then (MAGICK_THREAD_LIMIT),
+    the battery's own cjxl too."""
     section("Varied JPEGs (JPEG_varied)")
+    par = JPEG_JOBS > 1
+    stages = ThreadPoolExecutor(max_workers=JPEG_JOBS) if par else None
+    files = ThreadPoolExecutor(max_workers=2 * JPEG_JOBS) if par else None
+    try:
+        _jpeg_checks(jpegs, stages, files,
+                     {"MAGICK_THREAD_LIMIT": "1"} if par else None,
+                     ["--num_threads=1"] if par else [])
+    finally:
+        for pool in (stages, files):
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _jpeg_checks(jpegs, stages, files, env, cjxl_threads):
     srcs = sorted(p for p in jpegs.iterdir() if p.suffix.lower() in (".jpg", ".jpeg"))
     invalid = {p.name for p in srcs
                if p.stat().st_size < 1024 or p.name.startswith("not_a_jpeg")}
     valid = [p for p in srcs if p.name not in invalid]
-    j = B / "jpg"
-    for s in srcs:
-        cp(s, j / s.name)
-    rc, out = run("jpg_encode", [TR, j, "--mode", "1"])
-    made = {p.stem for p in (j / "converted_jxl").glob("*.jxl")}
-    missing = [s.name for s in valid if s.stem not in made]
-    check("JPEGs: every valid JPEG transcoded losslessly",
-          not missing, f"rc={rc} missing={missing[:4]}")
-    check("JPEGs: the empty, the truncated and the non-JPEG files produce no output",
-          not any(Path(n).stem in made for n in invalid) and "Traceback" not in out,
-          f"invalid={sorted(invalid)}")
-    rj = B / "jpg_rec"
-    for p in (j / "converted_jxl").glob("*.jxl"):
-        cp(p, rj / p.name)
-    rc, _ = run("jpg_reconstruct", [TR, rj, "--mode", "1", "--decode", "--force-transcode"])
-    recs = {p.stem: p for p in rj.rglob("*.jp*g")}
-    bad = [s.name for s in valid if s.stem in made
-           and (s.stem not in recs or md5(recs[s.stem]) != md5(s))]
-    check("JPEGs: every transcoded JPEG reconstructs bit for bit", rc == 0 and not bad,
-          f"rc={rc} bad={bad[:4]}")
+
+    def run_(tag, args):
+        return _run_quiet(tag, args, env=env)
 
     # #562: IrfanView reads the EXIF only from a PLAIN Exif box before the
     # XMP and the image data; cjxl compresses them (brob) unless told not to.
@@ -2235,90 +2279,6 @@ def jpeg_checks(jpegs):
             return "Exif too late"
         return None
 
-    jx_made = sorted((j / "converted_jxl").glob("*.jxl"))
-    bad = [f"{p.name}: {w}" for p in jx_made if (w := irfanview_problem(p))]
-    check("JPEGs: every JXL has a plain Exif box where IrfanView reads it (#562)",
-          jx_made and not bad, f"bad={bad[:4]}")
-
-    # Archives written before v2.19.2 (cjxl's default: brob boxes) are fixed
-    # in place by --repair-jbrd and still rebuild the very same JPEG.
-    o = B / "jpg_old"
-    olds = {}
-    for s in valid:
-        if s.stem not in made:
-            continue
-        out = o / f"{s.stem}.jxl"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        if subprocess.run(["cjxl", str(s), str(out), "--lossless_jpeg=1", "--effort", "7"],
-                          capture_output=True).returncode == 0:
-            olds[s.stem] = s
-    rc, out = run("jpg_relayout", [TR, o, "--repair-jbrd"])
-    still = [f"{p.name}: {w}" for p in sorted(o.glob("*.jxl")) if (w := irfanview_problem(p))]
-    check("--repair-jbrd: every old JPEG archive gets a plain Exif where IrfanView reads it",
-          rc == 0 and olds and not still, f"rc={rc} {len(olds)} archives, left={still[:4]}")
-    ro = B / "jpg_old_rec"
-    for p in o.glob("*.jxl"):
-        cp(p, ro / p.name)
-    rc, _ = run("jpg_old_reconstruct", [TR, ro, "--mode", "1", "--decode", "--force-transcode"])
-    recs = {p.stem: p for p in ro.rglob("*.jp*g")}
-    bad = [n for n, s in olds.items() if n not in recs or md5(recs[n]) != md5(s)]
-    check("--repair-jbrd: every relaid archive still rebuilds its JPEG bit for bit",
-          rc == 0 and not bad, f"rc={rc} bad={bad[:4]}")
-
-    # #630/#631: every archive also decodes to PNG and to JPEG. The metadata
-    # copy failed on JPEGs with EXIF and no XMP (PNG) and on a malformed EXIF.
-    for fmt, pattern in (("png", "*.png"), ("jpeg", "*.jp*g")):
-        dd = B / f"jpg_dec_{fmt}"
-        for p in jx_made:
-            cp(p, dd / p.name)
-        rc, out = run(f"jpg_decode_{fmt}", [TR, dd, "--force-convert", "--decode",
-                                            "--format", fmt, "--mode", "1"])
-        got = {p.stem for p in dd.rglob(pattern)}
-        lost = sorted(p.stem for p in jx_made if p.stem not in got)
-        check(f"JPEGs: every archive decodes to {fmt.upper()} with its metadata (#630/#631)",
-              rc == 0 and jx_made and not lost, f"rc={rc} missing={lost[:4]}")
-
-    # Round 119's check (B-1): every archive decoded to a TIFF. ExifTool
-    # REBUILDS a camera's maker note on its copy into the TIFF; the decoder
-    # must judge that note by what ExifTool reads, never fail the file on its
-    # bytes. Other errors here are older and known (an EXIF Orientation 0
-    # tifffile cannot read, maker notes ExifTool calls minor): only the maker
-    # note's own failure and a traceback are checked.
-    dt = B / "jpg_dec_tiff"
-    for p in jx_made:
-        cp(p, dt / p.name)
-    rc, out = run("jpg_decode_tiff", [DEC, dt, dt / "tiff", "--mode", "0", "--no-preview"])
-    tiffs = list((dt / "tiff").glob("*.tif"))
-    failed = re.findall(r"the camera's maker note: [^|\n]*\| ([^\n]+)", out)
-    check("JPEGs -> TIFF: no archive fails on its camera's maker note (round 119, B-1)",
-          jx_made and tiffs and not failed and "Traceback" not in out,
-          f"rc={rc} {len(tiffs)} TIFFs of {len(jx_made)}, maker-note failures={failed[:4]}")
-
-    # #639: the LOSSY JPEG -> JXL of every valid JPEG. A malformed EXIF (a
-    # broken IFD1) is retried without the EXIF cjxl copies and converts with
-    # its EXIF; maker notes exiftool cannot parse stay an error that names
-    # the way out (--force-transcode). Nothing else may be lost, no stray
-    # temp file, no traceback.
-    ll = B / "jpg_lossy"
-    for s in valid:
-        cp(s, ll / s.name)
-    rc, out = run("jpg_lossy", [TR, ll, "--mode", "1", "--force-convert", "--from-jpeg",
-                                "--distance", "1"])
-    made_l = {p.stem: p for p in (ll / "converted_jxl").glob("*.jxl")}
-    lost = [s.name for s in valid if s.stem not in made_l]
-    unexplained = [n for n in lost if not re.search(
-        re.escape(n) + r" \| .*(?i:maker ?notes).*--force-transcode", out)]
-    check("JPEGs: a lossy convert loses no valid JPEG but maker notes exiftool cannot "
-          "parse, which name --force-transcode (#639)",
-          not unexplained and "Traceback" not in out and not list(ll.rglob("*.tmp")),
-          f"rc={rc} unexplained={unexplained[:4]}")
-    broken = [s for s in valid if s.name.startswith("bad_ifd1")]
-    if broken:
-        bad = [s.name for s in broken if s.stem not in made_l
-               or not exif(["-s3", "-IFD0:Make", made_l[s.stem]]).strip()]
-        check("JPEGs: a broken IFD1 converts lossy with its EXIF (#639)", not bad,
-              f"bad={bad}")
-
     # #641: the lossy JXL holds the first image of the JPEG only. A JPEG with
     # an HDR gain map (Ultra HDR, ISO 21496-1 -- the battery's own reading of
     # the bytes) is said so and never deleted, not even on the second run that
@@ -2328,7 +2288,213 @@ def jpeg_checks(jpegs):
         return (b"http://ns.adobe.com/hdr-gain-map/1.0/" in data
                 or b"urn:iso:std:iso:ts:21496:-1" in data)
 
-    hdr = {s.name for s in valid if s.stem in made_l and has_gain_map(s)}
+    # ---- The stages that need nothing of the lossless encode. ----
+    # #639: the LOSSY JPEG -> JXL of every valid JPEG, then its deleting run.
+    ll = B / "jpg_lossy"
+
+    def lossy_stage():
+        _each(files, lambda s: cp(s, ll / s.name), valid)
+        first = run_("jpg_lossy", [TR, ll, "--mode", "1", "--force-convert", "--from-jpeg",
+                                   "--distance", "1"])
+        made_l = {p.stem: p for p in (ll / "converted_jxl").glob("*.jxl")}
+        tmps = list(ll.rglob("*.tmp"))
+        broken = [s for s in valid if s.name.startswith("bad_ifd1")]
+        broken_bad = [s.name for s, bad in zip(broken, _each(
+            files, lambda s: s.stem not in made_l
+            or not exif(["-s3", "-IFD0:Make", made_l[s.stem]]).strip(), broken)) if bad]
+        hdr = {s.name for s in valid if s.stem in made_l and has_gain_map(s)}
+        hdr_list = sorted(hdr)
+        stale = [n for n, still in zip(hdr_list, _each(
+            files, lambda n: exif(["-s", "-XMP-hdrgm:all", "-XMP-GContainer:all",
+                                   made_l[Path(n).stem]]).strip(), hdr_list)) if still]
+        second = run_("jpg_lossy_delete", [TR, ll, "--mode", "1", "--force-convert",
+                                           "--from-jpeg", "--distance", "1", "--delete-source",
+                                           "--delete-skipped", "--delete-confirm-off"])
+        left = {p.name for p in ll.iterdir() if p.suffix.lower() in (".jpg", ".jpeg")}
+        ro = {n for n in left if not os.access(ll / n, os.W_OK)}
+        return first, made_l, tmps, broken, broken_bad, hdr, stale, second, left, ro
+
+    # v2.26.0: a JPEG shot upright-by-tag comes back as the camera wrote it.
+    rot = B / "jpg_rot"
+
+    def rot_stage():
+        def turn(s):
+            c = cp(s, rot / s.name)
+            os.chmod(c, 0o666)
+            exif(["-overwrite_original", "-n", "-IFD0:Orientation=6", c])
+            if exif(["-s3", "-n", "-IFD0:Orientation", c]).strip() == "6":
+                return c.stem, (md5(c), exif(["-s3", "-ImageSize", c]).strip())
+            return None
+        turned = dict(t for t in _each(files, turn, valid) if t is not None)
+        encode = run_("jpg_rot_encode", [TR, rot, "--mode", "1"])
+        rj = B / "jpg_rot_jxl"
+        for p in (rot / "converted_jxl").glob("*.jxl"):
+            if p.stem in turned:
+                cp(p, rj / p.name)
+        decode = run_("jpg_rot_decode", [TR, rj, "--force-convert", "--decode", "--format",
+                                         "jpeg", "--mode", "1"])
+        outs = {p.stem: p for p in rj.rglob("*.jp*g")}
+        items = list(turned.items())
+        bad = [n for (n, _v), b in zip(items, _each(
+            files, lambda it: it[0] not in outs
+            or exif(["-s3", "-n", "-IFD0:Orientation", outs[it[0]]]).strip() != "6"
+            or exif(["-s3", "-ImageSize", outs[it[0]]]).strip() != it[1][1], items)) if b]
+        rr = B / "jpg_rot_rec"
+        for p in rj.glob("*.jxl"):
+            cp(p, rr / p.name)
+        recon = run_("jpg_rot_reconstruct", [TR, rr, "--mode", "1", "--decode",
+                                             "--force-transcode"])
+        recs = {p.stem: p for p in rr.rglob("*.jp*g")}
+        bad2 = [n for n, (m5, _s) in turned.items() if n not in recs or md5(recs[n]) != m5]
+        return turned, encode, decode, bad, recon, bad2
+
+    d = B / "jpg_del"
+    ARGS = [TR, d, "--mode", "8", "--delete-source", "--delete-confirm-off"]
+
+    def delete_stage():
+        _each(files, lambda s: cp(s, d / s.name), srcs)
+        first = run_("jpg_delete", ARGS)
+        left = {p.name for p in d.glob("*") if p.suffix.lower() in (".jpg", ".jpeg")}
+        jx = {p.stem for p in d.glob("*.jxl")}
+        # A read-only JPEG (files rescued from a CD keep the attribute) cannot be
+        # deleted: kept next to its JXL is the right outcome for it.
+        ro = {n for n in left if not os.access(d / n, os.W_OK)}
+        again = run_("jpg_delete_again", ARGS)
+        left2 = {p.name for p in d.glob("*") if p.suffix.lower() in (".jpg", ".jpeg")}
+        jx2 = {p.stem for p in d.glob("*.jxl")}
+        return first, left, jx, ro, again, left2, jx2
+
+    lossy = _Later(stages, lossy_stage)
+    rotated = _Later(stages, rot_stage)
+    deleting = _Later(stages, delete_stage)
+
+    # ---- The lossless archives, and the stages made from them. ----
+    j = B / "jpg"
+    _each(files, lambda s: cp(s, j / s.name), srcs)
+    rc, out = _said(run_("jpg_encode", [TR, j, "--mode", "1"]))
+    made = {p.stem for p in (j / "converted_jxl").glob("*.jxl")}
+    jx_made = sorted((j / "converted_jxl").glob("*.jxl"))
+
+    def rec_stage():
+        rj = B / "jpg_rec"
+        for p in (j / "converted_jxl").glob("*.jxl"):
+            cp(p, rj / p.name)
+        ran = run_("jpg_reconstruct", [TR, rj, "--mode", "1", "--decode", "--force-transcode"])
+        recs = {p.stem: p for p in rj.rglob("*.jp*g")}
+        bad = [s.name for s in valid if s.stem in made
+               and (s.stem not in recs or md5(recs[s.stem]) != md5(s))]
+        return ran, bad
+
+    # Archives written before v2.19.2 (cjxl's default: brob boxes) are fixed
+    # in place by --repair-jbrd and still rebuild the very same JPEG.
+    def old_stage():
+        o = B / "jpg_old"
+
+        def old(s):
+            if s.stem not in made:
+                return None
+            out_ = o / f"{s.stem}.jxl"
+            out_.parent.mkdir(parents=True, exist_ok=True)
+            if subprocess.run(["cjxl", str(s), str(out_), "--lossless_jpeg=1", "--effort", "7",
+                               *cjxl_threads], capture_output=True).returncode == 0:
+                return s.stem, s
+            return None
+        olds = dict(t for t in _each(files, old, valid) if t is not None)
+        relayout = run_("jpg_relayout", [TR, o, "--repair-jbrd"])
+        still = [f"{p.name}: {w}" for p in sorted(o.glob("*.jxl"))
+                 if (w := irfanview_problem(p))]
+        ro = B / "jpg_old_rec"
+        for p in o.glob("*.jxl"):
+            cp(p, ro / p.name)
+        recon = run_("jpg_old_reconstruct", [TR, ro, "--mode", "1", "--decode",
+                                             "--force-transcode"])
+        recs = {p.stem: p for p in ro.rglob("*.jp*g")}
+        bad = [n for n, s in olds.items() if n not in recs or md5(recs[n]) != md5(s)]
+        return olds, relayout, still, recon, bad
+
+    def decode_stage(fmt, pattern):
+        dd = B / f"jpg_dec_{fmt}"
+        for p in jx_made:
+            cp(p, dd / p.name)
+        ran = run_(f"jpg_decode_{fmt}", [TR, dd, "--force-convert", "--decode",
+                                         "--format", fmt, "--mode", "1"])
+        got = {p.stem for p in dd.rglob(pattern)}
+        return ran, sorted(p.stem for p in jx_made if p.stem not in got)
+
+    def tiff_stage():
+        dt = B / "jpg_dec_tiff"
+        for p in jx_made:
+            cp(p, dt / p.name)
+        ran = run_("jpg_decode_tiff", [DEC, dt, dt / "tiff", "--mode", "0", "--no-preview"])
+        return ran, list((dt / "tiff").glob("*.tif"))
+
+    rebuilt = _Later(stages, rec_stage)
+    relaid = _Later(stages, old_stage)
+    decoded = [(fmt, _Later(stages, lambda f=fmt, pt=pattern: decode_stage(f, pt)))
+               for fmt, pattern in (("png", "*.png"), ("jpeg", "*.jp*g"))]
+    tiffed = _Later(stages, tiff_stage)
+
+    missing = [s.name for s in valid if s.stem not in made]
+    check("JPEGs: every valid JPEG transcoded losslessly",
+          not missing, f"rc={rc} missing={missing[:4]}")
+    check("JPEGs: the empty, the truncated and the non-JPEG files produce no output",
+          not any(Path(n).stem in made for n in invalid) and "Traceback" not in out,
+          f"invalid={sorted(invalid)}")
+    ran, bad = rebuilt.get()
+    rc, _ = _said(ran)
+    check("JPEGs: every transcoded JPEG reconstructs bit for bit", rc == 0 and not bad,
+          f"rc={rc} bad={bad[:4]}")
+
+    bad = [f"{p.name}: {w}" for p in jx_made if (w := irfanview_problem(p))]
+    check("JPEGs: every JXL has a plain Exif box where IrfanView reads it (#562)",
+          jx_made and not bad, f"bad={bad[:4]}")
+
+    olds, relayout, still, recon, bad = relaid.get()
+    rc, out = _said(relayout)
+    check("--repair-jbrd: every old JPEG archive gets a plain Exif where IrfanView reads it",
+          rc == 0 and olds and not still, f"rc={rc} {len(olds)} archives, left={still[:4]}")
+    rc, _ = _said(recon)
+    check("--repair-jbrd: every relaid archive still rebuilds its JPEG bit for bit",
+          rc == 0 and not bad, f"rc={rc} bad={bad[:4]}")
+
+    # #630/#631: every archive also decodes to PNG and to JPEG. The metadata
+    # copy failed on JPEGs with EXIF and no XMP (PNG) and on a malformed EXIF.
+    for fmt, later in decoded:
+        ran, lost = later.get()
+        rc, out = _said(ran)
+        check(f"JPEGs: every archive decodes to {fmt.upper()} with its metadata (#630/#631)",
+              rc == 0 and jx_made and not lost, f"rc={rc} missing={lost[:4]}")
+
+    # Round 119's check (B-1): every archive decoded to a TIFF. ExifTool
+    # REBUILDS a camera's maker note on its copy into the TIFF; the decoder
+    # must judge that note by what ExifTool reads, never fail the file on its
+    # bytes. Other errors here are older and known (an EXIF Orientation 0
+    # tifffile cannot read, maker notes ExifTool calls minor): only the maker
+    # note's own failure and a traceback are checked.
+    ran, tiffs = tiffed.get()
+    rc, out = _said(ran)
+    failed = re.findall(r"the camera's maker note: [^|\n]*\| ([^\n]+)", out)
+    check("JPEGs -> TIFF: no archive fails on its camera's maker note (round 119, B-1)",
+          jx_made and tiffs and not failed and "Traceback" not in out,
+          f"rc={rc} {len(tiffs)} TIFFs of {len(jx_made)}, maker-note failures={failed[:4]}")
+
+    # #639: a malformed EXIF (a broken IFD1) is retried without the EXIF cjxl
+    # copies and converts with its EXIF; maker notes exiftool cannot parse
+    # stay an error that names the way out (--force-transcode). Nothing else
+    # may be lost, no stray temp file, no traceback.
+    (first, made_l, tmps, broken, broken_bad, hdr, stale, second,
+     left, ro) = lossy.get()
+    rc, out = _said(first)
+    lost = [s.name for s in valid if s.stem not in made_l]
+    unexplained = [n for n in lost if not re.search(
+        re.escape(n) + r" \| .*(?i:maker ?notes).*--force-transcode", out)]
+    check("JPEGs: a lossy convert loses no valid JPEG but maker notes exiftool cannot "
+          "parse, which name --force-transcode (#639)",
+          not unexplained and "Traceback" not in out and not tmps,
+          f"rc={rc} unexplained={unexplained[:4]}")
+    if broken:
+        check("JPEGs: a broken IFD1 converts lossy with its EXIF (#639)", not broken_bad,
+              f"bad={broken_bad}")
 
     # Round 116 (U-08/U-09, D-3): the battery's OWN reading of each JPEG's
     # header -- the segments a lossy JXL carries (JFIF/JFXX, Exif, XMP, ICC,
@@ -2350,7 +2516,6 @@ def jpeg_checks(jpegs):
             segs.append((m, data[pos + 4:pos + 2 + n]))
             pos += 2 + n
         return segs
-
     def irb_ids(payload):
         ids, i = [], 14
         while i + 12 <= len(payload) and payload[i:i + 4] == b"8BIM":
@@ -2481,16 +2646,9 @@ def jpeg_checks(jpegs):
         check("JPEGs: a lossy convert says which JPEGs carry an HDR gain map it "
               "does not hold (#641)", not unsaid, f"{len(hdr)} with a gain map, unsaid={unsaid[:4]}")
         # #645: such a JXL does not announce the gain map it does not hold.
-        stale = [n for n in sorted(hdr)
-                 if exif(["-s", "-XMP-hdrgm:all", "-XMP-GContainer:all",
-                          made_l[Path(n).stem]]).strip()]
         check("JPEGs: the lossy JXL of an HDR JPEG carries no gain-map XMP (#645)",
               not stale, f"still announcing one: {stale[:4]}")
-    rc, out = run("jpg_lossy_delete", [TR, ll, "--mode", "1", "--force-convert",
-                                       "--from-jpeg", "--distance", "1", "--delete-source",
-                                       "--delete-skipped", "--delete-confirm-off"])
-    left = {p.name for p in ll.iterdir() if p.suffix.lower() in (".jpg", ".jpeg")}
-    ro = {n for n in left if not os.access(ll / n, os.W_OK)}
+    rc, out = _said(second)
     # Round 116 (M-5): a JPEG whose profile cjxl keeps as a lossy ICC blob is
     # compared in that profile (littleCMS) -- never kept as "not comparable".
     blob = {n for n in left
@@ -2524,58 +2682,26 @@ def jpeg_checks(jpegs):
           f"{len((left - ro) & converted)} of {len(converted)} converted kept -- "
           + "; ".join(f"{k}: {len(v)} {sorted(v)}" for k, v in sorted(kept_by.items())))
 
-    # v2.26.0: a JPEG shot upright-by-tag comes back as the camera wrote it.
-    rot = B / "jpg_rot"
-    turned = {}
-    for s in valid:
-        c = cp(s, rot / s.name)
-        os.chmod(c, 0o666)
-        exif(["-overwrite_original", "-n", "-IFD0:Orientation=6", c])
-        if exif(["-s3", "-n", "-IFD0:Orientation", c]).strip() == "6":
-            turned[c.stem] = (md5(c), exif(["-s3", "-ImageSize", c]).strip())
-    rc, _ = run("jpg_rot_encode", [TR, rot, "--mode", "1"])
-    rj = B / "jpg_rot_jxl"
-    for p in (rot / "converted_jxl").glob("*.jxl"):
-        if p.stem in turned:
-            cp(p, rj / p.name)
-    rc, out = run("jpg_rot_decode", [TR, rj, "--force-convert", "--decode", "--format",
-                                     "jpeg", "--mode", "1"])
-    outs = {p.stem: p for p in rj.rglob("*.jp*g")}
-    bad = [n for n, (_m, size) in turned.items()
-           if n not in outs
-           or exif(["-s3", "-n", "-IFD0:Orientation", outs[n]]).strip() != "6"
-           or exif(["-s3", "-ImageSize", outs[n]]).strip() != size]
+    turned, encode, decode, bad, recon, bad2 = rotated.get()
+    _said(encode)
+    rc, out = _said(decode)
     check("rotated JPEGs: JXL -> JPEG gives back the stored size and Orientation 6",
           rc == 0 and len(turned) >= 10 and not bad,
           f"rc={rc} {len(turned)} rotated, bad={bad[:4]}")
-    rr = B / "jpg_rot_rec"
-    for p in rj.glob("*.jxl"):
-        cp(p, rr / p.name)
-    rc, _ = run("jpg_rot_reconstruct", [TR, rr, "--mode", "1", "--decode", "--force-transcode"])
-    recs = {p.stem: p for p in rr.rglob("*.jp*g")}
-    bad = [n for n, (m5, _s) in turned.items() if n not in recs or md5(recs[n]) != m5]
-    check("rotated JPEGs: the bit-exact recovery is unchanged", rc == 0 and not bad,
-          f"rc={rc} bad={bad[:4]}")
+    rc, _ = _said(recon)
+    check("rotated JPEGs: the bit-exact recovery is unchanged", rc == 0 and not bad2,
+          f"rc={rc} bad={bad2[:4]}")
 
-    d = B / "jpg_del"
-    for s in srcs:
-        cp(s, d / s.name)
-    ARGS = [TR, d, "--mode", "8", "--delete-source", "--delete-confirm-off"]
-    rc, _ = run("jpg_delete", ARGS)
-    left = {p.name for p in d.glob("*") if p.suffix.lower() in (".jpg", ".jpeg")}
-    jx = {p.stem for p in d.glob("*.jxl")}
-    # A read-only JPEG (files rescued from a CD keep the attribute) cannot be
-    # deleted: kept next to its JXL is the right outcome for it.
-    ro = {n for n in left if not os.access(d / n, os.W_OK)}
+    first, left, jx, ro, again, left2, jx2 = deleting.get()
+    rc, _ = _said(first)
     wrong = [s.name for s in valid if (s.name in left) == (s.stem in jx)
              and not (s.name in ro and s.name in left)]
     check("mode 8: a JPEG is deleted exactly when its JXL was written (read-only kept)",
           not wrong and invalid <= left,
           f"rc={rc} wrong={wrong[:4]} read-only={sorted(ro)[:3]}")
-    rc, out = run("jpg_delete_again", ARGS)
-    left2 = {p.name for p in d.glob("*") if p.suffix.lower() in (".jpg", ".jpeg")}
+    rc, out = _said(again)
     check("mode 8 run again over its own output: nothing else deleted, no new JXL",
-          left2 == left and {p.stem for p in d.glob("*.jxl")} == jx, f"rc={rc}")
+          left2 == left and jx2 == jx, f"rc={rc}")
 
 
 def _thumb_box(path):
@@ -3128,10 +3254,16 @@ def main():
                     help="sections run side by side (default 4; 1 = one after the other). "
                          "The memory cap, Explorer thumbnails and interrupted runs always "
                          "run alone, after the others")
+    ap.add_argument("--jpeg-jobs", type=int, default=4,
+                    help="the JPEG section's stages side by side and its per-file work in "
+                         "twice as many threads (default 4; 1 = the serial run). Every check "
+                         "is the same; ImageMagick and the battery's cjxl get one thread")
     ap.add_argument("--settings-overlay", type=Path, default=None,
                     help="run with this script settings overlay (JXLPHOTO_SETTINGS); "
                          "default: none, whatever this PC has")
     args = ap.parse_args()
+    global JPEG_JOBS
+    JPEG_JOBS = max(1, args.jpeg_jobs)
     # A real overlay on this PC must not change what the battery checks.
     os.environ["JXLPHOTO_SETTINGS"] = str(args.settings_overlay or "")
     # The wrapper's "new release" check never runs in the battery.
@@ -3223,7 +3355,7 @@ def main():
         n_ok = sum(1 for *_, ok, _ in results if ok)
         lines = [f"# Real-photo battery — {time.strftime('%Y-%m-%d %H:%M')}", "",
                  f"**{n_ok}/{len(results)} passed** in {time.time() - t0:.0f}s · "
-                 f"fixtures `{args.fixtures}` · jobs {args.jobs} · commit `"
+                 f"fixtures `{args.fixtures}` · jobs {args.jobs} · jpeg-jobs {JPEG_JOBS} · commit `"
                  + subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO,
                                   capture_output=True, text=True).stdout.strip()
                  + "` (+ working tree)", ""]
