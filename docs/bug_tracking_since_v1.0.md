@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #955.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #961.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-118 — the encoder writes the TIFF's EXIF as stored](#round-118--the-encoder-writes-the-tiffs-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev19 (not published) | #955–#960 (6) |
 | [Round-117 — every output read back: the metadata check, report mode](#round-117--every-output-read-back-the-metadata-check-report-mode-2026-12-08) | 2026-12-08 | v2.31.1-dev18 (not published) | #954 (1) |
 | [Round-116 — what a conversion leaves out is said per file and keeps the source](#round-116--what-a-conversion-leaves-out-is-said-per-file-and-keeps-the-source-2026-12-08) | 2026-12-08 | v2.31.1-dev17 (not published), v2.31.1-rc1 | #948–#953 (6) |
 | [Round-115 — the master's integrity record, and the sBIT tolerance](#round-115--the-masters-integrity-record-and-the-sbit-tolerance-2026-12-08) | 2026-12-08 | v2.31.1-dev16 (not published), v2.31.1-rc1 | #946–#947 (2) |
@@ -135,6 +136,39 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-118 — the encoder writes the TIFF's EXIF as stored (2026-12-08)
+
+Round 118 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, items U-13,
+U-19 and U-22 (encoder side), U-20, A-3b of U-18, U-28; decisions D-6 and
+D-8), with the round 117 checker's R-1 to R-6 and B-2a, which complete
+#954 (the check now sees a renamed XMP property once, skips the structure
+keys in its text pass, takes a valid empty packet for no XMP, runs its
+structure-token rules from the table that documents them and holds the
+group, thumbnail, scan and provenance tokens to the TIFF). The
+cross-review findings A-2a, A-2b, A-3a, A-3b, A-4a, A-4b and B-2a are
+positive tests now. Pinned by `tests/test_crossfix_r118_encoder_raw_exif.py`
+(hostile folders with and without `%`, real codecs, II, MM and BigTIFF,
+the owner's TIFFs when present), which fails on af6bc1b but for its
+`exiftool -validate` guard. The round's check (ACCEPTED WITH FIXES) found
+#959 and #960, never released, and closed in the same commit: the check's
+own false positive on a later page's `jxlphoto-origin` (M-1: it read the
+page's XMP, the encoder reads the file's), the EXIF's byte order not
+compared (N-1), `jxlphoto-exif:inherited` on a page 0 not seen (N-2), and
+Windows' `Padding` allowed to go whatever it held (N-3: now only its own
+signature and zeros). Pinned by `tests/test_crossfix_r118_checker_fixes.py`
+(hostile folders with and without `%`, real codecs, the owner's E990, Zf
+and padding TIFFs when present), which fails on 12edcdb.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 955 | U-13/U-19/U-20/U-22/A-3b: the encoder copied a TIFF's EXIF tag by tag with ExifTool, which rewrote values (Make's trailing spaces, rationals, an ExifVersion), added the tags the standard calls mandatory (ColorSpace, ExifVersion, YCbCrPositioning, ComponentsConfiguration, FlashpixVersion) and left out the tags it does not know (an unknown ExifIFD tag, IFD0's SampleFormat, PageName, private tags it read as EXIF tags of another meaning), all with exit code 0; the check of round 117 counted 3-7 such differences on every real master. The block is now built in Python from the page's own directories and written whole (`_exif_blob_from_tiff_page`, `-api NoMandatory=1 -Exif<=`); the maker note is copied after it, and a tag the block cannot hold is said per file and keeps the TIFF. | jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
+| 956 | D-6: a later page of a multi-page TIFF without an ExifIFD or GPS of its own got none (or another page's). It now gets page 0's, and the master says so (`jxlphoto-exif:inherited`, taken out by the decoder and by a derivative). | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_recompressor.py | Fixed |
+| 957 | U-28/D-8: a TIFF whose maker note ExifTool cannot parse (`[minor] Maker notes could not be parsed`) was an error and got no JXL: once the copied EXIF held that maker note, ExifTool refused every later write to the master. The EXIF writes now come last, and a maker note ExifTool cannot copy cleanly (a warning, a failed copy, another reading back) goes in as stored, with a WARNING. | jxl_tiff_encoder.py | Fixed |
+| 958 | B-2a: the recompressor's metadata copy, and the copy from a TIFF in a folder with `%` in its name (`_exiftool_source`), added the EXIF tags the standard calls mandatory (ColorSpace 65535 on an Adobe Camera Raw master). Both pass `-api NoMandatory=1`. | jxl_photo_common.py, jxl_recompressor.py | Fixed |
+| 959 | B-1 of the round's check: a maker note whose inner offsets count from the TIFF header (Nikon's first kind, Olympus "OLYMP", Canon, Sony...) could land with them pointing outside it. In a folder whose path has a `%`, the copy through `_exiftool_source`'s container wrote nothing for a page that inherits page 0's ExifIFD and has no Make (the owner's Nikon E990), and the note went in raw at another offset: 13 of its 14 offsets pointed outside it, and the check said 0 differences (same bytes). The `%` path now reads the note through a hard link (or a copy) of the TIFF with a plain name, the same command as any other folder; a raw note goes at its own offset, anywhere only when no offset inside it depends on its place, else it is left out and the TIFF kept; the check counts the offsets that now point outside a moved note and compares the note's reading when its bytes are unchanged. Never released. | jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
+| 960 | M-2 of the round's check: #958's `-api NoMandatory=1` in the recompressor made every derivative of a master that has them lose `YCbCrPositioning` and `ComponentsConfiguration` (a group copy leaves them out; ExifTool used to rebuild them as mandatory). Copied by name now. Never released. | jxl_recompressor.py | Fixed |
 
 ## Round-117 — every output read back: the metadata check, report mode (2026-12-08)
 

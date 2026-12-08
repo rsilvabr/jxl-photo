@@ -17,6 +17,24 @@ master, in every copy made from it and in the TIFF the decoder writes back
 (files written by v2.24.x or older have a master always little-endian and a
 copy always big-endian).
 
+The master's EXIF is the TIFF page's own EXIF, **as stored**: the encoder
+builds the block from the page's directories (IFD0, ExifIFD, InteropIFD,
+GPS) and writes it whole, so every tag keeps its type, count and bytes, the
+tags ExifTool does not know included, and nothing is added (no invented
+`ColorSpace`, `ExifVersion` or `YCbCrPositioning`). Only the image's layout
+tags (strips, tiles, compression, sizes) and the tags carried as
+`jxlphoto-tifftag` tokens are left out of it. The maker note is copied by
+ExifTool, which moves it and corrects its offsets; a maker note ExifTool
+cannot copy cleanly goes in as the TIFF stores it, at its own place, or is
+left out when it cannot sit there (log lines `Maker note as stored`, `Not
+carried`). A tag the block cannot hold (a value over 1 MiB, a 64-bit or IFD
+type) is said per file (`Not carried`) and a delete keeps the TIFF. A
+multi-page TIFF gives each page its own EXIF; a later page with none of its
+own gets page 0's and the mark `jxlphoto-exif:inherited`. Masters written by
+v2.31.1-dev18 or older had the EXIF copied tag by tag by ExifTool, with a
+few values rewritten and tags added or dropped
+([known issues](known_issues.md)).
+
 The encoder, the decoder and the recompressor copy the XMP as **one block**, so
 it keeps namespaces ExifTool can read but not write (SilverFast keeps its IR
 and dust-removal settings in one; a scan decoded without it is no longer
@@ -152,6 +170,7 @@ which has the details.
 | `jxlphoto-grayscale` | the page was single-channel grey | encoder | decoder |
 | `jxlphoto-thumb` | the page was the TIFF's embedded thumbnail | encoder | decoder |
 | `jxlphoto-icc:inherited` | the page had no ICC of its own and used page 0's | encoder | decoder, recompressor derivatives |
+| `jxlphoto-exif:inherited` | the page had no EXIF (ExifIFD, GPS) of its own and carries page 0's | encoder | decoder, recompressor derivatives |
 | `jxlphoto-pixsum:…` | a hash of an exported file's image, so a file edited later is never overwritten ⁸ | decoder (TIFF), transcoder (JPEG/PNG) | the next decode or export; the encoder |
 | `jxlphoto-derived:<recipe>` | this file is a **derivative**, and how it was made ⁹ | recompressor, transcoder (derivatives only) | decoder |
 | `jxlphoto-reduced:<what>` | the decoder's TIFF is **not a full copy** of its JXL ¹⁰ | decoder (on the TIFF) | the next decode; the encoder |

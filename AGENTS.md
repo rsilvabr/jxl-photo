@@ -46,7 +46,40 @@
   family-5 path `TIFF-IFD<n>-ExifIFD` with `-api SavePath=1`; family 4's
   copy numbers follow duplicates, not pages), and the `%` container the same
   way (`_exiftool_source(layout=)`, `_tiff_exif_layout`); a TIFF of one page
-  is copied as before, plus the unsafe tags (A-031). A page's own XMP
+  is copied as before, plus the unsafe tags (A-031). **Since 2.31.1-dev19
+  (round 118) that tag-by-tag copy is only the FALLBACK** (the TIFF's
+  directories could not be read in Python: a WARNING "EXIF copied tag by
+  tag"): the EXIF is the page's own block AS STORED
+  (`_exif_blob_from_tiff_page`, common: IFD0 minus the layout tags, the
+  pointers and what rides elsewhere -- XMP, ICC, IPTC, 34377, 37724, the
+  `jxlphoto-tifftag` privates --, ExifIFD, Interop, GPS, the TIFF's byte
+  order, offsets relocated; types 13/16/17/18 and values over
+  `_RAW_EXIF_TAG_MAX` go to `left_out` = `Not carried` + the delete keeps
+  the TIFF, `_record_unarchived`), written with `-api NoMandatory=1
+  -Exif<=<tmp>/src.exif.bin` (`_exif_block_plan`, `_write_exif_block`). The
+  maker note is copied AFTER the block by ExifTool (SavePath
+  `TIFF-IFD<n>-ExifIFD:MakerNotes`; a `%` path reads the SAME way through a
+  hard link -- else a copy -- of the TIFF with a plain name in the page's
+  temp folder, `_maker_note_source`: the checker's B-1, its MIE container
+  wrote nothing for a page inheriting page 0's ExifIFD and the note went in
+  raw elsewhere, its offsets pointing outside it); an ExifTool warning about
+  it, a failed copy or another reading back (`_maker_note_copy_problem`)
+  writes the raw block again (WARNING "Maker note as stored", D-8) with the
+  note AT ITS OWN OFFSET (zeros before it, `_RAW_MN_PLACE_MAX` = 60 KiB so
+  the block stays a JPEG APP1's size), else anywhere only when
+  `_maker_note_inner_pointers` proves no offset inside it depends on its
+  place (its own TIFF header, Fuji's), else LEFT OUT (`Not carried`, the
+  TIFF held) -- never a note whose offsets point outside it. These EXIF
+  writes run LAST, after every other ExifTool write: once a JXL's EXIF holds
+  a maker note ExifTool cannot parse, it refuses every later write
+  ("[minor] Maker notes could not be parsed" -- dev18 made such a TIFF an
+  error). A page >= 1 without its own ExifIFD/GPS gets page 0's and the
+  master carries `jxlphoto-exif:inherited` (`EXIF_INHERITED_FLAG`, D-6; the
+  decoder's `_is_internal_marker` and a derivative drop it). In a kept-open
+  ExifTool, `-api SavePath=1` PERSISTS across `-execute` (a later command on
+  the same process runs with it) and `-api NoMandatory=1` does NOT (measured,
+  ExifTool 13.59, round 118's check N-5): every command that must not get
+  the mandatory tags passes it itself. A page's own XMP
   packet (tag 700) is its master's XMP (`_page_own_xmp`, A-032). The cautious ICC probe (#693): cjxl's own error exit,
   twice, is the verdict "skip" (cached) only when the same command on the
   image WITHOUT the profile works (#783: a cjxl that could not write its test
@@ -664,9 +697,11 @@ changes first.
   `unread`, `_codestream_icc_diff`), the page count, and round 116's
   `_jpeg_left_out`/`_png_left_out` (transcoder only); (d) the structure
   tokens: against the TIFF page in `tiff->jxl` and `jxl->tiff`
-  (`_structure_token_problems`, which holds the encoder's rules BY HAND;
-  `_STRUCTURE_TOKENS` is documentation only and no code reads it -- to add a
-  structure token, change `_structure_token_problems` and add a mutator), and
+  (`_structure_token_problems`, which RUNS the rule functions of the dict
+  `_STRUCTURE_TOKENS` since round 118, R-5 -- to add a structure token, add
+  its `_st_*` rule there and a mutator; in `tiff->jxl` the group, thumbnail,
+  scan (only when the encoder plans one) and provenance tokens are held too,
+  `_PROVENANCE_TOKEN_RULES`), and
   every `jxlphoto-*` of the source kept with its values in `jxl->jxl`, except
   those in `_TOKENS_ELSEWHERE`, `codesum` on a recode (`_RECODE_MAY_CHANGE`)
   and the derived list (`_DERIVED_TOKENS_MAY_CHANGE`) (a token the output adds
@@ -731,23 +766,27 @@ changes first.
     that group, or the exact list left) -- a bare `assert not finding` also
     passes when the verifier stops seeing. Never remove a mark because the
     count changed for another reason.
-  - **Known blind spots at 2.31.1-dev18** (after round 117's check; remove
+  - **Known blind spots at 2.31.1-dev19** (after round 118; remove
     each here when closed): not compared at all: IFD1, SubIFDs (330), a
     JXL's other boxes (`jumb`, `uuid`, `jhgm`), and whether an export's IPTC
     fields really reached its XMP; an ICC blob held only in a JXL's
     codestream is `unread`, never compared; a maker note whose bytes differ
     is said (`bytes`) but its unknown tags and binary values are not
-    compared one by one; a value ExifTool converts on reading inside an XMP
-    struct; of two XMP packets in one JPEG only the first; in `tiff->jxl`,
-    the removal of `jxlphoto-scan`, `-thumb`, `-mpg`, `-subfiletype:1` and
-    the provenance tokens (`origin`, `src`, `srcsum`, `codesum`), and on
-    `jxl->tiff` every `lost` token (the depth and page tokens are the
-    decoder's choice); an XMP key of a tag ExifTool renames on reading
-    (`exif:PixelXDimension` read as `XMP-exif:ExifImageWidth`): the derived
-    route's allowance never matches it and its change is said twice; a valid
-    but empty XMP packet is reported `unread`; only the first ExifTool
-    warning is read; a hung ExifTool holds a worker up to `EXIFTOOL_TIMEOUT`
-    before it is `unread`.
+    compared one by one (a note ExifTool MOVED, every differing byte an
+    offset grown by the move, is `_maker_note_relocated`: not a difference;
+    the same bytes at another place are counted by their offsets that now
+    point outside the note, `_maker_note_pointers_outside` -- a note that is
+    not an IFD at the usual places is not counted, and on a TIFF page >= 1
+    the note's ExifTool reading is not compared, the reading being IFD0's);
+    a value ExifTool converts on reading inside an XMP struct; of two XMP
+    packets in one JPEG only the first; in `tiff->jxl`, a later page that
+    lost BOTH `jxlphoto-mpg` and `jxlphoto-pages` (nothing then says it was
+    in a group), and on `jxl->tiff` every `lost` token (the depth and page
+    tokens are the decoder's choice); an XMP property ExifTool renames on
+    reading that is not in `_XMP_READING_NAMES` (14 names, checked against
+    a real reading) is said twice; only the first ExifTool warning is read;
+    a hung ExifTool holds a worker up to `EXIFTOOL_TIMEOUT` before it is
+    `unread`.
 - **djxl returns a lossy ICC-blob file in LINEAR sRGB**: never paste/assign the
   original ICC without checking `--icc_out` == `--orig_icc_out`
   (`_djxl_icc_args`/`_decoded_in_original_space`, parity-pinned in all four

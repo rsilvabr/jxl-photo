@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev19](#v2311-dev19) | 2026-12-08 | Development version, not published (tag only). The master's EXIF is the TIFF page's own, as stored: nothing rewritten, added or left out by the copy; a later page without EXIF of its own carries page 0's and says so; a TIFF whose maker note ExifTool cannot parse is archived. |
 | [v2.31.1-dev18](#v2311-dev18) | 2026-12-08 | Development version, not published (tag only). A conversion reads back the file it wrote and compares its metadata with its source's, tag by tag, and says how many differences it found in the log; a report only, nothing is refused, kept or deleted for it (#954). |
 | [v2.31.1-rc1](#v2311-rc1) | 2026-12-08 | Pre-release. Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; a JPEG, PNG or JXL is deleted only after its pixels are compared; what a conversion leaves out is said per file and keeps the source; a file that could not be read is never taken for one without a mark; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish; the wizard says and sends what the script does; everything in the seventeen development versions (#765–#953) |
 | [v2.31.1-dev17](#v2311-dev17) | 2026-12-08 | Development version, not published (tag only). What a lossy JPEG or PNG → JXL does not carry (a comment, a phone's own APP segments, Photoshop resources other than IPTC, images an MPF index does not call previews; a PNG's `pHYs`, `tIME` or text chunks) and what a TIFF's JXL does not hold (layers, a Photoshop block over 4 KB, DNG private data) is said per file and keeps the source; a lossy ICC blob is compared in its own profile (#948–#953). |
@@ -137,6 +138,50 @@ GitHub release notes before v1.8.2:
 [v1.7.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.1) ·
 [v1.7.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.0).
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
+
+---
+
+## v2.31.1-dev19
+
+**Not published: a development version** (2026-12-08), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev19` in
+its `xmpMM:History`. Round 118 of the cross-review fixes, the encoder's EXIF:
+
+- The master's EXIF is built from the TIFF page's own directories (IFD0,
+  ExifIFD, InteropIFD, GPS) and written as one block: every tag keeps its
+  type, count and bytes, unknown tags included; ExifTool no longer rewrites
+  values or adds the tags the standard calls mandatory. The layout tags and
+  what rides as a `jxlphoto-tifftag` token stay out of it.
+- The maker note is copied by ExifTool after the block (it moves it and
+  corrects its offsets), the same way for a TIFF in a folder whose path has
+  a `%`; one it cannot copy cleanly goes in as stored, at the place it had
+  in the TIFF, with a WARNING -- or, when it cannot sit there and the
+  offsets inside it depend on its place, is left out and the TIFF kept by a
+  delete. These EXIF writes come last, after every other metadata write:
+  a TIFF whose maker note ExifTool cannot parse was an error before (every
+  later write was refused) and is now archived.
+- Each page of a multi-page TIFF keeps its own EXIF; a later page without
+  any gets page 0's and the mark `jxlphoto-exif:inherited`.
+- A tag the block cannot hold (over 1 MiB, a 64-bit or IFD type) is said
+  per file and a delete keeps the TIFF.
+- When the TIFF's directories cannot be read in Python, the EXIF is copied
+  tag by tag as before, with a WARNING.
+- The recompressor's copy no longer adds mandatory EXIF tags, and neither
+  does the copy of a TIFF in a folder with `%` in its name; a derivative
+  still carries the master's `YCbCrPositioning` and
+  `ComponentsConfiguration`.
+- The metadata check of round 117 sees more: a maker note moved by ExifTool
+  is told from a changed one; an XMP property ExifTool renames on reading
+  is one difference, and its allowance matches; the structure keys are not
+  compared again as text; a valid empty XMP packet is "no XMP"; the
+  structure tokens' rules are a table the check runs, and it now also holds
+  the group, thumbnail, scan and provenance tokens to the TIFF (a later page's
+  origin read from the file, as the encoder reads it). It also compares the
+  EXIF's byte order, says a maker note whose bytes sit at another place with
+  offsets now pointing outside it, compares ExifTool's reading of a maker
+  note whose bytes are unchanged, says `jxlphoto-exif:inherited` on a page 0,
+  and lets Windows' `Padding` go only when it holds padding. On the owner's
+  real TIFFs, a master's page 0 goes from 3-7 differences to none.
 
 ---
 

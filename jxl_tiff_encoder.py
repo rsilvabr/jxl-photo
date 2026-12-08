@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev18"
+TOOLKIT_VERSION = "2.31.1-dev19"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -907,6 +907,7 @@ ICC_PROFILE_PREFIX = _common.ICC_PROFILE_PREFIX
 # form, and an output written from such a file moves it here.
 
 ICC_INHERITED_XMP_FLAG = "jxlphoto-icc:inherited"
+EXIF_INHERITED_XMP_FLAG = _common.EXIF_INHERITED_FLAG
 # Marker appended to dc:Relation when a page (page_idx > 0) has no own ICC and
 # inherits the ICC from IFD0. The decoder uses this to reconstruct the original
 # TIFF structure: inherited pages get no ICC tag, while the effective color is
@@ -3034,6 +3035,7 @@ _INTERNAL_RELATION_PREFIXES = (
     "jxlphoto-page:",
     "jxlphoto-pages:",
     "jxlphoto-icc:inherited",
+    EXIF_INHERITED_XMP_FLAG,
     "jxlphoto-grayscale",
     "jxlphoto-thumb",
     EXTRASAMPLES_XMP_PREFIX,
@@ -3111,7 +3113,194 @@ def read_existing_creator_tool(xmp_path):
             return stdout.split(":", 1)[1].strip()
     return ""
 
-def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0, exif_layout=None, codesum=None):
+_exif_blob_from_tiff_page = _common._exif_blob_from_tiff_page
+_RawTiffError = _common._RawTiffError
+def _exiftool_commands(*a, **k): return _common._exiftool_commands(_G, *a, **k)
+
+
+def _exif_block_plan(tiff_path, page_idx, tmp_dir):
+    """Round 118: the master's EXIF as ONE raw block of the TIFF page's own
+    directories (_exif_blob_from_tiff_page, common), written first with
+    `-Exif<=` (_write_exif_block). Returns a dict -- 'blob' (the block's file,
+    or None when the page has no EXIF at all), 'raw_blob' (the same block with
+    the maker note in it as stored: at its own offset, else anywhere when it
+    holds no offset that depends on its place, else left out -- 'raw_placement'
+    says which), 'mn' (the command that copies the maker note after the block,
+    without its source file, or None), 'info', 'left_out' -- or None when the
+    TIFF cannot be read as stored: then the EXIF is copied by ExifTool's tags
+    as before (WARNING per file).
+
+    The maker note is copied by ExifTool after the block (M2/M3: in the same
+    command as -Exif<= it was lost), so its inner offsets follow it, from the
+    ExifIFD the block holds (`-api SavePath=1`, family 5: plain -MakerNotes
+    read the LAST page's maker note of a TIFF with two). A '%' path reads it
+    through a link (or a copy) of the TIFF with a plain name in `tmp_dir`
+    (_maker_note_source): the same command, so the same master as in a folder
+    without '%' (B-1 of round 118's check: its MIE container wrote nothing for
+    a page that inherits page 0's ExifIFD, and the note went in raw at another
+    offset, its pointers outside it)."""
+    name = Path(tiff_path).name
+    try:
+        blob, left_out, info = _exif_blob_from_tiff_page(tiff_path, page_idx)
+        raw = raw_info = None
+        if blob is not None and info["maker_note"]:
+            raw, _l, raw_info = _exif_blob_from_tiff_page(tiff_path, page_idx,
+                                                          raw_maker_note=True)
+    except (_RawTiffError, OSError, ValueError, struct.error) as e:
+        logger.warning(f"  >EXIF copied tag by tag | {name} | the TIFF's EXIF could not be "
+                       f"read as stored ({type(e).__name__}: {e}); ExifTool copies its tags "
+                       f"as versions before 2.31.1-dev19 did (some values may be rewritten)")
+        return None
+    plan = {"blob": None, "raw_blob": None, "mn": None, "raw_placement": None,
+            "info": info, "left_out": left_out, "src": tiff_path, "page": page_idx,
+            "software": None, "tmp": Path(tmp_dir), "mn_source": None}
+    if blob is None:
+        return plan
+    plan["blob"] = Path(tmp_dir) / "src.exif.bin"          # a fixed name: #550
+    plan["blob"].write_bytes(blob)
+    if raw is None:
+        return plan
+    plan["raw_blob"] = Path(tmp_dir) / "src_makernote.exif.bin"
+    plan["raw_blob"].write_bytes(raw)
+    plan["raw_placement"] = raw_info["maker_note_placement"]
+    plan["mn"] = ["-overwrite_original", "-api", "NoMandatory=1", "-api", "SavePath=1",
+                  "-tagsfromfile", None,
+                  f"-MakerNotes<TIFF-IFD{int(info['exif_from'])}-ExifIFD:MakerNotes"]
+    return plan
+
+
+def _maker_note_source(plan):
+    """The file ExifTool reads the maker note from: the TIFF itself, or for a
+    '%' in its path (ExifTool expands it in -tagsfromfile's name, #550) a hard
+    link to it with a plain name in the page's temp folder -- a copy when the
+    link cannot be made (another volume). Made once per page; OSError when
+    neither can."""
+    src = str(plan["src"])
+    if "%" not in src:
+        return src
+    if plan.get("mn_source") is None:
+        link = Path(plan["tmp"]) / ("mn_source" + (Path(src).suffix.lower() or ".tif"))
+        try:
+            os.link(src, link)
+        except OSError:
+            shutil.copyfile(src, link)
+        plan["mn_source"] = str(link)
+    return plan["mn_source"]
+
+
+def _write_exif_block(plan, target, name):
+    """Write the block of _exif_block_plan into `target` (the stub or the
+    output), then copy the maker note -- the LAST ExifTool writes of the
+    master: once its EXIF holds a maker note ExifTool cannot parse, it
+    refuses every later write of the file ("Maker notes could not be
+    parsed", an XMP edit too; measured, and so did dev18's own writes). A maker note ExifTool warns about
+    (it could not rebuild it, its offsets look wrong, it does not know it)
+    or could not copy is put back AS STORED -- the raw block again, last
+    (D-8) -- at its own offset in the block, so its inner offsets still point
+    inside it, and said at WARNING. One that cannot sit there (the block would
+    grow past _RAW_MN_PLACE_MAX) and holds offsets that depend on its place is
+    left out: the JXL has no maker note, and the TIFF is held
+    (_record_unarchived) -- never a maker note whose offsets point outside it."""
+    if not plan or plan["blob"] is None:
+        return
+    _exif_block_software(plan)
+    if plan["blob"] is None:
+        return
+    def block(path):
+        return (["-overwrite_original", "-api", "NoMandatory=1", f"-Exif<={path}",
+                 str(target)], "exiftool EXIF block write failed: ", 200)
+    _run_exiftool_writes([block(plan["blob"])], EXIFTOOL_TIMEOUT)
+    if not plan["mn"]:
+        return
+    try:
+        source = _maker_note_source(plan)
+    except OSError as e:
+        r, cmd = None, None
+        why = f"the TIFF could not be linked or copied under a plain name ({e})"
+    else:
+        cmd = [source if a is None else a for a in plan["mn"]]
+        r = _exiftool_commands([cmd + [str(target)]], EXIFTOOL_TIMEOUT)[0]
+        text = _without_paths(f"{r.stderr or ''}\n{r.stdout or ''}", str(target),
+                              *[a for a in cmd if os.sep in a or "/" in a])
+        said = [re.sub(r"\s*-\s*$", "", ln.strip()) for ln in text.splitlines()
+                if "maker note" in ln.lower() or "makernote" in ln.lower()]
+        if r.returncode == 0 and not said:
+            # Read back: the copy must be the TIFF's maker note, its bytes the
+            # same or only its offsets moved with it.
+            back = _maker_note_copy_problem(plan["info"].get("maker_note_tag"), target)
+            if back:
+                said = [back]
+        if r.returncode == 0 and not said:
+            return
+        why = (f"ExifTool: {_stderr_tail(said[0])}" if said else
+               f"ExifTool could not copy it ({_stderr_tail(r.stderr or r.stdout) or 'exit ' + str(r.returncode)})")
+    _run_exiftool_writes([block(plan["raw_blob"])], EXIFTOOL_TIMEOUT)
+    if plan["raw_placement"] == "dropped":
+        _record_unarchived(plan["src"], f"a camera maker note that could not be written with "
+                                        f"its inner offsets right, left out of {name} ({why})")
+        return
+    where = ("at its own offset, as in the TIFF" if plan["raw_placement"] == "original"
+             else "it holds no offset that depends on its place")
+    logger.warning(f"  >Maker note as stored | {name} | the camera's maker note is "
+                   f"carried byte for byte, {where} ({why})")
+
+
+def _exif_block_software(plan):
+    """The encoder's own Software value (build_metadata_injection_args puts
+    it in plan['software'] when it writes one: the encode record's visible
+    copy, or a stale record taken out) goes INTO the block: the block is
+    written after the other writes and would put the TIFF's value back, and
+    a write after the block is refused when the maker note cannot be parsed.
+    The block files are made again with it; one left with nothing is not
+    written."""
+    sw = plan.get("software")
+    if sw is None:
+        return
+    same = plan["blob"] is not None and plan["blob"] == plan["raw_blob"]
+    for key in ("blob", "raw_blob"):
+        path = plan[key]
+        if path is None:
+            continue
+        blob, _l, _i = _exif_blob_from_tiff_page(
+            plan["src"], plan["page"], raw_maker_note=(key == "raw_blob" or same),
+            software=sw)
+        if blob is None:
+            plan[key] = None
+        else:
+            Path(path).write_bytes(blob)
+
+
+def _maker_note_copy_problem(src_tag, target):
+    """None when the maker note in `target`'s EXIF is the TIFF's (`src_tag`,
+    a _RawTag): the same bytes, or the same size with only its offsets moved
+    (_maker_note_relocated). Else what is wrong, for the WARNING."""
+    if src_tag is None or src_tag.value is None:
+        return "the TIFF's maker note could not be read to check its copy"
+    try:
+        _bo, dirs = _common._exif_dirs(str(target), 0, _G)
+    except (_RawTiffError, OSError, ValueError) as e:
+        return f"its copy could not be read back ({e})"
+    got = dirs["ExifIFD"].get(37500)
+    if got is None or got.value is None:
+        return "its copy is not in the output"
+    if bytes(got.value) == bytes(src_tag.value) or _common._maker_note_relocated(src_tag, got):
+        return None
+    return (f"its copy differs ({src_tag.size} -> {got.size} bytes, not only its "
+            f"offsets)")
+
+
+def _note_exif_left_out(tiff_path, left_out) -> None:
+    """Round 118: EXIF tags the block cannot hold (a 64-bit type, more than
+    _RAW_EXIF_TAG_MAX bytes) are content the JXL does not keep: said per
+    file, and the source is held like round 116's (_unarchived_content_sources)."""
+    if not left_out:
+        return
+    _tags = ", ".join(f"{d} {c}" for d, c, _w in left_out[:6])
+    _record_unarchived(tiff_path, f"EXIF tag(s) the JXL's EXIF cannot hold ({_tags}: "
+                                  f"{left_out[0][2]})")
+
+
+def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0, exif_layout=None, codesum=None, exif_block=False):
     """Build exiftool arguments for metadata injection with proper XMP preservation.
 
     Strategy:
@@ -3163,55 +3352,63 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
         arg_file.write_text(_ARGFILE_CHARSET + "\n".join(args_lines) + "\n", encoding="utf-8")
         return arg_file
     
-    # 1. Inject raw EXIF binary blob if extracted
-    if exif_bin:
+    # Round 118: the EXIF went in as the TIFF page's raw block, by the
+    # command before this one (_write_exif_block); this one copies no EXIF
+    # tag (they rewrote values and invented tags: _exif_blob_from_tiff_page),
+    # and only the XMP when it was not preloaded.
+    if exif_block:
+        if not xmp_preloaded:
+            args_lines += ["-tagsfromfile", _exiftool_source(tiff_path, tmp_dir), "-xmp:all"]
+    # 1. Inject raw EXIF binary blob if extracted (the old route only)
+    if not exif_block and exif_bin:
         args_lines.append(f"-Exif<={exif_bin}")
     
-    # 2. Copy tags from source file (preserves original XMP, EXIF, etc.)
-    # NOTE: Orientation is copied like any other tag — this pipeline never
-    # rotates pixels (tifffile.asarray() and djxl both keep stored pixel
-    # order), so the tag is REQUIRED for correct display of rotated files.
-    # (An earlier version stripped it to "prevent double-rotation", which
-    # could not happen here and silently de-rotated scans/camera TIFFs.)
-    args_lines.append("-tagsfromfile")
-    if exif_layout:
-        _tag_source = _exiftool_source(tiff_path, tmp_dir, ifd=page_idx, layout=exif_layout)
-    else:
-        _tag_source = (_exiftool_source(tiff_path, tmp_dir)          # '%' names: #550
-                       if not page_idx else _exiftool_source(tiff_path, tmp_dir, ifd=page_idx))
-    args_lines.append(_tag_source)
-    # The VALUES, not their printed form (#684): `-exif:all` copied
-    # MaxApertureValue f/2.83 as f/2.8 and a FocalLength of 6.62 mm as 6.6 mm.
-    # (A TIFF never gives -b -Exif a block, so this copy is the master's EXIF.)
-    if exif_layout:
-        # A-029: a TIFF of more than one page. `-exif:all#` read every IFD and
-        # gave each master the ExifIFD of the LAST page and IFD0 tags only
-        # other pages have: the groups instead, the page's own when more than
-        # one page has them (_exif_page_copy_args). A '%' path's container
-        # holds that page's EXIF only, so its groups are copied as they are.
-        args_lines += _exif_page_copy_args(
-            exif_layout if _tag_source == str(tiff_path) else None, page_idx)
-    else:
-        args_lines.append("-exif:all#")
-        # A-031: exiftool's unsafe tags arrive only by name.
-        args_lines += [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]
-    # #696: IFD0 last, so the FIRST page's tags win. `-exif:all` reads every
-    # IFD of a multi-page TIFF, and the later pages' values overwrote page
-    # 0's (Artist, PageNumber; a camera TIFF's thumbnail page, SilverFast's
-    # CompressedBitsPerPixel) in the master and in the TIFF decoded from it.
-    # A later page takes ITS IFD (review N1: `-ifd0:all#` gave page N page 0's
-    # values; `-ifdN:all#` writes to IFDN of the master, so it is redirected).
-    # The '#' on BOTH sides: with it on the source only, exiftool wrote the
-    # page's number through the PRINTED form — Orientation 1 matched
-    # "Rotate 180" (3) and ResolutionUnit was not copied at all (rc5, Fable's
-    # second sweep D2). A '%' path copies from _exiftool_source's MIE
-    # container, which holds IFD0 and IFD1 only and has the page's values in
-    # its IFD0 already: the last copy is its IFD0 (rc6's second review, S2:
-    # with `<IFDn` page 2 and after took page 1's Make, Artist, PageNumber...).
-    args_lines.append("-ifd0:all#" if not page_idx or _tag_source != str(tiff_path)
-                      else f"-IFD0:all#<IFD{int(page_idx)}:all#")
-    if not xmp_preloaded:
-        args_lines.append("-xmp:all")
+    if not exif_block:
+        # 2. Copy tags from source file (preserves original XMP, EXIF, etc.)
+        # NOTE: Orientation is copied like any other tag -- this pipeline never
+        # rotates pixels (tifffile.asarray() and djxl both keep stored pixel
+        # order), so the tag is REQUIRED for correct display of rotated files.
+        # (An earlier version stripped it to "prevent double-rotation", which
+        # could not happen here and silently de-rotated scans/camera TIFFs.)
+        args_lines.append("-tagsfromfile")
+        if exif_layout:
+            _tag_source = _exiftool_source(tiff_path, tmp_dir, ifd=page_idx, layout=exif_layout)
+        else:
+            _tag_source = (_exiftool_source(tiff_path, tmp_dir)          # '%' names: #550
+                           if not page_idx else _exiftool_source(tiff_path, tmp_dir, ifd=page_idx))
+        args_lines.append(_tag_source)
+        # The VALUES, not their printed form (#684): `-exif:all` copied
+        # MaxApertureValue f/2.83 as f/2.8 and a FocalLength of 6.62 mm as 6.6 mm.
+        # (A TIFF never gives -b -Exif a block, so this copy is the master's EXIF.)
+        if exif_layout:
+            # A-029: a TIFF of more than one page. `-exif:all#` read every IFD and
+            # gave each master the ExifIFD of the LAST page and IFD0 tags only
+            # other pages have: the groups instead, the page's own when more than
+            # one page has them (_exif_page_copy_args). A '%' path's container
+            # holds that page's EXIF only, so its groups are copied as they are.
+            args_lines += _exif_page_copy_args(
+                exif_layout if _tag_source == str(tiff_path) else None, page_idx)
+        else:
+            args_lines.append("-exif:all#")
+            # A-031: exiftool's unsafe tags arrive only by name.
+            args_lines += [f"-{t}#" for t in _EXIF_UNSAFE_TIFF_TAGS]
+        # #696: IFD0 last, so the FIRST page's tags win. `-exif:all` reads every
+        # IFD of a multi-page TIFF, and the later pages' values overwrote page
+        # 0's (Artist, PageNumber; a camera TIFF's thumbnail page, SilverFast's
+        # CompressedBitsPerPixel) in the master and in the TIFF decoded from it.
+        # A later page takes ITS IFD (review N1: `-ifd0:all#` gave page N page 0's
+        # values; `-ifdN:all#` writes to IFDN of the master, so it is redirected).
+        # The '#' on BOTH sides: with it on the source only, exiftool wrote the
+        # page's number through the PRINTED form -- Orientation 1 matched
+        # "Rotate 180" (3) and ResolutionUnit was not copied at all (rc5, Fable's
+        # second sweep D2). A '%' path copies from _exiftool_source's MIE
+        # container, which holds IFD0 and IFD1 only and has the page's values in
+        # its IFD0 already: the last copy is its IFD0 (rc6's second review, S2:
+        # with `<IFDn` page 2 and after took page 1's Make, Artist, PageNumber...).
+        args_lines.append("-ifd0:all#" if not page_idx or _tag_source != str(tiff_path)
+                          else f"-IFD0:all#<IFD{int(page_idx)}:all#")
+        if not xmp_preloaded:
+            args_lines.append("-xmp:all")
 
     # The reads below (the source's record fields and origin, the extracted
     # XMP's Relation, Description and CreatorTool) in ONE exiftool process:
@@ -3257,8 +3454,15 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
         merged_chain, _rec_d, CJXL_EFFORT)
     _log_gen_notes_once(stored, counted)
     history_record = _NO_RECORD_SEGMENT if _encode_tag_mode() == "off" else record
-    args_lines += _visible_record_args(_encode_tag_mode(), record, existing_desc,
-                                       original_sw, original_comment, tiff_path.name)
+    _visible = _visible_record_args(_encode_tag_mode(), record, existing_desc,
+                                    original_sw, original_comment, tiff_path.name)
+    args_lines += _visible
+    if isinstance(exif_block, dict):
+        # The raw block is written last: it carries this Software value
+        # (_exif_block_software), or it would put the TIFF's back.
+        for _line in _visible:
+            if _line.startswith("-Software="):
+                exif_block["software"] = _line[len("-Software="):]
 
     # Always store original bit depth in dc:Relation so the decoder can restore
     # the original BitsPerSample per page according to --depth-policy.
@@ -3329,7 +3533,9 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
     # 6. The EXIF keeps the TIFF's own byte order (II or MM). Until v2.24.x
     #    every master was forced to little-endian. Set explicitly because
     #    exiftool writes a NEW EXIF block (no raw block extracted) big-endian.
-    args_lines.append(f"-ExifByteOrder={_tiff_byte_order(tiff_path)}")
+    #    Round 118: the raw block is in the TIFF's order already.
+    if not exif_block:
+        args_lines.append(f"-ExifByteOrder={_tiff_byte_order(tiff_path)}")
     
     # 7. Target file
     args_lines.append(str(write_path))
@@ -3815,6 +4021,12 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
         what = f"content that could not be checked ({type(e).__name__}: {e})"
     if not what:
         return
+    _record_unarchived(tiff_path, what)
+
+
+def _record_unarchived(tiff_path, what) -> None:
+    """Hold a TIFF whose JXL does not keep `what` as it is: said once per
+    file (WARNING), and no delete gate removes the TIFF."""
     name = Path(tiff_path).name
     with _multipage_ignored_lock:
         key = os.path.normcase(str(tiff_path))
@@ -5422,6 +5634,14 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             # message of its own command. Uses icc_original (unmodified) for
             # round-trip preservation.
             _xmp_preloaded = not STRIP_METADATA and bool(xmp_original)
+            # Round 118: the EXIF as the page's raw block (None: the TIFF
+            # cannot be read as stored, the tags are copied as before).
+            _exif_plan = None if STRIP_METADATA else _exif_block_plan(
+                tiff_path, page_idx, tmp_dir)
+            if _exif_plan is not None:
+                _note_exif_left_out(tiff_path, _exif_plan["left_out"])
+            _exif_inherited = bool(_exif_plan and _exif_plan["blob"] is not None
+                                   and _exif_plan["info"]["inherited"] and page_idx > 0)
             writes = []        # (command, what its failure says, output quoted)
             if _xmp_preloaded:
                 writes.append((_xmp_block_preload_args(xmp_original, write_path),
@@ -5432,7 +5652,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 strip_metadata=STRIP_METADATA,
                 src_path_id=_src_path_id, src_content_id=_src_content_id,
                 xmp_preloaded=_xmp_preloaded, distance=_dist, page_idx=page_idx,
-                exif_layout=_exif_layout, codesum=_codesum
+                exif_layout=_exif_layout, codesum=_codesum,
+                exif_block=_exif_plan if _exif_plan is not None else False
             )
             writes.append((Path(inject_args), "exiftool failed: ", 300))
 
@@ -5466,6 +5687,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                     relation_args.append("-XMP-dc:Relation+=" + THUMB_XMP_FLAG)
                 if icc_inherited and page_idx > 0:
                     relation_args.append("-XMP-dc:Relation+=" + ICC_INHERITED_XMP_FLAG)
+                if _exif_inherited:
+                    relation_args.append("-XMP-dc:Relation+=" + EXIF_INHERITED_XMP_FLAG)
                 if subfiletype != 0:
                     relation_args.append("-XMP-dc:Relation+=" + SUBFILETYPE_XMP_PREFIX + str(subfiletype))
                 writes.append((["-overwrite_original"] + relation_args + [str(write_path)],
@@ -5493,6 +5716,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                     solo_args.append("-XMP-dc:Relation+=" + PAGE_XMP_PREFIX + str(page_idx))
                     if icc_inherited:
                         solo_args.append("-XMP-dc:Relation+=" + ICC_INHERITED_XMP_FLAG)
+                    if _exif_inherited:
+                        solo_args.append("-XMP-dc:Relation+=" + EXIF_INHERITED_XMP_FLAG)
                 if subfiletype != (1 if is_thumbnail else 0):
                     solo_args.append("-XMP-dc:Relation+=" + SUBFILETYPE_XMP_PREFIX + str(subfiletype))
                 writes.append((["-overwrite_original"] + solo_args + [str(write_path)],
@@ -5547,6 +5772,7 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 try:
                     _write_metadata_stub(write_path, _stub)
                     _run_exiftool_writes(_stub_writes, EXIFTOOL_TIMEOUT)
+                    _write_exif_block(_exif_plan, _stub, final_path.name)
                     if not STRIP_METADATA and _explorer_thumbnail_wanted(_dist == 0):
                         _thumb_jpeg, _thumb_fp = _thumbnail_for_assembly(
                             write_path, tmp_dir, _assembled_size(write_path, _stub),
@@ -5567,6 +5793,7 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                                        "thumbnail was written")
             else:
                 _run_exiftool_writes(writes, EXIFTOOL_TIMEOUT)
+                _write_exif_block(_exif_plan, write_path, final_path.name)
 
                 # Reorder JXL boxes so Exif/XMP come before the codestream. This must
                 # run after all exiftool operations (metadata, thumbnail, markers)

@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev18"
+TOOLKIT_VERSION = "2.31.1-dev19"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2343,6 +2343,7 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                             or (CLEANUP_XMP_ICC_MARKER
                                 and t.startswith(ICC_PROFILE_PREFIX))
                             or t == ICC_INHERITED_FLAG
+                            or t == _common.EXIF_INHERITED_FLAG
                             or t == GRAYSCALE_FLAG
                             or t == THUMB_FLAG
                         )

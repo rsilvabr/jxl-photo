@@ -40,6 +40,38 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A master's EXIF with a few values rewritten, tags added or left out — before v2.31.1-dev19 (#955, #956)
+
+**What:** the encoder copied a TIFF's EXIF into the master tag by tag with
+ExifTool, which rewrites some values as it understands them (a camera's
+`Make` with trailing spaces shortened, a white point or a rational stored
+with another denominator, an `ExifVersion` it does not like replaced), adds
+the tags the EXIF standard calls mandatory when the TIFF has none
+(`ColorSpace`, `ExifVersion`, `YCbCrPositioning`, `ComponentsConfiguration`,
+`FlashpixVersion`), and leaves out the ones it does not know (an unknown
+ExifIFD tag, IFD0 tags such as `SampleFormat` or `PageName`, and some
+private tags it turned into EXIF tags of another meaning). In a TIFF of
+more than one page, a later page without an ExifIFD of its own got none,
+or another page's. The picture, the XMP and the colours are not concerned;
+no program the toolkit was tested with shows the difference, except for
+the values themselves.
+**Which files:** the masters encoded from a TIFF by every version up to
+v2.31.1-dev18, and by v2.31.1-rc1 (the History's `converted` entry by
+`jxl_tiff_encoder`). A recompressed copy or a TIFF decoded from such a
+master carries the same EXIF. A master of a TIFF whose maker note ExifTool
+could not parse was never written (the file was an error), so none exists.
+**How to tell:** in `cmd`, the files with an entry of those versions (a
+master encoded again later, from a TIFF decoded from one of them, keeps
+that entry and is listed too):
+
+```
+exiftool -r -ext jxl -if "$HistorySoftwareAgent =~ /jxl-photo 2\.(1\d|2\d|30)\.|jxl-photo 2\.31\.0|jxl-photo 2\.31\.1-(dev([1-9]|1[0-8])|rc1)(?!\d)/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+**What to do:** nothing is needed for the picture. To have the EXIF
+exactly as the TIFF holds it, while the TIFF is still there, encode it
+again with `--overwrite`; a TIFF already deleted cannot give it back.
+
 ### A JXL master changed on the disk was decoded, recompressed or used as proof without a word — before v2.31.1-dev16 (#946)
 
 **What:** a lossless JXL has no checksum of its own, and djxl decodes most

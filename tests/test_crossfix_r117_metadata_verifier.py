@@ -418,6 +418,23 @@ MUTATORS["JPEG segment"] = _mutate_jpeg_segment
 MUTATORS["PNG chunk"] = _mutate_png_chunk
 
 
+def _mutate_exif_byteorder(tmp, unit):
+    """N-1 of round 118's check: the same tags in the other byte order (the
+    round-118 builder writes MM too)."""
+    spec = importlib.util.spec_from_file_location(
+        "r118_builder_for_r117", str(Path(__file__).with_name(
+            "test_crossfix_r118_encoder_raw_exif.py")))
+    t = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(t)
+    page = t.camera_page(maker_note=None)
+    src = t.build_tiff(tmp / "src.tif", [page])
+    dst = t.build_tiff(tmp / "dst.tif", [page], bo=">")
+    return src, dst, "tiff->tiff"
+
+
+MUTATORS["EXIF"] = _mutate_exif_byteorder
+
+
 def _unit_group(unit):
     return XMP_GROUP.get(unit, unit)
 
@@ -791,65 +808,70 @@ def _finding(diffs, *wanted):
     return [d for d in diffs if (d[0], d[1], d[2]) in wanted]
 
 
+_EXIF_GROUPS = ("IFD0", "ExifIFD", "GPS", "Interop", "MakerNotes", "EXIF")
+
 FIND = pytest.mark.xfail(strict=True, raises=AssertionError,
                          reason="found by the verifier; the round that fixes it removes this")
 
 
 @needs_tools
-@FIND
 def test_finding_A_2a_a_mandatory_value_is_replaced(runs):
     d = _diff(_src(runs, "FULL_mandatory.tif"), _master(runs, "FULL_mandatory.jxl"),
               "tiff->jxl")
-    assert not _finding(d, ("IFD0", "531", "changed"), ("ExifIFD", "37121", "changed"),
-                        ("IFD0", "531", "lost")), d
+    # Round 118: the EXIF is the page's raw block -- nothing of the
+    # finding left, and nothing else in the EXIF groups.
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools
-@FIND
 def test_finding_A_2b_values_are_rewritten(runs):
     d = _diff(_src(runs, "A_exifvals.tif"), _master(runs, "A_exifvals.jxl"), "tiff->jxl")
-    assert not _finding(d, ("ExifIFD", "33434", "changed"), ("IFD0", "271", "changed"),
-                        ("IFD0", "315", "changed"), ("GPS", "2", "changed")), d
+    # Round 118: the EXIF is the page's raw block -- nothing of the
+    # finding left, and nothing else in the EXIF groups.
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools
-@FIND
 def test_finding_A_3a_mandatory_tags_are_invented(runs):
     d = _diff(_src(runs, "E2_exif_min.tif"), _master(runs, "E2_exif_min.jxl"), "tiff->jxl")
-    assert not _finding(d, ("ExifIFD", "36864", "added"), ("ExifIFD", "37121", "added"),
-                        ("ExifIFD", "40961", "added"), ("IFD0", "531", "added")), d
+    # Round 118: the EXIF is the page's raw block -- nothing of the
+    # finding left, and nothing else in the EXIF groups.
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools
-@FIND
 def test_finding_A_3b_private_tags_become_exif_tags(runs):
     d = _diff(_src(runs, "B1_private_small.tif"), _master(runs, "B1_private_small.jxl"),
               "tiff->jxl")
-    assert not _finding(d, ("ExifIFD", "42032", "added"), ("ExifIFD", "42033", "added")), d
+    # Round 118: the EXIF is the page's raw block -- nothing of the
+    # finding left, and nothing else in the EXIF groups.
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools
-@FIND
 def test_finding_A_4a_low_ifd0_tags_are_lost(runs):
     d = _diff(_src(runs, "B1_private_small.tif"), _master(runs, "B1_private_small.jxl"),
               "tiff->jxl")
-    assert not _finding(d, *[("IFD0", str(c), "lost")
-                             for c in (280, 281, 333, 4660, 20000)]), d
+    # Round 118: the EXIF is the page's raw block -- nothing of the
+    # finding left, and nothing else in the EXIF groups.
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools
-@FIND
 def test_finding_A_4b_unknown_exififd_tags_are_lost(runs):
     d = _diff(_src(runs, "A_exifvals.tif"), _master(runs, "A_exifvals.jxl"), "tiff->jxl")
-    assert not _finding(d, ("ExifIFD", "39321", "lost"), ("ExifIFD", "65000", "lost")), d
+    # Round 118: the EXIF is the page's raw block -- nothing of the
+    # finding left, and nothing else in the EXIF groups.
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools
-@FIND
 def test_finding_B_2a_the_recompressor_drops_acr_ifd0_tags(runs):
     d = _diff(_master(runs, "ACR_conflict.jxl"), runs["root"] / "recomp" / "ACR_conflict.jxl",
               "jxl->jxl", mod=_load("jxl_recompressor"))
-    assert not [x for x in d if x[0] in ("IFD0", "ExifIFD")], d
+    # Round 118: the master keeps its IFD0 (raw block), and the '%' route's
+    # container and the copy invent no ColorSpace (-api NoMandatory=1).
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools
@@ -1027,7 +1049,14 @@ def test_m2_the_structure_tokens_are_held_to_the_tiff_page(tmp_path):
     tmp.mkdir()
     tif = build_tiff(tmp / "p.tif", [dict(), dict(bits=8, spp=1, subfiletype=4)])
 
+    c = _common()
+    # Round 118 (R-6): a master of a TIFF also carries its provenance; given
+    # here so the structure tokens alone are judged.
+    prov = {0: ["jxlphoto-origin:tiff16"], 1: ["jxlphoto-origin:tiff8"]}
+
     def tokens_of(page, toks):
+        toks = toks + [f"jxlphoto-src:{c._source_path_id(tif)}", "jxlphoto-srcsum:0",
+                       "jxlphoto-codesum:x"] + prov[page]
         jxl = _jxl_with_tokens(tmp / f"j{len(list(tmp.iterdir()))}", "x", toks)
         return {(k, kind) for g, k, kind in _keys(_diff(tif, jxl, "tiff->jxl", page, 0))
                 if g == "tokens"}

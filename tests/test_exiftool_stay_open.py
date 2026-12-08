@@ -156,8 +156,10 @@ def _encode(src_dir, out_dir=None, extra=()):
 def test_the_encoder_reads_through_one_process(pool, folder, monkeypatch):
     """A whole encode: every per-file command on the kept-open process — but
     the -ver probe (once), the planning-time batch read and a command that
-    changes the XMP prefixes of the ones after it (here the MIE dump of a
-    '%' path): each a process of its own."""
+    changes the XMP prefixes of the ones after it: each a process of its
+    own. (Since round 118 the master's EXIF is the page's raw block and a
+    maker note is read through a link to the TIFF: a '%' path's MIE dump is
+    made only for a TIFF without XMP -- the next test.)"""
     _tiff(folder / "DSC 0001 (2).tif")
     starts = []
     real = enc._run_captured
@@ -181,8 +183,41 @@ def test_the_encoder_reads_through_one_process(pool, folder, monkeypatch):
     per_file = [a for a, batch in starts
                 if not batch and "-ver" not in a and not common._taints_xmp_prefixes(a)]
     assert per_file == [], per_file
-    assert any(common._taints_xmp_prefixes(a) for a, _b in starts)     # the '%' path's dump
+    assert not any("-tagsfromfile" in [x.lower() for x in a] for a, _b in starts)
     assert pool.started == 1
+
+
+def test_the_encoder_s_xmp_tainting_copy_runs_in_a_process_of_its_own(pool, folder,
+                                                                      monkeypatch):
+    """N-6 of round 118's check: a TIFF WITHOUT XMP in a '%' folder still
+    takes _exiftool_source's MIE dump (-tagsfromfile ... -xmp:all), a
+    command that changes the XMP prefixes of the commands after it: it runs
+    in a process of its own, never on the kept-open one."""
+    t = folder / "DSC 0002 (2).tif"
+    tifffile.imwrite(str(t), np.full((16, 24, 3), 1000, np.uint16), photometric="rgb")
+    r = _old_way(["-overwrite_original", "-Artist=\u5c71\u7530", str(t)])
+    assert r.returncode == 0, r.stderr
+    assert "%" in str(t)
+    starts = []
+    real = enc._run_captured
+
+    def spy(cmd, *a, **k):
+        if cmd and "exiftool" in str(cmd[0]).lower():
+            args = [str(c) for c in cmd[1:]]
+            if "-@" in args:
+                args = Path(args[args.index("-@") + 1]).read_text(encoding="utf-8").splitlines()
+            starts.append((args, k.get("stall") is not None))
+        return real(cmd, *a, **k)
+
+    spy.__module__ = enc.__name__
+    monkeypatch.setattr(enc, "_run_captured", spy)
+    _encode(folder)
+    assert (folder / enc.CONVERTED_JXL_FOLDER / "DSC 0002 (2).jxl").exists()
+    tainting = [a for a, batch in starts if not batch and common._taints_xmp_prefixes(a)]
+    assert tainting, starts                       # the '%' path's dump, a process of its own
+    per_file = [a for a, batch in starts
+                if not batch and "-ver" not in a and not common._taints_xmp_prefixes(a)]
+    assert per_file == [], per_file
 
 
 def test_a_test_double_still_sees_every_command(pool, folder, monkeypatch):

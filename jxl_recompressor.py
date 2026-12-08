@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev18"
+TOOLKIT_VERSION = "2.31.1-dev19"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1082,6 +1082,7 @@ ICC_PROFILE_PREFIX = _common.ICC_PROFILE_PREFIX
 # and an output written from such a file moves it to the token
 # (_legacy_icc_lines). A --output-icc derivative carries the TARGET profile.
 ICC_INHERITED_XMP_FLAG = "jxlphoto-icc:inherited"
+EXIF_INHERITED_XMP_FLAG = _common.EXIF_INHERITED_FLAG
 # Written by the encoder on pages that inherit IFD0's ICC. Meaningless on a
 # derivative (it carries its own converted profile) — removed there.
 
@@ -3935,7 +3936,8 @@ def _derivative_metadata_args(jxl_path: Path, converted: bool = True,
         # #695: _derive_pixels left that channel (a scanner's IR) out.
         drop = drop + (_common._EXTRASAMPLES_TOKEN,)
     keep = [t for t in tokens
-            if t and not t.startswith(drop) and t != ICC_INHERITED_XMP_FLAG]
+            if t and not t.startswith(drop)
+            and t not in (ICC_INHERITED_XMP_FLAG, EXIF_INHERITED_XMP_FLAG)]
     lines = ["-XMP-dc:Relation="]
     lines += ["-XMP-dc:Relation+=" + _argfile_safe(t) for t in keep]
     label = _DERIVED_LABEL
@@ -4197,11 +4199,19 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
         r2 = _run_exiftool_argfile(
             _collapse_list_reset(
                 ["-overwrite_original", "-api", "Compress=0",
+                 # Round 118 (B-2a): no tag ExifTool calls mandatory is
+                 # invented (ColorSpace 65535 came with every copy of a
+                 # master whose EXIF had none).
+                 "-api", "NoMandatory=1",
                  "-tagsfromfile", _src,
                  # ExifByteOrder: the output's EXIF keeps the source's II/MM
                  # (cjxl wrote none, and a new EXIF block is MM by default).
                  # The EXIF VALUES, not their printed form (#684).
-                 "-exif:all#", "-ExifByteOrder<ExifByteOrder", "-iptc:all"]
+                 "-exif:all#", "-ExifByteOrder<ExifByteOrder", "-iptc:all",
+                 # M-2 of round 118's check: a group copy leaves out these two
+                 # (ExifTool rebuilt them as mandatory until NoMandatory):
+                 # by name, so a master's values come and none is invented.
+                 "-IFD0:YCbCrPositioning#", "-ExifIFD:ComponentsConfiguration#"]
                 # #623: the re-encode already turned the pixels by the
                 # codestream orientation; the copied tag would turn them again.
                 + _orientation_reset_args(jxl_path)
