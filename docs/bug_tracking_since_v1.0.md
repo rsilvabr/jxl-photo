@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #972.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #978.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-121 — the transcoder writes EXIF and XMP as stored](#round-121--the-transcoder-writes-exif-and-xmp-as-stored-2026-12-09) | 2026-12-09 | v2.31.1-dev22 (not published) | #972–#977 (6) |
 | [Round-120 — the recompressor writes the master's EXIF as stored](#round-120--the-recompressor-writes-the-masters-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev21 (not published) | #971 (1) |
 | [Round-119 — the decoder writes each page's EXIF as stored](#round-119--the-decoder-writes-each-pages-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev20 (not published) | #961–#970 (10) |
 | [Round-118 — the encoder writes the TIFF's EXIF as stored](#round-118--the-encoder-writes-the-tiffs-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev19 (not published) | #955–#960 (6) |
@@ -138,6 +139,48 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-121 — the transcoder writes EXIF and XMP as stored (2026-12-09)
+
+Round 121 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, items U-12,
+U-15, U-25 and the transcoder's part of U-19, U-20, U-22). Every lossy
+output of the transcoder -- a JPEG or PNG converted to JXL with
+`--force-convert`, a JPEG or PNG exported from a JXL, a derivative -- gets
+its source's EXIF block as stored (the JPEG's APP1, the PNG's `eXIf`, the
+JXL's Exif box: `_source_exif_blob`, written with `-api NoMandatory=1
+-Exif<=` in the file's LAST ExifTool command, `_ExifPlan`), after the copy
+cjxl or djxl wrote is taken out (`_drop_exif_boxes`, and the always-run
+`_drop_djxl_png_profiles` / `_drop_jpeg_codec_metadata`). The export's
+EXIF edits (the orientation of #623, IFD1 and the sizes of A-036, a
+resize's sizes, the InteropIndex of a colour conversion) are made in the
+block with round 120's editor (`_exif_block_edited`, which gained the
+orientation and the Interop clear); one it cannot make, or a block larger
+than a JPEG's APP1 for a JPEG, goes the old way (ExifTool after the block,
+or the tag copy: INFO lines). A final command ExifTool refuses on the block
+route is run once more with the tag copy, `_verify_exif_kept` after it.
+The XMP is copied as ONE block (`-tagsfromfile <src> -XMP`; a JPEG's
+Extended XMP merged in Python into one packet, `_jpeg_xmp_merged`, which
+refuses a GUID whose MD5 does not match); an XMP too large for a JPEG
+segment falls back to the copy by name. A JPEG's IPTC record rides whole
+as `jxlphoto-tifftag:33723` and a profile cjxl turned into an enum as
+`jxlphoto-iccprofile`. The second encode of #639 is gone: a JPEG whose
+maker notes ExifTool cannot parse (Nokia N73, HTC Desire 626) converts in
+one encode with its block. Pinned by
+`tests/test_crossfix_r121_transcoder_metadata.py` (a hostile folder with
+`%`, `[ ]`, Japanese and a path past 260 characters; real codecs; the
+owner's JPEGs when present) and the rewritten
+`tests/test_lossy_jpeg_malformed_metadata.py`, 32 of whose tests fail on
+72ebcca; round 117's findings C-1, C-2b and C-4c are positive tests now.
+
+| # | Bug | Script | Status |
+|---|-----|--------|--------|
+| 972 | U-12/C-1: the lossy JPEG → JXL and every export had ExifTool rewrite the EXIF after cjxl or djxl wrote it, which rebuilt a maker note it can parse and dropped what it does not read (a Nikon's `ContrastCurve`, 578 bytes, and the `PreviewImage` of its PreviewIFD). The block is now written as stored, last. | jxl_jpeg_transcoder.py | Fixed |
+| 973 | U-15/C-2b/C-4c: the XMP was copied by name (`-xmp:all`): values came back in ExifTool's form (`exif:FNumber` `283/100` written again from its number), and a namespace ExifTool cannot write (`acme:Roll`) was left out. The XMP is now one block; a JPEG's Extended XMP is put back together. | jxl_jpeg_transcoder.py | Fixed |
+| 974 | U-19/U-20/U-22 (the transcoder's part): an export's EXIF was copied tag by tag (`-exif:all#`): the tags the standard calls mandatory were added (`YCbCrPositioning` in a PNG's export), the InteropIFD of a PNG was lost, rationals rewritten. The block now goes as stored, the export's own edits made in it. | jxl_jpeg_transcoder.py | Fixed |
+| 975 | U-25: a lossy JPEG/PNG → JXL whose profile cjxl turned into its own colour description (sRGB, Display P3, a grey gamma) kept no copy of the profile: an export or a decoded TIFF got djxl's equivalent profile, not the original bytes. The JXL now carries `jxlphoto-iccprofile`. | jxl_jpeg_transcoder.py | Fixed |
+| 976 | A lossy JPEG → JXL carried the JPEG's IPTC only as the fields #865 fills into the XMP: the record itself (fields with no XMP twin, a second record) was lost. It now rides as `jxlphoto-tifftag:33723`, the encoder's form (decision #21). | jxl_jpeg_transcoder.py | Fixed |
+| 977 | #639's way: a lossy JPEG whose EXIF ExifTool calls malformed was encoded twice (the second time without cjxl's EXIF, the EXIF copied tag by tag after), a rotated one was an error, and one whose maker notes ExifTool cannot parse was an error naming `--force-transcode`. Such a JPEG now converts in one encode with its block as stored. | jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-120 — the recompressor writes the master's EXIF as stored (2026-12-08)
 

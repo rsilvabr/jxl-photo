@@ -6,7 +6,8 @@ block, the older keyword and caption block some programs still write: its
 fields go into the XMP and the whole block rides in a marker the decoder
 writes back ([IPTC copied into the XMP](#iptc-copied-into-the-xmp)). A JXL has
 no IPTC box of its own, so a JPEG converted lossy gets those fields copied
-into its XMP, and the lossless JPEG archive keeps everything. On top of that,
+into its XMP and its whole IPTC block in the same marker, and the lossless
+JPEG archive keeps everything. On top of that,
 the toolkit adds the few fields below, almost all of them in XMP. This page
 lists every one: what it is, which script writes it, and when it is removed
 again. What a JXL cannot hold at all:
@@ -43,12 +44,28 @@ block, each value where it was and the maker note untouched.
 Recompressed files written by v2.31.1-dev20 or older had the EXIF copied
 tag by tag ([known issues](known_issues.md)).
 
-The encoder, the decoder and the recompressor copy the XMP as **one block**, so
-it keeps namespaces ExifTool can read but not write (SilverFast keeps its IR
-and dust-removal settings in one; a scan decoded without it is no longer
-recognised as having an IR channel). The transcoder's JPEG/PNG outputs copy
-field by field: a block cannot be split across the 64 KB segments of a JPEG.
-Verbatim copies and the `jbrd` container keep every byte.
+The JPEG transcoder does the same on its lossy routes: a JPEG or PNG
+converted to JXL with `--force-convert` gets its source's EXIF block (the
+JPEG's APP1, the PNG's `eXIf`) as stored, maker notes included, and every
+JPEG or PNG it exports from a JXL gets the JXL's block as stored. The only
+EXIF edits of an export (the orientation, the EXIF thumbnail and the sizes
+of a picture turned upright or back into its stored order, a resized copy's
+sizes, the `InteropIndex` of a colour-converted one) are made in that block,
+each value where it was. A block that cannot be read as stored, or that is
+larger than a JPEG's EXIF segment holds (a PNG's or a TIFF's can be), is
+copied tag by tag as before (log line `EXIF copied tag by tag`). Files the
+transcoder wrote with v2.31.1-dev21 or older had the EXIF copied tag by tag
+([known issues](known_issues.md)).
+
+Every script copies the XMP as **one block**, so it keeps namespaces ExifTool
+can read but not write (SilverFast keeps its IR and dust-removal settings in
+one; a scan decoded without it is no longer recognised as having an IR
+channel) and every value as written. A JPEG whose XMP is split into Extended
+XMP segments is put back together in the JXL; an XMP over 64 KB exported
+into a JPEG is copied field by field, which splits it into such segments,
+and so is a packet ExifTool reads but will not edit (a property written
+twice, as some older programs did) (log line `XMP copied by name`). Verbatim copies and the `jbrd` container
+keep every byte.
 
 No field the toolkit writes contains a readable file name, folder, user name
 or computer name. Two of them are hashes of the source's path, so they cover
@@ -166,14 +183,14 @@ which has the details.
 | `jxlphoto-srcsum:<16 hex>` | the same source's **content** (a hash of its bytes) | same as `src` | derivatives |
 | `jxlphoto-origin:<v>` | what the **first** master was made from ² | encoder, transcoder, recompressor; carried by the decoder and derivatives | never |
 | `jxlphoto-orientation:<n>` | the EXIF Orientation of the **JPEG** the photo came from ³ | recompressor; carried by the decoder and the encoder | transcoder |
-| `jxlphoto-iccprofile:<base64>` | the **original ICC profile**, byte for byte ⁴ | encoder, recompressor | decoder, transcoder |
+| `jxlphoto-iccprofile:<base64>` | the **original ICC profile**, byte for byte ⁴ | encoder, recompressor, transcoder (lossy JPEG/PNG → JXL) | decoder, transcoder |
 | `jxlphoto-depth:<8\|16>` | bit depth of the TIFF that was encoded | encoder | decoder |
 | `jxlphoto-mpg:<id>` | the group a page of a split multi-page TIFF belongs to (a hash) | encoder | decoder |
 | `jxlphoto-page:<n>` / `jxlphoto-pages:<n>` | page index / number of pages in the group | encoder | decoder |
 | `jxlphoto-subfiletype:<n>` | the page's TIFF role (e.g. `4` = a scanner's IR/mask page) | encoder | decoder |
 | `jxlphoto-extrasamples:<n>` | what the extra channel is (`0` = e.g. IR, `1`/`2` = alpha) | encoder | decoder |
 | `jxlphoto-scan:raw` / `:final` / `:no` | the TIFF was a **film scan** (`no`: taken for a camera TIFF) ⁵ | encoder | decoder |
-| `jxlphoto-tifftag:…` | a **private TIFF tag** exiftool cannot copy, and the IPTC block ⁶ | encoder | decoder (written back as the tag) |
+| `jxlphoto-tifftag:…` | a **private TIFF tag** exiftool cannot copy, and the IPTC block ⁶ | encoder; the transcoder's lossy JPEG → JXL (the IPTC block only) | decoder (written back as the tag), transcoder |
 | `jxlphoto-droppedpage:…` | a **thumbnail page the encoder left out** of the TIFF ⁷ | encoder | decoder (rebuilt as a page) |
 | `jxlphoto-grayscale` | the page was single-channel grey | encoder | decoder |
 | `jxlphoto-thumb` | the page was the TIFF's embedded thumbnail | encoder | decoder |
@@ -205,7 +222,11 @@ which has the details.
    The encoder writes it when `EMBED_ICC_IN_JXL` is on. The recompressor
    moves it there from an old `CreatorTool`, and writes the target profile on
    an `--output-icc` derivative, or the profile of pixels it re-encoded
-   tagged sRGB.
+   tagged sRGB. The transcoder's lossy JPEG/PNG → JXL writes the source's
+   profile when cjxl did not keep it as an ICC profile (a lossy encode
+   describes sRGB, Display P3, Adobe RGB or a grey gamma in its own terms):
+   a JPEG or PNG exported from that JXL, or a TIFF decoded from it, gets the
+   original profile back.
 5. **`jxlphoto-scan`.** A film scan is recognised by scanner software, an IR
    channel, or no Software tag and no camera EXIF; `raw` or `final` follows
    the encoder's `SCAN_SCOPE`. `no`: a TIFF with neither tag that the encoder
@@ -343,7 +364,10 @@ the whole block in a `jxlphoto-tifftag:33723` marker so the decoder can write
 the identical bytes back. An IPTC block that lives only inside the Photoshop
 image resources (tag 34377; Sony's Edit writes it there) is copied into the XMP
 the same way. The transcoder's lossy JPEG to JXL copies the same fields into
-the XMP too, without the marker (a JPEG has no such tag).
+the XMP too, and keeps its whole IPTC record (the APP13 segment's IIM data)
+in the same `jxlphoto-tifftag:33723` marker: a TIFF decoded from that JXL
+gets it as its IPTC block. A JPEG or PNG exported from it does not (it
+carries the fields in its XMP).
 
 The copy only fills what the XMP lacks: a field (or a list, such as the
 keywords) the XMP already holds is never replaced, and nothing goes into the

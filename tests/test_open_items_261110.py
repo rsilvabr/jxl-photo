@@ -668,9 +668,9 @@ def test_review_minus_m_reaches_exiftool_only_from_the_decoder_with_the_setting(
 @needs_tools
 @pytest.mark.parametrize("fmt", ["jpeg", "png"])
 def test_review_571_a_copy_that_really_fails_stays_an_error(tmp_path, fmt, monkeypatch):
-    """#631's retry is ONE retry, for a JPEG only, after the codec's own
-    EXIF/XMP was removed; a metadata copy that fails again is the file's
-    error and leaves no output behind (#571)."""
+    """A metadata copy that fails is the file's error and leaves no output
+    behind (#571). Round 121: the codec's own EXIF/XMP is always taken out
+    first, so #631's second try is gone: ONE copy, JPEG or PNG."""
     jpg = _jpeg(_folder(tmp_path, "fail_" + fmt) / "DSC_0001 (2).jpg")
     _camera_exif_only(jpg)
     jxl = _jxl_of(tmp_path, jpg)
@@ -678,7 +678,7 @@ def test_review_571_a_copy_that_really_fails_stays_an_error(tmp_path, fmt, monke
     m.setup_logger()
     calls = []
 
-    def failing_copy(src, dst):
+    def failing_copy(src, dst, *a, **k):
         calls.append(Path(dst).name)
         raise RuntimeError("metadata copy failed (exiftool rc=1): simulated")
 
@@ -687,6 +687,6 @@ def test_review_571_a_copy_that_really_fails_stays_an_error(tmp_path, fmt, monke
     res = m.decode_to_image(jxl, out, out, 95, fmt, 8, None, False, True, False)
     assert res[1] == "error", res
     assert "simulated" in res[2], res
-    assert len(calls) == (2 if fmt == "jpeg" else 1), calls
+    assert len(calls) == 1, calls
     assert not out.exists()
     assert not [p for p in jxl.parent.iterdir() if p.suffix in (".tmp", ".jpg", ".png")]

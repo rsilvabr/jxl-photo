@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev21"
+TOOLKIT_VERSION = "2.31.1-dev22"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -839,10 +839,6 @@ def _jpeg_archive_flags():
     this script runs the bare "cjxl" everywhere, so that is the one probed."""
     return ["--jpeg_reconstruction_lfs=0"] if _tool_at_least("cjxl", 0, 13) else []
 
-# #639: cjxl without the EXIF box it would copy from the JPEG (the retry of
-# encode_to_jxl when that copy is malformed and exiftool cannot rewrite it).
-_CJXL_STRIP_EXIF = ["-x", "strip=exif"]
-
 _MIN_EFFECTIVE_DISTANCE = _common._MIN_EFFECTIVE_DISTANCE
 _MIN_EFFECTIVE_DISTANCE_PRE_012 = _common._MIN_EFFECTIVE_DISTANCE_PRE_012
 
@@ -1115,15 +1111,47 @@ def _origin_unread_of(*a, **k): return _common._origin_unread_of(_G, *a, **k)
 _origin_for_output = _common._origin_for_output
 
 
-def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True) -> None:
-    """Best-effort copy of EXIF/XMP/IPTC metadata using exiftool.
+def _meta_kind(path) -> str:
+    """"jxl", "jpeg" or "png": what `path` holds, read from its first bytes
+    (A-020: never the name alone), the name only when they say nothing."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except OSError:
+        head = b""
+    if head[:2] == b"\xff\x0a" or head == b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a":
+        return "jxl"
+    if head[:2] == b"\xff\xd8":
+        return "jpeg"
+    if head[:8] == _PNG_SIGNATURE:
+        return "png"
+    suffix = Path(path).suffix.lower()
+    return "jxl" if suffix in JXL_EXTS else "png" if suffix == ".png" else "jpeg"
 
-    Used for lossy convert paths where cjxl/djxl may not preserve metadata.
+
+def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
+                   extra=(), before_final=None, final_lines=None, name=None) -> None:
+    """Copy the source's EXIF and XMP into a lossy output with exiftool.
+
+    Round 121 (U-12, U-15, U-19, U-20, U-22): the XMP goes in as ONE block
+    (_xmp_copy_args) and the EXIF as the source's block AS STORED, in the
+    LAST command (_ExifPlan), with every other line of that command: the
+    gain-map and Motion Photo XMP removals, the clean-up of the copied
+    tokens, `extra` (the caller's lines; its EXIF edits -- the orientation,
+    the sizes, the Interop clear -- are taken out and made on the block
+    itself) and `final_lines()` (called after `before_final()`, both after
+    the XMP copy: lines that read the output; `name`, the final file's, for
+    the log lines). Nothing is written after
+    that command (ExifTool lays a JXL's Exif box out again at any write and
+    refuses every write after maker notes it cannot parse). A JXL output
+    loses cjxl's copy of the EXIF first (_drop_exif_boxes); a JPEG/PNG
+    output, the codec's (the caller: _drop_jpeg_codec_metadata,
+    _drop_djxl_png_profiles). The EXIF read back must be the block written,
+    else the file's error.
+
     Raises RuntimeError when exiftool fails (#571): the caller turns that into
     an ERROR for the file, so a --delete-source run keeps the source instead
-    of deleting it behind an output that lost its IPTC or its markers — the
-    verdict the encoder and the decoder already give. "No writable tags"
-    (a source without that metadata) is exit 0, a success.
+    of deleting it behind an output that lost its metadata or its markers.
     Also strips the ICC copy the TIFF encoder writes for TIFF round-trips —
     the jxlphoto-iccprofile token in dc:Relation, and the 'ICC:<base64>' blob
     in XMP CreatorTool of files written up to v2.18.x: it bloats delivered
@@ -1131,106 +1159,212 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True) -> None
     """
     if shutil.which(_get_exiftool_cmd()) is None:
         return
+    skind, dkind = _meta_kind(src_path), _meta_kind(dst_path)
+    name = name or Path(dst_path).name
     # #623: out of a JXL whose codestream carries an orientation, the pixels
     # are already turned; the copied EXIF Orientation is reset to 1, and the
     # IFD1 thumbnail and the EXIF dimensions follow the upright pixels (A-036)
     # unless the caller turns them back (`upright` False).
-    _reset = (_orientation_reset_args(src_path, upright=upright)
-              if src_path.suffix.lower() in JXL_EXTS else [])
+    _reset = (_orientation_reset_args(src_path, upright=upright) if skind == "jxl" else [])
+    reset_lines, reset_edits = _exif_edit_args(_reset)
+    extra_lines, extra_edits = _exif_edit_args(list(extra))
     try:
-        # A '%' in the source's name is expanded by -tagsfromfile and the
-        # output got no metadata (#550): copy from a container instead.
         with tempfile.TemporaryDirectory(prefix="jxltr_meta_", dir=TEMP_DIR) as _mt:
-            r_copy = _run_exiftool_argfile(
-                ["-overwrite_original", "-tagsfromfile", _exiftool_source(src_path, _mt),
-                 # ExifByteOrder: the output's EXIF keeps the source's II/MM
-                 # (a new EXIF block is big-endian by default). The EXIF
-                 # VALUES, not their printed form (#684: f/2.83 became f/2.8).
-                 "-exif:all#", "-ExifByteOrder<ExifByteOrder",
-                 # #637: exiftool's "unsafe" tags are copied only when named:
-                 # InteropIndex says which DCF colour space the camera used
-                 # (R98 sRGB, R03 Adobe RGB). decode_to_image clears them
-                 # again on a colour-converted output. (The list: common's
-                 # _EXIF_UNSAFE_TAGS, A-031.)
-                 ] + [f"-{t}" for t in _EXIF_UNSAFE_TAGS] + [
-                 "-xmp:all", "-iptc:all"]
+            if dkind == "jxl":
+                _drop_exif_boxes(dst_path)
+            plan = _ExifPlan(src_path, skind, dst_path, dkind, reset_edits + extra_edits,
+                             _mt, name)
+            plan.run_early()
+            xmp = _xmp_copy_args(src_path, skind, _mt)
+            if xmp:
+                r_copy = _run_exiftool_argfile(["-overwrite_original"] + xmp + [str(dst_path)],
+                                               timeout=EXIFTOOL_TIMEOUT)
+                if (r_copy.returncode != 0 and dkind == "jpeg" and "too large for JPEG segment"
+                        in _without_paths(f"{r_copy.stderr or ''}\n{r_copy.stdout or ''}",
+                                          str(src_path), str(dst_path))):
+                    # An XMP over 64 KB fits no JPEG segment as one block:
+                    # copied by name, which ExifTool splits into Extended XMP.
+                    logger.info(f"XMP copied by name (larger than one JPEG segment holds) | "
+                                f"{name}")
+                    r_copy = _run_exiftool_argfile(
+                        ["-overwrite_original", "-tagsfromfile",
+                         _exiftool_source(src_path, _mt), "-xmp:all", str(dst_path)],
+                        timeout=EXIFTOOL_TIMEOUT)
+                if r_copy.returncode != 0:
+                    raise RuntimeError(f"metadata copy failed (exiftool rc={r_copy.returncode}): "
+                                       f"{_stderr_tail(r_copy.stderr or r_copy.stdout)}")
+            strip = _copied_token_cleanup(skind, dst_path)
+            if before_final is not None:
+                before_final()
+            tail = list(final_lines()) if final_lines is not None else []
+
+            def _last_command():
                 # No output of this path holds an HDR gain map (#641): the
-                # XMP that announces one (Ultra HDR's hdrgm:Version and the
-                # container directory listing a "GainMap" item of N bytes)
-                # must not describe a file that has none. Nor a Motion
-                # Photo's video (rc8, L3).
-                + _GAIN_MAP_XMP_REMOVAL + _MOTION_PHOTO_XMP_REMOVAL
-                + _reset + [str(dst_path)],
-                timeout=EXIFTOOL_TIMEOUT
-            )
-        if r_copy.returncode != 0:
-            raise RuntimeError(f"metadata copy failed (exiftool rc={r_copy.returncode}): "
-                               f"{_stderr_tail(r_copy.stderr or r_copy.stdout)}")
-        # Strip the ICC copy: jxlphoto-iccprofile tokens from dc:Relation,
-        # ICC:<base64> segments from CreatorTool (same logic as the TIFF
-        # decoder's cleanup_xmp_icc) — one read, one write. A read that
-        # fails raises: the token would stay in the delivered file.
-        content, _toks = _read_creator_and_relation(dst_path)
-        # A JPEG/PNG also drops the TIFF tags a master carries for the
-        # decoder (jxlphoto-tifftag: the IPTC and Photoshop blocks, a
-        # scanner's private tags): only a JXL -> TIFF decode reads them, and
-        # they are up to 8 KB of hex per tag in a file meant to be light.
-        # An inherited pixel record (L2: the source's own, when the source is
-        # an export) never rides into an output, in either direction.
-        # Round 115: a JXL's integrity record names THAT codestream: never
-        # into an export, and a JXL made here gets its own
-        # (_write_converted_metadata).
-        _drop = (ICC_PROFILE_PREFIX, ORIENTATION_PREFIX, PIXSUM_PREFIX, CODESUM_PREFIX)
-        if src_path.suffix.lower() in JXL_EXTS:
-            # A-026: the record of a thumbnail page left out of the master
-            # follows the jxlphoto-tifftag rule (a TIFF decode reads it).
-            _drop += (TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX)
-        strip = ["-XMP-dc:Relation-=" + _argfile_safe(t)
-                 for t in dict.fromkeys(_toks)
-                 if t.startswith(_drop)]
-        if "ICC:" in content:
-            content = content.strip()
-            # Blob is bounded: base64 chars only up to the next pipe or EOL,
-            # so a trailing " | Real App" segment is never eaten.
-            clean = re.sub(r'ICC:[A-Za-z0-9+/=]+(?=\s*(\||$))', '', content, flags=re.MULTILINE).strip()
-            if 'ICC:' in clean and '|' not in content:
-                # No pipe separators: the lookahead could not fire, but a
-                # long base64 blob is unambiguous (real words are never
-                # 64+ base64 chars).
-                clean = re.sub(r'ICC:[A-Za-z0-9+/=]{64,}', '', clean).strip()
-            clean = re.sub(r'\s*\|\s*$', '', clean).strip()   # trailing pipe
-            clean = re.sub(r'^\s*\|\s*', '', clean).strip()   # leading pipe
-            clean = re.sub(r'\s*\|\s*\|\s*', ' | ', clean)    # doubled pipe
-            # When the blob was the WHOLE CreatorTool (the common case:
-            # encoder writes bare "ICC:<b64>" when the source had no
-            # CreatorTool of its own), rewriting is still required —
-            # otherwise the blob survives intact.
-            if not clean:
-                clean = "jxl_jpeg_transcoder"
-            # _argfile_safe like every other CreatorTool write in the
-            # toolkit: an argfile is one argument per LINE, so a
-            # multi-line CreatorTool copied from another program would
-            # split into several bogus arguments here.
-            strip.append(f"-XMP-xmp:CreatorTool={_argfile_safe(clean)}")
-        if strip:
-            r_strip = _run_exiftool_argfile(
-                ["-overwrite_original"] + strip + [str(dst_path)],
-                timeout=EXIFTOOL_TIMEOUT
-            )
-            if r_strip.returncode != 0:
-                raise RuntimeError(
-                    f"ICC-copy cleanup failed (exiftool rc={r_strip.returncode}): "
-                    f"{_stderr_tail(r_strip.stderr or r_strip.stdout)}")
+                # XMP that announces one must not describe a file that has
+                # none. Nor a Motion Photo's video (rc8, L3).
+                return (["-overwrite_original", "-api", "Compress=0", "-api", "NoMandatory=1"]
+                        + _GAIN_MAP_XMP_REMOVAL + _MOTION_PHOTO_XMP_REMOVAL
+                        + reset_lines + strip + extra_lines + tail
+                        + plan.final_args() + [str(dst_path)])
+
+            def _run_last():
+                r = _run_exiftool_argfile(_last_command(), timeout=EXIFTOOL_TIMEOUT)
+                if r.returncode != 0 and plan.refused(r):
+                    r = _run_exiftool_argfile(_last_command(), timeout=EXIFTOOL_TIMEOUT)
+                if r.returncode != 0:
+                    raise RuntimeError(f"metadata write failed (exiftool rc={r.returncode}): "
+                                       f"{_stderr_tail(r.stderr or r.stdout)}")
+                return r
+
+            r = _run_last()
+            skipped = _xmp_edits_skipped(r, src_path, dst_path)
+            if xmp and skipped:
+                # ExifTool reads such a packet without a word but will not
+                # edit it ("[Minor] Duplicate XMP property": the whole XMP
+                # write of the command is left out, exit 0): copied by name
+                # instead -- the packet ExifTool writes itself, dev21's copy
+                # -- and every XMP edit made again.
+                logger.info(f"XMP copied by name (ExifTool would not edit the block: "
+                            f"{skipped}) | {name}")
+                r_copy = _run_exiftool_argfile(
+                    ["-overwrite_original", "-XMP=", "-tagsfromfile",
+                     _exiftool_source(src_path, _mt), "-xmp:all", str(dst_path)],
+                    timeout=EXIFTOOL_TIMEOUT)
+                if r_copy.returncode != 0:
+                    raise RuntimeError(f"metadata copy failed (exiftool rc={r_copy.returncode}): "
+                                       f"{_stderr_tail(r_copy.stderr or r_copy.stdout)}")
+                strip = _copied_token_cleanup(skind, dst_path)
+                if before_final is not None:
+                    before_final()
+                tail = list(final_lines()) if final_lines is not None else []
+                r = _run_last()
+                skipped = _xmp_edits_skipped(r, src_path, dst_path)
+            if skipped:
+                raise RuntimeError(f"metadata write failed: ExifTool left the XMP edits out "
+                                   f"({skipped})")
+            plan.check(dkind)
     except RuntimeError:
         raise
     except Exception as e:
         raise RuntimeError(f"metadata copy failed: {e}") from e
 
+
+def _xmp_edits_skipped(r, *paths) -> str:
+    """ExifTool's warning when a write left the file's XMP out ('' if none):
+    a "[Minor]" problem of the packet it would rewrite (a duplicated
+    property) makes it skip the whole XMP write of that command, with exit
+    0 and the other groups written. Judged without `paths` (A-1)."""
+    text = _without_paths((getattr(r, "stderr", "") or "") + "\n"
+                          + (getattr(r, "stdout", "") or ""),
+                          *(str(p) for p in paths))
+    for line in text.splitlines():
+        if re.search(r"\[minor\]", line, re.IGNORECASE) and "XMP" in line:
+            return line.strip().removeprefix("Warning:").strip()[:200]
+    return ""
+
+
+def _copied_token_cleanup(skind: str, dst_path: Path) -> list:
+    """The lines that take the copied toolkit tokens out of an output's
+    dc:Relation and the old ICC blob out of its CreatorTool (same logic as
+    the TIFF decoder's cleanup_xmp_icc), read from the output after the XMP
+    copy. A read that fails raises: the token would stay in the file."""
+    content, _toks = _read_creator_and_relation(dst_path)
+    # A JPEG/PNG also drops the TIFF tags a master carries for the
+    # decoder (jxlphoto-tifftag: the IPTC and Photoshop blocks, a
+    # scanner's private tags): only a JXL -> TIFF decode reads them, and
+    # they are up to 8 KB of hex per tag in a file meant to be light.
+    # An inherited pixel record (L2: the source's own, when the source is
+    # an export) never rides into an output, in either direction.
+    # Round 115: a JXL's integrity record names THAT codestream: never
+    # into an export, and a JXL made here gets its own
+    # (_write_converted_metadata).
+    _drop = (ICC_PROFILE_PREFIX, ORIENTATION_PREFIX, PIXSUM_PREFIX, CODESUM_PREFIX)
+    if skind == "jxl":
+        # A-026: the record of a thumbnail page left out of the master
+        # follows the jxlphoto-tifftag rule (a TIFF decode reads it).
+        _drop += (TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX)
+    strip = ["-XMP-dc:Relation-=" + _argfile_safe(t)
+             for t in dict.fromkeys(_toks)
+             if t.startswith(_drop)]
+    if "ICC:" in content:
+        content = content.strip()
+        # Blob is bounded: base64 chars only up to the next pipe or EOL,
+        # so a trailing " | Real App" segment is never eaten.
+        clean = re.sub(r'ICC:[A-Za-z0-9+/=]+(?=\s*(\||$))', '', content, flags=re.MULTILINE).strip()
+        if 'ICC:' in clean and '|' not in content:
+            # No pipe separators: the lookahead could not fire, but a
+            # long base64 blob is unambiguous (real words are never
+            # 64+ base64 chars).
+            clean = re.sub(r'ICC:[A-Za-z0-9+/=]{64,}', '', clean).strip()
+        clean = re.sub(r'\s*\|\s*$', '', clean).strip()   # trailing pipe
+        clean = re.sub(r'^\s*\|\s*', '', clean).strip()   # leading pipe
+        clean = re.sub(r'\s*\|\s*\|\s*', ' | ', clean)    # doubled pipe
+        # When the blob was the WHOLE CreatorTool (the common case:
+        # encoder writes bare "ICC:<b64>" when the source had no
+        # CreatorTool of its own), rewriting is still required —
+        # otherwise the blob survives intact.
+        if not clean:
+            clean = "jxl_jpeg_transcoder"
+        # _argfile_safe like every other CreatorTool write in the
+        # toolkit: an argfile is one argument per LINE, so a
+        # multi-line CreatorTool copied from another program would
+        # split into several bogus arguments here.
+        strip.append(f"-XMP-xmp:CreatorTool={_argfile_safe(clean)}")
+    return strip
+
+
+def _iptc_token_lines(src_path: Path, skind: str) -> list:
+    """Round 121 (U-20): a JPEG's IPTC record (the IIM stream of its APP13
+    "Photoshop 3.0" resource 0x0404) as the token the TIFF encoder writes,
+    `jxlphoto-tifftag:33723:7:<hex>`: a JXL has no IPTC box, and the fill
+    into the XMP (_iptc_fill_into_xmp) carries only the fields it knows. The
+    decoder writes it back as a TIFF's IPTC tag; a JPEG/PNG export drops it
+    (#646). [] for a PNG, a JPEG without IPTC, or one whose segments cannot
+    be read (an INFO line: dev21 carried none either)."""
+    if skind != "jpeg":
+        return []
+    try:
+        segs = _common._jpeg_app_segments(str(src_path))
+    except (_common._RawTiffError, OSError) as e:
+        logger.info(f"IPTC block not carried (the JPEG's segments could not be read: {e}) | "
+                    f"{Path(src_path).name}")
+        return []
+    head = b"Photoshop 3.0\x00"
+    body = b"".join(p[len(head):] for m, p in segs if m == 0xED and p.startswith(head))
+    iim = b"".join(pl for rid, pl in _common._irb_resources(body) if rid == 0x0404)
+    return [f"-XMP-dc:Relation+={TIFFTAG_PREFIX}33723:7:{iim.hex()}"] if iim else []
+
+
+def _icc_token_lines(src_path: Path, skind: str, write_path: Path) -> list:
+    """Round 121 (U-25): the source's ICC profile, byte for byte, as the
+    `jxlphoto-iccprofile` token, when cjxl did not keep it as a blob (a lossy
+    encode turns most profiles -- sRGB, Display P3, Adobe RGB, a grey gamma
+    -- into its own colour description): an export then gets the original
+    profile back (_relabel_with_carried_icc), and so does a TIFF decode. []
+    when the source has none, the JXL keeps the blob, or either cannot be
+    read (an INFO line: dev21 carried none either)."""
+    if skind not in ("jpeg", "png"):
+        return []
+    try:
+        icc = _common._side_icc(skind, str(src_path), None, None, None)
+    except (_common._RawTiffError, OSError, ValueError, zlib.error) as e:
+        logger.info(f"ICC profile not carried (the source's could not be read: {e}) | "
+                    f"{Path(src_path).name}")
+        return []
+    if not icc:
+        return []
+    fields = _header_fields(write_path)
+    if not fields or fields.get("icc") is not False:
+        return []
+    return ["-XMP-dc:Relation+=" + _icc_profile_token(icc)]
+
+
 def _write_converted_metadata(src_path: Path, write_path: Path,
-                              distance=None, effort=None) -> None:
-    """The metadata of a lossy JPEG/PNG -> JXL: the copy from the source, then
-    the provenance, origin and History lines (never into a jbrd container: the
-    caller checks). RuntimeError when exiftool fails either call (#571).
+                              distance=None, effort=None, name=None) -> None:
+    """The metadata of a lossy JPEG/PNG -> JXL: the copy from the source with
+    the provenance, origin and History lines in its LAST command (never into
+    a jbrd container: the caller checks). RuntimeError when exiftool fails
+    (#571).
 
     The History entry ends with the encode record (A-037, the owner's
     decision #24): "gen=1 | cjxl d=<distance> e=<effort>", the record the
@@ -1240,26 +1374,31 @@ def _write_converted_metadata(src_path: Path, write_path: Path,
 
     Round 115 (U-04): the JXL's integrity record (jxlphoto-codesum) rides
     with the provenance pair, from the codestream cjxl wrote (read here,
-    before any write: ExifTool never changes those bytes)."""
+    before any write: ExifTool never changes those bytes).
+
+    Round 121: the EXIF is the source's block as stored, the XMP one block
+    (_copy_metadata); the IPTC record rides as a token (_iptc_token_lines),
+    and the ICC profile when cjxl did not keep it (_icc_token_lines)."""
     codesum = _codesum_token(write_path)
     if codesum is None:
         raise RuntimeError("the JXL cjxl wrote could not be read back whole for its "
                            "integrity record")
-    _copy_metadata(src_path, write_path)
-    _iptc_fill_into_xmp(src_path, write_path)            # A-035
+    skind = _meta_kind(src_path)
     record = ("" if distance is None or effort is None
               else _append_encode_entry("", distance, effort)[0])
-    r_prov = _run_exiftool_argfile(
-        ["-overwrite_original"] + _inherited_marker_removal_lines(write_path)
-        + _provenance_marker_args(src_path)
-        + _origin_marker_lines(src_path)
-        + ["-XMP-dc:Relation+=" + codesum]
-        + _history_args("converted", src_path, write_path, record=record, codec="cjxl")
-        + [str(write_path)], timeout=EXIFTOOL_TIMEOUT)
-    if r_prov.returncode != 0:
-        raise RuntimeError(
-            f"provenance/history write failed (exiftool rc={r_prov.returncode}): "
-            f"{_stderr_tail(r_prov.stderr or r_prov.stdout)}")
+    tokens = (["-XMP-dc:Relation+=" + codesum] + _iptc_token_lines(src_path, skind)
+              + _icc_token_lines(src_path, skind, write_path))
+    _copy_metadata(
+        src_path, write_path,
+        before_final=lambda: _iptc_fill_into_xmp(src_path, write_path),     # A-035
+        final_lines=lambda: (
+            _inherited_marker_removal_lines(write_path)
+            + _provenance_marker_args(src_path)
+            + _origin_marker_lines(src_path)
+            + tokens
+            + _history_args("converted", src_path, write_path, record=record,
+                            codec="cjxl")),
+        name=name)
 
 
 _iptc_fill_args = _common._iptc_fill_args
@@ -1347,8 +1486,8 @@ def _exif_tag_count(path: Path):
 
 
 def _verify_exif_kept(src_path: Path, out_path: Path) -> None:
-    """Fail closed after the #639 retry: a source that has EXIF must leave a
-    JXL that has some. An output that lost it all is `METADATA PARTIAL`, an
+    """Fail closed after a tag-by-tag EXIF copy (round 121's fallback, once
+    #639's retry): a source that has EXIF must leave an output that has some. An output that lost it all is `METADATA PARTIAL`, an
     error for the file, so --delete-source can never remove a JPEG whose EXIF
     did not arrive. Cannot read either file = cannot tell = error."""
     n_src = _exif_tag_count(src_path)
@@ -1372,6 +1511,256 @@ def _with_makernote_hint(message: str, paths=()) -> str:
                 "lossy conversion cannot add its markers to it. --force-transcode "
                 "(lossless, bit-exact) keeps the JPEG's EXIF as it is")
     return message
+
+
+# --- Round 121: the EXIF and the XMP as stored ---------------------------------
+# U-12, U-15, U-19, U-20, U-22 (the cross-review's C-1 to C-4c): the lossy
+# JPEG/PNG -> JXL and the JXL -> JPEG/PNG exports copied the EXIF tag by tag
+# (`-exif:all#`) and the XMP by name (`-xmp:all`). ExifTool's writer rebuilt
+# the maker notes (a Nikon's ContrastCurve and preview gone), invented the
+# tags it calls mandatory, rewrote rationals and XMP values (exif:FNumber
+# 283/100 -> 2.83), moved Camera Raw's properties into another namespace and
+# left out every namespace it does not know. Now the EXIF is the source's
+# block AS STORED (read in Python, written with `-Exif<=`, the plan's M1) and
+# the XMP its packet (`-XMP`, one block): measured with ExifTool 13.59, the
+# block written in the output's LAST metadata command together with its XMP
+# edits lands byte for byte in a JXL, a JPEG and a PNG -- and ExifTool, which
+# lays a JXL's Exif box out again at any later write (round 120) and refuses
+# every write after maker notes it cannot parse, never writes after it.
+_drop_exif_boxes = _common._drop_exif_boxes
+_header_fields = _common._header_fields
+_icc_profile_token = _common._icc_profile_token
+
+
+def _xmp_block_args(*a, **k): return _common._xmp_block_args(_G, *a, **k)
+
+
+_exif_edits_of = _common._exif_edits_of
+_exif_edit_args = _common._exif_edit_args
+_INTEROP_CLEAR_ARGS = _common._INTEROP_CLEAR_ARGS
+_EXIF_BLOCK_JPEG_MAX = _common._EXIF_BLOCK_JPEG_MAX
+_XMP_STD_SIG = b"http://ns.adobe.com/xap/1.0/\x00"
+_XMP_EXT_SIG = b"http://ns.adobe.com/xmp/extension/\x00"
+
+
+def _source_exif_blob(src_path: Path, kind: str) -> tuple:
+    """(block, why) of `src_path` ("jpeg", "png" or "jxl"): (bytes, None) =
+    its EXIF block as stored (TIFF header first); (None, None) = it holds
+    none; (None, why) = it cannot be read as stored (a segment or chunk the
+    Python walk refuses, a Brotli box ExifTool could not open, content with
+    no TIFF header) -- the caller then copies it tag by tag, as dev21 did:
+    never "no EXIF". A file that cannot be opened raises RuntimeError."""
+    try:
+        blob = _common._exif_blob_of(_G, str(src_path), kind)
+    except OSError as e:
+        raise RuntimeError(f"the source's EXIF could not be read ({e})") from e
+    except _common._RawTiffError as e:
+        return None, f"its EXIF could not be read as stored: {e}"
+    if not blob:
+        return None, None
+    if blob[:2] not in (b"II", b"MM"):
+        return None, "its EXIF holds no TIFF header"
+    return bytes(blob), None
+
+
+def _exif_tag_copy_args(src_path: Path, tmp_dir) -> list:
+    """The old EXIF copy, tag by tag (dev21's _copy_metadata), now the
+    fallback only: the values, not their printed form (#684), the byte order,
+    the "unsafe" tags by name (#637, A-031). Its command carries `-api
+    NoMandatory=1` (round 121: no invented tag)."""
+    return (["-tagsfromfile", _exiftool_source(src_path, tmp_dir),
+             "-exif:all#", "-ExifByteOrder<ExifByteOrder"]
+            + [f"-{t}" for t in _EXIF_UNSAFE_TAGS])
+
+
+class _ExifPlan:
+    """How one output gets its EXIF (round 121), decided before its metadata
+    commands run:
+    - "none": the source holds no EXIF; `edits` (ExifTool arguments) run in
+      the last command as before;
+    - "block": the source's block, the edits made on it in Python
+      (_exif_block_edited: append only, every byte of it where it was), is
+      the `-Exif<=` of the last command; `expect` is what the output must
+      hold after it (read back);
+    - "early": an edit _exif_edits_of does not know, or a block that cannot
+      be edited: the block is written first (`early`), ExifTool's edits ride
+      in the last command (an INFO line);
+    - "tags": the block cannot be used (cannot be read as stored, too large
+      for one JPEG segment, refused by ExifTool): the old tag copy with the
+      edits after it, in the last command (an INFO line), and the output is
+      checked to hold EXIF (_verify_exif_kept)."""
+
+    def __init__(self, src_path, src_kind, dst_path, dst_kind, edits, tmp_dir, name):
+        self.src, self.dst, self.tmp, self.name = Path(src_path), Path(dst_path), tmp_dir, name
+        self.edits = list(edits)
+        self.expect = None
+        self.early = None
+        blob, why = _source_exif_blob(self.src, src_kind)
+        if blob is None and why is None:
+            self.route = "none"
+            return
+        if blob is not None and dst_kind == "jpeg" and len(blob) > _EXIF_BLOCK_JPEG_MAX:
+            why = (f"its EXIF block ({len(blob)} bytes) is larger than one JPEG segment "
+                   f"holds ({_EXIF_BLOCK_JPEG_MAX})")
+        if why:
+            self._tags(why)
+            return
+        known, other = _exif_edits_of(self.edits + [str(self.dst)])
+        if not other and known:
+            try:
+                blob = _common._exif_block_edited(blob, **known)
+            except _common._RawTiffError as e:
+                other = [f"its directories could not be edited: {e}"]
+        if other:
+            self.route = "early"
+            self.early = (["-overwrite_original", "-api", "Compress=0",
+                           "-api", "NoMandatory=1", self._block_arg(blob), str(self.dst)])
+            logger.info(f"EXIF edited by ExifTool after the block ({len(other)} edit(s) not "
+                        f"made on the block itself) | {name}")
+            return
+        self.route = "block"
+        self.expect = blob
+        self._arg = self._block_arg(blob)
+
+    def _block_arg(self, blob):
+        # A fixed name in the run's temp folder: ExifTool expands a '%' in a
+        # `<=` name (#550), and that folder never holds one (JP-22).
+        path = Path(self.tmp) / "src.exif.bin"
+        path.write_bytes(blob)
+        return f"-Exif<={path}"
+
+    def _tags(self, why):
+        self.route = "tags"
+        self.expect = None
+        logger.info(f"EXIF copied tag by tag ({why}) | {self.name}")
+
+    def final_args(self) -> list:
+        """The EXIF part of the output's last metadata command (its options
+        `-api Compress=0 -api NoMandatory=1` are the caller's)."""
+        if self.route == "block":
+            return [self._arg]
+        if self.route == "tags":
+            return _exif_tag_copy_args(self.src, self.tmp) + self.edits
+        return list(self.edits)
+
+    def run_early(self):
+        """The block of the "early" route, before every other write; a block
+        ExifTool refuses turns this plan into the tag copy."""
+        if self.route != "early":
+            return
+        r = _run_exiftool_argfile(self.early, timeout=EXIFTOOL_TIMEOUT)
+        if r.returncode != 0:
+            self._tags(f"ExifTool refused the block: {_stderr_tail(r.stderr or r.stdout)}")
+
+    def refused(self, r) -> bool:
+        """After the last command failed: was the block in it? Then the plan
+        turns into the tag copy (the caller runs the command again once)."""
+        if self.route != "block":
+            return False
+        self._tags(f"ExifTool refused the block: {_stderr_tail(r.stderr or r.stdout)}")
+        return True
+
+    def check(self, kind):
+        """After the last command: the block read back from the output is the
+        one written (route "block"), or the output holds EXIF when the source
+        did (route "tags"). Raises RuntimeError: the file's error."""
+        if self.route == "block":
+            try:
+                got = _common._exif_blob_of(_G, str(self.dst), kind)
+            except (_common._RawTiffError, OSError) as e:
+                raise RuntimeError(f"METADATA PARTIAL: the output's EXIF could not be read "
+                                   f"back ({e})") from None
+            if got != self.expect:
+                raise RuntimeError("METADATA PARTIAL: the EXIF block did not reach the "
+                                   "output as written")
+        elif self.route == "tags":
+            _verify_exif_kept(self.src, self.dst)
+
+
+def _jpeg_xmp_merged(path: Path):
+    """The XMP of a JPEG whose packet has an extension (Adobe's Extended XMP:
+    APP1 "http://ns.adobe.com/xmp/extension/" segments, the GUID = the MD5 of
+    the extension, xmpNote:HasExtendedXMP in the main packet), as ONE packet
+    for a JXL, which holds the whole XMP in one box: the main packet as
+    stored, its HasExtendedXMP taken out (the fields it pointed to are now
+    here; _STRUCTURE_KEYS) and the extension's rdf:Description elements put
+    in its rdf:RDF, byte for byte. None when the JPEG has no extension.
+    RuntimeError when it has one that cannot be put together (chunks
+    missing, another MD5, a prefix the extension declares outside its
+    rdf:Description elements): the caller copies the XMP by name then, as
+    dev21 did. Measured (ExifTool 13.59): the `-XMP` block of such a JPEG is
+    its main packet only (a Pixel's HDR+ maker note, 84 800 bytes, was left
+    out), `-xmp:all` carried it but renamed hdrgm:Version crs:Version."""
+    segs = _common._jpeg_app_segments(path)
+    main = next((p[len(_XMP_STD_SIG):] for m, p in segs
+                 if m == 0xE1 and p.startswith(_XMP_STD_SIG)), None)
+    ext = [p[len(_XMP_EXT_SIG):] for m, p in segs if m == 0xE1 and p.startswith(_XMP_EXT_SIG)]
+    if not ext:
+        return None
+    if main is None:
+        raise RuntimeError("extended XMP without its main packet")
+    guid = re.search(rb"HasExtendedXMP(?:\s*=\s*[\"']|>)\s*([0-9A-Fa-f]{32})", main)
+    if not guid:
+        raise RuntimeError("extended XMP whose main packet does not name it")
+    guid = guid.group(1).upper()
+    full = None
+    have = set()
+    for p in ext:
+        if len(p) < 40 or p[:32].upper() != guid:
+            continue
+        total, offset = struct.unpack(">II", p[32:40])
+        if full is None:
+            full = bytearray(total)
+        if len(full) != total or offset + len(p) - 40 > total:
+            raise RuntimeError("extended XMP chunks of another length")
+        full[offset:offset + len(p) - 40] = p[40:]
+        have.update(range(offset, offset + len(p) - 40))
+    if full is None or len(have) != len(full):
+        raise RuntimeError("extended XMP with chunks missing")
+    if hashlib.md5(bytes(full)).hexdigest().upper().encode() != guid:
+        raise RuntimeError("extended XMP whose MD5 is not its GUID")
+    m_rdf = re.search(rb"<rdf:RDF\b[^>]*>(.*)</rdf:RDF\s*>", bytes(full), re.S)
+    if not m_rdf:
+        raise RuntimeError("extended XMP without rdf:RDF")
+    body = m_rdf.group(1)
+    # Every prefix the moved elements use must be declared inside them (an
+    # Adobe toolkit declares each on its rdf:Description); else no merge.
+    used = set(re.findall(rb"<\s*/?\s*([A-Za-z_][\w.-]*):", body))
+    used |= set(re.findall(rb"\s([A-Za-z_][\w.-]*):[\w.-]+\s*=", body))
+    declared = set(re.findall(rb"xmlns:([A-Za-z_][\w.-]*)\s*=", body))
+    if used - declared - {b"rdf", b"xml", b"xmlns"}:
+        raise RuntimeError("extended XMP whose prefixes are declared outside its "
+                           "rdf:Description elements")
+    end = main.rfind(b"</rdf:RDF>")
+    if end < 0:
+        raise RuntimeError("an XMP packet without </rdf:RDF>")
+    merged = main[:end] + body + main[end:]
+    merged = re.sub(rb"\s+xmpNote:HasExtendedXMP\s*=\s*[\"'][0-9A-Fa-f]{32}[\"']", b"",
+                    merged)
+    merged = re.sub(rb"<xmpNote:HasExtendedXMP>\s*[0-9A-Fa-f]{32}\s*</xmpNote:HasExtendedXMP>",
+                    b"", merged)
+    return merged
+
+
+def _xmp_copy_args(src_path: Path, src_kind: str, tmp_dir) -> list:
+    """The exiftool arguments that copy the source's XMP into an output as
+    ONE block (round 121, U-15): its packet as stored, ExifTool adding only
+    the xpacket wrapper (measured); a JPEG's Extended XMP put together with
+    it for a JXL (_jpeg_xmp_merged). A '%' in the source's name goes through
+    a file of the packet (_xmp_block_args, #550). A JPEG whose extension
+    cannot be put together keeps dev21's copy by name (an INFO line)."""
+    if src_kind == "jpeg":
+        try:
+            merged = _jpeg_xmp_merged(src_path)
+        except (RuntimeError, _common._RawTiffError, OSError, struct.error) as e:
+            logger.info(f"XMP copied by name (its Extended XMP could not be put together: "
+                        f"{e}) | {src_path.name}")
+            return ["-tagsfromfile", _exiftool_source(src_path, tmp_dir), "-xmp:all"]
+        if merged is not None:
+            path = Path(tmp_dir) / "src.xmp"
+            path.write_bytes(merged)
+            return [f"-XMP<={path}"]
+    return _xmp_block_args(src_path, tmp_dir)
 
 
 # --------------------------------------------─
@@ -5510,49 +5899,16 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
                                "cannot tell whether it is a lossless archive")
         if not _jb_written:
             try:
-                _write_converted_metadata(src_path, write_path, distance, effort)
+                _write_converted_metadata(src_path, write_path, distance, effort,
+                                          name=final_path.name)
             except RuntimeError as _e_meta:
-                # #639: cjxl copied the JPEG's EXIF into the container as a
-                # block, and when that EXIF is malformed (a broken IFD1) exiftool
-                # refuses every later write to the file. One retry: the file is
-                # encoded again without that copy and the EXIF comes fresh from
-                # the JPEG through exiftool. A second failure is the file's
-                # error; never `-m` (#571), nothing is deleted.
-                if not is_jpeg_input:
-                    raise
-                # cjxl keeps a JPEG's EXIF Orientation in the CODESTREAM, and
-                # `-x strip=exif` drops it with the EXIF: the retried JXL of a
-                # rotated JPEG would show the picture sideways in a JXL viewer
-                # (its Exif box would still say "Rotate 90 CW"). The first
-                # encode still has the codestream orientation: a rotated JPEG
-                # is not retried (review of #639). Only a PROVEN upright
-                # first encode is retried: an orientation that cannot be read
-                # is "cannot tell", not "upright" (second review).
-                _o_first = _jxl_orientation(write_path)
-                if _o_first != 1:
-                    _how = (f"the JPEG is rotated (EXIF Orientation {_o_first})"
-                            if _o_first in _UNROTATE_MAGICK else
-                            "the orientation of the first encode could not be read")
-                    raise RuntimeError(
-                        f"{_e_meta} | {_how} and its EXIF is malformed; a second encode "
-                        f"without that EXIF would lose the rotation. "
-                        f"--force-transcode (lossless, bit-exact) keeps both") from None
-                logger.info(f"  >metadata copied again without the EXIF the codec "
-                            f"wrote | {src_path.name} | first try: {_e_meta}")
-                _delete_partial_if_written(write_path, final_path, _pre_identity)
-                r = _run_captured(cmd + _CJXL_STRIP_EXIF, CODEC_TIMEOUT)
-                if r.returncode != 0:
-                    raise RuntimeError(f"cjxl: {_stderr_tail(r.stderr)}")
-                _said = _codec_damage_warning(r.stderr)
-                if _said:
-                    raise RuntimeError(f"the image is damaged or cut short (cjxl: "
-                                       f"{_said}) -- not converted")
-                try:
-                    _write_converted_metadata(src_path, write_path, distance, effort)
-                    _verify_exif_kept(src_path, write_path)
-                except RuntimeError as _e_retry:
-                    raise RuntimeError(_with_makernote_hint(
-                        str(_e_retry), (src_path, write_path, final_path))) from None
+                # Round 121: the EXIF is written as stored, last, and cjxl's
+                # copy of it is taken out first, so a malformed EXIF (a broken
+                # IFD1, #639) no longer stops the writes before it: the
+                # second encode without that copy is gone. A failure is the
+                # file's error; never `-m` (#571), nothing is deleted.
+                raise RuntimeError(_with_makernote_hint(
+                    str(_e_meta), (src_path, write_path, final_path))) from None
             _pixel_reencode = is_jpeg_input
 
         # Reorder boxes for IrfanView compatibility — must be the LAST mutation,
@@ -5751,20 +6107,23 @@ def _stored_size_args(jxl_path, unrot, out_path) -> list:
     EXIF, copied as they are (nothing to do, no read). A recompressed copy
     (the jxlphoto-orientation token) is upright, and since 2.31.1-dev10 its
     EXIF sizes are the upright image's — one written before still has the
-    stored ones, so the copied tags are READ in the output: swapped only when
+    stored ones, so the tags the output gets are READ: swapped only when
     both are there and lie across the pixels (640x480 pixels, 480x640 in the
     EXIF). Quarter turns only (5-8). A read that fails changes nothing: the
-    picture is right either way."""
+    picture is right either way. Round 121: read in the JXL (the EXIF the
+    output gets is its block, as stored, written after this is decided) and
+    the output's pixel size in the output, one exiftool command."""
     if not unrot or unrot < 5 or _jxl_orientation(jxl_path) in _UNROTATE_MAGICK:
         return []
     try:
         r = _run_exiftool_argfile(
             ["-j", "-ExifIFD:ExifImageWidth#", "-ExifIFD:ExifImageHeight#",
-             "-File:ImageWidth", "-File:ImageHeight", str(out_path)],
+             "-File:ImageWidth", "-File:ImageHeight", str(jxl_path), str(out_path)],
             timeout=EXIFTOOL_TIMEOUT)
-        d = json.loads(r.stdout)[0] if r.returncode == 0 and r.stdout else {}
+        entries = json.loads(r.stdout) if r.returncode == 0 and r.stdout else []
+        d, o = entries[0], entries[1]
         ew, eh = int(d["ExifImageWidth"]), int(d["ExifImageHeight"])
-        pw, ph = int(d["ImageWidth"]), int(d["ImageHeight"])
+        pw, ph = int(o["ImageWidth"]), int(o["ImageHeight"])
     except Exception:
         return []
     if ew != eh and pw != ph and (ew > eh) != (pw > ph):
@@ -6261,7 +6620,9 @@ def _drop_djxl_png_profiles(path: Path) -> bool:
     fails on a PNG that holds such an EXIF chunk and no XMP one (`IFD0 pointer
     references previous IFD0 directory`), and a PNG it could write kept two
     EXIF blocks. The metadata copy from the JXL then writes one standard eXIf
-    and one XMP. Temp beside the file + os.replace. True when a chunk went."""
+    and one XMP. Round 121: a standard eXIf chunk goes too -- the JXL's own
+    block, as stored, replaces it (_copy_metadata). Temp beside the file +
+    os.replace. True when a chunk went."""
     path = Path(path)
     found = False
     with open(path, "rb") as f:
@@ -6273,7 +6634,7 @@ def _drop_djxl_png_profiles(path: Path) -> bool:
                 break
             n, name = struct.unpack(">I", head[:4])[0], head[4:8]
             key = f.read(min(n, 32)) if name in _PNG_TEXT_CHUNKS else b""
-            found = key.startswith(_DJXL_PNG_PROFILES)
+            found = key.startswith(_DJXL_PNG_PROFILES) or name == b"eXIf"
             f.seek(n + 4 - len(key), 1)
     if not found:
         return False
@@ -6287,7 +6648,7 @@ def _drop_djxl_png_profiles(path: Path) -> bool:
                     break
                 n, name = struct.unpack(">I", head[:4])[0], head[4:8]
                 key = src.read(min(n, 32)) if name in _PNG_TEXT_CHUNKS else b""
-                if key.startswith(_DJXL_PNG_PROFILES):
+                if key.startswith(_DJXL_PNG_PROFILES) or name == b"eXIf":
                     src.seek(n + 4 - len(key), 1)
                     continue
                 dst.write(head + key)
@@ -8737,76 +9098,69 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
                 logger.debug(f"djxl did not report the colour spaces — output "
                              f"kept as decoded | {jxl_path.name}")
 
-        # Preserve EXIF/XMP/IPTC metadata that djxl/ImageMagick may drop. A
-        # derivative gets the provenance markers REMOVED in the same breath
-        # (trap A7: a 2048 px JPEG must never prove the master is archived, or
-        # a later --delete-source --delete-skipped run would unlink the master).
-        if is_png and _djxl_wrote_it:
-            # #630: djxl's own copy of the EXIF/XMP, in non-standard chunks,
-            # makes exiftool fail on a PNG with EXIF and no XMP.
+        # Preserve the EXIF/XMP metadata of the JXL. A derivative gets the
+        # provenance markers REMOVED in the same breath (trap A7: a 2048 px
+        # JPEG must never prove the master is archived, or a later
+        # --delete-source --delete-skipped run would unlink the master).
+        # Round 121: what the codec wrote of them goes first, always (#630:
+        # djxl's EXIF/XMP in non-standard PNG chunks; #631: a malformed EXIF
+        # carried into a JPEG as a block) -- the JXL's own EXIF block, as
+        # stored, and its XMP block replace them (_copy_metadata).
+        if is_png:
             _drop_djxl_png_profiles(actual_out)
+        else:
+            _drop_jpeg_codec_metadata(actual_out)
         # A-036: a JPEG turned back into its stored order keeps the copied
         # thumbnail and dimensions (they describe that order).
         _copy_kw = {"upright": False} if _unrot else {}
-        try:
-            _copy_metadata(jxl_path, actual_out, **_copy_kw)
-        except RuntimeError as _e_meta:
-            # #631: a malformed EXIF reaches a JPEG as a block (djxl and
-            # ImageMagick copy it), and exiftool cannot rewrite it. Without
-            # that copy the metadata is written fresh from the JXL; a second
-            # failure is the file's error.
-            if is_png or not _drop_jpeg_codec_metadata(actual_out):
-                raise
-            logger.info(f"  >metadata copied again without the EXIF/XMP the codec "
-                        f"wrote into the JPEG | {jxl_path.name} | first try: {_e_meta}")
-            _copy_metadata(jxl_path, actual_out, **_copy_kw)
         # The pixels were put back in their stored order: so is the tag
-        # (_copy_metadata left it at 1, or at the token-less copy's 1).
+        # (_copy_metadata's reset leaves it at 1; this edit, made after it on
+        # the block, wins).
         _orient = ([f"-IFD0:Orientation#={_unrot}", "-XMP-tiff:Orientation="]
                    if _unrot else [])
         if not size:
-            # A resized output writes its own sizes in the command below
-            # (_resized_dimension_lines, already in the stored order): the
-            # swap here is read from the copied tags, the master's full size,
-            # and would be written over them (second review of R7).
+            # A resized output writes its own sizes (_resized_dimension_lines,
+            # already in the stored order): the swap here is read from the
+            # master's tags, its full size, and would be written over them
+            # (second review of R7).
             _orient += _stored_size_args(jxl_path, _unrot, actual_out)
         if output_icc:
             # #637: the copied InteropIndex names the SOURCE's DCF colour
             # space; a converted output is in another one.
-            _orient += ["-InteropIFD:InteropIndex=", "-InteropIFD:InteropVersion="]
+            _orient += list(_INTEROP_CLEAR_ARGS)
         if marks_derivative:
             _dlabel = _current_derived_label(output_icc,
                                              png_bits=bit_depth if is_png else None,
                                              grey=_grey_kept[0])
-            # Separate CLEAR invocation (see _derivative_metadata_args): the
-            # copied jxlphoto-src must not survive `=` + `+=` in one call.
-            rc = _run_exiftool_argfile(
-                ["-overwrite_original", "-XMP-dc:Relation=", str(actual_out)],
-                timeout=EXIFTOOL_TIMEOUT)
-            if rc.returncode != 0:
-                raise RuntimeError(f"derivative metadata clear: {_stderr_tail(rc.stderr)}")
-            r2 = _run_exiftool_argfile(
-                ["-overwrite_original"]
-                + _derivative_metadata_args(jxl_path, _dlabel, size)
-                + _export_pixsum_lines(actual_out)
-                + _orient
-                + _history_args("derived", jxl_path, actual_out, codec="djxl")
-                + [str(actual_out)], timeout=EXIFTOOL_TIMEOUT)
-            if r2.returncode != 0:
-                raise RuntimeError(f"derivative metadata write: {_stderr_tail(r2.stderr)}")
+
+            def _derivative_clear():
+                # Separate CLEAR invocation (see _derivative_metadata_args):
+                # the copied jxlphoto-src must not survive `=` + `+=` in one
+                # call. Before the last command, which holds the EXIF block.
+                rc = _run_exiftool_argfile(
+                    ["-overwrite_original", "-XMP-dc:Relation=", str(actual_out)],
+                    timeout=EXIFTOOL_TIMEOUT)
+                if rc.returncode != 0:
+                    raise RuntimeError(f"derivative metadata clear: {_stderr_tail(rc.stderr)}")
+
+            _copy_metadata(
+                jxl_path, actual_out,
+                extra=_derivative_metadata_args(jxl_path, _dlabel, size) + _orient,
+                before_final=_derivative_clear,
+                final_lines=lambda: (
+                    _export_pixsum_lines(actual_out)
+                    + _history_args("derived", jxl_path, actual_out, codec="djxl")),
+                name=final_path.name, **_copy_kw)
         else:
-            # An ERROR for the file when it fails (#571), like the copy above.
-            r_prov = _run_exiftool_argfile(
-                ["-overwrite_original"] + _inherited_marker_removal_lines(actual_out)
-                + _provenance_marker_args(jxl_path)
-                + _export_pixsum_lines(actual_out)
-                + _orient
-                + _history_args("converted", jxl_path, actual_out, codec="djxl")
-                + [str(actual_out)], timeout=EXIFTOOL_TIMEOUT)
-            if r_prov.returncode != 0:
-                raise RuntimeError(
-                    f"provenance/history write failed (exiftool rc={r_prov.returncode}): "
-                    f"{_stderr_tail(r_prov.stderr or r_prov.stdout)}")
+            # An ERROR for the file when it fails (#571).
+            _copy_metadata(
+                jxl_path, actual_out, extra=_orient,
+                final_lines=lambda: (
+                    _inherited_marker_removal_lines(actual_out)
+                    + _provenance_marker_args(jxl_path)
+                    + _export_pixsum_lines(actual_out)
+                    + _history_args("converted", jxl_path, actual_out, codec="djxl")),
+                name=final_path.name, **_copy_kw)
 
         # Validate EVERY successful output (rc=0 does not guarantee a
         # well-formed file).

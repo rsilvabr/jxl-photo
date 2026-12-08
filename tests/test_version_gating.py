@@ -131,7 +131,7 @@ def test_encode_to_jxl_cmd_includes_buffering(monkeypatch, tmp_path):
 
     monkeypatch.setattr(tr.subprocess, "run", fake_run)
     monkeypatch.setattr(tr, "reorder_jxl_boxes", lambda p: None)
-    monkeypatch.setattr(tr, "_copy_metadata", lambda s, d: None)
+    monkeypatch.setattr(tr, "_copy_metadata", lambda s, d, *a, **k: None)
     monkeypatch.setattr(tr, "FORCE_CONTAINER_FOR_LOSSY", True)
     monkeypatch.setattr(tr, "CJXL_BUFFERING", 0)
 

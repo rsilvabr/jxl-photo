@@ -154,6 +154,7 @@ def test_convert_d0_does_not_copy_metadata_into_a_jbrd_container(tmp_path):
 
 
 @requires_codecs
+@pytest.mark.usefixtures("codesum_unchecked")   # round 121: the double writes no record
 def test_convert_lossy_still_copies_metadata(tmp_path, monkeypatch):
     """The guard must not over-fire: a d>0 JPEG->JXL output has NO jbrd and
     still gets its metadata copied (onto the temp it is written to)."""
@@ -162,8 +163,10 @@ def test_convert_lossy_still_copies_metadata(tmp_path, monkeypatch):
     Image.new("RGB", (32, 32), (10, 20, 30)).save(src, quality=90)
     out = tmp_path / "out.jxl"
     calls = []
+    # Round 121: the provenance lines ride in _copy_metadata's last command
+    # (keywords), so the double takes them.
     monkeypatch.setattr(tr, "_copy_metadata",
-                        lambda s, d: calls.append(Path(d)) or None)
+                        lambda s, d, *a, **k: calls.append(Path(d)) or None)
     status = tr.encode_to_jxl(src, out, out, effort=7, distance=1.0,
                               reconvert_val=False, smart=False)
     assert status[1] == "ok", status
@@ -549,6 +552,10 @@ def test_beside_final_temps_end_in_tmp(monkeypatch, tmp_path):
     monkeypatch.setattr(tr.subprocess, "run", fake_run)
     monkeypatch.setattr(tr, "_tool_version", lambda exe: (0, 12, 0))
     monkeypatch.setattr(tr, "_copy_metadata", lambda *a, **k: None)
+    # Round 121: the codec's own metadata is always taken out of an export
+    # first; these stand-ins are no JPEG/PNG to walk.
+    monkeypatch.setattr(tr, "_drop_jpeg_codec_metadata", lambda p: False)
+    monkeypatch.setattr(tr, "_drop_djxl_png_profiles", lambda p: False)
     # rc 0: the marker write is checked since #571.
     monkeypatch.setattr(tr, "_run_exiftool_argfile", lambda *a, **k: _FakeRun())
     monkeypatch.setattr(tr, "reorder_jxl_boxes", lambda p: None)

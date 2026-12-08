@@ -40,6 +40,34 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A lossy JXL, JPEG or PNG made by the JPEG transcoder with its EXIF or XMP rewritten — before v2.31.1-dev22 (#972–#976)
+
+**What:** the transcoder's lossy routes (a JPEG or PNG converted to JXL
+with `--force-convert`, a JPEG or PNG exported from a JXL) had ExifTool
+rewrite the EXIF and copy the XMP field by field. A maker note ExifTool
+can parse was rebuilt without what it does not read (a Nikon's contrast
+curve and its small preview image); an export's EXIF got the tags the EXIF
+standard calls mandatory, lost a PNG's Interop tags and had some rationals
+written again from their number; an XMP value came back in ExifTool's form
+(`283/100` as `2.83`) and a namespace ExifTool cannot write was left out.
+A lossy JXL of a JPEG kept the IPTC fields it copies into the XMP but not
+the JPEG's IPTC record itself, and one whose profile cjxl described in its
+own terms (sRGB, Display P3, a grey gamma) kept no copy of the profile's
+bytes. The pixels and the lossless JPEG archives are not concerned.
+**Which files:** the lossy JXLs, JPEGs and PNGs written by the transcoder
+of every version up to v2.31.1-dev21, and of v2.31.1-rc1.
+**How to tell:** in `cmd`, the files whose History has an entry by the
+transcoder and one by those versions (a file whose source an older
+transcoder already wrote is listed too):
+
+```
+exiftool -r -ext jxl -ext jpg -ext png -if "$HistoryParameters =~ /jxl_jpeg_transcoder:/ and $HistorySoftwareAgent =~ /jxl-photo (2\.(1\d|2\d|30)\.\S+|2\.31\.0\S*|2\.31\.1-(dev(\d|1\d|2[01])|rc1)) /" -p "$Directory/$FileName" "D:\Photos"
+```
+
+**What to do:** nothing is needed for the picture. While the JPEG or PNG a
+lossy JXL was made from is still there, convert it again with
+`--overwrite`; an export can be made again from its JXL the same way.
+
 ### A recompressed JXL's EXIF with values rewritten, tags added or moved — before v2.31.1-dev21 (#971)
 
 **What:** the recompressor copied the source JXL's EXIF into the new file

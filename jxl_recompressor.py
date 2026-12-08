@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev21"
+TOOLKIT_VERSION = "2.31.1-dev22"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -3998,53 +3998,10 @@ def _exif_block_arg(blob: bytes, tmp_dir) -> str:
     return f"-Exif<={path}"
 
 
-# Round 120's check (M-1/M-2): the metadata command's EXIF edits that
-# _exif_edits_of reads and _exif_block_edited makes on the block itself.
-_SWAP_SIZE_ARGS = ("-ExifImageWidth<ExifImageHeight", "-ExifImageHeight<ExifImageWidth")
-
-
-def _exif_edits_of(args):
-    """({edit: value} for _exif_block_edited, [the command's other EXIF
-    arguments]) of the metadata command `args` (its file last): the
-    orientation reset (#623, A-036), a derivative's size and the record's
-    visible Software. What is known NOT to touch the EXIF is left out of
-    both: the options, the source of a copy, the IPTC copy (a JXL holds no
-    IPTC) and every -XMP line; anything else is in the second list (the
-    block then goes before the command, as dev21 did, and the edit is never
-    undone)."""
-    edits, other, swaps = {}, [], 0
-    it = iter(args[:-1])
-    for a in it:
-        if a in ("-api", "-tagsfromfile", "-charset"):
-            next(it, None)
-            continue
-        if a in ("-overwrite_original", "-iptc:all") or a.lower().startswith("-xmp"):
-            continue
-        if a == "-IFD0:Orientation#=1":
-            edits["orientation_one"] = True
-        elif a == _common._IFD1_CLEAR:
-            edits["drop_ifd1"] = True
-        elif a in _SWAP_SIZE_ARGS:
-            swaps += 1
-        elif a.startswith(("-ExifImageWidth=", "-ExifImageHeight=")) and \
-                a.split("=", 1)[1].isdigit():
-            edits.setdefault("_sizes", {})[a[1:a.index("=")]] = int(a.split("=", 1)[1])
-        elif a.startswith("-Software="):
-            edits["software"] = a.split("=", 1)[1]
-        else:
-            other.append(a)
-    if swaps == 2:
-        edits["swap_sizes"] = True
-    elif swaps:
-        other += [a for a in args if a in _SWAP_SIZE_ARGS]
-    sizes = edits.pop("_sizes", None)
-    if sizes is not None:
-        if set(sizes) == {"ExifImageWidth", "ExifImageHeight"}:
-            edits["sizes"] = (sizes["ExifImageWidth"], sizes["ExifImageHeight"])
-        else:
-            other += [a for a in args if a.startswith(("-ExifImageWidth=",
-                                                      "-ExifImageHeight="))]
-    return edits, other
+# Round 120's check (M-1/M-2), one copy in the common module since round 121
+# (the transcoder's exports make the same edits).
+_SWAP_SIZE_ARGS = _common._SWAP_SIZE_ARGS
+_exif_edits_of = _common._exif_edits_of
 
 
 def _edited_exif_block(blob: bytes, r2_args, mode: str, record: str) -> bytes:
@@ -4070,33 +4027,7 @@ def _edited_exif_block(blob: bytes, r2_args, mode: str, record: str) -> bytes:
     return _common._exif_block_edited(blob, **edits)
 
 
-def _drop_exif_boxes(path) -> None:
-    """Round 120: take every Exif box (plain, or a brob holding one) out of
-    the JXL cjxl just wrote -- its copy of the source's, which the source's
-    own block replaces (convert_one) -- through a temp and os.replace
-    (_write_box_parts). A bare codestream holds none; boxes that cannot be
-    walked to the end of the file are the file's error."""
-    path = Path(path)
-    with open(path, "rb") as f:
-        end = f.seek(0, 2)
-        f.seek(0)
-        if f.read(2) == b"\xff\x0a":
-            return
-        boxes = _jxl_boxes(f, end)
-        if not boxes or boxes[-1][1] + boxes[-1][3] != end:
-            raise RuntimeError("the new JXL's boxes could not be read to the end of the "
-                               "file (to take cjxl's copy of the EXIF out)")
-        parts, dropped = [], False
-        for typ, pos, hdr, size in boxes:
-            f.seek(pos)
-            header = f.read(hdr)
-            payload = f.read(size - hdr)
-            if typ == b"Exif" or (typ == b"brob" and payload[:4] == b"Exif"):
-                dropped = True
-                continue
-            parts.append((typ, header, payload))
-    if dropped:
-        _common._write_box_parts(path, parts)
+_drop_exif_boxes = _common._drop_exif_boxes
 
 
 def _minor_hint(r, write_path) -> str:

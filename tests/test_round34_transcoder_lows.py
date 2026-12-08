@@ -145,6 +145,10 @@ def test_icc_intermediate_decode_requests_bit_depth(monkeypatch, tmp_path, fmt, 
     monkeypatch.setattr(tr, "MAGICK_AVAILABLE", True)
     monkeypatch.setattr(tr.subprocess, "run", fake_run)
     monkeypatch.setattr(tr, "_copy_metadata", lambda *a, **k: None)
+    # Round 121: the codec's own metadata is always taken out of an export
+    # first; the stub output (a PNG's bytes, also as the JPEG) is none to walk.
+    monkeypatch.setattr(tr, "_drop_jpeg_codec_metadata", lambda p: False)
+    monkeypatch.setattr(tr, "_drop_djxl_png_profiles", lambda p: False)
     # rc 0: the marker write is checked since #571.
     monkeypatch.setattr(tr, "_run_exiftool_argfile", lambda *a, **k: _FakeRun())
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: True)

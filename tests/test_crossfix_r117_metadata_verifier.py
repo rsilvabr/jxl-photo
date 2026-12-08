@@ -904,30 +904,30 @@ def test_finding_B_4b_the_decoder_erases_a_tifffile_software(runs):
 
 @needs_tools
 @pytest.mark.skipif(not NIKON_JPEG.is_file(), reason="the owner's Nikon JPEG")
-@FIND
 def test_finding_C_1_the_lossy_route_drops_maker_note_content(runs):
     d = _diff(runs["root"] / "jpg_in" / NIKON_JPEG.name,
               runs["root"] / "jxl_out" / (NIKON_JPEG.stem + ".jxl"), "jpeg->jxl")
-    assert not [x for x in d if x[0] == "MakerNotes"], d
+    # Round 121: the JPEG's EXIF block as stored, maker note included --
+    # nothing of the finding left, and nothing else in the EXIF groups.
+    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
 
 
 @needs_tools
-@FIND
 def test_finding_C_2b_xmp_is_copied_by_name(runs):
     d = _diff(runs["root"] / "jpg_in" / "x.jpg", runs["root"] / "jxl_out" / "x.jxl",
               "jpeg->jxl")
-    assert not _finding(d, ("XMP-exif", "XMP-exif:FNumber", "changed"),
-                        ("XMP-crs", "XMP-crs:Saturation", "lost"),
-                        ("XMP-exif", "XMP-exif:Saturation", "added")), d
+    # Round 121: the XMP is one block, as stored -- nothing of the finding
+    # left, and no other XMP difference.
+    assert not [x for x in d if x[0].startswith("XMP")], d
 
 
 @needs_tools
-@FIND
 def test_finding_C_4c_an_unknown_xmp_namespace_is_lost(runs):
     d = _diff(runs["root"] / "jpg_in" / "x.jpg", runs["root"] / "jxl_out" / "x.jxl",
               "jpeg->jxl")
-    assert not _finding(d, ("XMP-acme", "XMP-acme:Roll", "lost"),
-                        ("XMP-acme", "XMP-acme:Frame", "lost")), d
+    # Round 121: the block carries every namespace -- acme's Roll and Frame
+    # arrive, and no other XMP difference.
+    assert not [x for x in d if x[0].startswith("XMP")], d
 
 
 # ================================================================= round 117's check

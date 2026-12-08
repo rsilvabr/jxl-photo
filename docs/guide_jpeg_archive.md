@@ -112,10 +112,10 @@ py jxl_jpeg_transcoder.py "D:\Photos\Old phone" --force-convert --mode 1 --dista
 ```
 
 - The JPEG cannot come back from such a JXL. It is a second lossy generation of the photo, and the recompressor counts it so: [the generation guard](guide_copies.md#recompress-an-archive-smaller).
-- The JXL carries the photo's EXIF and XMP, the JPEG's IPTC fields copied into its XMP, and the marks that tie it to its JPEG (`jxlphoto-src`, `jxlphoto-srcsum`) ([metadata written](metadata_written.md)).
+- The JXL carries the photo's EXIF and XMP, the JPEG's IPTC fields copied into its XMP (and its whole IPTC record in a marker), and the marks that tie it to its JPEG (`jxlphoto-src`, `jxlphoto-srcsum`) ([metadata written](metadata_written.md)).
 - `--distance 0` on a JPEG gives the lossless archive of the sections above, with its `checksums.md5` lines.
 - With `--delete-source` the run asks for the current time (`HHMM`). A JPEG is deleted only when its JXL carries its marks and the JPEG has not changed since; one whose phone extras the JXL cannot hold is kept ([below](#phone-photos)), and so is one with a header segment the JXL does not carry (a comment, a phone's own APP segment, Photoshop resources other than IPTC), named per file ([what is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
-- A JPEG whose EXIF is malformed is tried once more without the EXIF cjxl copied ([details](behavior_and_limitations.md#a-jpeg-with-a-malformed-exif-converted-lossy-to-jxl)).
+- The JXL holds the JPEG's EXIF block as stored, maker notes included, also when ExifTool calls it malformed ([details](behavior_and_limitations.md#a-jpeg-with-a-malformed-exif-converted-lossy-to-jxl)).
 
 ## Phone photos
 

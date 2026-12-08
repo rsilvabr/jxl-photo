@@ -348,7 +348,48 @@
   Every derivative (resize, sharpen, colour) leaves out a scanner's IR channel
   (`jxlphoto-extrasamples:0`: `-alpha off` in `_output_magick_args`,
   `_master_has_ir_channel`) and drops that marker (#714, rc6); a faithful
-  decode keeps the JXL's channels (the owner's call)
+  decode keeps the JXL's channels (the owner's call).
+  **Since 2.31.1-dev22 (round 121) every lossy output's EXIF is its
+  source's block AS STORED** (the JPEG's APP1, the PNG's `eXIf`, the JXL's
+  Exif box: `_source_exif_blob`), in ONE `_copy_metadata` for every route
+  (`_meta_kind` by content): cjxl's copy is taken out of a new JXL first
+  (`_drop_exif_boxes`), the codec's EXIF/XMP out of a JPEG/PNG export
+  ALWAYS (`_drop_djxl_png_profiles`, which drops `eXIf` too,
+  `_drop_jpeg_codec_metadata`); then the XMP as ONE block
+  (`_xmp_copy_args`: `-tagsfromfile <src> -XMP`, `_xmp_block_args` for a
+  `%` name; a JPEG's Extended XMP merged in Python, `_jpeg_xmp_merged`,
+  which refuses a GUID whose MD5 does not match -- then by name, INFO);
+  then `before_final` (the IPTC fill), and LAST one command with every XMP
+  edit (gain map/Motion Photo removals, the copied tokens' clean-up,
+  `extra`, `final_lines()`: markers, History, pixsum) and the block
+  (`_ExifPlan.final_args`: `-api NoMandatory=1 -api Compress=0
+  -Exif<=<tmp>/src.exif.bin`). The export's EXIF edits (#623 orientation,
+  A-036 IFD1 and sizes, `_stored_size_args`, a resize's sizes, the
+  Interop clear of a colour conversion) are split out of the ExifTool
+  arguments (`_exif_edit_args`, common) and made on the block with round
+  120's editor (`_exif_block_edited`: `orientation=`, `interop_clear=`; a
+  value of the same type and count keeps its field's unused bytes). The
+  plan falls back, with an INFO line, to "early" (the block first,
+  ExifTool's edits after: an edit the editor does not know) or "tags"
+  (`_exif_tag_copy_args`, dev21's copy + NoMandatory, `_verify_exif_kept`
+  after: a block that cannot be read, or one over `_EXIF_BLOCK_JPEG_MAX`
+  for a JPEG); a final command ExifTool REFUSES on the block route runs
+  once more as "tags" (`plan.refused`). `plan.check` reads the output's
+  block back (`METADATA PARTIAL` otherwise). Two traps: an XMP over 64 KB
+  into a JPEG fails as a block ("too large for JPEG segment") and is copied
+  by name; an XMP packet ExifTool reads without a word but will not EDIT
+  ("[Minor] Duplicate XMP property", Canon DPP) makes it skip the whole XMP
+  write of a command with exit 0 (`_xmp_edits_skipped` reads the warning):
+  the block is replaced by the copy by name (`-XMP= -tagsfromfile <src>
+  -xmp:all`) and everything after the copy runs again, else the file's
+  error -- before that, the markers were missing and the codesum check
+  failed the file. A lossy JPEG → JXL also writes the JPEG's IPTC record as
+  `jxlphoto-tifftag:33723:7:<hex>` (`_iptc_token_lines`) and a profile cjxl
+  turned into an enum as `jxlphoto-iccprofile` (`_icc_token_lines`,
+  `_header_fields(...)["icc"] is False`). The #639 retry (`_CJXL_STRIP_EXIF`,
+  a second encode) is GONE: a JPEG whose EXIF ExifTool calls malformed,
+  maker notes it cannot parse included, converts in one encode. Never add
+  an ExifTool write to an output after `_copy_metadata`'s last command.
 - `jxl_recompressor.py` — JXL → JXL recompressor (v2.1.0): reads the recorded
   lineage chain (`gen=N | cjxl d=/e= | …`, append-only — the encoder and the
   recompressor both append one entry per encode and reconcile `gen` as
@@ -851,7 +892,7 @@ changes first.
     that group, or the exact list left) -- a bare `assert not finding` also
     passes when the verifier stops seeing. Never remove a mark because the
     count changed for another reason.
-  - **Known blind spots at 2.31.1-dev21** (after round 120; remove
+  - **Known blind spots at 2.31.1-dev22** (after round 121; remove
     each here when closed): not compared at all: IFD1, SubIFDs (330), a
     JXL's other boxes (`jumb`, `uuid`, `jhgm`), and whether an export's IPTC
     fields really reached its XMP; an ICC blob held only in a JXL's
@@ -1563,7 +1604,9 @@ changes first.
   2.31.1-dev10, and the transcoder's lossy JPEG → JXL runs them too, A-035:
   `_iptc_fill_into_xmp`, only for a JPEG whose APP13 holds an IPTC record,
   found in Python; a `%` name goes through `_IPTC_CARRIER_JPEG`, a 1x1 JPEG
-  carrying only those segments, never the MIE dump) and
+  carrying only those segments, never the MIE dump; since 2.31.1-dev22 it
+  also carries the JPEG's IIM record as the 33723 token below,
+  `_iptc_token_lines`) and
   (b) carries the block as `jxlphoto-tifftag:33723:7:<hex>` (LONG accepted,
   written back as UNDEFINED; WHOLE whatever its size since 2.31.1-dev9, the
   owner's decision #21 / A-030 — never a #620 veto, and a program's own
@@ -1785,15 +1828,16 @@ changes first.
 - **The codec's own metadata in a decoded PNG/JPEG (#630/#631).** djxl writes
   the JXL's EXIF/XMP into a PNG as `Raw profile type` text chunks and into a
   JPEG as APP1 (ImageMagick carries it on): exiftool fails on such a PNG when
-  it has EXIF and no XMP, and on either when the EXIF is malformed. A PNG
-  djxl wrote directly has those chunks removed before `_copy_metadata`
-  (`_drop_djxl_png_profiles`); a JPEG only when the copy fails, then ONE
-  retry (`_drop_jpeg_codec_metadata`) — dropping always would cost the tags
-  `-exif:all` does not copy (InteropIFD). Those are exiftool's "unsafe"
-  tags: `_copy_metadata` names `InteropIndex`/`InteropVersion` explicitly
-  (#637; cleared again on an `--icc-profile`/`--to-srgb` output, they name
-  the source's DCF colour space), and `_exiftool_source`'s MIE dump passes
-  `-unsafe` (without it a `%` path loses them before any copy). Never `-m` on the toolkit's own
+  it has EXIF and no XMP, and on either when the EXIF is malformed. Since
+  2.31.1-dev22 both are removed ALWAYS before `_copy_metadata`
+  (`_drop_djxl_png_profiles`, `_drop_jpeg_codec_metadata`): the EXIF block
+  is written as stored, InteropIFD included, so nothing the codec wrote is
+  needed (the #631 retry is gone). The tag-by-tag fallback still names
+  exiftool's "unsafe" tags (`InteropIndex`/`InteropVersion`, #637; cleared
+  again on an `--icc-profile`/`--to-srgb` output, they name the source's
+  DCF colour space -- on the block route, `interop_clear` of the editor),
+  and `_exiftool_source`'s MIE dump passes `-unsafe` (without it a `%` path
+  loses them before any copy). Never `-m` on the toolkit's own
   initiative: a copy that still fails is the file's error (#571). The one way
   to `-m` is the decoder's opt-in `EXIFTOOL_IGNORE_MINOR` /
   `--exiftool-ignore-minor`, for maker notes exiftool cannot parse (they
@@ -1802,13 +1846,13 @@ changes first.
   its end and names the flag (`_note_minor_metadata`).
   `_run_exiftool_argfile` (four identical copies) adds the `-m` when the
   script's globals have the setting on — only the decoder defines it.
-  The other direction (#639): a lossy JPEG → JXL whose cjxl-copied EXIF is
-  malformed (a broken IFD1) gets ONE retry — cjxl again with
-  `_CJXL_STRIP_EXIF`, the EXIF fresh from the JPEG, `_verify_exif_kept`
-  after. Only when the first encode is PROVEN upright (`_jxl_orientation`
-  == 1): `-x strip=exif` drops the codestream orientation too, and an
-  unreadable one is "cannot tell". Unparseable maker notes stay an error that
-  names `--force-transcode`.
+  The other direction (#639): until 2.31.1-dev21 a lossy JPEG → JXL whose
+  cjxl-copied EXIF was malformed got a second encode without it; since
+  dev22 (round 121) the JPEG's block is written as stored, LAST, after
+  cjxl's copy is taken out, so such a JPEG (a broken IFD1, maker notes
+  ExifTool cannot parse) converts in one encode and keeps its codestream
+  orientation. A failure that names the maker notes still gets the
+  `--force-transcode` hint (`_with_makernote_hint`).
 - **ImageMagick and a standard sRGB profile (#635).** Reading a PNG,
   ImageMagick drops an `iCCP` it recognises as one of the standard sRGB
   profiles (Windows', most cameras' and phones'); writing one, it writes an

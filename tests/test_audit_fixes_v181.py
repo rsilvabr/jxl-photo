@@ -143,7 +143,7 @@ def _run_encode(monkeypatch, tmp_path, distance):
     calls = []
     monkeypatch.setattr(tr.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or _FakeRun())
     monkeypatch.setattr(tr, "reorder_jxl_boxes", lambda p: None)
-    monkeypatch.setattr(tr, "_copy_metadata", lambda s, d: None)
+    monkeypatch.setattr(tr, "_copy_metadata", lambda s, d, *a, **k: None)
     monkeypatch.setattr(tr, "FORCE_CONTAINER_FOR_LOSSY", True)
     monkeypatch.setattr(tr, "CJXL_BUFFERING", None)
     tr.encode_to_jxl(src, write, write, effort=7, distance=distance,
@@ -177,7 +177,7 @@ def test_container_not_for_lossless_jpeg_input(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(tr.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or _FakeRun())
     monkeypatch.setattr(tr, "reorder_jxl_boxes", lambda p: None)
-    monkeypatch.setattr(tr, "_copy_metadata", lambda s, d: None)
+    monkeypatch.setattr(tr, "_copy_metadata", lambda s, d, *a, **k: None)
     monkeypatch.setattr(tr, "FORCE_CONTAINER_FOR_LOSSY", True)
     monkeypatch.setattr(tr, "CJXL_BUFFERING", None)
     tr.encode_to_jxl(src, write, write, effort=7, distance=0.0,

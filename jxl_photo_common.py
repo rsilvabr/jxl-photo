@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev21"
+TOOLKIT_VERSION = "2.31.1-dev22"
 
 
 class Script:
@@ -9281,11 +9281,12 @@ def _exif_blob_dirs(blob):
 
 
 def _exif_block_edited(blob, orientation_one=False, drop_ifd1=False, swap_sizes=False,
-                       sizes=None, software=False):
-    """The EXIF block `blob` with the recompressor's own edits made in it,
-    raw (round 120's check, M-1/M-2/N-3): ExifTool rewrote the whole block
-    for any of them, rebuilt maker notes it could parse and refused the
-    files whose maker notes it could not.
+                       sizes=None, software=False, orientation=None, interop_clear=False):
+    """The EXIF block `blob` with the recompressor's and the transcoder's
+    own edits made in it, raw (round 120's check, M-1/M-2/N-3; round 121 for
+    the transcoder's exports): ExifTool rewrote the whole block for any of
+    them, rebuilt maker notes it could parse and refused the files whose
+    maker notes it could not.
 
     APPEND ONLY: every byte of the block stays where it is (a maker note and
     every offset in it with it); a value that grows, and a directory that
@@ -9305,12 +9306,20 @@ def _exif_block_edited(blob, orientation_one=False, drop_ifd1=False, swap_sizes=
       LONG and the value fits, else SHORT up to 65535, LONG above; added when
       absent (an ExifIFD made when there is none);
     - `software`: False = untouched; bytes = IFD0's Software (305) set to
-      them (ASCII, a NUL added), added when absent; b"" = removed.
+      them (ASCII, a NUL added), added when absent; b"" = removed;
+    - `orientation` (1-8, round 121): IFD0's Orientation set to it in its
+      own type; added (a SHORT) when absent and not 1 -- the transcoder's
+      JPEG turned back into its stored order (JPEG_ORIENTATION "original");
+      1 is `orientation_one`;
+    - `interop_clear` (round 121): InteropIndex and InteropVersion (1, 2)
+      taken out of the Interop IFD (a colour-converted export, #637); an
+      Interop IFD left empty goes with its pointer.
     _RawTiffError on a block whose directories do not parse, or that would
     not fit a JPEG's EXIF segment any more."""
     bo, _dirs = _exif_blob_dirs(blob)
     edits = dict(orientation_one=orientation_one, drop_ifd1=drop_ifd1,
-                 swap_sizes=swap_sizes, sizes=sizes, software=software)
+                 swap_sizes=swap_sizes, sizes=sizes, software=software,
+                 orientation=orientation, interop_clear=interop_clear)
     out = _exif_block_edits_at(blob, bo, len(blob), **edits)
     if len(out) > _EXIF_BLOCK_JPEG_MAX >= len(blob):
         free = _exif_block_free_tail(blob, bo, drop_ifd1)
@@ -9419,9 +9428,15 @@ def _exif_block_free_tail(blob, bo, drop_ifd1):
 
 
 def _exif_block_edits_at(blob, bo, keep, orientation_one=False, drop_ifd1=False,
-                         swap_sizes=False, sizes=None, software=False):
+                         swap_sizes=False, sizes=None, software=False, orientation=None,
+                         interop_clear=False):
     """_exif_block_edited's edits on the block's first `keep` bytes (what
     is appended goes after them)."""
+    if orientation is None and orientation_one:
+        orientation = 1
+    if orientation is not None and (not isinstance(orientation, int)
+                                    or not 1 <= orientation <= 8):
+        raise _RawTiffError(f"an orientation of {orientation!r}")
     out = bytearray(blob[:keep])
     size_of = _RAW_TIFF_TYPE_SIZES
 
@@ -9454,7 +9469,14 @@ def _exif_block_edits_at(blob, bo, keep, orientation_one=False, drop_ifd1=False,
     def put(ents, code, typ, count, value):
         for e in ents:
             if e[0] == code:
-                e[1:] = [typ, count, field(typ, count, value)]
+                n = count * size_of[typ]
+                if e[1] == typ and e[2] == count and n <= 4 and len(bytes(value)) == n:
+                    # Round 121: a value of the same type and count written
+                    # where it was; the field's unused bytes stay as stored
+                    # (a firmware's SHORT Orientation `08 00 15 00`).
+                    e[3] = bytes(value) + e[3][n:]
+                else:
+                    e[1:] = [typ, count, field(typ, count, value)]
                 return False
         ents.append([code, typ, count, field(typ, count, value)])
         return True
@@ -9479,7 +9501,8 @@ def _exif_block_edits_at(blob, bo, keep, orientation_one=False, drop_ifd1=False,
     grown0 = False
 
     ptr = next((e for e in ifd0 if e[0] == 34665), None)
-    if ptr is not None and (swap_sizes or sizes):
+    want_exif = bool(swap_sizes or sizes or interop_clear)
+    if ptr is not None and want_exif:
         if ptr[1] not in (4, 13) or ptr[2] != 1:
             raise _RawTiffError("the ExifIFD pointer is not one LONG")
         exif_at = struct.unpack(bo + "I", ptr[3])[0]
@@ -9491,7 +9514,7 @@ def _exif_block_edits_at(blob, bo, keep, orientation_one=False, drop_ifd1=False,
         exif_at, exif, next_e = None, [], 0         # an ExifIFD made for them
     else:
         exif_at = None                              # nothing to swap
-    if ptr is not None and (swap_sizes or sizes) or sizes:
+    if ptr is not None and want_exif or sizes:
         grown_e = exif_at is None
         if swap_sizes:
             w = next((e for e in exif if e[0] == 40962), None)
@@ -9510,19 +9533,43 @@ def _exif_block_edits_at(blob, bo, keep, orientation_one=False, drop_ifd1=False,
                 typ = 4
             grown_e = put(exif, code, typ, 1,
                           struct.pack(bo + ("H" if typ == 3 else "I"), value)) or grown_e
+        ip = next((e for e in exif if e[0] == 40965), None) if interop_clear else None
+        if ip is not None:
+            # Round 121: InteropIndex/InteropVersion out (a colour-converted
+            # export, #637); the Interop IFD written again after the block,
+            # or taken out with its pointer when nothing is left in it.
+            if ip[1] not in (4, 13) or ip[2] != 1:
+                raise _RawTiffError("the Interop pointer is not one LONG")
+            ip_at = struct.unpack(bo + "I", ip[3])[0]
+            if (first <= ip_at < first + 2 + 12 * len(ifd0) + 4 or exif_at is not None
+                    and exif_at <= ip_at < exif_at + 2 + 12 * len(exif) + 4):
+                raise _RawTiffError("the Interop pointer points into IFD0 or the ExifIFD")
+            inter, next_i = load(ip_at)
+            left = [e for e in inter if e[0] not in (1, 2)]
+            if len(left) != len(inter):
+                if left:
+                    new_ip = store(ip_at, left, next_i, True)
+                    put(exif, 40965, ip[1], 1, struct.pack(bo + "I", new_ip))
+                else:
+                    exif = [e for e in exif if e[0] != 40965]
+                    grown_e = True
         new_at = store(exif_at, exif, next_e, grown_e)
         if new_at != exif_at:
             grown0 = put(ifd0, 34665, ptr[1] if ptr is not None else 4, 1,
                          struct.pack(bo + "I", new_at)) or grown0
 
-    if orientation_one:
+    if orientation is not None:
         o = next((e for e in ifd0 if e[0] == 274), None)
         if o is not None:
             if o[1] not in (3, 4) or o[2] != 1:
                 # round 120's re-check, N-9: not the one SHORT it should be
                 raise _RawTiffError("the Orientation is not one SHORT or LONG")
             typ = o[1]
-            put(ifd0, 274, typ, 1, struct.pack(bo + ("H" if typ == 3 else "I"), 1))
+            put(ifd0, 274, typ, 1, struct.pack(bo + ("H" if typ == 3 else "I"), orientation))
+        elif orientation != 1:
+            # Round 121: none there (no tag means 1), and the export says
+            # another one: added as a SHORT.
+            grown0 = put(ifd0, 274, 3, 1, struct.pack(bo + "H", orientation)) or grown0
     if software is not False:
         if software:
             grown0 = put(ifd0, 305, 2, len(software) + 1, bytes(software) + b"\x00") or grown0
@@ -9537,6 +9584,131 @@ def _exif_block_edits_at(blob, bo, keep, orientation_one=False, drop_ifd1=False,
     out = bytes(out)
     _exif_blob_dirs(out)
     return out
+
+
+# Round 120's check (M-1/M-2): the metadata command's EXIF edits that
+# _exif_edits_of reads and _exif_block_edited makes on the block itself.
+_SWAP_SIZE_ARGS = ("-ExifImageWidth<ExifImageHeight", "-ExifImageHeight<ExifImageWidth")
+_SIZE_ARG_NAMES = {"-ExifImageWidth": "ExifImageWidth", "-ExifImageHeight": "ExifImageHeight",
+                   "-ExifIFD:ExifImageWidth#": "ExifImageWidth",
+                   "-ExifIFD:ExifImageHeight#": "ExifImageHeight"}
+_INTEROP_CLEAR_ARGS = ("-InteropIFD:InteropIndex=", "-InteropIFD:InteropVersion=")
+
+
+def _exif_arg_is_edit(a):
+    """Is `a` (one exiftool argument, not an option's value) an EXIF edit?
+    What is known NOT to touch the EXIF: the options, the IPTC copy (a JXL
+    holds no IPTC; a JXL source none to copy) and every -XMP line."""
+    return not (a in ("-overwrite_original", "-iptc:all") or a.lower().startswith("-xmp"))
+
+
+# The options whose next argument is their value (never an edit).
+_EXIFTOOL_VALUE_OPTIONS = ("-api", "-tagsfromfile", "-charset")
+
+
+def _exif_edit_args(args):
+    """(the arguments of `args` that are not EXIF edits, the EXIF edits), in
+    their order. Round 121: the transcoder takes the edits out of its
+    commands and makes them on the block (_exif_edits_of)."""
+    kept, edits = [], []
+    it = iter(args)
+    for a in it:
+        if a in _EXIFTOOL_VALUE_OPTIONS:
+            kept.append(a)
+            v = next(it, None)
+            if v is not None:
+                kept.append(v)
+            continue
+        (edits if _exif_arg_is_edit(a) else kept).append(a)
+    return kept, edits
+
+
+def _exif_edits_of(args):
+    """({edit: value} for _exif_block_edited, [the command's other EXIF
+    arguments]) of the metadata command `args` (its file last): the
+    orientation reset (#623, A-036), a derivative's size and the record's
+    visible Software (the recompressor, round 120); round 121 adds the
+    transcoder's: an Orientation set to another value (a JPEG turned back
+    into its stored order), the sizes it swaps back
+    (`-ExifIFD:ExifImageWidth#=N`) and the Interop clear of a colour
+    conversion (#637). What is known NOT to touch the EXIF is left out of
+    both (_exif_arg_is_edit); anything else is in the second list (the block
+    then goes before the command, as dev21 did, and the edit is never
+    undone). The last of several Orientation values wins, as in ExifTool."""
+    edits, other, swaps, orient, interop = {}, [], 0, None, 0
+    it = iter(args[:-1])
+    for a in it:
+        if a in _EXIFTOOL_VALUE_OPTIONS:
+            next(it, None)
+            continue
+        if not _exif_arg_is_edit(a):
+            continue
+        if a.startswith("-IFD0:Orientation#=") and a.split("=", 1)[1] in "12345678" \
+                and len(a.split("=", 1)[1]) == 1:
+            orient = int(a.split("=", 1)[1])
+        elif a == _IFD1_CLEAR:
+            edits["drop_ifd1"] = True
+        elif a in _SWAP_SIZE_ARGS:
+            swaps += 1
+        elif "=" in a and a[:a.index("=")] in _SIZE_ARG_NAMES and \
+                a.split("=", 1)[1].isdigit():
+            edits.setdefault("_sizes", {})[_SIZE_ARG_NAMES[a[:a.index("=")]]] = \
+                int(a.split("=", 1)[1])
+        elif a.startswith("-Software="):
+            edits["software"] = a.split("=", 1)[1]
+        elif a in _INTEROP_CLEAR_ARGS:
+            interop += 1
+        else:
+            other.append(a)
+    if swaps == 2:
+        edits["swap_sizes"] = True
+    elif swaps:
+        other += [a for a in args if a in _SWAP_SIZE_ARGS]
+    if interop == 2:
+        edits["interop_clear"] = True
+    elif interop:
+        other += [a for a in args if a in _INTEROP_CLEAR_ARGS]
+    if orient == 1:
+        edits["orientation_one"] = True
+    elif orient is not None:
+        edits["orientation"] = orient
+    sizes = edits.pop("_sizes", None)
+    if sizes is not None:
+        if set(sizes) == {"ExifImageWidth", "ExifImageHeight"}:
+            edits["sizes"] = (sizes["ExifImageWidth"], sizes["ExifImageHeight"])
+        else:
+            other += [a for a in args if "=" in a and a[:a.index("=")] in _SIZE_ARG_NAMES]
+    return edits, other
+
+
+def _drop_exif_boxes(path) -> None:
+    """Round 120: take every Exif box (plain, or a brob holding one) out of
+    the JXL cjxl just wrote -- its copy of the source's, which the source's
+    own block replaces -- through a temp and os.replace (_write_box_parts).
+    A bare codestream holds none; boxes that cannot be walked to the end of
+    the file are the file's error. (The recompressor's convert_one; round
+    121: the transcoder's lossy JPEG/PNG -> JXL.)"""
+    path = Path(path)
+    with open(path, "rb") as f:
+        end = f.seek(0, 2)
+        f.seek(0)
+        if f.read(2) == b"\xff\x0a":
+            return
+        boxes = _jxl_boxes(f, end)
+        if not boxes or boxes[-1][1] + boxes[-1][3] != end:
+            raise RuntimeError("the new JXL's boxes could not be read to the end of the "
+                               "file (to take cjxl's copy of the EXIF out)")
+        parts, dropped = [], False
+        for typ, pos, hdr, size in boxes:
+            f.seek(pos)
+            header = f.read(hdr)
+            payload = f.read(size - hdr)
+            if typ == b"Exif" or (typ == b"brob" and payload[:4] == b"Exif"):
+                dropped = True
+                continue
+            parts.append((typ, header, payload))
+    if dropped:
+        _write_box_parts(path, parts)
 
 
 def _jpeg_app_segments(path):

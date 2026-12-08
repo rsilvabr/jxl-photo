@@ -3,15 +3,18 @@ whose EXIF is malformed.
 
 cjxl copies the JPEG's EXIF into the container as a block; when that block is
 malformed (a broken IFD1, maker notes exiftool cannot parse) exiftool refuses
-every LATER write to the JXL, so the metadata copy or the provenance write of
-the toolkit failed and the file was an error (nothing deleted — #571). Measured
-on the owner's `bad_ifd1__0005 (2).jpg` and `unrecognized_makernotes__*.jpg`:
+every LATER write to the JXL. Up to 2.31.1-dev21 the toolkit's own writes came
+after that copy: a broken IFD1 was retried (cjxl again with `-x strip=exif`,
+the EXIF then copied tag by tag), and maker notes exiftool cannot parse were an
+error naming `--force-transcode`.
 
-* broken IFD1: the retry (cjxl again with `-x strip=exif`, then the copy from
-  the JPEG through exiftool) works — the EXIF arrives, the markers too.
-* unparseable maker notes: the copy recreates the block, and the next write
-  fails again. Still an error, but with its cause and the way out
-  (`--force-transcode`, which writes no metadata and works).
+Round 121 (v2.31.1-dev22): cjxl's copy is taken out of the new file first, the
+XMP and the markers are written, and the JPEG's EXIF block goes in LAST, as
+stored, in the same command as the markers (_copy_metadata, _ExifPlan). So a
+broken IFD1, a rotated JPEG with one, a Nokia's and an HTC's maker notes all
+convert, byte for byte, with one encode; the retry is gone. A block that does
+not reach the file as written is still the file's error (METADATA PARTIAL),
+and nothing is deleted then.
 
 Fixtures are synthetic (no dependence on E:\\TESTE) in a hostile folder:
 Japanese, `[ ]`, a space, `%` and parentheses. REAL cjxl and exiftool.
@@ -210,6 +213,18 @@ def _encode(m, src, distance=1.0):
 
 
 # ------------------------------------------------------------------- tests
+def _exif_block(path):
+    """The EXIF block of a JPEG (APP1) or a JXL (Exif box) as stored."""
+    m = _tr()
+    kind = "jpeg" if Path(path).read_bytes()[:2] == b"\xff\xd8" else "jxl"
+    return m._common._exif_blob_of(m._G, str(path), kind)
+
+
+def _cjxl_encodes(cmds):
+    # Round 114: the damage check's cjxl (--lossless_jpeg=1) is not an encode.
+    return [c for c in cmds if c and "cjxl" in str(c[0]) and "--lossless_jpeg=1" not in c]
+
+
 @needs_tools
 def test_639_a_broken_ifd1_converts_with_its_exif_and_markers(tmp_path):
     jpg = _jpeg_with_exif(_folder(tmp_path, "ifd1") / "DSC_0001 (2).jpg", _malformed_exif())
@@ -218,10 +233,10 @@ def test_639_a_broken_ifd1_converts_with_its_exif_and_markers(tmp_path):
     flat = " ".join(out.split())
     assert rc == 0, out
     assert "ERROR" not in out, out
-    assert "metadata copied again without the EXIF the codec wrote | DSC_0001 (2).jpg" in flat, out
+    assert "metadata copied again" not in flat, out          # round 121: no retry
     jxl = _jxls(jpg.parent)
     assert len(jxl) == 1, jxl
-    assert _tags(jxl[0], "IFD0:Make").get("IFD0:Make") == "TESTCAM"
+    assert _exif_block(jxl[0]) == _malformed_exif()           # as stored
     rel = " ".join(_relation(jxl[0]))
     assert "jxlphoto-src:" in rel and "jxlphoto-srcsum:" in rel, rel
     assert "jxlphoto-origin:jpeg" in rel, rel
@@ -230,61 +245,46 @@ def test_639_a_broken_ifd1_converts_with_its_exif_and_markers(tmp_path):
 
 
 @needs_tools
-def test_639_a_rotated_jpeg_with_a_broken_ifd1_is_not_retried(tmp_path):
-    """Review fix: cjxl keeps a JPEG's EXIF Orientation in the CODESTREAM, and
-    `-x strip=exif` drops it with the EXIF — the retried JXL showed the picture
-    sideways in any JXL viewer while its Exif box said 'Rotate 90 CW'. A rotated
-    JPEG is refused with the way out instead, nothing written, nothing deleted."""
+def test_639_a_rotated_jpeg_with_a_broken_ifd1_converts_and_stays_rotated(tmp_path):
+    """dev21 refused it (its retry, `-x strip=exif`, would have dropped the
+    codestream orientation). Round 121 encodes once: the codestream keeps the
+    orientation cjxl read, the Exif box is the JPEG's block as stored."""
+    m = _tr()
     jpg = _jpeg_with_exif(_folder(tmp_path, "rot") / "DSC_0001 (2).jpg",
                           _malformed_exif_rotated(6))
-    before = _sha(jpg)
-    rc, out = _lossy(tmp_path, jpg.parent, "--delete-source", "--delete-confirm-off")
-    flat = " ".join(out.split())
-    assert rc != 0, out
-    assert "rotated" in flat and "--force-transcode" in flat, out
-    assert "metadata copied again" not in flat, out     # no second encode
-    assert not _jxls(jpg.parent), out
-    assert not _leftovers(jpg.parent)
-    assert jpg.exists() and _sha(jpg) == before
-
-
-@needs_tools
-def test_639_the_unrotated_broken_ifd1_still_retries(tmp_path):
-    """Orientation 1 (what the owner's file has) is not 'rotated': it retries."""
-    jpg = _jpeg_with_exif(_folder(tmp_path, "rot1") / "DSC_0001 (2).jpg",
-                          _malformed_exif_rotated(1))
     rc, out = _lossy(tmp_path, jpg.parent)
     assert rc == 0, out
-    assert len(_jxls(jpg.parent)) == 1, out
+    jxl = _jxls(jpg.parent)
+    assert len(jxl) == 1, out
+    assert m._header_orientation(jxl[0]) == 6
+    assert _exif_block(jxl[0]) == _malformed_exif_rotated(6)
+    assert not _leftovers(jpg.parent)
 
 
 @needs_tools
-def test_639_an_unreadable_orientation_is_not_taken_for_upright(tmp_path, monkeypatch):
-    """Second review: the retry drops the codestream orientation, so it runs
-    only when the first encode is PROVEN upright. "Cannot tell" (neither
-    jxlinfo nor the header parse answers) is an error with the way out, the
-    output removed, cjxl run once."""
+def test_639_one_encode_and_no_tag_copy_for_a_broken_ifd1(tmp_path, monkeypatch):
+    """No second cjxl, no `-x strip=exif`, and the EXIF is not copied tag by
+    tag (the old copy's _verify_exif_kept never runs)."""
     m = _tr()
-    jpg = _jpeg_with_exif(_folder(tmp_path, "unread") / "DSC_0001 (2).jpg", _malformed_exif())
-    monkeypatch.setattr(m, "_jxl_orientation", lambda p: None)
-    cjxl_runs = []
+    m.setup_logger()
+    jpg = _jpeg_with_exif(_folder(tmp_path, "once_enc") / "DSC_0001 (2).jpg",
+                          _malformed_exif())
+    cmds, kept = [], []
     real_run = m._run_captured
-    # Round 114: the damage check's cjxl (--lossless_jpeg=1) is not an encode.
     monkeypatch.setattr(m, "_run_captured",
-                        lambda cmd, *a, **k: (cjxl_runs.append(cmd) if "cjxl" in str(cmd[0])
-                                              and "--lossless_jpeg=1" not in cmd
-                                              else None, real_run(cmd, *a, **k))[1])
-    result, final = _encode(m, jpg)
-    assert result[1] == "error", result
-    assert "could not be read" in result[2] and "--force-transcode" in result[2], result
-    assert len(cjxl_runs) == 1, cjxl_runs
-    assert not final.exists() and not _leftovers(jpg.parent)
-    assert jpg.exists()
+                        lambda cmd, *a, **k: (cmds.append(list(cmd)), real_run(cmd, *a, **k))[1])
+    monkeypatch.setattr(m, "_verify_exif_kept", lambda *a, **k: kept.append(a))
+    res, final = _encode(m, jpg)
+    assert res[1] == "ok", res
+    assert len(_cjxl_encodes(cmds)) == 1, cmds
+    assert not any("strip=exif" in c for cmd in cmds for c in cmd)
+    assert not kept
+    assert _exif_block(final) == _malformed_exif()
 
 
 @needs_tools
-def test_639_nothing_is_written_twice_in_the_retried_output(tmp_path):
-    """The markers appear once each (no #531-style doubling in the retry)."""
+def test_639_nothing_is_written_twice_in_the_output(tmp_path):
+    """The markers appear once each (no #531-style doubling)."""
     jpg = _jpeg_with_exif(_folder(tmp_path, "once") / "DSC_0001 (2).jpg", _malformed_exif())
     rc, out = _lossy(tmp_path, jpg.parent)
     assert rc == 0, out
@@ -295,52 +295,35 @@ def test_639_nothing_is_written_twice_in_the_retried_output(tmp_path):
 
 @needs_tools
 def test_639_broken_ifd1_with_delete_source_deletes_after_a_complete_output(tmp_path):
-    """--delete-source on a retried file: the JPEG goes only because the output
-    is a complete JXL with its EXIF; the JXL stays."""
+    """--delete-source: the JPEG goes only because the output is a complete
+    JXL with its EXIF as stored; the JXL stays."""
     jpg = _jpeg_with_exif(_folder(tmp_path, "del") / "DSC_0001 (2).jpg", _malformed_exif())
     rc, out = _lossy(tmp_path, jpg.parent, "--delete-source", "--delete-confirm-off")
     jxl = _jxls(jpg.parent)
     assert rc == 0, out
     assert len(jxl) == 1, out
-    assert _tags(jxl[0], "IFD0:Make").get("IFD0:Make") == "TESTCAM", out
+    assert _exif_block(jxl[0]) == _malformed_exif(), out
     assert not jpg.exists(), out       # the output is complete, EXIF included
     assert not _leftovers(jpg.parent)
 
 
 @needs_tools
-def test_639_unparseable_makernotes_stay_an_error_with_the_way_out(tmp_path):
-    jpg = _jpeg_with_exif(_folder(tmp_path, "nokia") / "DSC_0001 (2).jpg", _nokia_exif())
+@pytest.mark.parametrize("make", ["nokia", "htc"])
+def test_639_maker_notes_exiftool_cannot_parse_convert_as_stored(tmp_path, make):
+    """dev21: an error naming --force-transcode (ExifTool refused every write
+    after cjxl's copy). Round 121: the block goes in last, byte for byte, the
+    markers with it."""
+    exif = _nokia_exif() if make == "nokia" else _htc_exif()
+    jpg = _jpeg_with_exif(_folder(tmp_path, make) / "DSC_0001 (2).jpg", exif)
     before = _sha(jpg)
     rc, out = _lossy(tmp_path, jpg.parent)
-    flat = " ".join(out.split())
-    assert rc != 0, out
-    assert "Maker notes could not be parsed" in flat, out
-    assert "--force-transcode" in flat, out
-    assert not _jxls(jpg.parent), out
-    assert not _leftovers(jpg.parent)
-    assert _sha(jpg) == before and jpg.exists()
-
-
-@needs_tools
-def test_639_a_bad_makernotes_offset_names_the_way_out_too(tmp_path):
-    """exiftool has more than one wording for maker notes it cannot rewrite: an
-    HTC Desire 626 JPEG gives `Bad MakerNotes offset for Unknown_0x0000`, this
-    cut-down copy of its block `Overlapping MakerNotes values`. The same
-    error, so the same way out in the message; nothing written or deleted,
-    and the way out works."""
-    jpg = _jpeg_with_exif(_folder(tmp_path, "htc") / "DSC_0001 (2).jpg", _htc_exif())
-    before = _sha(jpg)
-    rc, out = _lossy(tmp_path, jpg.parent, "--delete-source", "--delete-confirm-off")
-    flat = " ".join(out.split())
-    assert rc != 0, out
-    assert "MakerNotes" in flat and "Maker notes could not be parsed" not in flat, out
-    assert "--force-transcode" in flat, out
-    assert not _jxls(jpg.parent), out
-    assert not _leftovers(jpg.parent)
-    assert _sha(jpg) == before and jpg.exists()
-    rc, out = _run(tmp_path, jpg.parent, "--mode", "1", "--force-transcode")
     assert rc == 0, out
-    assert len(_jxls(jpg.parent)) == 1, out
+    jxl = _jxls(jpg.parent)
+    assert len(jxl) == 1, out
+    assert _exif_block(jxl[0]) == exif
+    assert any(t.startswith("jxlphoto-srcsum:") for t in _relation(jxl[0]))
+    assert not _leftovers(jpg.parent)
+    assert _sha(jpg) == before and jpg.exists()
 
 
 @pytest.mark.parametrize("wording", [
@@ -362,15 +345,6 @@ def test_639_the_hint_stays_off_other_failures():
 
 
 @needs_tools
-def test_639_unparseable_makernotes_never_delete_the_source(tmp_path):
-    jpg = _jpeg_with_exif(_folder(tmp_path, "nokia_del") / "DSC_0001 (2).jpg", _nokia_exif())
-    rc, out = _lossy(tmp_path, jpg.parent, "--delete-source", "--delete-confirm-off")
-    assert rc != 0, out
-    assert jpg.exists(), out
-    assert not _jxls(jpg.parent), out
-
-
-@needs_tools
 def test_639_the_way_out_works_the_lossless_transcode_of_the_same_file(tmp_path):
     jpg = _jpeg_with_exif(_folder(tmp_path, "nokia_ll") / "DSC_0001 (2).jpg", _nokia_exif())
     rc, out = _run(tmp_path, jpg.parent, "--mode", "1", "--force-transcode")
@@ -379,7 +353,7 @@ def test_639_the_way_out_works_the_lossless_transcode_of_the_same_file(tmp_path)
 
 
 @needs_tools
-def test_639_a_healthy_jpeg_never_reaches_the_retry(tmp_path, monkeypatch):
+def test_639_a_healthy_jpeg_is_encoded_once_with_its_block(tmp_path, monkeypatch):
     jpg = _healthy_jpeg(_folder(tmp_path, "ok") / "DSC_0001 (2).jpg")
     m = _tr()
     m.setup_logger()
@@ -394,22 +368,46 @@ def test_639_a_healthy_jpeg_never_reaches_the_retry(tmp_path, monkeypatch):
     res, final = _encode(m, jpg)
     assert res[1] == "ok", res
     assert not calls, calls
-    # Round 114: the damage check's cjxl (--lossless_jpeg=1) is not an encode.
-    assert len([c for c in cjxl_cmds if c and c[0] == "cjxl"
-                and "--lossless_jpeg=1" not in c]) == 1, cjxl_cmds
+    assert len(_cjxl_encodes(cjxl_cmds)) == 1, cjxl_cmds
     assert not any("strip=exif" in c for cmd in cjxl_cmds for c in cmd)
     assert _tags(final, "IFD0:Make").get("IFD0:Make") == "Nikon"
+    assert _exif_block(final) == _exif_block(jpg)
 
 
 @needs_tools
-def test_639_an_output_that_lost_its_exif_is_an_error_and_removed(tmp_path, monkeypatch):
-    """Fail closed: when the retry's output has no EXIF although the JPEG had
-    some (METADATA PARTIAL), the file is an error, the partial output is gone
-    and the source stays — --delete-source can never act on it."""
+def test_639_a_block_that_does_not_land_as_written_is_an_error_and_removed(tmp_path, monkeypatch):
+    """Fail closed: the block read back from the output must be the one
+    written (METADATA PARTIAL otherwise); the file is an error, the partial
+    output is gone and the source stays -- --delete-source never acts on it."""
     jpg = _jpeg_with_exif(_folder(tmp_path, "lost") / "DSC_0001 (2).jpg", _malformed_exif())
     before = _sha(jpg)
     m = _tr()
     m.setup_logger()
+    real = m._common._exif_blob_of
+
+    def other_block(g, path, kind):
+        blob = real(g, path, kind)
+        return blob[:-1] + b"\x01" if blob and kind == "jxl" else blob
+
+    monkeypatch.setattr(m._common, "_exif_blob_of", other_block)
+    res, final = _encode(m, jpg)
+    assert res[1] == "error", res
+    assert "METADATA PARTIAL" in res[2], res
+    assert not final.exists()
+    assert not _leftovers(jpg.parent)
+    assert _sha(jpg) == before
+
+
+@needs_tools
+def test_639_a_tag_copy_that_lost_the_exif_is_an_error_and_removed(tmp_path, monkeypatch):
+    """The fallback (a block that cannot be read as stored: the EXIF copied
+    tag by tag) still checks that EXIF arrived (_verify_exif_kept)."""
+    jpg = _jpeg_with_exif(_folder(tmp_path, "lost_tags") / "DSC_0001 (2).jpg",
+                          _malformed_exif())
+    before = _sha(jpg)
+    m = _tr()
+    m.setup_logger()
+    monkeypatch.setattr(m, "_source_exif_blob", lambda p, k: (None, "simulated"))
     real = m._exif_tag_count
     monkeypatch.setattr(m, "_exif_tag_count",
                         lambda p: 0 if Path(p).suffix == ".tmp" or ".jxl" in Path(p).name
@@ -423,27 +421,25 @@ def test_639_an_output_that_lost_its_exif_is_an_error_and_removed(tmp_path, monk
 
 
 @needs_tools
-def test_639_a_failing_retry_is_one_retry_and_the_file_s_error(tmp_path, monkeypatch):
+def test_639_a_failing_copy_is_the_file_s_error_once(tmp_path, monkeypatch):
     jpg = _jpeg_with_exif(_folder(tmp_path, "twice") / "DSC_0001 (2).jpg", _malformed_exif())
     m = _tr()
     m.setup_logger()
     calls = []
 
-    def failing(src, dst):
+    def failing(src, dst, *a, **k):
         calls.append(Path(dst).name)
         raise RuntimeError("metadata copy failed (exiftool rc=1): simulated")
 
     monkeypatch.setattr(m, "_copy_metadata", failing)
     res, final = _encode(m, jpg)
     assert res[1] == "error" and "simulated" in res[2], res
-    assert len(calls) == 2, calls
+    assert len(calls) == 1, calls
     assert not final.exists() and not _leftovers(jpg.parent)
 
 
 @needs_tools
-def test_639_a_png_input_gets_no_retry(tmp_path, monkeypatch):
-    """The retry is for a JPEG (S5): a PNG whose copy fails is an error at
-    once, as before."""
+def test_639_a_png_input_whose_copy_fails_is_an_error(tmp_path, monkeypatch):
     folder = _folder(tmp_path, "png")
     png = folder / "DSC_0001 (2).png"
     Image.fromarray((np.random.default_rng(3).random((60, 80, 3)) * 255).astype(np.uint8)).save(png)
@@ -451,7 +447,7 @@ def test_639_a_png_input_gets_no_retry(tmp_path, monkeypatch):
     m.setup_logger()
     calls = []
 
-    def failing(src, dst):
+    def failing(src, dst, *a, **k):
         calls.append(1)
         raise RuntimeError("metadata copy failed (exiftool rc=1): simulated")
 
@@ -471,19 +467,22 @@ def test_639_owner_file_with_a_broken_ifd1(tmp_path):
     assert rc == 0, out
     jxl = _jxls(folder)
     assert len(jxl) == 1, out
-    assert _tags(jxl[0], "IFD0:Make").get("IFD0:Make"), out
+    assert _exif_block(jxl[0]) == _exif_block(jpg), out
     assert any(t.startswith("jxlphoto-srcsum:") for t in _relation(jxl[0]))
 
 
 @needs_tools
 @pytest.mark.skipif(not OWNER_NOKIA.exists(), reason="E:\\TESTE\\JPEG_varied not present")
-def test_639_owner_nokia_file_is_an_error_with_the_way_out(tmp_path):
+def test_639_owner_nokia_file_converts_with_its_block(tmp_path):
+    """dev21: an error naming --force-transcode. Round 121: converted, the
+    EXIF as stored (its maker notes included); with --delete-source the JPEG
+    goes only after the delete gate's own checks."""
     folder = _folder(tmp_path, "owner2")
     jpg = folder / OWNER_NOKIA.name
     shutil.copy2(OWNER_NOKIA, jpg)
-    rc, out = _lossy(tmp_path, folder, "--delete-source", "--delete-confirm-off")
-    flat = " ".join(out.split())
-    assert rc != 0 and jpg.exists(), out
-    assert "--force-transcode" in flat, out
-    rc2, out2 = _run(tmp_path, folder, "--mode", "1", "--force-transcode")
-    assert rc2 == 0, out2
+    want = _exif_block(jpg)
+    rc, out = _lossy(tmp_path, folder)
+    assert rc == 0, out
+    jxl = _jxls(folder)
+    assert len(jxl) == 1, out
+    assert _exif_block(jxl[0]) == want, out

@@ -2478,10 +2478,11 @@ def _jpeg_checks(jpegs, stages, files, env, cjxl_threads):
           jx_made and tiffs and not failed and "Traceback" not in out,
           f"rc={rc} {len(tiffs)} TIFFs of {len(jx_made)}, maker-note failures={failed[:4]}")
 
-    # #639: a malformed EXIF (a broken IFD1) is retried without the EXIF cjxl
-    # copies and converts with its EXIF; maker notes exiftool cannot parse
-    # stay an error that names the way out (--force-transcode). Nothing else
-    # may be lost, no stray temp file, no traceback.
+    # #639: a malformed EXIF (a broken IFD1) converts with its EXIF; since
+    # round 121 the block is written as stored, so maker notes exiftool cannot
+    # parse convert too (a failure would still have to name the way out,
+    # --force-transcode). Nothing else may be lost, no stray temp file, no
+    # traceback.
     (first, made_l, tmps, broken, broken_bad, hdr, stale, second,
      left, ro) = lossy.get()
     rc, out = _said(first)

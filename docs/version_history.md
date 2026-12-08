@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev22](#v2311-dev22) | 2026-12-09 | Development version, not published (tag only). The JPEG transcoder's lossy JXLs and its JPEG/PNG exports carry the source's EXIF and XMP as stored: maker notes whole, XMP values and namespaces as written; a JPEG's IPTC record and a profile cjxl described in its own terms ride as markers; a JPEG whose maker notes ExifTool cannot parse converts (#972–#977). |
 | [v2.31.1-dev21](#v2311-dev21) | 2026-12-08 | Development version, not published (tag only). A recompressed JXL, a derivative and a file replaced in place carry the master's EXIF as stored: nothing rewritten, added or moved (#971); new `--exiftool-ignore-minor` for the recompressor. |
 | [v2.31.1-dev20](#v2311-dev20) | 2026-12-08 | Development version, not published (tag only). The TIFF that comes back from a JXL carries each page's EXIF as the master holds it: nothing rewritten or added, a later page's own tags kept, the original's `Software` and `ImageDescription` no longer removed (#961–#965). |
 | [v2.31.1-dev19](#v2311-dev19) | 2026-12-08 | Development version, not published (tag only). The master's EXIF is the TIFF page's own, as stored: nothing rewritten, added or left out by the copy; a later page without EXIF of its own carries page 0's and says so; a TIFF whose maker note ExifTool cannot parse is archived. |
@@ -142,6 +143,37 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev22
+
+**Not published: a development version** (2026-12-09), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev22` in
+its `xmpMM:History`. Round 121 of the cross-review fixes, the JPEG
+transcoder's metadata:
+
+- A JPEG or PNG converted lossy to JXL (`--force-convert`) gets its EXIF
+  block as stored (the JPEG's APP1, the PNG's `eXIf`), maker notes
+  included, and every JPEG or PNG exported from a JXL gets the JXL's block
+  as stored; the export's own EXIF edits (the orientation, the EXIF
+  thumbnail and sizes of a turned picture, a resize's sizes, the Interop
+  index of a colour conversion) are made in the block. Nothing is rebuilt
+  or added any more: a Nikon's contrast curve and preview stay, no
+  mandatory tag is invented, a PNG's Interop tags stay (#972, #974). A
+  block that cannot be read, that ExifTool refuses, or that would outgrow a
+  JPEG's EXIF segment is copied tag by tag as before (log line `EXIF copied
+  tag by tag`).
+- The XMP is copied as one block: values as written, every namespace kept;
+  a JPEG's Extended XMP is put back together (#973). A packet too large for
+  one JPEG segment, or one ExifTool will not edit, is copied field by field
+  (`XMP copied by name`).
+- A JPEG's IPTC record rides in its lossy JXL as `jxlphoto-tifftag:33723`
+  (a TIFF decoded from it gets the block), and a profile cjxl turned into
+  its own colour description as `jxlphoto-iccprofile` (#975, #976).
+- A JPEG whose EXIF ExifTool calls malformed is encoded once (the second
+  encode of #639 is gone), and one whose maker notes ExifTool cannot parse
+  (Nokia N73, HTC Desire 626) converts instead of being an error (#977).
+- The lossless JPEG archive is untouched: on the 75 test JPEGs it writes
+  the same bytes as dev21.
 
 ## v2.31.1-dev21
 

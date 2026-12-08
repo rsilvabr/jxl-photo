@@ -327,8 +327,8 @@ The bit-exact recovery returns the original JPEG, Orientation included. A master
 
 **Metadata of a decoded file.**
 
-- A decoded PNG carries one EXIF block and one XMP block, both written from the JXL; the non-standard `Raw profile type` chunks that djxl writes are removed first.
-- A JPEG whose EXIF is malformed is decoded too: when the metadata copy fails, the EXIF and XMP the codec carried into the output are dropped and the copy runs once more from the JXL.
+- A decoded JPEG or PNG carries one EXIF block and one XMP block, both written from the JXL as it stores them: the EXIF block byte for byte (its only edits, the orientation, the EXIF thumbnail and the sizes, are made in the block, each value where it was), the XMP whole. What djxl itself wrote into the file (EXIF, XMP, the PNG's `Raw profile type` chunks) is removed first.
+- A JXL whose EXIF block is larger than a JPEG's EXIF segment holds (a PNG's or a TIFF's can be) gives a JPEG whose EXIF is copied tag by tag (log line `EXIF copied tag by tag`); an XMP over 64 KB goes into a JPEG field by field, as Extended XMP (`XMP copied by name`).
 
 ## What this script proves before it deletes
 
@@ -553,7 +553,9 @@ A pixel re-encode (`--force-convert`) of a JPEG or PNG whose metadata carries no
 ### What a lossy conversion writes into the file
 
 - One `xmpMM:History` entry naming this toolkit's version, from the `--force-convert` encode and from the JXL to JPEG or PNG decode (`derived` when resized or sharpened). A lossy JPEG to JXL ends it with the encode record (`gen=1 | cjxl d=1.0 e=7`). The lossless `jbrd` directions write no XMP and gain none. Format: [processing history](metadata_written.md#processing-history-xmpmmhistory).
-- The JPEG's IPTC fields that its XMP lacks (caption, keywords, author, title, copyright, place, credit and the like), copied into the JXL's XMP, because a JXL has no IPTC box. The XMP already there wins ([IPTC copied into the XMP](metadata_written.md#iptc-copied-into-the-xmp)). Lossy JXLs made by v2.31.0 or older lack them ([known issues](known_issues.md)).
+- The JPEG's IPTC fields that its XMP lacks (caption, keywords, author, title, copyright, place, credit and the like), copied into the JXL's XMP, because a JXL has no IPTC box. The XMP already there wins ([IPTC copied into the XMP](metadata_written.md#iptc-copied-into-the-xmp)). Lossy JXLs made by v2.31.0 or older lack them ([known issues](known_issues.md)). The whole IPTC record also rides in `jxlphoto-tifftag:33723`, which the decoder writes back as a TIFF's IPTC block.
+- The source's EXIF block as stored (the JPEG's APP1, the PNG's `eXIf`), maker notes included, and its XMP as one block (a JPEG's Extended XMP put back together). A block ExifTool refuses is copied tag by tag once (`EXIF copied tag by tag`).
+- The source's ICC profile as `jxlphoto-iccprofile` when cjxl did not keep it as a profile (a lossy encode describes sRGB, Display P3 or a grey gamma in its own terms): an export or a decoded TIFF gets the original profile back. Lossy JXLs written by v2.31.1-dev21 or older: [known issues](known_issues.md).
 
 ### IrfanView and the EXIF
 

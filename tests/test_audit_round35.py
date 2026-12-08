@@ -101,7 +101,11 @@ def test_encode_to_jxl_still_marks_jxl_without_jbrd(tmp_path, monkeypatch):
     monkeypatch.setattr(tr, "_run_exiftool_argfile",
                         lambda lines, **kw: writes.append(lines)
                         or subprocess.CompletedProcess(lines, 0, "", ""))
-    monkeypatch.setattr(tr, "_copy_metadata", lambda s, d: None)
+    # Round 121: the markers ride in _copy_metadata's last command
+    # (`final_lines`), recorded here as one more write.
+    monkeypatch.setattr(tr, "_copy_metadata",
+                        lambda s, d, *a, final_lines=None, **k:
+                        writes.append(list(final_lines())) if final_lines else None)
     monkeypatch.setattr(tr, "reorder_jxl_boxes", lambda p: None)
     monkeypatch.setattr(tr, "_verify_file_integrity", lambda p: True)
     monkeypatch.setattr(tr, "_aborted", lambda: None)
