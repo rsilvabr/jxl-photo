@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev23"
+TOOLKIT_VERSION = "2.31.1-dev24"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -240,6 +240,13 @@ _UNOPENABLE_NAMES_SAID = set()
 # Round 115: the JXLs this run checked that carry no integrity record
 # (_codesum_problem "none", normcased): said once at the end
 # (_log_codesum_none). Cleared per run.
+# Round 124 (D-5): the metadata check's verdicts of this run -- a source
+# whose output left out what its route cannot carry (normcase(abspath) ->
+# what, _metadata_left_out: every delete gate keeps it), and the outputs
+# counted for the summary line. Run state, cleared per run.
+_METADATA_LEFT_OUT = {}
+_METADATA_LEFT_OUT_FILES = set()
+_METADATA_UNEXPECTED_FILES = set()
 _CODESUM_NONE = set()
 
 
@@ -1598,6 +1605,7 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
     (_log_codesum_none, round 115).
     """
     _log_codesum_none()
+    _log_metadata_summary()
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1611,6 +1619,7 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
         "errors": errors,
         "unreadable": len(unreadable),
         "dry_run": dry_run,
+        **_metadata_summary_keys(),
         "extras": {k: v for k, v in (extras or {}).items() if v},
         "failures": [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]],
         "failures_truncated": len(failures) > SUMMARY_MAX_FAILURES,
@@ -3038,6 +3047,11 @@ def _tagbox_mark_problem(*a, **k): return _common._tagbox_mark_problem(_G, *a, *
 # Round 117 (U-29): the metadata verifier, in report mode (common).
 def _metadata_diff(*a, **k): return _common._metadata_diff(_G, *a, **k)
 def _metadata_check(*a, **k): return _common._metadata_check(_G, *a, **k)
+def _metadata_judge(*a, **k): return _common._metadata_judge(_G, *a, **k)
+def _metadata_keep_reason(*a, **k): return _common._metadata_keep_reason(_G, *a, **k)
+def _log_metadata_summary(*a, **k): return _common._log_metadata_summary(_G, *a, **k)
+def _metadata_summary_keys(*a, **k): return _common._metadata_summary_keys(_G, *a, **k)
+_MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
 
@@ -3298,6 +3312,34 @@ def _skip_icc_lines(jxl_path: Path, skip_icc: bytes) -> list:
     return ["-XMP-dc:Relation+=" + _icc_profile_token(skip_icc)]
 
 
+def _enum_icc_lines(jxl_path: Path, write_path: Path) -> list:
+    """Round 124: the jxlphoto-iccprofile line for a source whose ICC profile
+    lives ONLY in its codestream (an ICC blob: a JPEG archive of a camera's
+    Adobe RGB JPEG) when cjxl turned it into an enum colour encoding in the
+    output -- a lossy encode does that for every profile it can name, and
+    the bytes were gone (the verifier's finding on 22 of 67 real JPEG
+    archives made into derivatives). The transcoder's lossy JPEG -> JXL does
+    the same (_icc_token_lines, U-25). [] when the source carries a profile
+    in its XMP already, has no blob, or the output kept a blob. Raises when
+    the blob cannot be read back: the file's error, never an output that
+    lost its profile silently."""
+    try:
+        src_h = _header_fields(jxl_path) or {}
+        out_h = _header_fields(write_path) or {}
+    except (OSError, ValueError):
+        return []
+    if src_h.get("icc") is not True or out_h.get("icc") is not False:
+        return []
+    creator, tokens = _read_creator_and_relation(jxl_path)
+    if _carried_icc(creator, tokens):
+        return []
+    blob = _common._codestream_icc_blob(_G, jxl_path)
+    if blob is None:
+        raise RuntimeError("the source's ICC profile, held only in its codestream, could not "
+                           "be read back: the output's colour encoding would lose its bytes")
+    return ["-XMP-dc:Relation+=" + _icc_profile_token(blob)]
+
+
 def _keep_invisible_flag() -> list:
     """--keep_invisible=1 for every LOSSY encode (E4 of the 2026-10-08 audit).
     A 2nd/4th channel reaches cjxl as alpha, and lossy cjxl otherwise rewrites
@@ -3528,6 +3570,7 @@ _xmp_icc_from_creator_tool = _common._xmp_icc_from_creator_tool
 
 
 _carried_icc = _common._carried_icc
+_header_fields = _common._header_fields
 
 
 _icc_profile_token = _common._icc_profile_token
@@ -4295,6 +4338,8 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
             # XMP the decoder reads (already there for every encoder output;
             # a colour-converted derivative gets the TARGET profile above).
             _extra = _extra + _skip_icc_lines(jxl_path, skip_icc)
+        elif not (DERIVATIVE and converted):
+            _extra = _extra + _enum_icc_lines(jxl_path, write_path)
         # jxlphoto-origin for a source that has none (ORIGIN_PREFIX).
         _extra = _extra + _origin_marker_lines(jxl_path, src_distance is not None)
         # Round 115 (U-04): the output's own integrity record, from the
@@ -4512,8 +4557,11 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
                        or _tagbox_mark_problem(write_path))
             if _tb_why:
                 raise RuntimeError(f"the tag box: {_tb_why}")
-            # Round 117 (U-29, report mode): what the new file carries of its
-            # source, tag by tag: one INFO line, no verdict (round 124).
+            # Round 117 (U-29): what the new file carries of its source, tag
+            # by tag: one INFO line. Round 124 (D-5): an unexpected
+            # difference raises (_MetadataMismatch, the file's error: nothing
+            # replaced or deleted); one the route reports holds the source
+            # (_replace_in_place, _release_group, _gate_cheap_checks).
             _metadata_check(jxl_path, write_path,
                             "jxl->jxl:derived" if DERIVATIVE else "jxl->jxl",
                             name=final_path.name)
@@ -4651,6 +4699,16 @@ def process_group(items, workers: int):
             logger.error(f"  REPLACE REFUSED, source kept | {final_path.name} | "
                          f"{_ORIGIN_UNREAD_IN_PLACE}")
             return
+        # Round 124 (D-5): replacing the source is deleting it -- a re-encode
+        # that left out what jxl->jxl cannot carry never takes its place (a
+        # WARNING, the reported verdict; not an error).
+        _meta_why = _metadata_keep_reason(it["src"])
+        if _meta_why:
+            _discard_in_place_temp(it)
+            results[src_str] = ("skipped", str(final_path))
+            logger.warning(f"  REPLACE HELD, source kept | {final_path.name} | the "
+                           f"re-encode leaves metadata out: {_meta_why}")
+            return
         # Round 115: what replaces the only copy names its own codestream.
         _cs_own = _own_codesum_problem(it["write"])
         # Round 123 (the checker's M-1): and holds its tag box and mark.
@@ -4787,6 +4845,20 @@ def process_group(items, workers: int):
                     pass
                 results[str(it["src"])] = ("skipped", str(it["final"]))
                 logger.warning(f" GROUP HELD IN PLACE | {it['src'].name} | {_reason}")
+            return
+        # Round 124 (D-5): a page whose re-encode left metadata out holds the
+        # whole group (all or nothing, as a page that did not convert).
+        _meta_held = [(it, _metadata_keep_reason(it["src"])) for it in ready]
+        _meta_held = [(it, why) for it, why in _meta_held if why]
+        if _meta_held:
+            _first, _why = _meta_held[0]
+            for it in ready:
+                _discard_in_place_temp(it)
+                results[str(it["src"])] = ("skipped", str(it["final"]))
+                logger.warning(
+                    f" GROUP HELD IN PLACE | {it['src'].name} | the re-encode of "
+                    f"{_first['src'].name} leaves metadata out ({_why}) — no page of "
+                    f"the group was replaced")
             return
         # Every page must still be the file this run read BEFORE the first
         # one is replaced: _replace_in_place would refuse only the changed
@@ -5545,6 +5617,11 @@ def _gate_cheap_checks(it, status, final_path, processed_this_run, prov):
         # this file can give it one; a page kept so keeps its group.
         return False, ("its marks could not be read: its re-encode carries no "
                        "jxlphoto-origin, which only this file can give it"), False
+    # Round 124 (D-5): a re-encode that left out what jxl->jxl cannot carry
+    # (the reported verdict of convert_one) keeps its source.
+    _meta_why = _metadata_keep_reason(src)
+    if _meta_why:
+        return False, f"its output leaves metadata out: {_meta_why}", False
     if it["action"] == "copy" or status == "copied":
         # A verbatim copy is provable byte-for-byte — the strongest gate there
         # is, so it is required, not optional. Status "copied" covers the
@@ -5574,6 +5651,12 @@ def _gate_cheap_checks(it, status, final_path, processed_this_run, prov):
             return False, ("existing output was made from an EARLIER version of this "
                            "master (its jxlphoto-srcsum differs) — re-run with "
                            "--overwrite"), False
+        # Round 124 (D-5): what the existing output carries of its source's
+        # metadata, checked as it is (never the run's error: this run did
+        # not write it). A derivative never reaches a delete.
+        _verdict = _metadata_judge(src, final_path, "jxl->jxl", name=final_path.name)
+        if _verdict:
+            return False, f"existing output: metadata {_verdict[0]}: {_verdict[1]}", False
         return True, "", _verify_wanted()
     return True, "", False
 
@@ -6878,6 +6961,9 @@ def main():
     _ORIGIN_UNREAD.clear()              # per run (the delete gate, W3)
     _UNOPENABLE_NAMES_SAID.clear()      # per run (A-098)
     _CODESUM_NONE.clear()               # per run (round 115)
+    _METADATA_LEFT_OUT.clear()
+    _METADATA_LEFT_OUT_FILES.clear()
+    _METADATA_UNEXPECTED_FILES.clear()
 
     _utf8_console()      # before argparse prints anything (#661)
     parser = build_parser()

@@ -333,6 +333,32 @@ def tagbox_unchecked(monkeypatch):
 
 
 @pytest.fixture
+def metadata_unchecked(monkeypatch):
+    """Round 124 (D-5): every output is read back and compared with its
+    source (_metadata_check), and a difference no rule of its route declares
+    or reports is the file's error. A test whose files are stubs (bytes that
+    are no JXL, a fake codec's output, a metadata copy replaced by a no-op)
+    is not about that comparison: with this fixture the check finds nothing
+    and an existing output is judged clean. The check itself is pinned by
+    tests/test_crossfix_r117_metadata_verifier.py and
+    tests/test_crossfix_r124_metadata_enforced.py with real files."""
+    import importlib
+    for name in ("jxl_tiff_encoder", "jxl_tiff_decoder", "jxl_recompressor",
+                 "jxl_jpeg_transcoder"):
+        mod = importlib.import_module(name)
+        monkeypatch.setattr(mod, "_metadata_check", lambda *a, **k: [])
+        monkeypatch.setattr(mod, "_metadata_judge", lambda *a, **k: None)
+    # B-1 of round 124's check: the decoder's --delete-skipped finds the page
+    # of an existing TIFF that holds each JXL before it judges it; a stub
+    # TIFF has none to count: the JXLs in order, page 0 first.
+    dec = importlib.import_module("jxl_tiff_decoder")
+    monkeypatch.setattr(dec, "_existing_tiff_pages",
+                        lambda entries, path: [(e[0], i) for i, e in enumerate(
+                            sorted(entries, key=lambda e: (e[1], bool(e[2]))))])
+    yield
+
+
+@pytest.fixture
 def codesum_unchecked(monkeypatch, tagbox_unchecked):
     """Round 115 (U-04): every script checks a JXL's integrity record
     (jxlphoto-codesum) before it decodes, replaces or trusts it, and every

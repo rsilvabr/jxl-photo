@@ -92,12 +92,40 @@ The usual reasons: its JXL is above `MASTER_MAX_DISTANCE` (0.1), a page was drop
 **A JPEG was not deleted.**
 A JPEG with an HDR gain map, a Motion Photo or data after the picture is kept after a lossy conversion (the JXL does not hold that part). A lossless archive is kept until the rebuilt JPEG matches its `checksums.md5` line in the same run. [What is never deleted](guide_delete_safely.md#what-is-never-deleted).
 
+**A source was kept because its output "leaves metadata out".**
+The metadata check found something the output cannot hold (the line names it; see the next section). The output is written and usable; the source stays so that nothing is lost. Delete it yourself if you do not need what is named.
+
+**"the JXL this run wrote is too far from the picture to replace it".**
+A lossy JXL the transcoder just wrote decodes below its PSNR floor (`VERIFY_LOSSY_MIN_PSNR`, 25 dB): it is not a copy of that picture. The file is an `ERROR` (exit 1), its JPEG or PNG stays, and the JXL is left as it is for a look. A lower `--distance` gives a closer JXL.
+
 **A JXL was not deleted after a decode.**
 A JPEG or 8-bit PNG made from a JXL never deletes it; neither does a float, animated or deeper-than-16-bit JXL, a reduced decode (`--depth 8`, `--matrix`, a later page whose maker note could not come back: `jxlphoto-reduced:exif`), or one page of a multi-page TIFF decoded to PNG. [Deleting](behavior_and_limitations.md#deleting).
 
 ## "metadata check: N difference(s)" in the log
 
-A conversion compares the file it wrote with its source, tag by tag, and says how many differences it found. It is a report: no file is refused, kept or deleted because of it. The log file's DEBUG lines name each difference (`>metadata lost: ExifIFD 39321 ...`, `>metadata changed: ExifIFD 33434: type 5 x1 ["10/2500"] -> type 5 x1 ["1/250"]`). Most of them come from how ExifTool copies EXIF values and are being fixed. `unread` means one side could not be read or compared (an XMP ExifTool cannot parse, a profile that lives only in a JXL's codestream); `bytes` means a maker note's bytes differ, which ExifTool's own rewrite of a file can cause on its own. `could not run` means the check itself failed; the conversion is not affected.
+A conversion compares the file it wrote with its source, tag by tag (EXIF, XMP, IPTC, the maker note, the ICC profile, the TIFF tags it carries), and says how many differences it found. Each difference gets one of three verdicts:
+
+- **Expected**: what the conversion changes on purpose (the toolkit's own marks, the orientation of a JPEG turned upright, the sizes of a resized copy). Nothing is said beyond the count.
+- **Left out**: what the output cannot hold (a JPEG's comment segment, a private TIFF tag over the tag box's limit, an XMP the copy had to take field by field, a camera's EXIF that cannot be read tag by tag, an EXIF too large for a JPEG, a camera maker note ExifTool cannot read, pages `--multipage-mode ignore` leaves out). One warning per file:
+
+  ```
+  >Metadata left out | DSC_0412.jxl | JPEG segment COM comment (36 bytes) lost (a JPEG segment a pixel re-encode does not carry ...) -- the source is kept (neither deleted nor replaced)
+  ```
+
+  The output is written; its source is never deleted for it, and a recompression in place keeps the original (`REPLACE HELD, source kept`, `GROUP HELD IN PLACE`). The delete line says it: `KEEP source (its JXL leaves metadata out: ...)`, `KEEP (its output leaves metadata out: ...)`, `KEPT ... the TIFF leaves metadata out`.
+- **Unexpected**: anything else. It is an `ERROR` for that file, nothing takes its final name, the source stays, and the run ends with exit 1:
+
+  ```
+  ERROR | DSC_0416.tif | metadata check: 1 unexpected difference(s) from the source (tiff->jxl): ExifIFD 33434 changed (type 5 x1 ["10/2500"] -> type 5 x1 ["1/250"])
+  ```
+
+  Please report it, with the file if you can: it most likely means the toolkit copied something wrong. An output an earlier run wrote (`--delete-skipped`) is judged the same way, but only keeps its source: it is not this run's error. An output an older version wrote, before that route wrote the EXIF as stored, is not held back for what that version's ExifTool copy changed without changing a value (the tags ExifTool calls mandatory, a fraction written with other numbers for the same value, a SHORT for a LONG, a GPS position written in seconds, a text without its trailing spaces); anything else, a tag lost included, keeps its source.
+
+  A maker note of the source's size must hold the same bytes, apart from the offsets that moved with it; a note ExifTool rebuilt (another size) is judged by ExifTool's reading of both, which does not see every byte of it.
+
+The end of the run counts them: `Metadata: 2 file(s) with something left out, 0 with an unexpected difference` (also in `--summary-json`: `metadata_left_out`, `metadata_unexpected`). The log file's DEBUG lines name each difference. `could not run` means the check itself failed: that is an unexpected difference too (the file's error), since nothing then proves the output whole.
+
+An ExifTool older than 12.71 adds the EXIF tags it calls mandatory to every block it writes: the run warns once at its start, and those tags are "left out" differences (sources kept) until ExifTool is updated (`jxl_photo.py setup`).
 
 Not every conversion has the line: a lossless JPEG archive (its JPEG comes back bit for bit, checked otherwise), an encode with `--strip`, a decode in `none` mode, or a file whose metadata copy already failed (an error of its own).
 

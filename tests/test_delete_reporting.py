@@ -123,6 +123,7 @@ def test_every_script_tracks_delete_stats(mod):
 # #270 — a mixed source is not "already archived"
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 def test_mixed_source_is_not_labelled_already_archived(tmp_path, monkeypatch, caplog):
     """One page skipped, one freshly converted: a normal delete with a note."""
     src = tmp_path / "scan.tif"

@@ -187,6 +187,7 @@ def test_delete_skipped_keeps_master_when_existing_output_is_a_foreign_photo(
     assert enc._delete_stats["deleted_archived"] == 0
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 def test_delete_skipped_deletes_master_when_marker_matches(tmp_path, monkeypatch):
     """A matching marker (the one the encoder itself writes) still deletes the
     already-archived source — the normal --delete-skipped workflow."""
@@ -200,6 +201,8 @@ def test_delete_skipped_deletes_master_when_marker_matches(tmp_path, monkeypatch
     monkeypatch.setattr(enc, "PROVENANCE_CHECK", "path")
     monkeypatch.setattr(enc, "TEMP2_DIR", None)
     monkeypatch.setattr(enc, "_verify_jxl_integrity", lambda p: True)
+    # a stub JXL: no tag box mark to read (dev23's R-2 reads every page's)
+    monkeypatch.setattr(enc, "_tagbox_mark_problem", lambda p: None)
     out_mark = {"src": enc._source_path_id(tiff), "srcsum": enc._file_content_id(tiff)}
     monkeypatch.setattr(enc, "_read_source_markers_batch",
                         _marker_reader({str(final): out_mark}))

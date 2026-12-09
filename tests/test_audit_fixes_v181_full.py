@@ -1128,6 +1128,7 @@ def test_read_png_unexpected_shape_raises(monkeypatch, tmp_path):
         dec.read_png_to_numpy(png, target_depth=16)
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_gray_alpha_without_marker_decodes(monkeypatch, tmp_path):
     """Gray+alpha JXL WITHOUT the encoder's grayscale marker must still write
@@ -1689,6 +1690,7 @@ def test_wrapper_mode4_preview_matches_token_rule():
     assert wp._replace_suffix_token("Export_TIFF", "tiff", "JXL") == "Export_JXL"
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_preview_rewrite_has_no_tifffile_default_tags(tmp_path, monkeypatch):
     """The single-page decode with its JPEG preview (page 1, written by the
@@ -2028,6 +2030,7 @@ def test_la_tiff_roundtrip_png_channels():
 # sixteenth-pass (dual audits)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_preview_does_not_reattach_icc_on_inherited_page(monkeypatch, tmp_path):
     """A page marked jxlphoto-icc:inherited must reconstruct WITHOUT an ICC

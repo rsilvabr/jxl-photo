@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev23"
+TOOLKIT_VERSION = "2.31.1-dev24"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1959,7 +1959,8 @@ class DependencyChecker:
         if not status.get('tifffile'):
             parts[3] += " (TIFF off)"
         if not status.get('imagecodecs'):
-            parts[4] += " (16-bit decode & JPEG previews need: pip install imagecodecs)"
+            parts[4] += (" (16-bit decode, JPEG previews & deleting a JPEG/PNG after a pixel "
+                          "conversion need: pip install imagecodecs)")
         if not status.get('pillow'):
             parts[5] += " (JPG previews off)"
         if not status.get('rich'):
@@ -13249,9 +13250,12 @@ _SETUP_TESTED_PACKAGES = {"numpy": "2.5.1", "tifffile": "2026.6.1",
                           "imagecodecs": "2026.6.26", "pillow": "12.3.0", "rich": "15.0.0"}
 
 # Below these a tool is refused (libjxl: the encoder's _warn_if_libjxl_too_old
-# number) or only warned about (ExifTool: one process per command below 12.15).
+# number) or only warned about (ExifTool: the scripts' minimum, round 124's
+# D-12 -- below it ExifTool has no NoMandatory option and adds the EXIF tags
+# it calls mandatory to every block it writes; one process per command below
+# 12.15).
 _SETUP_MIN_LIBJXL = (0, 11, 2)
-_SETUP_MIN_EXIFTOOL = (12, 15)
+_SETUP_MIN_EXIFTOOL = _common._EXIFTOOL_MINIMUM
 _SETUP_MIN_MAGICK_MAJOR = 7
 # The packages without which the encoder and the decoder do not run at all.
 _SETUP_PACKAGES_REQUIRED = ("numpy", "tifffile")
@@ -13851,8 +13855,10 @@ def _unit_findings(st: _UnitState, units: Dict[str, _UnitState]) -> List[_Findin
         elif u.key == "exiftool":
             if w.vtuple and w.vtuple < _SETUP_MIN_EXIFTOOL:
                 add("warning", "OLD", f"ExifTool {w.version} works, but below "
-                    f"{'.'.join(map(str, _SETUP_MIN_EXIFTOOL))} it runs one process per "
-                    f"command (slower).", setf)
+                    f"{'.'.join(map(str, _SETUP_MIN_EXIFTOOL))} it adds EXIF tags the "
+                    f"photos did not have (the metadata check names them and keeps those "
+                    f"sources)" + (", and below 12.15 it runs one process per command "
+                                   "(slower)" if w.vtuple < (12, 15) else "") + ".", setf)
         else:
             if w.vtuple and w.vtuple[0] < _SETUP_MIN_MAGICK_MAJOR:
                 add("warning", "OLD", f"ImageMagick {w.version}: the toolkit needs version "

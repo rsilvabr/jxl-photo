@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev23"
+TOOLKIT_VERSION = "2.31.1-dev24"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -404,6 +404,13 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # rewritten between two jobs with the same size and date is read again); the
 # facts about the tools a serve process keeps on purpose; this script's
 # options a serve process refuses (none beyond the common ones).
+# Round 124 (D-5): the metadata check's verdicts of this run -- a source
+# whose output left out what its route cannot carry (normcase(abspath) ->
+# what, _metadata_left_out: every delete gate keeps it), and the outputs
+# counted for the summary line. Run state, cleared per run.
+_METADATA_LEFT_OUT = {}
+_METADATA_LEFT_OUT_FILES = set()
+_METADATA_UNEXPECTED_FILES = set()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_JXLINFO_NOTES",     # its notes once per JOB, as a call (#711)
@@ -415,7 +422,9 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
                       "_exif_inherited_jxls",                 # round 119: per run
                       "_UNOPENABLE_NAMES_SAID",               # A-098: per run
                       "_codesum_tokens_by_jxl", "_CODESUM_NONE",   # round 115
-                      "_tagbox_tokens_by_jxl", "_tagbox_file_page")  # round 123
+                      "_tagbox_tokens_by_jxl", "_tagbox_file_page",  # round 123
+                      "_METADATA_LEFT_OUT", "_METADATA_LEFT_OUT_FILES",
+                      "_METADATA_UNEXPECTED_FILES")          # round 124: per run
 # The decoded TIFFs an --overwrite run replaced although they had been edited
 # since this decoder wrote them (A-059): their paths, said again at the end of
 # the run (_log_edited_replaced). Run state, cleared per run.
@@ -1210,6 +1219,7 @@ def emit_summary_json(enabled, *, ok, overwritten, skipped, errors, log_file,
     """
     _log_edited_replaced("TIFFs")
     _log_codesum_none()
+    _log_metadata_summary()
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1221,6 +1231,7 @@ def emit_summary_json(enabled, *, ok, overwritten, skipped, errors, log_file,
         "skipped": skipped,
         "errors": errors,
         "dry_run": dry_run,
+        **_metadata_summary_keys(),
         "extras": {k: v for k, v in (extras or {}).items() if v},
         "failures": [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]],
         "failures_truncated": len(failures) > SUMMARY_MAX_FAILURES,
@@ -1538,6 +1549,11 @@ def _codesum_refusal(*a, **k): return _common._codesum_refusal(_G, *a, **k)
 # Round 117 (U-29): the metadata verifier, in report mode (common).
 def _metadata_diff(*a, **k): return _common._metadata_diff(_G, *a, **k)
 def _metadata_check(*a, **k): return _common._metadata_check(_G, *a, **k)
+def _metadata_judge(*a, **k): return _common._metadata_judge(_G, *a, **k)
+def _metadata_keep_reason(*a, **k): return _common._metadata_keep_reason(_G, *a, **k)
+def _log_metadata_summary(*a, **k): return _common._log_metadata_summary(_G, *a, **k)
+def _metadata_summary_keys(*a, **k): return _common._metadata_summary_keys(_G, *a, **k)
+_MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
 
@@ -2983,6 +2999,80 @@ def resolve_output(jxl_path: Path, mode: int, input_root: Path,
 # MAIN CONVERSION
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _converted_from_linear_srgb(jxl_path, tmp_dir, png_path, orig_icc, original_icc,
+                               target_depth):
+    """The decode of a lossy JXL that carries its ICC profile as a blob
+    (djxl returns such a file in LINEAR sRGB): the float PFM converted to
+    the original profile -- the one recorded in XMP (`original_icc`), else
+    the JXL's own blob (`orig_icc`, djxl's --orig_icc_out). Alpha comes
+    from `png_path`, djxl's integer decode. Returns (pixels, final_icc).
+    Moved out of the roundtrip branch for the basic one too (M-2 of round
+    124's check: a JXL with no profile in XMP got djxl's linear sRGB, a
+    TIFF in another colour space than the photo's)."""
+    # Lossy JXL carrying a whole ICC blob (a table-curve profile with
+    # no native JXL form): djxl returned LINEAR sRGB, so pasting the
+    # original ICC on these pixels would give wrong colours (measured
+    # 15.4 dB). The correct decode is the float PFM (which keeps the
+    # out-of-sRGB-gamut values) CONVERTED to the original profile
+    # (measured 51.9 dB — the native-path figure).
+    if shutil.which("magick") is None:
+        raise RuntimeError(
+            "this JXL stores its ICC profile inside a lossy file; "
+            "decoding it correctly needs ImageMagick (magick) on PATH")
+    pfm_path = tmp_dir / "decoded.pfm"
+    float_icc = tmp_dir / "float_out.icc"
+    r = _run_captured(["djxl", str(jxl_path), str(pfm_path),
+                       f"--icc_out={float_icc}"], DJXL_TIMEOUT)
+    if r.returncode != 0 or not pfm_path.exists():
+        err = _stderr_tail(r.stderr)
+        raise RuntimeError(f"djxl float decode failed: {err}")
+    if original_icc:
+        target_path = tmp_dir / "orig_target.icc"
+        target_path.write_bytes(original_icc)
+        final_icc = original_icc
+    else:
+        target_path = orig_icc
+        final_icc = orig_icc.read_bytes()
+    if _icc_a2b_only(final_icc):
+        # An input (scanner) profile with A2B tables and no B2A: the
+        # way back from linear sRGB falls to its matrix/TRC, which is
+        # not the inverse of A2B0 (27 dB on a real scan). The decode
+        # is still the best available, but it is NOT a faithful copy
+        # of the master — the delete gate keeps the JXL.
+        _unfaithful_decodes.add(os.path.normcase(str(jxl_path)))
+        _mark_reduced(jxl_path, "a2b")
+        logger.warning(
+            f" >ICC blob in a lossy file whose profile has no B2A table "
+            f"(an input/scanner profile): the colours of this decode are "
+            f"an approximation, and the JXL will NOT be deleted | "
+            f"{jxl_path.name}")
+    conv_png = tmp_dir / "converted.png"
+    r = _run_captured(["magick", str(pfm_path),
+                       "-profile", str(float_icc),
+                       "-intent", "Relative",
+                       "-profile", str(target_path),
+                       "-depth", "16"] + _TEMP_PNG_ARGS + ["png:" + _magick_out_path(conv_png)],
+                      DJXL_TIMEOUT)
+    if r.returncode != 0 or not conv_png.exists():
+        err = _stderr_tail(r.stderr)
+        raise RuntimeError(f"magick ICC conversion failed: {err}")
+    rgb, _ = read_png_to_numpy(conv_png, target_depth=target_depth)
+    # The PFM has no alpha channel, and alpha is not colour-managed:
+    # take it from the integer PNG of the first decode, RGB from the
+    # converted float path.
+    alpha = None
+    if _png_has_alpha(png_path):
+        _rgb_i, alpha = read_png_to_numpy(png_path, target_depth=target_depth)
+    if alpha is not None:
+        pixels = np.dstack([rgb, alpha])
+    else:
+        pixels = rgb
+    logger.info(" >ICC blob in a lossy file: decoded to float and "
+                "CONVERTED from djxl's linear sRGB to the original "
+                "profile (pasting it would give wrong colours)")
+    return pixels, final_icc
+
+
 def decode_jxl_to_numpy(jxl_path, tmp_dir, target_icc_path=None, target_depth=None):
     """
     Decode a single JXL to a numpy array using the same strategy logic as convert_one.
@@ -3026,67 +3116,8 @@ def decode_jxl_to_numpy(jxl_path, tmp_dir, target_icc_path=None, target_depth=No
             decode_auto_png(jxl_path, png_path, extra_args=icc_args)
             same = _decoded_in_original_space(out_icc, orig_icc)
         if same is False:
-            # Lossy JXL carrying a whole ICC blob (a table-curve profile with
-            # no native JXL form): djxl returned LINEAR sRGB, so pasting the
-            # original ICC on these pixels would give wrong colours (measured
-            # 15.4 dB). The correct decode is the float PFM (which keeps the
-            # out-of-sRGB-gamut values) CONVERTED to the original profile
-            # (measured 51.9 dB — the native-path figure).
-            if shutil.which("magick") is None:
-                raise RuntimeError(
-                    "this JXL stores its ICC profile inside a lossy file; "
-                    "decoding it correctly needs ImageMagick (magick) on PATH")
-            pfm_path = tmp_dir / "decoded.pfm"
-            float_icc = tmp_dir / "float_out.icc"
-            r = _run_captured(["djxl", str(jxl_path), str(pfm_path),
-                               f"--icc_out={float_icc}"], DJXL_TIMEOUT)
-            if r.returncode != 0 or not pfm_path.exists():
-                err = _stderr_tail(r.stderr)
-                raise RuntimeError(f"djxl float decode failed: {err}")
-            if original_icc:
-                target_path = tmp_dir / "orig_target.icc"
-                target_path.write_bytes(original_icc)
-                final_icc = original_icc
-            else:
-                target_path = orig_icc
-                final_icc = orig_icc.read_bytes()
-            if _icc_a2b_only(final_icc):
-                # An input (scanner) profile with A2B tables and no B2A: the
-                # way back from linear sRGB falls to its matrix/TRC, which is
-                # not the inverse of A2B0 (27 dB on a real scan). The decode
-                # is still the best available, but it is NOT a faithful copy
-                # of the master — the delete gate keeps the JXL.
-                _unfaithful_decodes.add(os.path.normcase(str(jxl_path)))
-                _mark_reduced(jxl_path, "a2b")
-                logger.warning(
-                    f" >ICC blob in a lossy file whose profile has no B2A table "
-                    f"(an input/scanner profile): the colours of this decode are "
-                    f"an approximation, and the JXL will NOT be deleted | "
-                    f"{jxl_path.name}")
-            conv_png = tmp_dir / "converted.png"
-            r = _run_captured(["magick", str(pfm_path),
-                               "-profile", str(float_icc),
-                               "-intent", "Relative",
-                               "-profile", str(target_path),
-                               "-depth", "16"] + _TEMP_PNG_ARGS + ["png:" + _magick_out_path(conv_png)],
-                              DJXL_TIMEOUT)
-            if r.returncode != 0 or not conv_png.exists():
-                err = _stderr_tail(r.stderr)
-                raise RuntimeError(f"magick ICC conversion failed: {err}")
-            rgb, _ = read_png_to_numpy(conv_png, target_depth=target_depth)
-            # The PFM has no alpha channel, and alpha is not colour-managed:
-            # take it from the integer PNG of the first decode, RGB from the
-            # converted float path.
-            alpha = None
-            if _png_has_alpha(png_path):
-                _rgb_i, alpha = read_png_to_numpy(png_path, target_depth=target_depth)
-            if alpha is not None:
-                pixels = np.dstack([rgb, alpha])
-            else:
-                pixels = rgb
-            logger.info(" >ICC blob in a lossy file: decoded to float and "
-                        "CONVERTED from djxl's linear sRGB to the original "
-                        "profile (pasting it would give wrong colours)")
+            pixels, final_icc = _converted_from_linear_srgb(
+                jxl_path, tmp_dir, png_path, orig_icc, original_icc, target_depth)
             reason = "Roundtrip (converted: lossy ICC blob)"
             return pixels, final_icc, reason, mode
         if same is None:
@@ -3163,7 +3194,20 @@ def decode_jxl_to_numpy(jxl_path, tmp_dir, target_icc_path=None, target_depth=No
 
     else:  # basic
         png_path = tmp_dir / f"{jxl_path.stem}_basic.png"
-        decode_auto_png(jxl_path, png_path)
+        icc_args, out_icc, orig_icc = _djxl_icc_args(tmp_dir)
+        decode_auto_png(jxl_path, png_path, extra_args=icc_args)
+        if _decoded_in_original_space(out_icc, orig_icc) is False:
+            # M-2 of round 124's check: a lossy JXL carrying its profile as a
+            # blob, with no profile in XMP -- djxl returned LINEAR sRGB and the
+            # TIFF was written in it, tagged with djxl's profile: another
+            # colour space than the photo's. Converted to the JXL's own
+            # profile, as the roundtrip branch does.
+            pixels, final_icc = _converted_from_linear_srgb(
+                jxl_path, tmp_dir, png_path, orig_icc, None, target_depth)
+            if original_icc and final_icc != original_icc:
+                _mark_degraded(jxl_path, "--basic replaced the colour profile "
+                                         "recorded in XMP with the JXL's", "basic")
+            return pixels, final_icc, "Basic (converted: lossy ICC blob)", mode
         rgb, alpha = read_png_to_numpy(png_path, target_depth=target_depth)
         if alpha is not None:
             pixels = np.dstack([rgb, alpha])
@@ -4054,10 +4098,12 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             if _written_problem:
                 raise RuntimeError(f"output TIFF failed the integrity check "
                                    f"({_written_problem})")
-            # Round 117 (U-29, report mode): what each page of the TIFF
-            # carries of its JXL, tag by tag: one INFO line for the TIFF, no
-            # verdict (round 124). A page the decoder rebuilt (A-026) has no
-            # JXL; 'none' mode copies the EXIF alone on purpose.
+            # Round 117 (U-29): what each page of the TIFF carries of its
+            # JXL, tag by tag: one INFO line for the TIFF. Round 124 (D-5):
+            # an unexpected difference raises (_MetadataMismatch: the handler
+            # removes the TIFF, the group's error); one the route reports
+            # holds the JXLs (the gate). A page the decoder rebuilt (A-026)
+            # has no JXL; 'none' mode copies the EXIF alone on purpose.
             if meta_ok and strategy != 'none':
                 _jxl_of = {(e[1], e[2]): e[0] for e in page_entries}
                 _metadata_check(main_jxl, write_path, "jxl->tiff", name=final_path.name,
@@ -4400,6 +4446,46 @@ def _tag_box_not_in_tiff(jxl_path, tiff_path, pages=None):
     return f"its page of the TIFF does not hold the tags of its tag box as they are ({first})"
 
 
+def _existing_tiff_pages(entries, tiff_path):
+    """The page of an existing TIFF that holds each of its group's JXLs
+    (B-1 of round 124's check: the gate judged page 0 only), as
+    [(jxl, page)], or None when that cannot be told. The pages are laid out
+    as process_group writes them: the JXLs by page index, plus the thumbnail
+    pages rebuilt from their records (_rebuild_dropped_pages, a record
+    before the main page or on a taken index right after the main page). A
+    layout whose page count is not the TIFF's -- a record the decoder could
+    not rebuild, a TIFF written otherwise -- falls back to the JXLs alone in
+    order when that count matches, else None (the caller keeps the JXLs)."""
+    try:
+        with tifffile.TiffFile(str(tiff_path)) as tif:
+            n = len(tif.pages)
+    except Exception:
+        return None
+    ordered = sorted(entries, key=lambda e: (e[1], bool(e[2])))
+    layout = [(e[1], e) for e in ordered]
+    recs = []
+    if str(THUMBNAIL_HANDLING).lower() != "ignore":
+        for e in ordered:
+            recs += _dropped_pages_by_jxl.get(os.path.normcase(str(e[0])), [])
+    main = next((e for e in ordered if not e[2]), None)
+    if recs and main is not None:
+        used, after = {e[1] for e in ordered}, 0
+        for rec in sorted(set(recs)):
+            pos = rec[0]
+            if pos <= main[1] or pos in used:
+                after += 1
+                pos = main[1] + after / 100.0
+            layout.append((pos, None))
+            used.add(pos)
+    layout.sort(key=lambda x: x[0])
+    if len(layout) == n or (len(entries) == 1 and n == 2 and not recs):
+        # (one page and the decoder's JPEG preview as page 1)
+        return [(e[0], i) for i, (_pos, e) in enumerate(layout) if e is not None]
+    if len(ordered) == n:
+        return [(e[0], i) for i, e in enumerate(ordered)]
+    return None
+
+
 def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
     """The delete gate of process_group, moved here unchanged (refactor plan 261113, A2)."""
     deleted = 0
@@ -4694,6 +4780,34 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 f"{_box[0].name}: {_box[1]}, so the JXL stays the archive")
+            continue
+        # Round 124 (D-5): what the TIFF carries of its JXLs' metadata. A
+        # page this run wrote that left out what jxl->tiff cannot carry
+        # holds its JXLs (the reported verdict of the decode); an existing
+        # TIFF (--delete-skipped) is checked here as it is, EVERY page
+        # against its own JXL (B-1 of round 124's check: page 0 alone let a
+        # later page's loss through; _metadata_judge: never the run's
+        # error, this run did not write it).
+        _meta_why = _metadata_keep_reason(*[e[0] for e in task["entries"]])
+        if not _meta_why and was_skipped:
+            _where = _existing_tiff_pages(task["entries"], final_tiff)
+            if _where is None:
+                _meta_why = (f"the existing {final_tiff.name}: which of its pages holds "
+                             f"each JXL cannot be told, so its metadata cannot be "
+                             f"compared")
+            else:
+                _verdict = _metadata_judge(task["main_jxl"], final_tiff, "jxl->tiff",
+                                           pairs=[(j, final_tiff, 0, k) for j, k in _where],
+                                           name=final_tiff.name)
+                if _verdict:
+                    _meta_why = (f"the existing {final_tiff.name}: metadata "
+                                 f"{_verdict[0]}: {_verdict[1]}")
+        if _meta_why:
+            _delete_stats["kept"] += (len(task["entries"])
+                                      + len(task.get("ignored_thumbs", [])))
+            logger.warning(
+                f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"the TIFF leaves metadata out: {_meta_why}, so the JXL stays the archive")
             continue
         # D2 (2026-10-08 audit): a decode the user degraded on purpose
         # (--depth 8 from 16 bits, --basic dropping the XMP profile) is a
@@ -5397,13 +5511,7 @@ def _page_ifd_extratags(jxl_path) -> list:
 # A block that cannot be read raw: that page's EXIF is copied tag by tag, as
 # before (a WARNING); a patch that fails is a failed metadata copy.
 _PATCH_RESOLUTION_TAGS = (282, 283, 296)
-# IFD0 tags of a master's EXIF that describe the layout of ANOTHER kind of
-# image (a JPEG's chroma subsampling, the old JPEG-in-TIFF tables, a TIFF's
-# free space): never patched into the decoded TIFF, whose layout tifffile
-# wrote. ExifTool never wrote them into a TIFF either (dev19); patched raw,
-# 530 made tifffile refuse the page and 519-521 ExifTool refuse the file
-# (round 119's check, M-1). Not metadata: left out without a word.
-_PATCH_FOREIGN_LAYOUT_TAGS = frozenset({288, 289, 512, 515, 517, 518, 519, 520, 521, 530})
+_PATCH_FOREIGN_LAYOUT_TAGS = _common._PATCH_FOREIGN_LAYOUT_TAGS
 
 
 def _page_exif_block(jxl_path):
@@ -5554,7 +5662,24 @@ def _maker_notes_landed(tiff_path, plans) -> str:
             if page != 0 or jxl is None:
                 return (f"page {page}: the maker note is not the JXL's (other bytes, or "
                         f"offsets inside it that cannot be found)")
-            why = _maker_note_readings_problem(jxl, tiff_path)
+            why = _maker_note_readings_problem(jxl, tiff_path, same_bytes=same)
+            if why and why.startswith(_common._MN_NOTHING_READ):
+                # Round 124: a note ExifTool reads nothing of (a malformed
+                # Sony note whose PrintIM it drops) cannot be proven either
+                # way: the metadata check reports it (WARNING, the JXL kept,
+                # _REPORTED's "if_note_unparsed"), never the file's error.
+                continue
+            if (not same and a.size == b.size
+                    and not _common._maker_note_exiftool_copy(_G, jxl, a, b)):
+                # M-1 of round 124's check: a note of the JXL's size was not
+                # rebuilt; it differs only in the offsets ExifTool moved
+                # (_maker_note_relocated, which failed above) or is
+                # ExifTool's own copy of the JXL's note (it repairs a
+                # malformed one at the same size) -- anything else is
+                # damage, whatever ExifTool reads of it. A rebuilt note
+                # (another size) is judged by the reading alone.
+                return (f"page {page}: the maker note has the JXL's size but bytes other "
+                        f"than its moved offsets differ")
             if why:
                 return f"page {page}: {why}"
     except _common._RawTiffError as e:
@@ -5562,45 +5687,23 @@ def _maker_notes_landed(tiff_path, plans) -> str:
     return None
 
 
-# Maker note values ExifTool changes on purpose when it copies a note: the
-# size of a preview the camera kept OUTSIDE the note (ExifTool does not
-# carry it, and writes 0), next to its offset (_MAKER_NOTE_OFFSETS), and
-# Olympus's flag saying that preview is there (Yes -> No, measured on an
-# Olympus camera JPEG).
-_MAKER_NOTE_PREVIEW_SIZES = frozenset({"PreviewImageLength", "ThumbnailLength",
-                                       "JpgFromRawLength", "OtherImageLength",
-                                       "PreviewImageValid"})
+# Maker note values ExifTool changes on purpose when it copies a note
+# (common, round 124: the decoder's rule and the verifier share them).
+_MAKER_NOTE_PREVIEW_SIZES = _common._MAKER_NOTE_PREVIEW_SIZES
 
 
-def _maker_note_readings_problem(jxl_path, tiff_path):
+def _maker_note_readings_problem(jxl_path, tiff_path, same_bytes=False):
     """None when ExifTool reads the TIFF's maker note (page 0) as it reads
-    the JXL's: no value present on both sides that differs, other than an
-    offset or the size of a preview ExifTool does not carry; or what is
-    wrong. A value only one side holds is not judged here (ExifTool drops a
-    preview, a curve it cannot rebuild, and reads an extra dump of a note it
-    rebuilt; the metadata check names each), except a TIFF in which ExifTool
-    reads none of the maker note the JXL holds. A reading that fails is a
-    problem (fail closed)."""
+    the JXL's (_common._maker_note_reading_problem: no value lost but what a
+    rebuild drops, none changed but an offset or a preview's size); or what
+    is wrong. A reading that fails is a problem (fail closed)."""
     try:
         sread, dread = (list(side.values())[0] for side in _common._exiftool_readings(
             _G, [[str(jxl_path)], [str(tiff_path)]]))
     except (RuntimeError, OSError, subprocess.SubprocessError, IndexError) as e:
         return f"ExifTool's reading of the maker note could not be compared ({e})"
-    sm = {k: v for k, v in sread.items() if k.startswith("MakerNotes:")}
-    dm = {k: v for k, v in dread.items() if k.startswith("MakerNotes:")}
-    if sm and not dm:
-        return "ExifTool reads none of the JXL's maker note in the TIFF"
-    changed = []
-    for key in sorted(set(sm) & set(dm)):
-        name = key.rsplit(":", 1)[-1]
-        if name in _common._MAKER_NOTE_OFFSETS or name in _MAKER_NOTE_PREVIEW_SIZES:
-            continue
-        if not _common._same_reading(sm[key], dm[key]):
-            changed.append(name)
-    if changed:
-        return (f"ExifTool reads other values in the TIFF's maker note: "
-                f"{', '.join(changed[:6])}" + (" ..." if len(changed) > 6 else ""))
-    return None
+    return _common._maker_note_reading_problem(sread, dread, "the JXL's", "the TIFF's",
+                                               same_bytes=same_bytes)
 
 
 def _note_exif_left_out(jxl_path, plan) -> None:
@@ -5850,6 +5953,9 @@ def collect_multipage_groups(jxls: list) -> dict:
     _exif_inherited_jxls.clear()
     _codesum_tokens_by_jxl.clear()
     _CODESUM_NONE.clear()
+    _METADATA_LEFT_OUT.clear()
+    _METADATA_LEFT_OUT_FILES.clear()
+    _METADATA_UNEXPECTED_FILES.clear()
     _tagbox_tokens_by_jxl.clear()
     _tagbox_file_page.clear()
     _pending_incomplete: list = []

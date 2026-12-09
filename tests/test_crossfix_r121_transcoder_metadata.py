@@ -578,7 +578,9 @@ def test_delete_source_deletes_only_behind_a_jxl_holding_the_block(tmp_path):
     _exiftool("-overwrite_original", "-api", "NoMandatory=1", "-IFD0:Make=R121DEL",
               "-InteropIndex=R98", png.name, cwd=folder)
     want = _block(png)
-    rc, out = _run(tmp_path, folder, "--mode", "1", "--force-convert", "--distance", "1",
+    # Round 124: the transcoder's lossy floor is 25 dB; noise at d=1 gives
+    # 20-21 dB, so a sound JXL of these noise pictures is made at d=0.2.
+    rc, out = _run(tmp_path, folder, "--mode", "1", "--force-convert", "--distance", "0.2",
                    "--delete-source", "--delete-confirm-off")
     assert rc == 0, out
     assert not png.exists(), out

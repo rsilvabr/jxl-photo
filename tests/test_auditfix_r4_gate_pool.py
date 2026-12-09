@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import struct
 import tempfile
 import threading
 import time
@@ -90,6 +91,42 @@ def _et(*args):
     finally:
         os.unlink(af)
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+
+def _boxes(data: bytes) -> list:
+    """The top-level ISOBMFF boxes of a JXL container: [(type, whole box)]."""
+    out, at = [], 0
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        head = 8
+        if size == 1:
+            size, head = struct.unpack(">Q", data[at + 8:at + 16])[0], 16
+        elif size == 0:
+            size = len(data) - at
+        out.append((kind, data[at:at + size]))
+        at += size
+    return out
+
+
+def _with_codestream_of(meta_file, pixels_file) -> bytes:
+    """meta_file's boxes with pixels_file's codestream, and no integrity
+    record in the XMP (a forger copying it is refused before any decode:
+    test_crossfix_r115_codesum.py)."""
+    cs = [b for k, b in _boxes(Path(pixels_file).read_bytes()) if k in (b"jxlc", b"jxlp")]
+    out, placed = b"", False
+    for kind, box in _boxes(Path(meta_file).read_bytes()):
+        if kind in (b"jxlc", b"jxlp"):
+            if not placed:
+                out += b"".join(cs)
+                placed = True
+            continue
+        if kind == b"xml ":
+            body = re.sub(rb"<rdf:li>jxlphoto-codesum:[^<]*</rdf:li>\s*", b"", box[8:])
+            assert body != box[8:], "no integrity record in the plain XMP box"
+            box = struct.pack(">I", 8 + len(body)) + b"xml " + body
+        out += box
+    assert placed
+    return out
 
 
 def _relation(p) -> list:
@@ -196,13 +233,13 @@ def test_2_only_the_forged_output_keeps_its_source(tmp_path):
     # Round 115: a forger who copies the integrity record too is refused by
     # it, before any decode (test_crossfix_r115_codesum.py); this one copies
     # the marks only, and the pixel check is what catches it.
-    marks = [m for m in _relation(target) if not m.startswith("jxlphoto-codesum:")]
+    # Round 124: the metadata check compares every box, so the forger keeps
+    # the target's boxes byte for byte (its EXIF and XMP), puts the other
+    # photo's codestream in and takes the integrity record out of the XMP:
+    # the pixels are all that is left to catch.
     forged = tempfile.mkdtemp(prefix="r4forge_")
     tmp = Path(forged) / "f.jxl"
-    shutil.copy2(other_small, tmp)
-    rc, _o, err = _et("-overwrite_original", "-XMP-dc:Relation=",
-                      *[f"-XMP-dc:Relation+={m}" for m in marks], tmp)
-    assert rc == 0, err
+    tmp.write_bytes(_with_codestream_of(target, other_small))
     shutil.copy2(tmp, target)
     other_small.unlink()
     shutil.rmtree(forged, ignore_errors=True)
@@ -210,6 +247,8 @@ def test_2_only_the_forged_output_keeps_its_source(tmp_path):
     os.utime(target, (t, t))
     rc, log = _second_run(masters, small, "--workers", "4")
     assert (masters / "DSC_0001 (2).jxl").exists(), log[-3000:]
+    # Round 124: the metadata check may catch the forgery first (its marks
+    # are not the source's); either check keeps the source.
     assert "round-trip verification failed" in log, log[-3000:]
     left = sorted(p.name for p in masters.glob("*.jxl"))
     assert left == ["DSC_0001 (2).jxl"], (left, log[-3000:])

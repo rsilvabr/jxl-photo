@@ -534,6 +534,7 @@ def test_skipped_source_is_kept_by_default(tmp_path, monkeypatch):
     assert src.exists()
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 def test_delete_skipped_removes_an_already_archived_source(tmp_path, monkeypatch):
     src = _skip_run(tmp_path, monkeypatch, delete_skipped=True)
     assert not src.exists()
@@ -551,11 +552,13 @@ def test_delete_skipped_honours_a_failed_roundtrip(tmp_path, monkeypatch):
     assert src.exists()
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 def test_delete_skipped_passes_with_a_good_roundtrip(tmp_path, monkeypatch):
     src = _skip_run(tmp_path, monkeypatch, delete_skipped=True, verify=True)
     assert not src.exists()
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 def test_delete_skipped_works_with_staging_configured(tmp_path, monkeypatch):
     """The trap: a skipped page is never in moved_finals (nothing was staged),
     so the staging gate would block it and the flag would silently do nothing."""

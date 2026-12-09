@@ -111,6 +111,11 @@ These are the settings marked **safety** in [settings and options](settings.md#s
 - Cost: one whole read of the file per check (a SHA-256 of its codestream, about 1 GB/s from a warm cache: 16 masters, 500 MB in 0.52 s; on a cold disk, the time to read the file): before each decode, in-place replacement, thumbnail refresh or restamp, before an existing output is taken as proof, the copy policy's skip in place included, and once after each JXL a run writes.
 - If you could: a master with a bit changed on the disk would be decoded into a wrong TIFF, replaced, or let its source be deleted.
 
+**The metadata check** (E D T R): no setting.
+- Off: there is no way to; it runs on every output, deleting or not (not on a lossless JPEG archive, a `--strip` encode or a decode in `none` mode, which copy nothing to compare).
+- Cost: one ExifTool reading of both files on the kept-open ExifTool and a read of the EXIF directories in Python: 0.04 to 0.12 s per output (measured 2026-12-08), 0.45 s for the first file of a run. A JXL whose ICC profile lives only in its codestream (made from a camera JPEG with a profile of its own, or a JPEG archive) adds one decode of that file to read the profile back.
+- If you could: an output that lost a camera's maker note, a caption or the colour profile would let its source be deleted.
+
 **Guards on existing outputs** (E D T R): `OVERWRITE_GUARD`, `PROVENANCE_CHECK`.
 - Off: `--no-overwrite-guard` and `--provenance` exist, but they are not speed options.
 - Cost: one batch read while planning; a re-run of 8 up-to-date masters with the guard off was within noise (under 0.5 s).

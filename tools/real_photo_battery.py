@@ -2618,6 +2618,38 @@ def _jpeg_checks(jpegs, stages, files, env, cjxl_threads):
     check("JPEGs -> TIFF: no archive fails on its camera's maker note (round 119, B-1)",
           jx_made and tiffs and not failed and "Traceback" not in out,
           f"rc={rc} {len(tiffs)} TIFFs of {len(jx_made)}, maker-note failures={failed[:4]}")
+    # N-12 of round 120's check: the note REACHED the TIFF. Every archive whose
+    # JPEG holds a maker note gives a TIFF whose ExifIFD holds one (its
+    # content: the decoder's _maker_notes_landed and, since round 124, the
+    # enforced metadata check -- a difference there is the file's error,
+    # counted by the section "Metadata verdicts").
+    sys.path.insert(0, str(REPO))
+    try:
+        import jxl_photo_common as _c
+    finally:
+        sys.path.remove(str(REPO))
+    by_stem = {t.stem: t for t in tiffs}
+    noted, missing = 0, []
+    for j in jx_made:
+        try:
+            _bo, jd = _c._exif_dirs(j, 0, None)
+        except Exception:
+            continue
+        if not jd or 37500 not in jd.get("ExifIFD", {}):
+            continue
+        t = by_stem.get(j.stem)
+        if t is None:
+            continue                 # no TIFF: the checks above name it
+        noted += 1
+        try:
+            _bo, td = _c._exif_dirs(t, 0, None)
+        except Exception as e:
+            missing.append(f"{t.name}: {type(e).__name__}")
+            continue
+        if 37500 not in (td or {}).get("ExifIFD", {}):
+            missing.append(f"{t.name}: no maker note")
+    check("JPEGs -> TIFF: every camera maker note reached its TIFF (round 120, N-12)",
+          noted and not missing, f"{noted} TIFFs whose JPEG has a note, missing={missing[:4]}")
 
     # #639: a malformed EXIF (a broken IFD1) converts with its EXIF; since
     # round 121 the block is written as stored, so maker notes exiftool cannot
@@ -2801,9 +2833,16 @@ def _jpeg_checks(jpegs, stages, files, env, cjxl_threads):
     trailer = {n for n in left
                if re.search(r"KEEP \(the JPEG holds [^\n]*(after the|MPF index|Motion Photo)"
                             r"[^\n]*\| " + re.escape(n), out)}
+    # Round 124 (D-5): a source whose JXL does not hold its metadata is kept
+    # by the metadata check (the Canon DPP JPEGs, N-3: their XMP went by
+    # name), with that reason on its KEEP line.
+    meta_kept = {n for n in left
+                 if re.search(r"KEEP \([^\n]*(?:leaves metadata out|metadata (?:unexpected|"
+                              r"left out))[^\n]*\| " + re.escape(n), out)}
     expected = hdr | seg_left | mpf_bad
     wrong = [s.name for s in valid if s.stem in made_l and s.name not in ro
-             and (s.name in left) != (s.name in expected or s.name in trailer)]
+             and (s.name in left) != (s.name in expected or s.name in trailer
+                                      or s.name in meta_kept)]
     check("JPEGs: the deleting lossy run keeps exactly the JPEGs with an HDR gain map, "
           "a header segment its JXL does not carry or images other than previews, and "
           "deletes the other converted ones (#641, round 116)",
@@ -2817,7 +2856,8 @@ def _jpeg_checks(jpegs, stages, files, env, cjxl_threads):
     converted = {s.name for s in valid if s.stem in made_l}
     for n in sorted((left - ro) & converted):
         why = ("gain map" if n in hdr else "segments" if n in seg_left
-               else "MPF" if n in mpf_bad else "trailer" if n in trailer else "other")
+               else "MPF" if n in mpf_bad else "trailer" if n in trailer
+               else "metadata" if n in meta_kept else "other")
         kept_by.setdefault(why, []).append(n)
     check("JPEGs: what the deleting lossy run keeps, by reason (round 116 count)",
           "other" not in kept_by,
@@ -3283,6 +3323,62 @@ _DAMAGED_ON_PURPOSE = set()
 _NO_RECORD_EXPECTED = {"float_anim/hdr.jxl", "float_anim/anim.jxl", "e_legacy/legacy.jxl"}
 
 
+def metadata_verdict_check():
+    """Round 124 (D-5): every output of every run above was read back and
+    compared with its source (_metadata_check, now enforced). Over every log
+    the battery's runs wrote: how many outputs were checked per route, NO
+    unexpected difference on a real photo (a planted one is the run's own
+    check), no check that could not run, and the files left with something
+    out (said per file, the source kept) listed by what they left out.
+    Optional: JHOVE (D-11) on the decoded TIFFs when `jhove` is on PATH."""
+    section("Metadata verdicts (round 124) over every run")
+    logs = [p for p in (B / "_script_logs").rglob("*.log") if p.is_file()] \
+        if (B / "_script_logs").is_dir() else []
+    checked, unexpected, cannot, left = {}, [], [], {}
+    count_re = re.compile(r"metadata check: (\d+) difference\(s\) \(([^)]+)\) \| (.+)$")
+    for log in logs:
+        planted = "planted" in log.parent.name
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = count_re.search(line)
+            if m:
+                checked[m.group(2)] = checked.get(m.group(2), 0) + 1
+            if "unexpected difference(s) from the source" in line and "ERROR" in line \
+                    and not planted:
+                unexpected.append(f"{log.parent.name}: {line.split('|')[-2].strip()[:80]}")
+            if "metadata check: could not run" in line:
+                cannot.append(f"{log.parent.name}: {line[-120:]}")
+            if ">Metadata left out |" in line:
+                what = line.split("|", 3)[-1]
+                key = re.sub(r"\(.*?\)|page \d+: ", "", what.split(" -- ")[0])
+                key = ", ".join(sorted({k.strip().split(" ")[0] + " " + k.strip().split(" ")[-1]
+                                        for k in key.split(";") if k.strip()}))[:90]
+                left[key] = left.get(key, 0) + 1
+    total = sum(checked.values())
+    check("metadata: every route's outputs were read back and compared",
+          total > 0, ", ".join(f"{r} {n}" for r, n in sorted(checked.items())))
+    check("metadata: no real photo has an unexpected difference from its source",
+          not unexpected, f"{len(unexpected)}: {unexpected[:4]}")
+    check("metadata: no check that could not run", not cannot, f"{cannot[:3]}")
+    print("  left out (source kept), by what: "
+          + ("; ".join(f"{n}x {k}" for k, n in sorted(left.items(), key=lambda x: -x[1]))
+             or "none"))
+    jhove = shutil.which("jhove")
+    if jhove is None:
+        print("  (no jhove on PATH: JHOVE checks skipped, D-11)")
+        return
+    tiffs = sorted(p for p in B.rglob("*.tif") if p.is_file() and "converted_tiff" in str(p)
+                   or p.parent.name == "tiff")[:40]
+    bad = []
+    for t in tiffs:
+        r = subprocess.run([jhove, "-m", "TIFF-hul", "-h", "text", str(t)],
+                           capture_output=True, text=True, errors="replace", timeout=600)
+        if "Well-Formed and valid" not in r.stdout:
+            st = re.search(r"Status: (.*)", r.stdout)
+            bad.append(f"{t.name}: {st.group(1) if st else 'no status'}")
+    check("metadata: JHOVE finds every decoded TIFF well-formed and valid (D-11)",
+          tiffs and not bad, f"{len(tiffs)} TIFFs, bad={bad[:4]}")
+
+
 def codesum_check():
     """Round 115 (U-04): every JXL the battery wrote that carries an
     integrity record (jxlphoto-codesum) carries ONE, and it names its own
@@ -3489,6 +3585,7 @@ def main():
         # Last: they read every JXL the sections above wrote.
         header_orientation_check()
         codesum_check()
+        metadata_verdict_check()
     finally:
         logs_after = (sum(1 for p in (REPO / "Logs").rglob("*") if p.is_file())
                       if (REPO / "Logs").is_dir() else 0)

@@ -93,6 +93,10 @@ def test_a_damaged_output_keeps_the_source(tmp_path, monkeypatch, caplog):
     src, out, results, tasks, moved, staging = _recorded_run(tmp_path, monkeypatch)
     jxl = out / "DSC_0001 (2).jxl"
     jxl.write_bytes(jxl.read_bytes()[: jxl.stat().st_size // 2])
+    # Round 124 (R-2): the tag box mark of every page is read before the
+    # integrity check, and a cut file's marks cannot be read; this test is
+    # about the integrity check, so that read answers "no box, no mark".
+    monkeypatch.setattr(enc, "_tagbox_mark_problem", lambda p: None)
     stats = _gate(results, tasks, moved, staging)
     assert (src / "DSC_0001 (2).tif").exists()
     assert stats["deleted"] == 0 and stats["kept"] == 1

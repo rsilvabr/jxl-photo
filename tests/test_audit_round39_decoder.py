@@ -177,6 +177,7 @@ def test_delete_gate_keeps_a_skipped_source_without_marker(tmp_path, monkeypatch
     assert dec._delete_stats["kept"] == 1
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_delete_gate_still_deletes_a_proven_skip(tmp_path, monkeypatch):
     """The marker present, the skip proven: deletion works exactly as before."""
@@ -493,6 +494,7 @@ def test_metadata_failure_never_touches_the_preexisting_final(monkeypatch, tmp_p
 # 26 — the beside-final temp ends in ".tmp", not the final extension
 # ===========================================================================
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_beside_final_temp_is_tmp_suffixed(monkeypatch, tmp_path):
     """An external kill between the write and the os.replace must not leave an

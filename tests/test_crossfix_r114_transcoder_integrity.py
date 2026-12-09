@@ -608,7 +608,9 @@ def test_sound_pixel_jxls_are_compared_and_deleted(tmp_path, monkeypatch, caplog
         "pal.png": _png_maker(pal, depth=8, ctype=3, plte=bytes((0, 0, 0, 128, 20, 200, 255, 255, 0))),
         "adam7.png": _png_maker(a, depth=8, ctype=2, interlace=True),
     }
-    src, args = _recorded(tmp_path, monkeypatch, files, ("--distance", "1"))
+    # Round 124: the transcoder's lossy floor is 25 dB; noise at d=1 gives
+    # 20-21 dB, so a sound JXL of these noise pictures is made at d=0.2.
+    src, args = _recorded(tmp_path, monkeypatch, files, ("--distance", "0.2"))
     stats = _gate(args)
     assert stats["deleted"] == len(files), caplog.text
     assert not [p for p in src.iterdir() if p.suffix.lower() in (".jpg", ".png")]
@@ -720,7 +722,12 @@ def test_a_lossy_jxl_of_a_half_grey_picture_keeps_the_jpeg(tmp_path, monkeypatch
     stats = _gate(seen["args"])
     assert stats["deleted"] == 0 and stats["kept"] == 1, caplog.text
     assert (src / "photo.jpg").exists()
-    assert "KEEP (the JXL is not this picture:" in caplog.text
+    # Round 124's check (N-2): a JXL this run wrote below the floor is the
+    # file's ERROR, with the same reason.
+    assert ("the JXL this run wrote is too far from the picture to replace it (the JXL "
+            "is not this picture:" in caplog.text), caplog.text
+    assert any(r.levelname == "ERROR" and "too far from the picture" in r.getMessage()
+               for r in caplog.records), caplog.text
 
 
 @needs_tools
@@ -1143,7 +1150,9 @@ def test_m3_every_frame_of_an_apng_is_compared(tmp_path, monkeypatch, caplog):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         return make
-    for dist in ("0", "1"):
+    # Round 124: the transcoder's lossy floor is 25 dB; noise at d=1 gives
+    # 20-21 dB, so a sound JXL of these noise pictures is made at d=0.2.
+    for dist in ("0", "0.2"):
         src, args = _recorded(tmp_path / f"d{dist}", monkeypatch,
                               {"anim.png": maker(_apng(_frames()))}, ("--distance", dist))
         assert tr._jxl_is_animation(src / "anim.jxl")

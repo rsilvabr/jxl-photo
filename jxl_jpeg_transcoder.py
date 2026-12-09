@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev23"
+TOOLKIT_VERSION = "2.31.1-dev24"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -736,14 +736,16 @@ DELETE_SOURCE_REQUIRE_MD5 = True
 DELETE_CONFIRM = True
 
 VERIFY_LOSSY_MIN_MEAN_RATIO = 0.7
-VERIFY_LOSSY_MIN_PSNR = 20.0
+VERIFY_LOSSY_MIN_PSNR = 25.0
 # [delete gate, JPEG/PNG -> lossy JXL] Round 114 (U-07): before a JPEG or PNG
 # is deleted, its JXL is decoded and compared with it -- a lossless JXL must
 # give the same pixels, a lossy one the decoded mean within this factor of the
-# source's in both directions and at least this PSNR (dB). The same two floors
-# as the encoder's and the recompressor's delete gates (see VERIFY_LOSSY_MIN_PSNR
-# there for why 20 dB): they tell a decode of ANOTHER picture, or a half-grey
-# one, from a faithful lossy copy. Needs numpy and imagecodecs (the owner's
+# source's in both directions and at least this PSNR (dB). The mean ratio is
+# the encoder's and the recompressor's floor; the PSNR floor is 25 dB at ANY
+# distance (round 124, the owner's call: the encoder's table by distance --
+# 32/25/22/20 -- stays theirs; a JPEG or PNG made lossy at d=1 or 2 stays well
+# above 25 dB, and 20 dB let a visibly wrong copy through). They tell a decode
+# of ANOTHER picture, or a half-grey one, from a faithful lossy copy. Needs numpy and imagecodecs (the owner's
 # decision D-14): without them, or when the two cannot be compared (a CMYK
 # JPEG, a JXL djxl does not return in the source's colours), the source is kept.
 
@@ -915,6 +917,23 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # outputs a run planned, normally cleared at its end); the facts about the
 # tools a serve process keeps on purpose; this script's options a serve
 # process refuses (maintenance modes).
+# Round 124 (D-5): the metadata check's verdicts of this run -- a source
+# whose output left out what its route cannot carry (normcase(abspath) ->
+# what, _metadata_left_out: every delete gate keeps it), and the outputs
+# counted for the summary line. Run state, cleared per run.
+_METADATA_LEFT_OUT = {}
+_METADATA_LEFT_OUT_FILES = set()
+_METADATA_UNEXPECTED_FILES = set()
+# Round 124 (round 121's N-3): the outputs whose XMP ExifTool copied BY NAME
+# (the block refused, unreadable back, too large, or not editable): their
+# XMP differences are said per file and keep the source (_REPORTED's
+# "if_xmp_by_name"), never the file's error. normcase paths; run state.
+_XMP_BY_NAME = set()
+# Round 124: the outputs whose EXIF went tag by tag (the block refused or
+# unreadable: _ExifPlan's "tags" route). ExifTool's copy by name leaves out
+# what it rebuilds itself (YCbCrPositioning, ComponentsConfiguration with
+# NoMandatory): said per file, the source kept ("if_exif_by_tag").
+_EXIF_BY_TAG = set()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
                       "_planned_outputs", "_JXLINFO_NOTES",     # notes once per JOB (#711)
@@ -922,7 +941,10 @@ _SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE
                       "_planned_source_ids",                    # A-017: per run
                       "_UNOPENABLE_NAMES_SAID",                 # A-098: per run
                       "_RECOVERED_TWIN_PROOFS",                 # A-058 (R8c): per run
-                      "_CODESUM_NONE")                          # round 115: per run
+                      "_CODESUM_NONE",                          # round 115: per run
+                      "_METADATA_LEFT_OUT", "_METADATA_LEFT_OUT_FILES",
+                      "_METADATA_UNEXPECTED_FILES", "_XMP_BY_NAME",
+                      "_EXIF_BY_TAG")                           # round 124: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 # --auto-repair-jbrd too (the owner's decision #14): a serve process never
 # runs a mode that rebuilds a jbrd archive, by its flag or by its setting
@@ -1191,7 +1213,9 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                              _mt, name)
             plan.run_early()
             xmp = _xmp_copy_args(src_path, skind, _mt)
-            by_name = [False]
+            by_name = [bool(xmp) and "-xmp:all" in xmp]
+            if by_name[0]:
+                _XMP_BY_NAME.add(os.path.normcase(str(dst_path)))
 
             def _copy_by_name(why):
                 # Round 121's check M-1: the XMP ExifTool itself writes from
@@ -1206,6 +1230,7 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                     raise RuntimeError(f"metadata copy failed (exiftool rc={r.returncode}): "
                                        f"{_stderr_tail(r.stderr or r.stdout)}")
                 by_name[0] = True
+                _XMP_BY_NAME.add(os.path.normcase(str(dst_path)))
 
             if xmp:
                 r_copy = _run_exiftool_argfile(["-overwrite_original"] + xmp + [str(dst_path)],
@@ -1226,6 +1251,7 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                             f"metadata copy failed (exiftool rc={r_copy.returncode}): "
                             f"{_stderr_tail(r_copy.stderr or r_copy.stdout)}")
                     by_name[0] = True
+                    _XMP_BY_NAME.add(os.path.normcase(str(dst_path)))
                 elif r_copy.returncode != 0:
                     _copy_by_name("ExifTool refused the block: "
                                   + _stderr_tail(r_copy.stderr or r_copy.stdout))
@@ -1260,6 +1286,8 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                 return r
 
             r = _run_last()
+            if plan.route == "tags":
+                _EXIF_BY_TAG.add(os.path.normcase(str(dst_path)))
             skipped = (_xmp_edits_skipped(r, src_path, dst_path)
                        or _marks_not_written(_last_command(), dst_path))
             if xmp and skipped and not by_name[0]:
@@ -1277,6 +1305,7 @@ def _copy_metadata(src_path: Path, dst_path: Path, upright: bool = True,
                 if r_copy.returncode != 0:
                     raise RuntimeError(f"metadata copy failed (exiftool rc={r_copy.returncode}): "
                                        f"{_stderr_tail(r_copy.stderr or r_copy.stdout)}")
+                _XMP_BY_NAME.add(os.path.normcase(str(dst_path)))
                 strip = _copied_token_cleanup(skind, dst_path)
                 if before_final is not None:
                     before_final()
@@ -1817,6 +1846,46 @@ def _jpeg_xmp_merged(path: Path):
     return merged
 
 
+def _xmp_would_go_by_name(src_path: Path) -> bool:
+    """Whether _copy_metadata copies this source's XMP BY NAME (_XMP_BY_NAME)
+    rather than as one block, asked for an output a run finds already there
+    (N-6 of round 124's check: only the run that wrote it knew, and the next
+    run called its XMP differences unexpected). The same tests on a probe:
+    the source's XMP block copied into an .xmp file of the run's temp folder
+    and edited once -- a block ExifTool refuses, cannot be put together (a
+    JPEG's Extended XMP) or will not edit ("[minor] Duplicate XMP property",
+    Canon DPP) goes by name. Any failure of the probe itself is False (the
+    differences stay unexpected: the source is kept all the same)."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="jxltr_xmpprobe_", dir=TEMP_DIR) as tmp:
+            kind = _meta_kind(src_path)
+            if kind == "jpeg":
+                try:
+                    merged = _jpeg_xmp_merged(src_path)
+                except (RuntimeError, _common._RawTiffError, OSError, struct.error):
+                    return True
+                if merged is not None:
+                    (Path(tmp) / "src.xmp").write_bytes(merged)
+                    xmp = [f"-XMP<={Path(tmp) / 'src.xmp'}"]
+                else:
+                    xmp = _xmp_block_args(src_path, tmp)
+            else:
+                xmp = _xmp_block_args(src_path, tmp)
+            if not xmp:
+                return False
+            probe = Path(tmp) / "probe.xmp"
+            r = _run_exiftool_argfile(["-o", str(probe)] + xmp, timeout=EXIFTOOL_TIMEOUT)
+            if not probe.exists():
+                return False                       # no XMP to copy at all
+            if r.returncode != 0:
+                return True
+            r = _run_exiftool_argfile(["-overwrite_original", "-XMP-dc:Relation+=probe",
+                                       str(probe)], timeout=EXIFTOOL_TIMEOUT)
+            return bool(r.returncode != 0 or _xmp_edits_skipped(r, src_path, probe))
+    except Exception:
+        return False
+
+
 def _xmp_copy_args(src_path: Path, src_kind: str, tmp_dir) -> list:
     """The exiftool arguments that copy the source's XMP into an output as
     ONE block (round 121, U-15): its packet as stored, ExifTool adding only
@@ -2097,12 +2166,14 @@ def emit_summary_json(enabled):
     named again either way (_log_edited_replaced)."""
     _log_edited_replaced("exports")
     _log_codesum_none()
+    _log_metadata_summary()
     if not enabled:
         _log_failure_recap(_run_summary["failures"])
         return
     failures = _run_summary["failures"]
     payload = dict(_run_summary)
     payload["script"] = Path(__file__).stem
+    payload.update(_metadata_summary_keys())
     payload["failures"] = [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]]
     payload["failures_truncated"] = len(failures) > SUMMARY_MAX_FAILURES
     try:
@@ -2515,6 +2586,11 @@ def _own_codesum_problem(*a, **k): return _common._own_codesum_problem(_G, *a, *
 # Round 117 (U-29): the metadata verifier, in report mode (common).
 def _metadata_diff(*a, **k): return _common._metadata_diff(_G, *a, **k)
 def _metadata_check(*a, **k): return _common._metadata_check(_G, *a, **k)
+def _metadata_judge(*a, **k): return _common._metadata_judge(_G, *a, **k)
+def _metadata_keep_reason(*a, **k): return _common._metadata_keep_reason(_G, *a, **k)
+def _log_metadata_summary(*a, **k): return _common._log_metadata_summary(_G, *a, **k)
+def _metadata_summary_keys(*a, **k): return _common._metadata_summary_keys(_G, *a, **k)
+_MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
 
@@ -6055,8 +6131,10 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             _cs_own = _own_codesum_problem(write_path)
             if _cs_own:
                 raise RuntimeError(_cs_own)
-            # Round 117 (U-29, report mode): what the JXL carries of its
-            # JPEG/PNG, tag by tag: one INFO line, no verdict (round 124).
+            # Round 117 (U-29): what the JXL carries of its JPEG/PNG, tag by
+            # tag: one INFO line. Round 124 (D-5): an unexpected difference
+            # raises (_MetadataMismatch, the file's error); one the route
+            # reports holds the source (_delete_converted_sources).
             # Never on the jbrd route: that archive is the JPEG bit for bit.
             # The route by the source's content, as cjxl read it (A-020):
             # a kind it could not name gave a route the verifier did not know
@@ -6731,6 +6809,14 @@ _JPEG_APP1_METADATA = (b"Exif\x00\x00", b"http://ns.adobe.com/xap/1.0/\x00",
                        b"http://ns.adobe.com/xmp/extension/\x00")
 
 
+def _codec_png_chunk(name: bytes, key: bytes) -> bool:
+    """A chunk djxl or ImageMagick wrote into a decoded PNG that the metadata
+    copy replaces (_drop_djxl_png_profiles): djxl's raw profiles, eXIf, any
+    text chunk, ImageMagick's orNT."""
+    return (key.startswith(_DJXL_PNG_PROFILES) or name in _PNG_TEXT_CHUNKS
+            or name in (b"eXIf", b"orNT"))
+
+
 def _drop_djxl_png_profiles(path: Path) -> bool:
     """Remove the 'Raw profile type exif/xmp/...' text chunks djxl wrote into
     the PNG at `path` (#630), pixels and every other chunk untouched: exiftool
@@ -6738,8 +6824,14 @@ def _drop_djxl_png_profiles(path: Path) -> bool:
     references previous IFD0 directory`), and a PNG it could write kept two
     EXIF blocks. The metadata copy from the JXL then writes one standard eXIf
     and one XMP. Round 121: a standard eXIf chunk goes too -- the JXL's own
-    block, as stored, replaces it (_copy_metadata). Temp beside the file +
-    os.replace. True when a chunk went."""
+    block, as stored, replaces it (_copy_metadata). Round 124: so does EVERY
+    text chunk and ImageMagick's orNT -- on its route ImageMagick writes each
+    property it parsed from djxl's chunks as a tEXt of its own (exif:*,
+    crs:*, xmp:*, 'Raw profile type icc', measured: 148 chunks the JXL never
+    held, on 52 of 71 real colour exports) and the orientation it assumed;
+    the metadata copy writes the XMP and the EXIF afterwards, and a PNG's
+    own text chunks come back from its tokens (_restore_png_chunks). Temp
+    beside the file + os.replace. True when a chunk went."""
     path = Path(path)
     found = False
     with open(path, "rb") as f:
@@ -6751,7 +6843,7 @@ def _drop_djxl_png_profiles(path: Path) -> bool:
                 break
             n, name = struct.unpack(">I", head[:4])[0], head[4:8]
             key = f.read(min(n, 32)) if name in _PNG_TEXT_CHUNKS else b""
-            found = key.startswith(_DJXL_PNG_PROFILES) or name == b"eXIf"
+            found = _codec_png_chunk(name, key)
             f.seek(n + 4 - len(key), 1)
     if not found:
         return False
@@ -6765,7 +6857,7 @@ def _drop_djxl_png_profiles(path: Path) -> bool:
                     break
                 n, name = struct.unpack(">I", head[:4])[0], head[4:8]
                 key = src.read(min(n, 32)) if name in _PNG_TEXT_CHUNKS else b""
-                if key.startswith(_DJXL_PNG_PROFILES) or name == b"eXIf":
+                if _codec_png_chunk(name, key):
                     src.seek(n + 4 - len(key), 1)
                     continue
                 dst.write(head + key)
@@ -8137,6 +8229,9 @@ def _lossy_decode_keep_reason(src_path: Path, final_file: Path):
 
 _CANNOT_COMPARE = "KEEP (the picture could not be compared with its JXL: {})"
 _NOT_THE_PICTURE = "KEEP (the JXL is not this picture: {})"
+# The PSNR floor's words: a JXL this run wrote that falls below it is the
+# file's ERROR (the owner's call, round 124's check N-2), not only a KEEP.
+_BELOW_THE_FLOOR = "below the {} dB floor"
 _PNG_CANNOT_COMPARE = "KEEP (the PNG could not be compared with its JXL: {})"
 _PNG_NOT_THE_PICTURE = "KEEP (the PNG is not the picture this JXL holds: {})"
 
@@ -8372,7 +8467,7 @@ def _converted_pixels_keep_reason(src_path: Path, final_file: Path):
     if not (lo <= ratio <= hi):
         return _NOT_THE_PICTURE.format(f"{detail} -- brightness is not the source's")
     if psnr < VERIFY_LOSSY_MIN_PSNR:
-        return _NOT_THE_PICTURE.format(f"{detail} -- below the {VERIFY_LOSSY_MIN_PSNR} dB floor")
+        return _NOT_THE_PICTURE.format(f"{detail} -- " + _BELOW_THE_FLOOR.format(VERIFY_LOSSY_MIN_PSNR))
     return None
 
 
@@ -9625,8 +9720,10 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
         # well-formed file).
         if not _verify_file_integrity(actual_out):
             raise RuntimeError("decode returned 0 but the output failed the integrity check")
-        # Round 117 (U-29, report mode): what the export carries of its JXL,
-        # tag by tag: one INFO line, no verdict (round 124).
+        # Round 117 (U-29): what the export carries of its JXL, tag by tag:
+        # one INFO line. Round 124 (D-5): an unexpected difference raises
+        # (_MetadataMismatch, the file's error); one the route reports holds
+        # the JXL (a 16-bit PNG's delete gate).
         _metadata_check(jxl_path, actual_out,
                         ("jxl->png" if is_png else "jxl->jpeg")
                         + (":derived" if marks_derivative else ""),
@@ -10224,7 +10321,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
     deleted = 0
     src_map = {str(s): (s, out) for s, out in pairs}
     _skip_marks = _lossy_skip_marks(results, src_map)
-    for result in results:
+    for _ri, result in enumerate(results):
         status = result[1]
         # LOSSY direction: nothing can be re-derived, but every lossy
         # output this script writes carries its source's provenance
@@ -10281,6 +10378,12 @@ def _delete_converted_sources(results, pairs, moved_finals):
                 # can give it one.
                 _why_keep = ("KEEP (its marks could not be read: its JXL carries no "
                              "jxlphoto-origin, which only this file can give it)")
+            if not _why_keep:
+                # Round 124 (D-5): an output this run wrote that left out what
+                # its route cannot carry (the reported verdict).
+                _meta_why = _metadata_keep_reason(src_path)
+                if _meta_why:
+                    _why_keep = f"KEEP (its output leaves metadata out: {_meta_why})"
         except Exception as e:
             # A check that raises keeps its own source and the gate goes on
             # judging the others (review S3: it ended the run in a traceback,
@@ -10351,6 +10454,26 @@ def _delete_converted_sources(results, pairs, moved_finals):
             _delete_stats["kept"] += 1
             logger.warning(f" {_LOSSY_SKIP_KEEP} | {src_path.name}")
             continue
+        if was_skipped and not _jb_out:
+            # Round 124 (D-5): what the existing JXL carries of its JPEG/PNG,
+            # checked as it is (never the run's error: this run did not write
+            # it); the route by the source's content (A-020). An XMP the
+            # writer had to copy by name is told again from the source (N-6
+            # of round 124's check): its differences are "left out".
+            try:
+                if _xmp_would_go_by_name(src_path):
+                    _XMP_BY_NAME.add(os.path.normcase(str(final_file)))
+                _verdict = _metadata_judge(
+                    src_path, final_file,
+                    "jpeg->jxl" if _is_jpeg_file(src_path) else "png->jxl",
+                    name=final_file.name)
+            except Exception as e:
+                _verdict = ("unexpected", f"the check itself failed: {type(e).__name__}: {e}")
+            if _verdict:
+                _delete_stats["kept"] += 1
+                logger.warning(f" KEEP (the existing {final_file.name}: metadata "
+                               f"{_verdict[0]}: {_verdict[1]}) | {src_path.name}")
+                continue
         # Round 114: the pixels, after every cheaper reason above (a decode of
         # each side costs about a second for 24 MP). A JPEG/PNG's pixel JXL is
         # decoded and compared with it (U-07); a 16-bit PNG export is proven
@@ -10361,6 +10484,19 @@ def _delete_converted_sources(results, pairs, moved_finals):
                          or _exported_png_keep_reason(src_path, final_file))
         except Exception as e:
             _why_keep = f"KEEP (the check itself failed: {type(e).__name__}: {e})"
+        if (_why_keep and not was_skipped
+                and _BELOW_THE_FLOOR.format(VERIFY_LOSSY_MIN_PSNR) in _why_keep):
+            # A JXL this run wrote that is too far from its source to be its
+            # copy: the file's error (exit 1), the source kept, the JXL left
+            # where it is for a look (round 124's check N-2). An existing one
+            # (--delete-skipped) only keeps its source, as every other reason.
+            _delete_stats["kept"] += 1
+            _msg = (f"the JXL this run wrote is too far from the picture to replace it "
+                    f"({_why_keep[len('KEEP ('):-1]}); the source is kept and the JXL "
+                    f"left as it is")
+            logger.error(f" {_msg} | {src_path.name}")
+            results[_ri] = (result[0], "error", _msg)
+            continue
         if _why_keep:
             _delete_stats["kept"] += 1
             logger.warning(f" {_why_keep} | {src_path.name}")
@@ -11207,10 +11343,11 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
             effort=args.effort, reconvert_val=args.overwrite,
             use_internal_srgb=False, smart=args.sync
         )
-        _accumulate(results)
-        # Handle DELETE_SOURCE for lossy convert (auto mode), in every mode
+        # Handle DELETE_SOURCE for lossy convert (auto mode), in every mode;
+        # counted after the gate, which can turn a file into an error (N-2).
         if DELETE_SOURCE:
             _delete_converted_sources(results, pairs, moved_finals)
+        _accumulate(results)
 
     return tally
 
@@ -11892,6 +12029,11 @@ def main():
     _UNOPENABLE_NAMES_SAID.clear()      # per run (A-098)
     _RECOVERED_TWIN_PROOFS.clear()      # per run (A-058's proof, R8c)
     _CODESUM_NONE.clear()               # per run (round 115)
+    _METADATA_LEFT_OUT.clear()
+    _METADATA_LEFT_OUT_FILES.clear()
+    _METADATA_UNEXPECTED_FILES.clear()
+    _XMP_BY_NAME.clear()
+    _EXIF_BY_TAG.clear()
     # A run that records nothing reports nothing: never the totals and the
     # failures of the run before it in the same process (a --serve job).
     record_summary()

@@ -82,6 +82,7 @@ def test_encode_transcode_skips_markers_on_jbrd_jxl(tmp_path, monkeypatch):
     assert writes == [], f"a jbrd JXL got XMP writes: {writes}"
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_encode_to_jxl_still_marks_jxl_without_jbrd(tmp_path, monkeypatch):
     src = tmp_path / "photo.png"
@@ -445,6 +446,7 @@ def test_recompressor_refuses_output_equal_to_input(tmp_path):
 # M4 — the recompressor reorders boxes after the restamp
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_convert_one_reorders_boxes_after_restamp(tmp_path, monkeypatch):
     src = tmp_path / "photo.jxl"

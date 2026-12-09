@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1-dev23"
+TOOLKIT_VERSION = "2.31.1-dev24"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -192,7 +192,8 @@ _CODESUM_PROOF_WHY = {}
 
 # The existing outputs --provenance adopt stamped THIS run (normcased paths,
 # the owner's decision #8): the delete gate compares their pixels at
-# ADOPT_MIN_PSNR, never at the 20 dB floor of an output this run wrote, with
+# ADOPT_MIN_PSNR, never at the floor of an output this run wrote (by distance,
+# _lossy_psnr_floor: 32/25/22/20 dB), with
 # or without --no-adopt-scan (_gate_check_args). Cleared per run.
 _ADOPTED_OUTPUTS = set()
 
@@ -1102,7 +1103,8 @@ ADOPT_MIN_PSNR = 35.0
 # [PROVENANCE_CHECK = "adopt", with ADOPT_SCAN] The dB a LOSSY unmarked archive
 # must reach against this TIFF before it is stamped as its archive; a LOSSLESS
 # one must decode pixel-identical. Not the delete gate's VERIFY_LOSSY_MIN_PSNR
-# (20 dB, which only catches a broken encode): a burst frame of the same name
+# (by distance, _lossy_psnr_floor: 32/25/22/20 dB, which only catches a broken
+# encode): a burst frame of the same name
 # measured 25.8 dB and was adopted, and the stamp then let a later run delete
 # that TIFF or overwrite the other photo's archive (rc7, the targeted review's
 # F1). Measured: this toolkit's masters 52-65 dB at d=0.05-0.1, a camera's
@@ -1420,7 +1422,13 @@ _discarded_real_page_sources = set()
 # flattened image, so --delete-source must keep the TIFF.
 # normcase(str(tiff_path)) -> what it holds.
 _unarchived_content_sources = {}
+# The same TIFFs -> the (group, key) pairs of the metadata check that name
+# what was said not carried ("*" = the whole group): only those losses are
+# the verifier's "reported" for such a TIFF (round 124's check N-5).
+_unarchived_content_keys = {}
 _LAYERS_TAG = 37724
+# What a Photoshop block left out names in the metadata check (N-5).
+_PHOTOSHOP_KEYS = (("Photoshop", "*"), ("IFD0", "34377"), ("tifftag", "34377"))
 # DNGPrivateData (round 116, D-9): never carried (_PRIVATE_TAG_SKIP: it holds
 # offsets into the file), so a TIFF that has it is held like one with layers.
 _DNG_PRIVATE_TAG = 50740
@@ -1642,6 +1650,7 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
     (_log_codesum_none, round 115).
     """
     _log_codesum_none()
+    _log_metadata_summary()
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1655,6 +1664,7 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
         "errors": errors,
         "unreadable": len(unreadable),
         "dry_run": dry_run,
+        **_metadata_summary_keys(),
         "extras": {k: v for k, v in (extras or {}).items() if v},
         "failures": [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]],
         "failures_truncated": len(failures) > SUMMARY_MAX_FAILURES,
@@ -1853,13 +1863,22 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # rewritten between two jobs with the same size and date is read again); the
 # facts about the tools a serve process keeps on purpose; this script's
 # options a serve process refuses (maintenance modes).
+# Round 124 (D-5): the metadata check's verdicts of this run -- a source
+# whose output left out what its route cannot carry (normcase(abspath) ->
+# what, _metadata_left_out: every delete gate keeps it), and the outputs
+# counted for the summary line. Run state, cleared per run.
+_METADATA_LEFT_OUT = {}
+_METADATA_LEFT_OUT_FILES = set()
+_METADATA_UNEXPECTED_FILES = set()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
                       "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES",
                       "_UNOPENABLE_NAMES_SAID",             # A-098: per run
                       "_TIFF_DAMAGE",                       # round 113
                       "_CODESUM_NONE",                      # round 115: per run
-                      "_CODESUM_PROOF_WHY")                 # round 115: per run
+                      "_CODESUM_PROOF_WHY",                 # round 115: per run
+                      "_METADATA_LEFT_OUT", "_METADATA_LEFT_OUT_FILES",
+                      "_METADATA_UNEXPECTED_FILES")         # round 124: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 _SERVE_REFUSED = ("restamp_moved", "restamp_then_sync", "clear_icc_cache")
 # Per thread: while --verify-roundtrip checks every page (_VERIFY_EACH_PAGE),
@@ -2222,6 +2241,11 @@ def _own_codesum_problem(*a, **k): return _common._own_codesum_problem(_G, *a, *
 # Round 117 (U-29): the metadata verifier, in report mode (common).
 def _metadata_diff(*a, **k): return _common._metadata_diff(_G, *a, **k)
 def _metadata_check(*a, **k): return _common._metadata_check(_G, *a, **k)
+def _metadata_judge(*a, **k): return _common._metadata_judge(_G, *a, **k)
+def _metadata_keep_reason(*a, **k): return _common._metadata_keep_reason(_G, *a, **k)
+def _log_metadata_summary(*a, **k): return _common._log_metadata_summary(_G, *a, **k)
+def _metadata_summary_keys(*a, **k): return _common._metadata_summary_keys(_G, *a, **k)
+_MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 def _read_creator_and_relation(*a, **k): return _common._read_creator_and_relation(_G, *a, **k)
 
@@ -3325,7 +3349,8 @@ def _write_exif_block(plan, target, name):
     _run_exiftool_writes([block(plan["raw_blob"])], EXIFTOOL_TIMEOUT)
     if plan["raw_placement"] == "dropped":
         _record_unarchived(plan["src"], f"a camera maker note that could not be written with "
-                                        f"its inner offsets right, left out of {name} ({why})")
+                                        f"its inner offsets right, left out of {name} ({why})",
+                           keys=(("MakerNotes", "*"), ("ExifIFD", "37500")))
         return
     where = ("at its own offset, as in the TIFF" if plan["raw_placement"] == "original"
              else "it holds no offset that depends on its place")
@@ -3385,7 +3410,9 @@ def _note_exif_left_out(tiff_path, left_out) -> None:
         return
     _tags = ", ".join(f"{d} {c}" for d, c, _w in left_out[:6])
     _record_unarchived(tiff_path, f"EXIF tag(s) the JXL's EXIF cannot hold ({_tags}: "
-                                  f"{left_out[0][2]})")
+                                  f"{left_out[0][2]})",
+                       keys=[(d, str(c)) for d, c, _w in left_out]
+                       + [("MakerNotes", "*") for d, c, _w in left_out if c == 37500])
 
 
 def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0, exif_layout=None, codesum=None, exif_block=False):
@@ -4074,15 +4101,17 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
     carried). The line is said per file whether or not the run deletes; a
     read that fails holds the TIFF too ("content that could not be
     checked"), never "nothing to hold"."""
-    what = None
+    what, keys = None, ()
     try:
         for page in tif.pages:
             if page.tags.get(_LAYERS_TAG) is not None:
                 what = "Photoshop layers (TIFF tag 37724)"
+                keys = (("IFD0", str(_LAYERS_TAG)), ("tifftag", str(_LAYERS_TAG)))
                 break
             _tags, _why = _private_tiff_tags(tif, page)
             if _why:
                 what = f"a private TIFF tag too large to carry ({_why})"
+                keys = (("tifftag", "*"),)
                 break
             _ps = page.tags.get(_PHOTOSHOP_TAG)
             if _ps is not None and int(_ps.dtype) not in _PRIVATE_TAG_TYPES:
@@ -4091,15 +4120,18 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
                 # types only), whatever its size.
                 what = (f"Photoshop image resources in a type the JXL does not carry "
                         f"(tag 34377, TIFF type {int(_ps.dtype)})")
+                keys = _PHOTOSHOP_KEYS
                 break
             if (_ps is not None
                     and int(_ps.valuebytecount) > PRIVATE_TAG_BOX_MAX_BYTES):
                 what = (f"Photoshop image resources too large to carry (tag 34377, "
                         f"{int(_ps.valuebytecount):,} bytes, limit "
                         f"{PRIVATE_TAG_BOX_MAX_BYTES:,})")
+                keys = _PHOTOSHOP_KEYS
                 break
             if page.tags.get(_DNG_PRIVATE_TAG) is not None:
                 what = "DNG private data (TIFF tag 50740)"
+                keys = (("IFD0", str(_DNG_PRIVATE_TAG)), ("tifftag", str(_DNG_PRIVATE_TAG)))
                 break
             _bps = page.bitspersample
             _bps = tuple(_bps) if isinstance(_bps, (tuple, list)) else (_bps,)
@@ -4110,17 +4142,21 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
         what = f"content that could not be checked ({type(e).__name__}: {e})"
     if not what:
         return
-    _record_unarchived(tiff_path, what)
+    _record_unarchived(tiff_path, what, keys=keys)
 
 
-def _record_unarchived(tiff_path, what) -> None:
+def _record_unarchived(tiff_path, what, keys=()) -> None:
     """Hold a TIFF whose JXL does not keep `what` as it is: said once per
-    file (WARNING), and no delete gate removes the TIFF."""
+    file (WARNING), and no delete gate removes the TIFF. `keys`: the
+    (group, key) pairs of the metadata check that `what` names ("*" = the
+    whole group) -- the losses the check reports for this TIFF instead of
+    calling them unexpected (_unarchived_content_keys)."""
     name = Path(tiff_path).name
     with _multipage_ignored_lock:
         key = os.path.normcase(str(tiff_path))
         said = key in _unarchived_content_sources
         _unarchived_content_sources[key] = what
+        _unarchived_content_keys.setdefault(key, set()).update(keys)
     if said:
         return          # once per file: the planning and convert_one both look
     if DELETE_SOURCE:
@@ -5956,9 +5992,11 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 _cs_why = _own_codesum_problem(write_path)
                 if _cs_why:
                     raise RuntimeError(_cs_why)
-            # Round 117 (U-29, report mode): what the master carries of its
-            # TIFF page, tag by tag (_metadata_diff): one INFO line, the
-            # differences at DEBUG, no verdict (round 124 makes it one).
+            # Round 117 (U-29): what the master carries of its TIFF page, tag
+            # by tag (_metadata_diff): one INFO line, the differences at
+            # DEBUG. Round 124 (D-5): an unexpected difference raises
+            # (_MetadataMismatch, this page's error: the handler removes the
+            # output); one the route reports holds the TIFF (the gate).
             if not STRIP_METADATA:
                 _metadata_check(tiff_path, write_path, "tiff->jxl",
                                 pairs=[(tiff_path, write_path, page_idx, 0)],
@@ -6957,8 +6995,8 @@ def _gate_check_args(tiff_key, final, status):
     owner's decision #8) and SKIPPED here is compared like the adopt scan
     compares it — by the archive's own kind (_jxl_is_lossless: lossless =
     pixel-identical, lossy or unknown = this run's distance) against
-    ADOPT_MIN_PSNR — with or without --no-adopt-scan, never at the 20 dB of an
-    output this run wrote. Any other page: this run's distance, the default
+    ADOPT_MIN_PSNR — with or without --no-adopt-scan, never at the floor of an
+    output this run wrote (by distance, _lossy_psnr_floor: 32/25/22/20 dB). Any other page: this run's distance, the default
     floor, no keyword (the call every test double knows)."""
     if (status == "skipped"
             and os.path.normcase(str(final)) in _ADOPTED_OUTPUTS):
@@ -7267,6 +7305,40 @@ def _tag_box_keep_reason(tiff_key, tiff_results):
         if why:
             return (f"the JXL of page {page} does not hold its large private tags as "
                     f"they are: {why}")
+    # dev23's R-2: the box and its mark agree in EVERY page's JXL, also a page
+    # whose TIFF page has no large tag (a box or a mark there that does not
+    # agree is a file another program changed: it proves nothing).
+    for r in sorted(tiff_results, key=lambda r: r[0][1]):
+        if r[0][1] in want:
+            continue
+        why = _tagbox_mark_problem(r[2])
+        if why:
+            return f"the JXL of page {r[0][1]}: its tag box and its mark do not agree: {why}"
+    return None
+
+
+def _metadata_gate_why(tiff_key, tiff_results):
+    """Round 124 (D-5): why the metadata check keeps this TIFF, or None. A
+    page this run wrote whose master left out what tiff->jxl cannot carry
+    holds it (_metadata_keep_reason: the reported verdict of convert_one);
+    a SKIPPED page's existing master is checked here, as it is
+    (_metadata_judge: something left out, or an unexpected difference --
+    never the run's error, this run did not write it). Not under
+    STRIP_METADATA: such a run writes no metadata on purpose."""
+    why = _metadata_keep_reason(tiff_key)
+    if why:
+        return f"its JXL leaves metadata out: {why}"
+    if STRIP_METADATA:
+        return None
+    for r in sorted(tiff_results, key=lambda r: r[0][1]):
+        if r[1] != "skipped":
+            continue
+        verdict = _metadata_judge(Path(tiff_key), Path(r[2]), "tiff->jxl",
+                                  pairs=[(Path(tiff_key), Path(r[2]), r[0][1], 0)],
+                                  name=Path(r[2]).name)
+        if verdict:
+            return (f"its existing output {Path(r[2]).name}: metadata {verdict[0]}: "
+                    f"{verdict[1]}")
     return None
 
 
@@ -7285,7 +7357,7 @@ def _check_worth_starting(tiff_key, tiff_results, skip_proof, over_limit=None) -
             tiff_key, tiff_results, over_limit):
         return False
     if (key in _discarded_real_page_sources or _unarchived_content_sources.get(key)
-            or _origin_unread_of(tiff_key)):
+            or _origin_unread_of(tiff_key) or _metadata_keep_reason(tiff_key)):
         return False
     return all(skip_proof.get((key, os.path.normcase(r[2])), False)
                for r in tiff_results if r[1] == "skipped")
@@ -7374,12 +7446,6 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 f"  KEEP source (its marks could not be read: its JXL carries no "
                 f"jxlphoto-origin, which only this TIFF can give it) | {Path(tiff_key).name}")
             continue
-        _box_why = _tag_box_keep_reason(tiff_key, tiff_results)
-        if _box_why:
-            _delete_stats["kept"] += 1
-            logger.warning(f"  KEEP source ({_box_why}) | {Path(tiff_key).name}")
-            continue
-
         # All final JXLs must exist and pass integrity check
         can_delete = True
         for expected in {r[2] for r in tiff_results}:
@@ -7453,6 +7519,24 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                     f"{Path(tiff_key).name} | {_prov_reject}")
             else:
                 logger.warning(f"  KEEP source (JXL integrity check failed) | {Path(tiff_key).name}")
+            continue
+
+        # Round 123's tag box (and dev23's R-2: the mark of EVERY page's JXL),
+        # after the integrity and provenance checks (round 124: a file that
+        # cannot be read is said by those first; the order changes no verdict).
+        _box_why = _tag_box_keep_reason(tiff_key, tiff_results)
+        if _box_why:
+            _delete_stats["kept"] += 1
+            logger.warning(f"  KEEP source ({_box_why}) | {Path(tiff_key).name}")
+            continue
+
+        # Round 124 (D-5): what the masters carry of the TIFF's metadata --
+        # after the provenance of a skipped output (a foreign file's metadata
+        # says nothing about this photo), before the distance and the pixels.
+        _meta_why = _metadata_gate_why(tiff_key, tiff_results)
+        if _meta_why:
+            _delete_stats["kept"] += 1
+            logger.warning(f"  KEEP source ({_meta_why}) | {Path(tiff_key).name}")
             continue
 
         # MASTER_MAX_DISTANCE: above it a JXL is a smaller copy, not an archive
@@ -8307,9 +8391,13 @@ def _configure_run(parser, args):
         _thumbnails_dropped["archived"] = 0
         _discarded_real_page_sources.clear()
         _unarchived_content_sources.clear()
+        _unarchived_content_keys.clear()
         _ORIGIN_UNREAD.clear()
         _UNOPENABLE_NAMES_SAID.clear()
         _CODESUM_NONE.clear()
+        _METADATA_LEFT_OUT.clear()
+        _METADATA_LEFT_OUT_FILES.clear()
+        _METADATA_UNEXPECTED_FILES.clear()
         _CODESUM_PROOF_WHY.clear()
         _ADOPTED_OUTPUTS.clear()
         _discarded_thumb_sources.clear()
@@ -8737,7 +8825,7 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                     continue
                 # The ARCHIVE's own kind decides the comparison: a lossless one
                 # must decode pixel-identical, a lossy one reach ADOPT_MIN_PSNR
-                # (the delete gate's 20 dB adopted a burst frame at 25.8 dB,
+                # (the delete gate's floor, then 20 dB, adopted a burst frame at 25.8 dB,
                 # F1). jxlinfo cannot tell: this run's distance, as before.
                 _lossless = _jxl_is_lossless(j)
                 if _lossless is None:

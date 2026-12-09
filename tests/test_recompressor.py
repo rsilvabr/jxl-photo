@@ -323,6 +323,7 @@ def _mock_exiftool_ok(monkeypatch):
                             ["exiftool"], 0, stdout="", stderr=""))
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 class TestConvertOne:
     @pytest.fixture(autouse=True)
     def _native_colour(self, monkeypatch):

@@ -248,7 +248,18 @@ def test_a_16_bit_png_export_never_deletes_a_master_with_a_tag_box(tmp_path, mas
                    "--delete-confirm-off")
     assert j.exists(), log[-3000:]
     flat = " ".join(log.split())
-    assert "tag box" in flat and "KEEP" in flat, log[-3000:]
+    if plant == "none":
+        # A clean master: the export is written and its gate keeps the JXL.
+        assert rc == 0, log[-3000:]
+        assert ("KEEP (the JXL's tag box holds TIFF tags a PNG cannot hold" in flat
+                ), log[-3000:]
+    else:
+        # Round 124: a planted box or mark disagrees with the source's own
+        # mark -- the export's metadata check makes it the file's error (no
+        # PNG, exit 1), before any gate.
+        assert rc == 1, log[-3000:]
+        assert ("metadata check: 1 unexpected difference(s) from the source (jxl->png): "
+                "tag box src mark changed" in flat), log[-3000:]
 
 
 # ------------------------------------------------------------------ recompressor (M-1)

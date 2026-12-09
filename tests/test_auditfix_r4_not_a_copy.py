@@ -238,6 +238,18 @@ def _lossy_unmarked_output(root: Path, sigma: int):
     # An older master's record (dc:Description): MASTER_MAX_DISTANCE reads 0.05.
     rc, _o, err = _et("-overwrite_original", "-XMP-dc:Description=cjxl d=0.05 e=7", jxl)
     assert rc == 0, err
+    # Round 124: an archive that holds its TIFF's tags (a bare cjxl output
+    # holds none: its TIFF is then kept for the metadata it left out, not by
+    # the PSNR floor this test is about). ExifTool expands a '%' in a
+    # -tagsfromfile name (#550): the tags come from a plain-named copy.
+    plain = Path(tempfile.mkdtemp(prefix="d8tags_")) / "t.tif"
+    shutil.copy2(tif, plain)
+    rc, _o, err = _et("-overwrite_original", "-api", "NoMandatory=1", "-ExifByteOrder=II",
+                      "-tagsfromfile", plain, "-exif:all", "-unsafe",
+                      "-IFD0:XResolution", "-IFD0:YResolution", "-IFD0:ResolutionUnit",
+                      "-IFD0:Software", jxl)
+    shutil.rmtree(plain.parent, ignore_errors=True)
+    assert rc == 0, err
     _older(tif)
     return src, out, tif, jxl
 

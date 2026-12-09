@@ -40,6 +40,64 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A TIFF decoded from a lossy JXL that keeps its profile in its codestream only — before v2.31.1-dev24 (#1007)
+
+**What:** the decoder wrote a TIFF from a lossy JXL that holds its colour
+profile only as a blob in its codestream (no copy in its XMP) as djxl gives
+such a file: its numbers in **linear sRGB**, tagged with djxl's linear sRGB
+profile (`RGB_D65_SRG_Rel_Lin`), not in the photo's own profile. A program
+that reads profiles shows the colours about right, but the TIFF is not the
+JXL's picture in the JXL's colour space, and colours outside sRGB are cut.
+Such JXLs are the transcoder's lossy JXLs of a JPEG or PNG with a profile of
+its own that libjxl cannot describe in its terms (a phone's display profile,
+a camera's or a scanner's own RGB profile). A decode with `--delete-source`
+deleted the JXL after it.
+**Which files:** the TIFFs the decoder wrote from such a JXL, every version
+up to v2.31.1-dev23 (v2.31.0 included; measured on both).
+**How to tell:** in `cmd`:
+
+```
+exiftool -r -ext tif -if "$ICC_Profile:ProfileDescription eq 'RGB_D65_SRG_Rel_Lin' and $HistorySoftwareAgent =~ /^jxl-photo /" -p "$Directory/$FileName" "D:\Photos"
+```
+
+**What to do:** if the JXL is still there, decode it again with this version
+(`--overwrite`): the TIFF then holds the photo's own profile. If the JXL is
+gone, the TIFF is still a usable copy of the picture in sRGB; the original
+JPEG or PNG, if you kept it, is the better source.
+
+### A PNG copy holding its metadata twice, and a copy of a JPEG archive without its profile's bytes — before v2.31.1-dev24 (#1002, #1003)
+
+**What:** a PNG the transcoder made through ImageMagick (a colour
+conversion or a resized copy) held, next to its real EXIF and XMP, a text
+chunk for every property ImageMagick had read (`exif:Make`, `xmp:...`,
+`crs:...`) and an `orNT` chunk: the same values a second time, which some
+programs show as text fields and which a later edit of the EXIF does not
+change. Separately, a recompressed copy of a lossless JPEG archive
+(`--jbrd-policy convert`: a re-encode or a smaller copy) whose JPEG had a
+colour profile that libjxl can describe in its own terms (sRGB, Adobe RGB,
+Display P3...) kept that colour but not the profile's bytes (its name, its
+version). The pictures and their colours are not concerned.
+**Which files:** the PNG copies made by the transcoder, and the copies of a
+JPEG archive made by the recompressor, of every version up to
+v2.31.1-dev23 and of v2.31.1-rc1.
+**How to tell:** in `cmd`, the PNG copies (one without the extra chunks,
+from a photo whose metadata ImageMagick read nothing of, is listed too):
+
+```
+exiftool -r -ext png -if "$HistoryParameters =~ /jxl_jpeg_transcoder:/ and $Relation =~ /jxlphoto-derived:/ and $HistorySoftwareAgent =~ /jxl-photo (2\.(1\d|2\d|30)\.\S+|2\.31\.0\S*|2\.31\.1-(dev(\d|1\d|2[0-3])|rc1)) /" -p "$Directory/$FileName" "D:\Photos"
+```
+
+and the recompressed copies of a JPEG archive without a profile copy (one
+whose JPEG had no profile is listed too; nothing is missing there):
+
+```
+exiftool -r -ext jxl -if "$Relation =~ /jxlphoto-origin:jpeg/ and $Relation !~ /jxlphoto-iccprofile:/ and $HistoryParameters =~ /jxl_recompressor:/ and $HistorySoftwareAgent =~ /jxl-photo (2\.(1\d|2\d|30)\.\S+|2\.31\.0\S*|2\.31\.1-(dev(\d|1\d|2[0-3])|rc1)) /" -p "$Directory/$FileName" "D:\Photos"
+```
+
+**What to do:** nothing is needed for the picture. Make the copy again
+from its JXL (or the JPEG archive) with `--overwrite` to have it without
+the duplicates, or with the profile's bytes.
+
 ### A master with a tag box, decoded or exported by an older version — any version up to v2.31.1-dev22 (#987, #991)
 
 **What:** since v2.31.1-dev23 a TIFF page's large private tags and its

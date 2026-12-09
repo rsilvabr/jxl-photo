@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1-dev23"
+TOOLKIT_VERSION = "2.31.1-dev24"
 
 
 class Script:
@@ -4089,6 +4089,7 @@ def _exiftool_batch_ok(g) -> bool:
                     state[exe] = r.returncode == 0 and bool(version)
                 except Exception:
                     state[exe] = False
+                _note_exiftool_version(g, exe, version)
                 # One line in the log file: a run that falls back to one
                 # process per command is only slower, and nothing else would
                 # tell (review V4).
@@ -4096,6 +4097,56 @@ def _exiftool_batch_ok(g) -> bool:
                                + ("a file's commands share one process" if state[exe]
                                   else "one process per command (no status per command)"))
     return state[exe]
+
+
+# Round 124 (D-12): the oldest ExifTool the toolkit is tested with. Below it
+# `-api NoMandatory=1` does not exist, so ExifTool adds the tags it calls
+# mandatory to every EXIF block it writes (ExifVersion, ColorSpace, the
+# resolution...): an output then holds tags its source did not have. A run
+# with an older one is said once (WARNING, never refused: the owner's call),
+# and the metadata check reports those added tags per file -- the source is
+# kept -- instead of failing the file (_REPORTED's "if_old_exiftool").
+_EXIFTOOL_MINIMUM = (12, 71)
+# The tags ExifTool adds below that version (its "mandatory" EXIF tags), by
+# the directory of _exif_dirs that holds them.
+_EXIFTOOL_MANDATORY_TAGS = {"IFD0": (282, 283, 296, 531),
+                            "ExifIFD": (36864, 37121, 40960, 40961, 40962, 40963),
+                            "Interop": (1, 2), "GPS": (0,)}
+
+
+def _version_tuple(text):
+    """(major, minor) of an ExifTool version ("13.59"), or None."""
+    m = re.match(r"\s*(\d+)\.(\d+)", str(text or ""))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _note_exiftool_version(g, exe, version):
+    """Remember the version _exiftool_batch_ok's probe read (in the script's
+    _EXIFTOOL_BATCH, a tool fact) and say once when it is older than
+    _EXIFTOOL_MINIMUM."""
+    state = _script_get(g, "_EXIFTOOL_BATCH")
+    if state is not None:
+        state[("version", exe)] = version
+    vt = _version_tuple(version)
+    if vt is not None and vt < _EXIFTOOL_MINIMUM:
+        g.logger.warning(
+            f"ExifTool {version} is older than {'.'.join(map(str, _EXIFTOOL_MINIMUM))}: it "
+            f"adds the EXIF tags it calls mandatory to every EXIF block it writes (it has no "
+            f"NoMandatory option), so an output may hold tags its source did not have. The "
+            f"metadata check names them per file and keeps those sources. Update ExifTool "
+            f"(jxl_photo.py setup).")
+
+
+def _exiftool_below_minimum(g) -> bool:
+    """True when this run's ExifTool is KNOWN to be older than
+    _EXIFTOOL_MINIMUM (a version not read: False, the strict verdict)."""
+    state = _script_get(g, "_EXIFTOOL_BATCH") or {}
+    for key, version in list(state.items()):
+        if isinstance(key, tuple) and key[0] == "version":
+            vt = _version_tuple(version)
+            if vt is not None and vt < _EXIFTOOL_MINIMUM:
+                return True
+    return False
 
 
 # Orders the probes of _exiftool_batch_ok (a lock, not state: the answers stay
@@ -9475,6 +9526,22 @@ _EXPORT_MAY_CHANGE = {
                         None),
     ("Photoshop", "34377"): ("a JPEG/PNG holds no TIFF Photoshop block (#646)", None),
 }
+# Round 124: the transcoder's convert path takes out of every output the XMP
+# that announces what it does not hold (_GAIN_MAP_XMP_REMOVAL, #645: an HDR
+# gain map; _MOTION_PHOTO_XMP_REMOVAL, rc8: a Motion Photo's video) -- also
+# from a master whose TIFF came from a phone and still says so. Lost only.
+_CONVERT_XMP_MAY_CHANGE = {
+    ("XMP-hdrgm", "*"): ("the output holds no HDR gain map: the XMP that announces one is "
+                         "removed (#645)", "if_lost"),
+    ("XMP-GContainer", "*"): ("the output holds no HDR gain map: the XMP that announces one "
+                              "is removed (#645)", "if_lost"),
+}
+_CONVERT_XMP_MAY_CHANGE.update({
+    ("XMP-GCamera", f"XMP-GCamera:{t}"): ("the output holds no Motion Photo video: the XMP "
+                                          "that announces one is removed (rc8)", "if_lost")
+    for t in ("MotionPhoto", "MotionPhotoVersion", "MotionPhotoPresentationTimestampUs",
+              "MicroVideo", "MicroVideoVersion", "MicroVideoOffset",
+              "MicroVideoPresentationTimestampUs")})
 # The decoder's JPEG preview: one more page, a reduced image, after page 0.
 _PREVIEW_MAY_CHANGE = {
     ("pages", "preview"): ("the decoder's JPEG preview page (ADD_JPEG_PREVIEW)", None),
@@ -9515,30 +9582,282 @@ _MAY_CHANGE = {
         ("tifftag", "59932"): ("zeros Windows Photos reserves for edits in place (its "
                                "1C EA header and zeros only: _windows_padding)",
                                "if_lost_padding"),
+        # Round 124: a reduced JPEG-compressed or YCbCr thumbnail page --
+        # the decoder's own preview of a TIFF decoded and archived again --
+        # is neither archived nor recorded (_record_dropped_pages); counted
+        # apart (_unrecorded_thumbnail_pages). The test: a real page lost
+        # still changes the count.
+        ("pages", "preview"): ("a reduced JPEG or YCbCr thumbnail page (the decoder's own "
+                               "preview) is never archived nor recorded (A-026)", "if_lost"),
+        # Round 124: a private tag that is a pointer (decision #22): its
+        # value is an offset into the TIFF, left out with an INFO line. The
+        # test: another private tag lost is still a difference.
+        ("tifftag", "*"): ("a private tag that points to another place of the TIFF is left "
+                           "out (decision #22)", "if_lost_pointer"),
     },
     "tiff->tiff": {},
     "jxl->tiff": {**_TURN_MAY_CHANGE, **_PREVIEW_MAY_CHANGE},
     "jxl->jxl": {**_TURN_MAY_CHANGE, **_RECODE_MAY_CHANGE},
     "jxl->jxl:derived": {**_TURN_MAY_CHANGE, **_DERIVED_MAY_CHANGE, **_RECODE_MAY_CHANGE,
                          **_DERIVED_TOKENS_MAY_CHANGE},
-    "jpeg->jxl": {},
-    "png->jxl": {},
-    "jxl->jpeg": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE},
-    "jxl->png": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE},
-    "jxl->jpeg:derived": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE, **_DERIVED_MAY_CHANGE},
-    "jxl->png:derived": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE, **_DERIVED_MAY_CHANGE},
+    "jpeg->jxl": {**_CONVERT_XMP_MAY_CHANGE},
+    "png->jxl": {**_CONVERT_XMP_MAY_CHANGE},
+    "jxl->jpeg": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE, **_CONVERT_XMP_MAY_CHANGE},
+    "jxl->png": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE, **_CONVERT_XMP_MAY_CHANGE},
+    "jxl->jpeg:derived": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE, **_DERIVED_MAY_CHANGE,
+                          **_CONVERT_XMP_MAY_CHANGE},
+    "jxl->png:derived": {**_TURN_MAY_CHANGE, **_EXPORT_MAY_CHANGE, **_DERIVED_MAY_CHANGE,
+                         **_CONVERT_XMP_MAY_CHANGE},
     # Two files of one kind: no script takes these routes; the tests compare
     # a file with a changed copy of it (one unit at a time).
     "jpeg->jpeg": {},
 }
+# Round 124: a decoded TIFF holds ONE XMP packet, on page 0 (the decoder's
+# layout); a later page of it is compared with that packet (_metadata_diff's
+# xmp_from0). Its History is page 0's chain: the later page's own entry (its
+# encode record) has no place there. The test: the same History changed on
+# page 0, or on a later page with an XMP packet of its own, still shows.
+# Round 124: a REDUCED decode (--depth 8, --matrix, --basic with another
+# profile, an approximated scanner profile, --target-icc) says so in the TIFF
+# (jxlphoto-reduced:<what>, _mark_reduced) and never deletes its JXL, in this
+# run or a later one (#801): its profile is the reduction itself. The test:
+# the same profile change on a TIFF without the mark is unexpected.
+# Round 124: a group whose page JXL is gone is decoded without it only under
+# --allow-incomplete-groups (the decoder names it INCOMPLETE, "cannot be
+# recovered"): the user's choice. The test: the same missing page without the
+# flag is unexpected.
+_MAY_CHANGE["jxl->tiff"][("pages", "missing")] = (
+    "--allow-incomplete-groups: a page whose JXL is gone is left out, said INCOMPLETE",
+    "if_incomplete_allowed")
+_MAY_CHANGE["jxl->tiff"][("ICC", "profile")] = (
+    "a reduced decode (jxlphoto-reduced) writes another profile, or none, on purpose; "
+    "its JXL is kept", "if_reduced")
+_MAY_CHANGE["jxl->tiff"][("XMP-xmpMM", "XMP-xmpMM:History")] = (
+    "a decoded TIFF holds one XMP packet, page 0's: a later page's own History "
+    "entries (its encode record) have no place in it", "if_page0_xmp")
+# IFD0 tags of a master's EXIF that describe the layout of ANOTHER kind of
+# image (a JPEG's chroma subsampling, the old JPEG-in-TIFF tables, a TIFF's
+# free space): never patched into the decoded TIFF, whose layout tifffile
+# wrote (the decoder's _tiff_patch_page). ExifTool never wrote them into a
+# TIFF either (dev19); patched raw, 530 made tifffile refuse the page and
+# 519-521 ExifTool refuse the file (round 119's check, M-1). Not metadata:
+# left out without a word, and their loss is declared on jxl->tiff (round
+# 124: a JPEG's master decoded to TIFF). The test: the same tag lost on
+# another route is unexpected.
+_PATCH_FOREIGN_LAYOUT_TAGS = frozenset({288, 289, 512, 515, 517, 518, 519, 520, 521, 530})
+for _code in _PATCH_FOREIGN_LAYOUT_TAGS:
+    _MAY_CHANGE["jxl->tiff"][("IFD0", str(_code))] = (
+        "a layout tag of another kind of image (a JPEG's subsampling, old JPEG "
+        "tables, free space): the decoded TIFF's layout is its own (round 119, M-1)",
+        "if_lost")
+# Round 124 (the battery's JPEG archives decoded to TIFF): a camera's or a
+# program's EXIF whose IFD0 holds TIFF layout tags (ImageWidth/Length, the
+# samples, a SilverFast scan's whole IFD0 with its strip offsets) -- in a
+# decoded TIFF those codes are the TIFF's OWN layout, which tifffile writes;
+# the EXIF's values describe another image's storage and have no place
+# there. SampleFormat (339) stays compared (round 119's rule).
+for _code in set(_TIFF_STRUCTURAL_TAGS) - {339}:
+    _MAY_CHANGE["jxl->tiff"].setdefault(("IFD0", str(_code)), (
+        "a layout tag in the source's EXIF IFD0: in the decoded TIFF that code "
+        "is the TIFF's own layout, written by tifffile", "if_lost"))
+# ExifTool writes the record's version (2:00, mandatory in IIM) whenever it
+# writes an IPTC record: a JXL whose EXIF holds a record without it gives a
+# TIFF whose record has it (measured, ExifTool 13.59).
+_MAY_CHANGE["jxl->tiff"][("IPTC", "IPTC:ApplicationRecordVersion")] = (
+    "ExifTool adds the IPTC record's version when it writes the record",
+    "if_added")
+del _code
 # A route name that is not a key here is an "unread" difference (N-9 of the
 # round's check): it would run with no allowance and never be enforced.
-# What a route cannot carry and says per file (the source kept) is round
-# 124's list, with its reader; round 117 had an empty _REPORTED nobody read,
-# taken out at its check (N-11): every difference is counted.
+#
+# Round 124 (D-5, section 3.3 of plan 261207): the three verdicts of a
+# difference, never silence.
+# - declared (_MAY_CHANGE above): what the route changes on purpose; not a
+#   difference at all, no line per file;
+# - reported (_REPORTED): what the route cannot carry, said per file -- one
+#   WARNING, the source neither deleted nor replaced (every delete gate and
+#   the recompressor's in-place swap ask _metadata_keep_reason), counted in
+#   the run's summary ("Metadata: N file(s) with something left out, ...");
+# - unexpected: any other -- the file's error (_MetadataMismatch: the output
+#   never takes its final name), or, for an output a run finds already there
+#   (--delete-skipped), its source kept and the file counted.
+# Per route: (group, key) -> (reason, condition), as _MAY_CHANGE; a key "*"
+# covers the group. Each entry has its reason and a test that the SAME key
+# still shows when it changes for another reason
+# (tests/test_crossfix_r124_metadata_enforced.py).
+# D-12: below _EXIFTOOL_MINIMUM, ExifTool adds the tags it calls mandatory to
+# every EXIF block it writes; such a tag the source did not have is said and
+# keeps the source (the test: the same tag added with a current ExifTool is
+# unexpected).
+_OLD_EXIFTOOL_REPORTED = {
+    (d, str(code)): (f"ExifTool older than {'.'.join(map(str, _EXIFTOOL_MINIMUM))} adds the "
+                     f"EXIF tags it calls mandatory (update ExifTool)", "if_old_exiftool")
+    for d, codes in _EXIFTOOL_MANDATORY_TAGS.items() for code in codes}
+_REPORTED = {route: dict(_OLD_EXIFTOOL_REPORTED) for route in _MAY_CHANGE}
+# Round 124: a TIFF page with a private tag over PRIVATE_TAG_BOX_MAX_BYTES (a
+# 230 MB tag 51169 of a scanner, measured) keeps none of its private tags in
+# the master (round 123, U-17: "none of the private tags when one is over the
+# box limit"); the encoder says it per file ("Not carried") and keeps the
+# TIFF. The test: the same tag lost from a page with no tag over the limit
+# is unexpected.
+_OVER_BOX_LIMIT = "a private tag of the page is over the tag box's limit, none carried: "
+_REPORTED["tiff->jxl"][("tifftag", "*")] = (
+    "a private tag of the page is over the tag box's limit (PRIVATE_TAG_BOX_MAX_BYTES): "
+    "none of its private tags are carried", ("if_over_box_limit", "if_not_carried"))
+# Round 124: what the encoder itself says it does not carry ("Not carried",
+# _record_unarchived: Photoshop layers 37724, DNG private data 50740, a
+# Photoshop block of another type or over the box's limit, EXIF tags of a
+# type the block cannot hold, a maker note it could not write, a private tag
+# that is a pointer) -- the TIFF already held by every delete gate. A loss on
+# such a TIFF is said and keeps it; the same loss on a TIFF the encoder did
+# not name is unexpected (the test).
+for _group in ("IFD0", "ExifIFD", "GPS", "Interop", "MakerNotes", "Photoshop", "IPTC"):
+    _REPORTED["tiff->jxl"].setdefault((_group, "*"), (
+        "the encoder says it does not carry this TIFF's content as it is (\"Not "
+        "carried\"): the TIFF is kept", "if_not_carried"))
+del _group
+# Round 121's N-3: an XMP packet ExifTool refuses as a block, cannot read back
+# or will not edit (Canon DPP's: duplicate properties, exif: properties that
+# are not in ExifTool's exif table) is copied BY NAME by the transcoder
+# (_copy_metadata, its _XMP_BY_NAME): ExifTool then leaves out what it cannot
+# write and writes some values in its own form. Never silent, never the
+# file's error: said per file and the source kept. The test: the same XMP
+# differences on an output whose XMP went as a block are unexpected.
+for _route in ("jpeg->jxl", "png->jxl", "jxl->jpeg", "jxl->png", "jxl->jpeg:derived",
+               "jxl->png:derived"):
+    _REPORTED[_route][("XMP-*", "*")] = (
+        "the source's XMP could not be copied as stored (ExifTool refused, could not read "
+        "back or would not edit the packet): copied by name, ExifTool leaves out or "
+        "rewrites what it cannot write as it is", "if_xmp_by_name")
+    # Round 124: a source packet that is not XML (damaged: NULs, cut, a
+    # wrong closing tag -- round 121's M-1) cannot be compared at all; the
+    # transcoder copies what ExifTool reads of it by name. Said, the source
+    # kept; the same unreadable packet on an output whose XMP went as a
+    # block is unexpected (the test).
+    _REPORTED[_route][("XMP", "source")] = (
+        "the source's XMP packet is damaged (not XML): what ExifTool reads of it was "
+        "copied by name, nothing can be compared", "if_xmp_by_name_unread")
+# Round 116 (D-3): what a pixel re-encode of a JPEG or PNG does not carry
+# (_JPEG_SEGMENT_POLICY, _PNG_CHUNK_POLICY: a comment, a phone's own APP
+# segments, an MPF index of images that are not previews, a PNG's chunks over
+# the token budget) -- the transcoder says it per file ("Not carried") and its
+# gates keep the source. Lost only; the test: a segment or chunk ADDED is
+# unexpected.
+# Round 124: a source whose EXIF block the raw reader refuses (a camera's
+# Orientation written twice in IFD0, measured on a real iPhone JPEG) cannot
+# be compared tag by tag: the source and the output's "unread" are reported
+# (the source kept), never "the same". The output's EXIF unread while the
+# source's reads is NOT covered: that is the writer's fault, unexpected.
+for _route in _REPORTED:
+    for _key in ("source", "output"):
+        _REPORTED[_route][("EXIF", _key)] = (
+            "the source's EXIF is a block the raw reader refuses (a tag written twice in "
+            "one directory): not compared tag by tag", "if_source_exif_unread")
+del _route, _key
+_REPORTED["jpeg->jxl"][("JPEG segment", "*")] = (
+    "a JPEG segment a pixel re-encode does not carry", "if_lost")
+_REPORTED["png->jxl"][("PNG chunk", "*")] = (
+    "a PNG chunk a pixel re-encode does not carry (over the token budget)", "if_lost")
+# Round 124: an output whose EXIF went TAG BY TAG (the transcoder's _ExifPlan
+# fell back: the block refused, unreadable or too large for a JPEG): ExifTool's
+# copy by name rebuilds some tags itself (YCbCrPositioning, ComponentsConfiguration
+# are left out with NoMandatory) and converts others. Said, the source kept;
+# the same EXIF difference on an output written as a block is unexpected (the
+# test). An existing rule of the group keeps its own condition too.
+for _route in ("jpeg->jxl", "png->jxl", "jxl->jpeg", "jxl->png",
+               "jxl->jpeg:derived", "jxl->png:derived"):
+    if _route not in _REPORTED:
+        continue
+    for _grp in ("IFD0", "ExifIFD", "GPS", "Interop"):
+        _old = _REPORTED[_route].get((_grp, "*"))
+        if _old is None:
+            _REPORTED[_route][(_grp, "*")] = (
+                "the source's EXIF block could not go as it is and was copied tag by tag: "
+                "ExifTool rebuilds or leaves out some tags", "if_exif_by_tag")
+        else:
+            _conds = _old[1] if isinstance(_old[1], tuple) else (_old[1],)
+            _REPORTED[_route][(_grp, "*")] = (_old[0], _conds + ("if_exif_by_tag",))
+del _route, _grp, _old
+# Round 124: an EXIF too large for a JPEG's APP1 (a PNG's eXIf of 70 KB) goes
+# tag by tag and ExifTool cuts what does not fit: the JPEG's EXIF then points
+# past its segment. Said, the source kept; an output EXIF that cannot be read
+# after a BLOCK write is unexpected (the test).
+for _route in ("jxl->jpeg", "jxl->jpeg:derived"):
+    _old = _REPORTED[_route].get(("EXIF", "output"))
+    if _old is None:
+        _REPORTED[_route][("EXIF", "output")] = (
+            "the source's EXIF does not fit a JPEG's APP1: copied tag by tag, what did not "
+            "fit is cut", "if_exif_by_tag_unread")
+    else:
+        _conds = _old[1] if isinstance(_old[1], tuple) else (_old[1],)
+        _REPORTED[_route][("EXIF", "output")] = (
+            _old[0] + "; or the source's EXIF did not fit a JPEG's APP1 and was copied tag "
+            "by tag, what did not fit cut", _conds + ("if_exif_by_tag_unread",))
+del _route, _old
+# Round 124: a 16-bit PNG export cannot put back every chunk of the PNG the JXL
+# was made from (a bKGD that names a colour of an 8-bit PNG, round 123's U-16):
+# its delete gate keeps the JXL with that reason. Said; a chunk ADDED or
+# CHANGED by the export stays unexpected (the test).
+# Round 124: --multipage-mode ignore archives page 0 only, on purpose: said,
+# the TIFF kept (its gate says "pages were discarded" too). The test: the same
+# missing pages in split mode are unexpected.
+# Round 124: a group whose page JXL is gone (no --allow-incomplete-groups)
+# is still decoded -- the refusal is about deleting (#271's INCOMPLETE line) --
+# and its JXLs are kept: said, never the file's error. With the flag it is
+# declared (_MAY_CHANGE). The test: a page ADDED or a count otherwise changed
+# stays unexpected.
+_REPORTED["jxl->tiff"][("ICC", "profile")] = (
+    "the decoded TIFF is tagged with the profile its source's EXIF IFD0 held (tag "
+    "34675), not with the codestream's colour encoding", "if_icc_from_exif")
+_REPORTED["jxl->tiff"][("pages", "missing")] = (
+    "a page of the group has no JXL any more (INCOMPLETE): the TIFF holds the pages "
+    "that are left, the JXLs are kept", "if_lost")
+# Round 124 (#753): an input whose marks could not be read gets no
+# jxlphoto-origin (only that input could give it one); the run already keeps
+# it (_ORIGIN_UNREAD). Said; an origin lost on an input read well is
+# unexpected (the test).
+for _route in ("tiff->jxl", "jpeg->jxl", "png->jxl", "jxl->jxl"):
+    _REPORTED[_route][("tokens", "jxlphoto-origin")] = (
+        "the input's marks could not be read: the output has no jxlphoto-origin and "
+        "the input is kept", "if_origin_unread")
+del _route
+# Round 124 (M-3 of round 119's check, measured on a real Sony JPEG of
+# JPEG_varied): a maker note ExifTool reads NOTHING of whose bytes changed on
+# ExifTool's copy (it "fixed" the note's offsets and dropped its PrintIM)
+# cannot be told from damage: said, the source kept. A note ExifTool reads
+# whose values changed stays unexpected (the test).
+for _route in _REPORTED:
+    _old = _REPORTED[_route].get(("MakerNotes", "*"))
+    if _old is None:
+        _REPORTED[_route][("MakerNotes", "*")] = (
+            "a maker note ExifTool reads nothing of was rewritten by ExifTool's copy: "
+            "nothing tells a rebuild from damage", "if_note_unparsed")
+    else:
+        _conds = _old[1] if isinstance(_old[1], tuple) else (_old[1],)
+        _REPORTED[_route][("MakerNotes", "*")] = (_old[0], _conds + ("if_note_unparsed",))
+    # N-10 of round 124's check: a note ExifTool reads nothing of that
+    # differs outside its PrintIM block, in its own words.
+    _REPORTED[_route].setdefault(("MakerNotes", str(_VERIFY_MAKER_NOTE)), (
+        "the output's maker note differs outside the PrintIM block ExifTool drops "
+        "(zeroed or damaged), and ExifTool reads nothing of it: nothing tells what it "
+        "held", "if_note_not_printim"))
+del _route, _old
+_REPORTED["tiff->jxl"][("pages", "ignored")] = (
+    "--multipage-mode ignore archives the first page only: the TIFF's other pages are "
+    "not in the JXL", "if_lost")
+_REPORTED["jxl->png"][("PNG chunk", "*")] = (
+    "a PNG chunk the JXL carries as a token that this export cannot hold (the JXL "
+    "is kept)", "if_lost")
+# Round 124: a page >= 1 of a decoded TIFF has no XMP packet of its own -- the
+# TIFF's is page 0's. A JXL page whose XMP is not page 0's (its TIFF page had a
+# packet of its own, A-032) loses it in the TIFF: said, and the JXL kept. The
+# test: the same XMP difference on page 0 is unexpected.
+_REPORTED["jxl->tiff"][("XMP-*", "*")] = (
+    "a decoded TIFF holds one XMP packet, on page 0: a later page's own XMP has no "
+    "place in it", "if_later_page")
 # Per route: True = a difference that is neither declared nor reported is the
-# file's error (round 124). Round 117: report only.
-_METADATA_ENFORCE = {route: False for route in _MAY_CHANGE}
+# file's error (round 124; round 117 to 123: report only).
+_METADATA_ENFORCE = {route: True for route in _MAY_CHANGE}
 
 # Maker-note tags whose value is a FILE OFFSET (a preview's start): ExifTool
 # moves the data on any rewrite and corrects the offset, so they are compared
@@ -9551,6 +9870,117 @@ _STRUCTURE_KEYS = frozenset({"IPTC:ApplicationRecordVersion", "IPTC:CodedCharact
                              "IPTC:EnvelopeRecordVersion", "XMP-xmpNote:HasExtendedXMP"})
 _MAKER_NOTE_OFFSETS = frozenset({"PreviewImageStart", "ThumbnailOffset", "JpgFromRawStart",
                                  "OtherImageStart"})
+# Maker note values ExifTool changes on purpose when it copies a note: the
+# size of a preview the camera kept OUTSIDE the note (ExifTool does not
+# carry it, and writes 0), next to its offset (_MAKER_NOTE_OFFSETS), and
+# Olympus's flag saying that preview is there (Yes -> No, measured on an
+# Olympus camera JPEG). The decoder's maker-note check (round 119).
+_MAKER_NOTE_PREVIEW_SIZES = frozenset({"PreviewImageLength", "ThumbnailLength",
+                                       "JpgFromRawLength", "OtherImageLength",
+                                       "PreviewImageValid"})
+# M-3 of round 119's check (round 124): what ExifTool's rebuild of a maker
+# note drops -- measured on the 16 camera files of JPEG_varied and the TIFF
+# masters with a note: a preview image it does not carry (Casio, Nikon,
+# Olympus, Pentax) and Nikon's ContrastCurve -- and what it adds (Panasonic's
+# DataDump). Any other value of the source's note that ExifTool no longer
+# reads is a loss.
+_MAKER_NOTE_REBUILD_DROPS = frozenset({"PreviewImage", "ThumbnailImage", "JpgFromRaw",
+                                       "OtherImage", "ContrastCurve"})
+_MAKER_NOTE_REBUILD_ADDS = frozenset({"DataDump"})
+
+
+# The start of _maker_note_reading_problem's answer for a note ExifTool reads
+# nothing of on the source's side (round 124: reported, never the file's
+# error -- the decoder's landing check and _REPORTED's "if_note_unparsed").
+_MN_NOTHING_READ = "ExifTool reads nothing of"
+# N-10 of round 124's check: a note ExifTool reads nothing of whose bytes
+# differ OUTSIDE the PrintIM block ExifTool's copy drops (a note zeroed or
+# damaged) is not that drop -- said in its own words (_printim_drop_only).
+_MN_NOT_PRINTIM = ("the output's maker note differs outside the PrintIM block ExifTool "
+                   "drops (zeroed or damaged): what it held is gone")
+_MN_PRINTIM_TAG = 0x0E00
+
+
+def _printim_drop_only(va, vb):
+    """True when two maker notes of the same size differ only inside the
+    source's PrintIM block (from its "PrintIM" signature, the length its
+    entry gives) and in that entry's offset word: ExifTool's copy of a note
+    it cannot parse (a Sony note whose PrintIM offset is wrong: measured on
+    two real JPEGs). Pure."""
+    if va is None or vb is None or len(va) != len(vb) or va == vb:
+        return False
+    sig = va.find(b"PrintIM")
+    if sig < 0:
+        return False
+    allowed = None
+    for bo in "<>":
+        for start in _MN_IFD_STARTS:
+            if start + 2 > len(va):
+                break
+            count = struct.unpack(bo + "H", va[start:start + 2])[0]
+            if not 1 <= count <= _MN_IFD_MAX_ENTRIES or start + 2 + 12 * count > len(va):
+                continue
+            for i in range(count):
+                at = start + 2 + 12 * i
+                tag, typ, n = struct.unpack(bo + "HHI", va[at:at + 8])
+                if tag == _MN_PRINTIM_TAG and typ == 7:
+                    allowed = set(range(at + 8, at + 12)) | set(range(sig, min(len(va), sig + n)))
+                    break
+            if allowed is not None:
+                break
+        if allowed is not None:
+            break
+    if allowed is None:
+        return False
+    return all(i in allowed for i in range(len(va)) if va[i] != vb[i])
+# Round 124: the detail of a decoded TIFF tagged with the profile its source's
+# EXIF IFD0 held (tag 34675), reported on jxl->tiff (if_icc_from_exif).
+_ICC_FROM_EXIF = ("the TIFF holds the profile its source's EXIF IFD0 held (tag 34675), "
+                  "not the codestream's colour encoding")
+
+
+def _maker_note_reading_problem(sread, dread, src_name="the source's",
+                                dst_name="the output's", same_bytes=False):
+    """M-3 of round 119's check: None when ExifTool's reading of the output's
+    maker note (`dread`, every key "MakerNotes:<maker>:<tag>") holds what it
+    reads of the source's (`sread`) -- called when the two notes' BYTES
+    differ (ExifTool rebuilt it, or a writer broke it) -- else what is wrong.
+    A value of the source that the output lost is a problem, except what a
+    rebuild drops (_MAKER_NOTE_REBUILD_DROPS) and the preview offsets and
+    sizes; a value both read that differs is a problem except those; a
+    source note ExifTool reads NOTHING of is a problem (its bytes differ and
+    nothing tells a rebuild from damage: N-3/M-3). `same_bytes`: the two
+    notes hold the same bytes (only their offsets could not be found: a
+    SilverFast 'LSI1' blob ExifTool does not parse) -- nothing read on
+    either side is then no problem (round 124, measured on 7 real scans:
+    dev23 passed them the same way). Pure."""
+    sm = {k: v for k, v in sread.items() if k.startswith("MakerNotes:")}
+    dm = {k: v for k, v in dread.items() if k.startswith("MakerNotes:")}
+    if not sm and not dm and same_bytes:
+        return None
+    if not sm:
+        return (f"{_MN_NOTHING_READ} {src_name} maker note, and its bytes in "
+                f"{dst_name} differ: nothing tells a rebuild from damage")
+    if not dm:
+        return f"ExifTool reads none of {src_name} maker note in {dst_name}"
+    free = _MAKER_NOTE_OFFSETS | _MAKER_NOTE_PREVIEW_SIZES
+
+    def name(key):
+        return key.rsplit(":", 1)[-1]
+
+    lost = [name(k) for k in sorted(set(sm) - set(dm))
+            if name(k) not in free and name(k) not in _MAKER_NOTE_REBUILD_DROPS]
+    if lost:
+        return (f"ExifTool no longer reads {len(lost)} value(s) of the maker note in "
+                f"{dst_name}: {', '.join(lost[:6])}" + (" ..." if len(lost) > 6 else ""))
+    changed = [name(k) for k in sorted(set(sm) & set(dm))
+               if name(k) not in free and not _same_reading(sm[k], dm[k])]
+    if changed:
+        return (f"ExifTool reads other values in {dst_name} maker note: "
+                f"{', '.join(changed[:6])}" + (" ..." if len(changed) > 6 else ""))
+    return None
+
+
 _TOKENS_ELSEWHERE = ("jxlphoto-tifftag", "jxlphoto-iccprofile")
 # Relative tolerance of a real number (RATIONAL, FLOAT) ExifTool reads back.
 _VERIFY_TOLERANCE = 1e-6
@@ -9738,15 +10168,27 @@ def _exif_block_free_tail(blob, bo, drop_ifd1):
                     return None                 # a directory this does not follow
                 ends.append(t.offset + t.size)
         mn = dirs["ExifIFD"].get(37500)
+        mn_targets = []
         if mn is not None:
-            # Its own directory's offsets must all point inside it (their
-            # values' sizes are not read): one outside, or a note whose
-            # directory is not found, is "cannot tell".
+            # Its own directory's offsets must all point inside it: one
+            # outside, or a note whose directory is not found, is "cannot
+            # tell". A note that counts from its own header may point past
+            # its declared size (a camera's data): every value it points at,
+            # with its size, is a structure the tail may not start inside
+            # (round 124, N-10 of round 120's check: a "14 0 0 0" the note
+            # points at, last in the block, ended in zeros taken for padding).
             if mn.value is None:
                 return None
             ptrs = _maker_note_inner_pointers(mn.value, bo)
             if ptrs is None or any(not mn.offset <= v < mn.offset + mn.size for v in ptrs):
                 return None
+            layout = _maker_note_layout(mn.value, bo, mn.offset)
+            if layout is None:
+                return None
+            for a, b in layout[0]:
+                if 0 <= a < size:            # past the block: nothing here to keep
+                    ends.append(min(b, size))
+            mn_targets = [t for t in layout[1] if mn.offset + mn.size <= t < size]
         if ifd0.next_offset and not drop_ifd1:
             ifd1 = _raw_ifd(f, bo, False, ifd0.next_offset, 0, size, check_next=False)
             if ifd1.next_offset:
@@ -9771,7 +10213,11 @@ def _exif_block_free_tail(blob, bo, drop_ifd1):
                     at = int(_raw_numbers(ifd1.tags[513], bo)[0])
                     parts.append((at, at + int(_raw_numbers(ifd1.tags[514], bo)[0])))
                 if not ifd1.next_offset:
-                    ifd1_parts = parts
+                    # N-10's variant: a part a maker-note offset points into
+                    # is the note's data too (its preview may BE the
+                    # thumbnail's bytes): kept like any other byte.
+                    ifd1_parts = [(a, b) for a, b in parts
+                                  if not any(a <= t < b for t in mn_targets)]
             except (_RawTiffError, TypeError, IndexError, struct.error):
                 ifd1_parts = []
     except (_RawTiffError, TypeError, IndexError, struct.error):
@@ -10270,6 +10716,29 @@ def _tiff_page_tags(path, page):
     if page >= len(raw.pages):
         raise _RawTiffError(f"the TIFF has no page {page}")
     return raw.pages[page].tags, raw.byteorder, len(raw.pages)
+
+
+def _unrecorded_thumbnail_pages(path, n_pages, bo):
+    """How many pages after the first of a TIFF are reduced images
+    (SubfileType bit 1) that are JPEG-compressed (6, 7) or neither grey nor
+    RGB: the thumbnail pages the encoder neither archives nor records
+    (its _record_dropped_pages: the decoder's own JPEG preview, a program's
+    JPEG or YCbCr thumbnail). 0 when a page cannot be read (round 124)."""
+    def first(tags, code):
+        t = tags.get(code)
+        vals = _raw_numbers(t, bo) if t is not None else None
+        return int(vals[0]) if vals else None
+
+    n = 0
+    for i in range(1, n_pages):
+        try:
+            tags = _tiff_page_tags(path, i)[0]
+        except _RawTiffError:
+            return 0
+        if (first(tags, 254) or 0) & 1 and (first(tags, 259) in (6, 7)
+                                            or first(tags, 262) not in (1, 2)):
+            n += 1
+    return n
 
 
 # === The EXIF block of a TIFF page (round 118, U-13/U-19/U-20/U-22) ===
@@ -11089,6 +11558,31 @@ def _xmp_packets(g, kind, path, page_tags):
 _DC_NS = "http://purl.org/dc/elements/1.1/"
 
 
+_XMP_WIDE_ENCODINGS = ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be"),
+                       (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"),
+                       (b"<\x00\x00\x00", "utf-32-le"), (b"\x00\x00\x00<", "utf-32-be"),
+                       (b"<\x00", "utf-16-le"), (b"\x00<", "utf-16-be"))
+
+
+def _xmp_packet_utf8(data):
+    """An XMP packet stored in UTF-16 or UTF-32 (the XMP standard allows
+    both; by its BOM, else by its first character) as UTF-8 bytes without
+    its XML declaration; any other packet as it is. Round 124: the readers
+    stripped trailing NULs first, which cut a UTF-16LE packet's last
+    character and read an intact packet as "not XML" (A-044's control)."""
+    for head, enc in _XMP_WIDE_ENCODINGS:
+        if data.startswith(head):
+            body = data[len(head):] if head[0] in (0xFF, 0xFE) or head[:2] == b"\x00\x00" \
+                and head[2:] == b"\xfe\xff" else data
+            try:
+                text = body.decode(enc)
+            except UnicodeDecodeError:
+                return data
+            text = re.sub(r"^\s*<\?xml[^>]*\?>", "", text.lstrip("\ufeff"))
+            return text.encode("utf-8")
+    return data
+
+
 def _xmp_text_map(packets):
     """{(namespace URI, property): its text as stored} of the XMP packets:
     a simple property as its text, an array as a tuple of its items (an
@@ -11099,7 +11593,7 @@ def _xmp_text_map(packets):
     import xml.etree.ElementTree as ET
     values, prefixes = {}, {}
     for packet in packets:
-        data = bytes(packet).rstrip(b"\x00 \t\r\n")
+        data = _xmp_packet_utf8(bytes(packet)).rstrip(b"\x00 \t\r\n")
         if not data.strip():
             continue
         for m in re.finditer(rb'xmlns:([\w.-]+)\s*=\s*["\']([^"\']*)["\']', data):
@@ -11182,7 +11676,7 @@ def _xmp_property_count(packets):
     import xml.etree.ElementTree as ET
     n = 0
     for packet in packets:
-        data = bytes(packet).rstrip(b"\x00 \t\r\n")
+        data = _xmp_packet_utf8(bytes(packet)).rstrip(b"\x00 \t\r\n")
         if not data.strip():
             continue
         try:
@@ -11531,6 +12025,30 @@ def _maker_note_relocated(a, b):
     return True
 
 
+def _maker_note_exiftool_copy(g, src_path, a, b):
+    """True when the note `b` (same size as `a`, the source's) is ExifTool's
+    own copy of it: the bytes ExifTool extracts from the source (`exiftool
+    -b -MakerNotes`), as they are or with only the offsets it moved
+    (_maker_note_relocated). ExifTool repairs a malformed note when it
+    extracts or copies it, at the same size -- a Casio entry of count 0
+    given its value, a Panasonic note whose tail another program wrote over
+    -- so its copy can differ from the stored bytes in more than offsets;
+    a note changed after the copy differs from ExifTool's extraction too.
+    False when the extraction cannot be read or differs (fail closed)."""
+    if a.value is None or b.value is None or a.size != b.size:
+        return False
+    try:
+        x = _exif_blob_via_exiftool(g, src_path, tag="MakerNotes")
+    except (_RawTiffError, OSError, subprocess.SubprocessError):
+        return False
+    vb = bytes(b.value)
+    if len(x) != len(vb):
+        return False
+    if x == vb:
+        return True
+    return _maker_note_relocated(a._replace(value=x), b)
+
+
 # A maker note's inner offsets (round 118's check, B-1). Most cameras write
 # their maker note as an IFD whose values sit after it, pointed at by offsets
 # counted from the TIFF header (Nikon's first kind, Canon, Olympus "OLYMP",
@@ -11584,6 +12102,99 @@ def _maker_note_inner_pointers(value, bo):
     return None
 
 
+def _maker_note_layout(value, bo, at):
+    """Round 124 (N-10 of round 120's check): (extents, targets) of a maker
+    note, in the coordinates of the block that holds it (the note starts at
+    `at`), or None when its directory cannot be found
+    (_maker_note_inner_pointers' rules). `extents`: (start, end) of the
+    note's own directory and of every value it holds outside its entries,
+    the end excluded; `targets`: where each LONG or IFD entry of count 1
+    would point if it is an offset (a camera's preview or sub-directory: its
+    size is not known). A note with its own TIFF header (Nikon's) counts
+    from that header; a FUJIFILM note from its own start; any other from the
+    block's header. A value may end past the note's declared size (a
+    camera's data the note points at): that range is the note's too, and
+    the EXIF block's free tail may not start inside it."""
+    value = bytes(value)
+    n = len(value)
+    head = value[:24]
+    candidates = []
+    for sig in (b"II*\x00", b"MM\x00*"):
+        h = head.find(sig)
+        if h >= 0:
+            order = "<" if sig[:2] == b"II" else ">"
+            try:
+                first = struct.unpack(order + "I", value[h + 4:h + 8])[0]
+            except struct.error:
+                return None
+            candidates.append((order, h + first, at + h))
+    if not candidates:
+        if value.startswith(_MN_SELF_RELATIVE_SIGNATURES):
+            if n < 12:
+                return None
+            candidates = [("<", struct.unpack("<I", value[8:12])[0], at)]
+        else:
+            candidates = [(o, s, 0) for o in (bo, ">" if bo == "<" else "<")
+                          for s in _MN_IFD_STARTS]
+    for order, start, base in candidates:
+        if start + 2 > n:
+            continue
+        count = struct.unpack(order + "H", value[start:start + 2])[0]
+        if not 2 <= count <= _MN_IFD_MAX_ENTRIES or start + 2 + 12 * count > n:
+            continue
+        out, targets, ok = [(at + start, at + start + 2 + 12 * count)], [], True
+        for i in range(count):
+            e = start + 2 + 12 * i
+            _code, typ, cnt = struct.unpack(order + "HHI", value[e:e + 8])
+            size = _RAW_TIFF_TYPE_SIZES.get(typ)
+            if size is None or typ > 13 or cnt > (1 << 28):
+                ok = False
+                break
+            ptr = struct.unpack(order + "I", value[e + 8:e + 12])[0]
+            if size * cnt > 4:
+                out.append((base + ptr, base + ptr + size * cnt))
+            elif typ in (4, 13) and cnt == 1:
+                targets.append(base + ptr)
+        if ok:
+            return out, targets
+    return None
+
+
+def _exif_space(g, path, kind):
+    """read(at, n): the bytes the EXIF offsets of `path` count from -- the
+    file of a TIFF, the EXIF block of any other file (_exif_blob_of)."""
+    if kind == "tiff":
+        def read(at, n):
+            with open(path, "rb") as f:
+                f.seek(at)
+                return f.read(n)
+        return read
+    blob = _exif_blob_of(g, path, kind) or b""
+    return lambda at, n: bytes(blob[at:at + n])
+
+
+def _maker_note_outside_data(tag, bo, read):
+    """[(offset from the note's start, bytes)] of what a self-relative maker
+    note (its own TIFF header, or FUJIFILM's) points at past its declared
+    size (_maker_note_layout); [] for any other note, or one whose directory
+    is not found (its offsets are compared elsewhere:
+    _maker_note_pointers_outside)."""
+    if tag is None or tag.value is None or tag.offset is None:
+        return []
+    if not _maker_note_self_relative(tag.value):
+        return []
+    layout = _maker_note_layout(tag.value, bo, tag.offset)
+    if layout is None:
+        return []
+    end = tag.offset + tag.size
+    out = []
+    for a, b in sorted(layout[0]):
+        if b > end:
+            a = max(a, end)
+            out.append((a - tag.offset, read(a, b - a)))
+    return out
+
+
 def _maker_note_pointers_outside(a, abo, b):
     """How many of the maker note `a`'s inner offsets that pointed inside it
     (at its place in the source) point outside the note `b` -- the same bytes
@@ -11601,7 +12212,224 @@ def _maker_note_pointers_outside(a, abo, b):
                if a.offset <= v < a.offset + n and not b.offset <= v < b.offset + n)
 
 
-def _codestream_icc_diff(src, dst, s_icc, d_icc, add):
+# Round 124: libjxl writes a JXL's colour encoding as an ICC profile of its
+# own (CMM "jxl ", djxl's PNG/JPEG export, a decoded TIFF) whose description
+# NAMES that encoding (lib/jxl/cms: "sRGB", "Gra_D65_Rel_SRG", ...): such a
+# profile is the same colour as the encoding it names, read back here. Only
+# the enum values; a custom white point, custom primaries or a gamma = None
+# (cannot tell: compared as bytes, as before).
+_LIBJXL_SPACES = {"RGB": 0, "Gra": 1, "XYB": 2}
+_LIBJXL_WHITES = {"D65": 1, "EER": 10, "DCI": 11}
+_LIBJXL_PRIMARIES = {"SRG": 1, "202": 9, "DCI": 11}
+_LIBJXL_TRANSFERS = {"709": 1, "Lin": 8, "SRG": 13, "PeQ": 16, "DCI": 17, "HLG": 18}
+_LIBJXL_NAMED = {"sRGB": _JXL_SRGB_COLOUR, "DisplayP3": (0, 1, 11, ("tf", 13)),
+                 "Rec2100PQ": (0, 1, 9, ("tf", 16)), "Rec2100HLG": (0, 1, 9, ("tf", 18))}
+
+
+def _icc_description(icc):
+    """The text of an ICC profile's 'desc' tag (v2 'desc' or v4 'mluc'), or
+    None."""
+    try:
+        n = struct.unpack(">I", icc[128:132])[0]
+        for i in range(min(n, 200)):
+            sig, off, size = struct.unpack(">4sII", icc[132 + 12 * i:144 + 12 * i])
+            if sig != b"desc":
+                continue
+            data = icc[off:off + size]
+            if data[:4] == b"desc":
+                count = struct.unpack(">I", data[8:12])[0]
+                return data[12:12 + count].split(b"\0")[0].decode("latin-1")
+            if data[:4] == b"mluc":
+                _n, _rec = struct.unpack(">II", data[8:16])
+                length, start = struct.unpack(">II", data[20:28])
+                return data[start:start + length].decode("utf-16-be").rstrip("\0")
+            return None
+    except (struct.error, UnicodeDecodeError, ValueError):
+        return None
+    return None
+
+
+def _libjxl_profile_colour(icc):
+    """The colour encoding (as _header_fields' "colour") that a profile
+    libjxl made from one names, or None (not libjxl's, or not an enum).
+    Also the toolkit's own sRGB profile (_generated_srgb_icc: littleCMS's
+    built-in, its date aside), which the transcoder's ImageMagick route
+    assigns to a JXL whose colour is the sRGB encoding (measured: a JPEG
+    turned back to its stored orientation)."""
+    if not isinstance(icc, (bytes, bytearray)) or len(icc) < 132:
+        return None
+    if icc[4:8] == b"lcms":
+        try:
+            ours = _generated_srgb_icc()
+        except ImportError:
+            return None
+        def bare(b):
+            return bytes(b[:24]) + bytes(b[36:84]) + bytes(b[100:])
+        return _JXL_SRGB_COLOUR if len(ours) == len(icc) and bare(ours) == bare(icc) else None
+    if icc[4:8] != b"jxl ":
+        return None
+    desc = (_icc_description(bytes(icc)) or "").strip()
+    if desc in _LIBJXL_NAMED:
+        return _LIBJXL_NAMED[desc]
+    parts = desc.split("_")
+    space = _LIBJXL_SPACES.get(parts[0]) if parts else None
+    if space is None or space == 2:
+        return None
+    want = 5 if space == 0 else 4               # space, white, [primaries,] intent, tf
+    if len(parts) != want:
+        return None
+    white = _LIBJXL_WHITES.get(parts[1])
+    primaries = _LIBJXL_PRIMARIES.get(parts[2]) if space == 0 else None
+    if white is None or (space == 0 and primaries is None):
+        return None
+    if re.fullmatch(r"g\d\.\d+", parts[-1]):
+        # A gamma, printed with 5 decimals (lib/jxl/cms): the header's value
+        # is the gamma times 10^7 (_same_colour allows the rounding).
+        return (space, white, primaries, ("gamma", round(float(parts[-1][1:]) * 10_000_000)))
+    transfer = _LIBJXL_TRANSFERS.get(parts[-1])
+    if transfer is None:
+        return None
+    return (space, white, primaries, ("tf", transfer))
+
+
+def _same_colour(a, b):
+    """Two colour encodings (as _header_fields' "colour") are the same: equal,
+    or the same gamma within the 5 decimals libjxl prints it with."""
+    if a == b:
+        return True
+    if (isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) == 4
+            and a[:3] == b[:3] and a[3][0] == b[3][0] == "gamma"):
+        return abs(int(a[3][1]) - int(b[3][1])) <= 50
+    # Round 124: a gamma of 1.0 (a PNG's gAMA 100000) is the linear transfer
+    # cjxl encodes as such (measured on the r121 test PNG "gama linear").
+    if (isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) == 4
+            and a[:3] == b[:3]):
+        pair = {a[3][0], b[3][0]}
+        if pair == {"gamma", "tf"}:
+            g_ = a[3] if a[3][0] == "gamma" else b[3]
+            tf = a[3] if a[3][0] == "tf" else b[3]
+            return tf[1] == 8 and abs(int(g_[1]) - 10000000) <= 50
+    return False
+
+
+_PNG_IPTC_KEYWORDS = (b"Raw profile type iptc", b"Raw profile type APP13",
+                      b"Raw profile type 8bim")
+
+
+def _png_iptc_chunks(path):
+    """Round 124: the text chunks of a PNG that hold its IPTC record for
+    ExifTool (ImageMagick's "Raw profile type iptc", APP13, 8bim), as
+    [(type, data)], or [] (none, another file, or one that cannot be read:
+    the fields are then compared as before)."""
+    found = []
+    try:
+        with open(path, "rb") as f:
+            if f.read(8) != _PNG_SIGNATURE:
+                return []
+            while True:
+                head = f.read(8)
+                if len(head) < 8:
+                    return []
+                n, name = struct.unpack(">I", head[:4])[0], head[4:8]
+                if name == b"IEND":
+                    break
+                if name in (b"tEXt", b"zTXt", b"iTXt"):
+                    data = f.read(n)
+                    if len(data) < n:
+                        return []
+                    if data.split(b"\x00", 1)[0] in _PNG_IPTC_KEYWORDS:
+                        found.append((name.decode("ascii"), data))
+                    f.seek(4, 1)
+                else:
+                    f.seek(n + 4, 1)
+    except OSError:
+        return []
+    return found
+
+
+def _png_named_colour_chunks(path):
+    """The sRGB, cHRM and cICP chunks of a PNG without iCCP (their types, as
+    a set), else an empty set (another file, or one that cannot be read)."""
+    found = set()
+    try:
+        with open(path, "rb") as f:
+            if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                return set()
+            while True:
+                head = f.read(8)
+                if len(head) < 8:
+                    return set()
+                n, name = struct.unpack(">I", head[:4])[0], head[4:8]
+                if name in (b"IDAT", b"IEND"):
+                    break
+                if name == b"iCCP":
+                    return set()
+                if name in (b"sRGB", b"cHRM", b"cICP"):
+                    found.add(name.decode("ascii"))
+                f.seek(n + 4, 1)
+    except OSError:
+        return set()
+    return found
+
+
+def _png_gamma_colour(path):
+    """Round 124: the colour encoding a PNG with a gAMA chunk and no other
+    colour chunk (no iCCP, sRGB, cHRM, cICP) describes -- the sRGB primaries
+    and D65 with that gamma, as cjxl encodes it and djxl writes it back as
+    gAMA (measured on a real palette PNG) -- or None (another PNG, or one
+    that cannot be read: compared as before)."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                return None
+            grey, gama = None, None
+            while True:
+                head = f.read(8)
+                if len(head) < 8:
+                    return None
+                n, name = struct.unpack(">I", head[:4])[0], head[4:8]
+                if name in (b"IDAT", b"IEND"):
+                    break
+                data = f.read(n)
+                f.seek(4, 1)
+                if name == b"IHDR" and len(data) >= 10:
+                    grey = data[9] in (0, 4)
+                elif name in (b"iCCP", b"sRGB", b"cHRM", b"cICP"):
+                    return None
+                elif name == b"gAMA" and len(data) == 4:
+                    gama = struct.unpack(">I", data)[0]
+    except OSError:
+        return None
+    if gama is None or grey is None or not gama:
+        return None
+    return (1, 1, None, ("gamma", gama * 100)) if grey else (0, 1, 1, ("gamma", gama * 100))
+
+
+def _codestream_icc_blob(g, path):
+    """Round 124: the ICC blob a JXL holds in its codestream (no carried
+    copy), as djxl gives it back (--orig_icc_out: the profile as encoded,
+    never the one a lossy decode is delivered in), or None when it cannot be
+    read. A full decode into memory: only for such a file (cjxl keeps a
+    blob for a profile it cannot name -- a scanner's, a display's)."""
+    if g is None or shutil.which("djxl") is None:
+        return None
+    timeout = (_script_get(g, "CJXL_TIMEOUT") or _script_get(g, "CODEC_TIMEOUT")
+               or _script_get(g, "EXIFTOOL_TIMEOUT") or 900)
+    try:
+        with tempfile.TemporaryDirectory(prefix="jxlverify_icc_",
+                                         dir=_script_get(g, "TEMP_DIR") or None) as tmp:
+            out = Path(tmp) / "orig.icc"
+            r = g._run_to_memory(["djxl", str(path), "-", "--output_format=ppm",
+                                  f"--orig_icc_out={out}"], timeout)
+            if r.returncode != 0 or not out.is_file():
+                return None
+            data = out.read_bytes()
+            return data or None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def _codestream_icc_diff(src, dst, s_icc, d_icc, add, g=None):
     """The profile when one side is a JXL with its colour in the codestream
     only (_side_icc's "codestream"), M-3. Against bytes: an enum colour
     encoding is "changed" (the bytes are gone), an ICC blob "unread" (no
@@ -11618,18 +12446,49 @@ def _codestream_icc_diff(src, dst, s_icc, d_icc, add):
     sides = [(s_icc, src), (d_icc, dst)]
     if any(v not in (None, "codestream") for v, _p in sides):
         jxl_side = dst if d_icc == "codestream" else src
-        as_blob = colour(jxl_side)[0]
+        other = s_icc if d_icc == "codestream" else d_icc
+        as_blob, col = colour(jxl_side)
+        named = _libjxl_profile_colour(other)
+        if as_blob is False and named is not None and _same_colour(col, named):
+            return                               # libjxl's profile OF that encoding
         if as_blob is False:                     # an enum colour encoding
             add("ICC", "profile", "changed", "the profile's bytes -> a colour encoding "
                                              "in the JXL's codestream (no copy of them)")
+        elif as_blob and isinstance(other, (bytes, bytearray)) and (
+                blob := _codestream_icc_blob(g, jxl_side)) is not None:
+            if blob != bytes(other):             # the blob compared byte for byte
+                # N-12 of round 124's check: said so a user can tell what
+                # happened (the M-2 TIFF held djxl's linear sRGB profile).
+                add("ICC", "profile", "changed",
+                    (f"the output holds another colour profile ({len(other)} bytes) than "
+                     f"the JXL's own ({len(blob)} bytes): its colours are not the JXL's"
+                     if jxl_side == src else
+                     f"the JXL holds another colour profile ({len(blob)} bytes) than the "
+                     f"source's ({len(other)} bytes): its colours are not the source's"))
         else:
             add("ICC", "profile", "unread", "a JXL's profile is in its codestream only "
                                             "(no carried copy to compare byte for byte)")
         return
+    if all(v == "codestream" for v, _p in sides) and all(colour(p)[0] for _v, p in sides):
+        # Round 124: both ICC blobs in their codestreams (a derivative of a
+        # JXL made from a camera JPEG): compared byte for byte as djxl gives
+        # them back; "unread" when either cannot be had.
+        sb, db = _codestream_icc_blob(g, src), _codestream_icc_blob(g, dst)
+        if sb is not None and db is not None:
+            if sb != db:
+                add("ICC", "profile", "changed",
+                    f"{len(sb)} -> {len(db)} bytes (both in their codestreams)")
+            return
     enc = []
     for v, path in sides:
+        if v is None and _png_named_colour_chunks(path):
+            # Round 124: a PNG whose colour is in sRGB/cHRM/cICP chunks (no
+            # iCCP): the JXL holds that colour as its encoding and the chunks
+            # themselves byte for byte as jxlphoto-pngchunk tokens (round
+            # 123), which _png_chunk_round_trip_problems compares both ways.
+            return
         if v is None:
-            enc.append("none")
+            enc.append(_png_gamma_colour(path) or "none")
             continue
         blob, col = colour(path)
         if blob is not False or col is None:
@@ -11640,7 +12499,8 @@ def _codestream_icc_diff(src, dst, s_icc, d_icc, add):
             return
         enc.append(col)
     a, b = enc
-    if a == b or {a, b} <= {"none", _JXL_SRGB_COLOUR} or {a, b} <= {"none", _JXL_SRGB_GREY}:
+    if (_same_colour(a, b) or {a, b} <= {"none", _JXL_SRGB_COLOUR}
+            or {a, b} <= {"none", _JXL_SRGB_GREY}):
         return
     add("ICC", "profile", "changed", f"{_colour_text(a)} -> {_colour_text(b)}")
 
@@ -11681,13 +12541,37 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                 pages[side] = _tiff_page_tags(path, page)
             except _RawTiffError as e:
                 return [("read", side, "unread", f"the TIFF page cannot be read ({e})")]
+    # Round 124: a TIFF page >= 1 with no XMP packet of its own (none, empty,
+    # or the same bytes as page 0's) reads as page 0's -- the encoder gives
+    # such a page's master the file's XMP (_page_own_xmp: the design of a
+    # thumbnail page), and the decoder writes the file's XMP on page 0 only.
+    # A page's OWN packet is compared as it is.
+    xmp_tags, xmp_from0 = {}, set()
+    for side, path, kind, page in (("src", src, skind, src_page),
+                                   ("dst", dst, dkind, dst_page)):
+        if kind != "tiff":
+            continue
+        xmp_tags[side] = pages[side][0]
+        own = pages[side][0].get(700)
+        if not page or (own is not None and own.value is None):
+            continue
+        try:
+            tags0 = _tiff_page_tags(path, 0)[0]
+        except _RawTiffError as e:
+            return [("read", side, "unread", f"the TIFF's page 0 cannot be read ({e})")]
+        t0 = tags0.get(700)
+        ownv = bytes(own.value) if own is not None and own.value else b""
+        if t0 is not None and (not ownv.strip(b"\0 \t\r\n")
+                               or (t0.value is not None and ownv == bytes(t0.value))):
+            xmp_tags[side] = tags0
+            xmp_from0.add(side)
 
     # The XMP packets as stored, read in Python (M-1, M-4): the text of each
     # property, and whether a side holds XMP at all.
     xmp_text, xmp_unread = {}, {}
     for side, path, kind in (("src", src, skind), ("dst", dst, dkind)):
         try:
-            packets = _xmp_packets(g, kind, path, pages.get(side, ({},))[0])
+            packets = _xmp_packets(g, kind, path, xmp_tags.get(side, {}))
             values, prefixes = _xmp_text_map(packets)
             xmp_text[side] = (values, prefixes, _xmp_property_count(packets) > 0)
         except (_RawTiffError, OSError, ValueError, zlib.error,
@@ -11701,13 +12585,15 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                                        ("dst", dst, dkind, dst_page)):
             paths = []
             if kind == "tiff":
-                xmp = pages[side][0].get(700)
+                xmp = xmp_tags[side].get(700)
                 if xmp is not None and xmp.value and side not in xmp_unread:
                     xp = Path(tmp) / f"{side}.xmp"
                     xp.write_bytes(bytes(xmp.value))
                     paths.append(xp)
-                if page == 0:
-                    paths.append(Path(path))       # its maker notes (page 0 only)
+                if page == 0 or (side == "src" and side in xmp_from0):
+                    # its maker notes (page 0 only); a later page that takes
+                    # page 0's XMP takes its IPTC fill too (the IPTC twins)
+                    paths.append(Path(path))
             else:
                 paths.append(Path(path))
             sides.append(paths)
@@ -11717,6 +12603,7 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             return [("read", "ExifTool", "unread", _short_value(str(e)))]
     reading = []
     siptc = {}                                   # a TIFF source's IPTC, as read
+    tiff_iptc = {}                               # a TIFF output's own (round 124)
     for (side, path, kind), paths, answers in zip(
             (("src", src, skind), ("dst", dst, dkind)), sides, readings):
         merged = {}
@@ -11730,12 +12617,32 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             if kind == "tiff" and p.suffix != ".xmp":
                 if side == "src":                # the IPTC fill's twins only
                     siptc.update({k: v for k, v in ans.items() if k.startswith("IPTC:")})
-                ans = {k: v for k, v in ans.items() if k.startswith("MakerNotes:")}
+                elif not dst_page:
+                    tiff_iptc.update({k: v for k, v in ans.items() if k.startswith("IPTC:")})
+                ans = ({k: v for k, v in ans.items() if k.startswith("MakerNotes:")}
+                       if not (src_page if side == "src" else dst_page) else {})
             elif kind == "tiff":
                 ans = {k: v for k, v in ans.items() if k.startswith("XMP-")}
             merged.update(ans)
         reading.append(merged)
     sread, dread = reading
+    # Round 124: a JXL whose EXIF IFD0 holds an IPTC record (tag 33723: a
+    # JPEG made from a TIFF, its archive) gives a TIFF whose own IPTC tag
+    # holds it: the TIFF's reading of it is compared (it is the IPTC unit's
+    # other side; for any other source the record rides in a token).
+    if skind == "jxl" and dkind == "tiff" and any(k.startswith("IPTC:") for k in sread):
+        dread.update(tiff_iptc)
+    # Round 124: a file whose ONLY IPTC record is a second one (a JPEG
+    # without APP13 whose EXIF IFD0 holds tag 33723: ExifTool names it
+    # IPTC2 in a JPEG, IPTC in the JXL that carries the same EXIF block --
+    # measured) is read as the file's record. So is a TIFF's record that
+    # lives only in its Photoshop block (#643: IPTC2 too), for the IPTC
+    # fill's twins.
+    for read in (sread, dread, siptc):
+        keys = [k for k in read if k.startswith("IPTC:")]
+        if keys and all(k.startswith("IPTC:IPTC2:") for k in keys):
+            for k in keys:
+                read["IPTC:" + k[len("IPTC:IPTC2:"):]] = read.pop(k)
     for side, read in (("src", sread), ("dst", dread)):
         if side not in xmp_unread and xmp_text.get(side, ({}, {}, False))[2] \
                 and not any(k.startswith("XMP-") for k in read):
@@ -11762,35 +12669,86 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
         except Exception:
             turned = False
     stv = _token_values(stokens)
+    if skind == "jxl" and not turned:
+        # Round 124: a recompressed copy of a JXL made from a JPEG is upright
+        # (codestream 1) and names the JPEG's stored orientation in its
+        # jxlphoto-orientation token; the transcoder's JPEG puts that order
+        # back (JPEG_ORIENTATION "original": Orientation and sizes, A-036).
+        _on = _token_numbers(stv.get("jxlphoto-orientation"), "jxlphoto-orientation")
+        turned = bool(_on) and _on[0] not in (0, 1)
     conds = {"if_turned": turned,
+             "if_incomplete_allowed": bool(_script_get(g, "ALLOW_INCOMPLETE_GROUPS")),
+             "if_reduced": any(t.startswith("jxlphoto-reduced:") for t in dtokens),
+             "if_page0_xmp": "dst" in xmp_from0,
              "if_ir": 0 in (_token_numbers(stv.get("jxlphoto-extrasamples"),
                                            "jxlphoto-extrasamples") or ())}
 
     padding = False                          # set once the source's EXIF is read (N-3)
+    # Round 124: a TIFF page with a private tag over the tag box's limit keeps
+    # NONE of its private tags (_boxed_tiff_tags): such a loss is said as
+    # that (_OVER_BOX_LIMIT), a reported verdict -- the encoder's own
+    # "Not carried" line and its delete gate already keep that TIFF.
+    over_box = False
+    if skind == "tiff":
+        limit = _script_get(g, "PRIVATE_TAG_BOX_MAX_BYTES")
+        over_box = bool(limit) and any(
+            code >= 32768 and code not in (33723, 34377) and t.size > limit
+            for code, t in pages["src"][0].items())
     src_boxed = set()                        # codes of the source's tag box (round 123)
+    # Round 124: the private tags the encoder leaves out because they point
+    # to another place of the file (decision #22: _private_pointer_tags, an
+    # INFO line, never a veto).
+    pointer_codes = set()
+    if skind == "tiff":
+        _ptrs = _script_get(g, "_PRIVATE_TAG_POINTERS") or frozenset()
+        _ptypes = _script_get(g, "_PRIVATE_POINTER_TYPES") or frozenset()
+        for code, t in pages["src"][0].items():
+            if code < 32768 or code in (34665, 34853, 40965):
+                continue
+            if code == 50740 and t.type not in (4, 13):
+                continue
+            if code in _ptrs or t.type in _ptypes:
+                pointer_codes.add(str(code))
 
     def add(group, key, kind, detail):
         if kind != "unread" and allowed(group, key, dict(
                 conds, if_lost=kind == "lost",
                 if_lost_padding=kind == "lost" and padding and str(key) == "59932",
-                if_lost_tag_box=kind == "lost" and str(key) in src_boxed)):
+                if_lost_tag_box=kind == "lost" and str(key) in src_boxed,
+                if_lost_pointer=kind == "lost" and str(key) in pointer_codes,
+                if_added=kind == "added")):
             return
         diffs.append((group, str(key), kind, detail))
 
     # --- a. the EXIF directories, raw.
-    mn_state, mn_bytes = "absent", ""
+    mn_state, mn_bytes, mn_pair = "absent", "", None
     try:
         sbo, sdirs = _exif_dirs(src, src_page, g)
+        s_err = None
     except _RawTiffError as e:
-        sbo, sdirs = None, None
-        add("EXIF", "source", "unread", f"the source's EXIF cannot be read ({e})")
+        sbo, sdirs, s_err = None, None, e
     if sdirs is not None:
         padding = _windows_padding(sdirs["IFD0"].get(59932))
     try:
         dbo, ddirs = _exif_dirs(dst, dst_page, g)
+        d_err = None
     except _RawTiffError as e:
-        dbo, ddirs = None, None
-        add("EXIF", "output", "unread", f"the output's EXIF cannot be read ({e})")
+        dbo, ddirs, d_err = None, None, e
+    same_block = False
+    if s_err is not None and d_err is not None and "tiff" not in (skind, dkind):
+        # Round 124: an EXIF block the raw reader refuses on both sides (a
+        # camera's Orientation written twice, measured) is the same EXIF when
+        # the output holds the source's block byte for byte -- the route
+        # writes it as stored. Anything else stays "unread".
+        try:
+            sb, db = _exif_blob_of(g, src, skind), _exif_blob_of(g, dst, dkind)
+            same_block = sb is not None and sb == db
+        except (_RawTiffError, OSError, ValueError, subprocess.TimeoutExpired):
+            same_block = False
+    if s_err is not None and not same_block:
+        add("EXIF", "source", "unread", f"the source's EXIF cannot be read ({s_err})")
+    if d_err is not None and not same_block:
+        add("EXIF", "output", "unread", f"the output's EXIF cannot be read ({d_err})")
     if (skind == "tiff" and dkind in ("jxl", "tiff") and sbo is not None
             and dbo is not None and sbo != dbo):
         # N-1 of round 118's check: the master's EXIF keeps the TIFF's byte
@@ -11870,6 +12828,12 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             out[code] = t
         return out
 
+    def old_copy(name, code, kind, a, b):
+        """M-3 of round 124's check: the mark of an older ExifTool copy's
+        normalisation, else ""."""
+        return (" " + _OLD_COPY_MARK
+                if _old_copy_same_value(route, name, code, kind, a, sbo, b, dbo) else "")
+
     def same_raw(a, abo, b, bbo):
         return (a.type == b.type and a.count == b.count and a.value is not None
                 and b.value is not None
@@ -11896,6 +12860,19 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
     if sdirs is not None and ddirs is not None:
         s_ifd0 = comparable_ifd0(sdirs, skind, sbo)
         d_ifd0 = comparable_ifd0(ddirs, dkind, dbo)
+        if skind == "jxl" and dkind == "tiff":
+            # Round 124: a code of a source EXIF's IFD0 that a TIFF keeps
+            # elsewhere (ICC, IPTC, XMP, Photoshop) lands in the TIFF's own
+            # tag of that code: the same bytes there = carried. The IPTC
+            # record is compared by its reading (ExifTool rewrites it).
+            tpage = pages.get("dst", ({},))[0]
+            for code in _VERIFY_TIFF_ELSEWHERE:
+                a, b = s_ifd0.get(code), tpage.get(code)
+                if a is None or b is None:
+                    continue
+                if code == 33723 or (a.value is not None and b.value is not None
+                                     and bytes(a.value) == bytes(b.value)):
+                    s_ifd0.pop(code)
         for name in ("IFD0", "ExifIFD", "GPS", "Interop"):
             a_tags = s_ifd0 if name == "IFD0" else {
                 c: t for c, t in sdirs[name].items() if c not in _VERIFY_EXIF_POINTERS}
@@ -11905,6 +12882,7 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                 a = a_tags[code]
                 b = b_tags.get(code)
                 if name == "ExifIFD" and code == _VERIFY_MAKER_NOTE:
+                    mn_pair = (a, b)
                     if b is None:
                         add("MakerNotes", code, "lost", "the maker note is not in the output")
                         mn_state = "lost"
@@ -11931,13 +12909,16 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                         continue                       # carried as a token
                     group = ("tifftag" if name == "IFD0" and code >= 32768 and skind == "tiff"
                              else name)
-                    add(group, code, "lost", f"{_raw_tag_text(a.type, a.value, sbo)} "
-                                             f"(type {a.type})")
+                    add(group, code, "lost", (_OVER_BOX_LIMIT if over_box and group == "tifftag"
+                                              else "")
+                        + f"{_raw_tag_text(a.type, a.value, sbo)} (type {a.type})"
+                        + old_copy(name, code, "lost", a, None))
                 elif not same_raw(a, sbo, b, dbo) and not own_record_equal(
                         (0 if name == "IFD0" else name, code), a, sbo, b, dbo):
                     add(name, code, "changed",
                         f"type {a.type} x{a.count} {_raw_tag_text(a.type, a.value, sbo)} -> "
-                        f"type {b.type} x{b.count} {_raw_tag_text(b.type, b.value, dbo)}")
+                        f"type {b.type} x{b.count} {_raw_tag_text(b.type, b.value, dbo)}"
+                        + old_copy(name, code, "changed", a, b))
             for code in sorted(set(b_tags) - set(a_tags)):
                 b = b_tags[code]
                 if name == "ExifIFD" and code == _VERIFY_MAKER_NOTE:
@@ -11952,7 +12933,23 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                                 "utf-8", "replace")).strip(" |")):
                         continue                       # the record alone (ENCODE_TAG_MODE)
                 add(name, code, "added", f"{_raw_tag_text(b.type, b.value, dbo)} "
-                                         f"(type {b.type})")
+                                         f"(type {b.type})" + old_copy(name, code, "added", None, b))
+
+    if mn_state in ("equal", "relocated") and mn_pair is not None:
+        # Round 124 (N-10 of round 120's check): a note that counts from its
+        # own header may point past its declared size (a camera's data):
+        # those bytes are the note's too, compared at the same place from
+        # the note's start. A side that cannot be read: unread.
+        try:
+            s_out = _maker_note_outside_data(mn_pair[0], sbo, _exif_space(g, src, skind))
+            d_out = _maker_note_outside_data(mn_pair[1], dbo, _exif_space(g, dst, dkind))
+        except (OSError, _RawTiffError, ValueError) as e:
+            add("MakerNotes", _VERIFY_MAKER_NOTE, "unread",
+                f"the data the maker note points at past its end cannot be read ({e})")
+        else:
+            if s_out != d_out:
+                add("MakerNotes", _VERIFY_MAKER_NOTE, "changed",
+                    "the data the maker note points at past its end differs")
 
     # --- c. the inventory: the blocks and tokens of a TIFF route.
     if skind == "tiff" and sdirs is not None:
@@ -12075,12 +13072,28 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
         n_src = pages["src"][2]
         n_pages = count_of(dtokens, _VERIFY_PAGES) or 1
         n_dropped = sum(1 for t in dtokens if t.startswith(_VERIFY_DROPPED))
+        n_unrecorded = 0
         if src_page == 0 and n_pages + n_dropped != n_src:
+            n_unrecorded = _unrecorded_thumbnail_pages(src, n_src, pages["src"][1])
+        if src_page == 0 and n_pages + n_dropped + n_unrecorded == n_src and n_unrecorded:
+            add("pages", "preview", "lost", f"{n_unrecorded} reduced JPEG or YCbCr "
+                                            f"thumbnail page(s), never archived")
+        elif (src_page == 0 and n_pages + n_dropped < n_src
+                and _script_get(g, "MULTIPAGE_TIFF_MODE") == "ignore"):
+            add("pages", "ignored", "lost", f"{n_src} page(s) in the TIFF -> {n_pages} "
+                                            f"archived (--multipage-mode ignore)")
+        elif src_page == 0 and n_pages + n_dropped != n_src:
             add("pages", "count", "changed", f"{n_src} page(s) in the TIFF -> {n_pages} "
                                              f"JXL page(s) + {n_dropped} recorded")
         elif src_page != 0 and n_pages > n_src:
             add("pages", "count", "changed", f"{n_src} page(s) in the TIFF -> {n_pages}")
-    if skind == "jxl" and dkind == "tiff" and dst_page == 0:
+    # Round 124: a page of a split written before jxlphoto-pages (a group mark,
+    # no count) says nothing of how many pages its TIFF should hold ("cannot
+    # tell" is not "incomplete", #271): the decoder decodes the pages there
+    # are, and the count is not compared.
+    legacy_group = (count_of(stokens, _VERIFY_PAGES) is None
+                    and any(t.startswith(("jxlphoto-mpg:", "jxlphoto-page:")) for t in stokens))
+    if skind == "jxl" and dkind == "tiff" and dst_page == 0 and not legacy_group:
         n_dst = pages["dst"][2]
         n_pages = count_of(stokens, _VERIFY_PAGES) or 1
         n_dropped = sum(1 for t in stokens if t.startswith(_VERIFY_DROPPED))
@@ -12096,6 +13109,9 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                     extra_preview = False
             if extra_preview:
                 add("pages", "preview", "added", "a JPEG preview page")
+            elif n_dst < want:
+                add("pages", "missing", "lost", f"{want} page(s) recorded -> {n_dst} in "
+                                                f"the TIFF")
             else:
                 add("pages", "count", "changed", f"{want} page(s) recorded -> {n_dst} in "
                                                  f"the TIFF")
@@ -12117,11 +13133,36 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             s_icc = _side_icc("tiff", src, _tiff_page_tags(src, 0)[0], (), None)
         except _RawTiffError:
             pass
+        # ... unless the page is grey and that profile is not: the encoder
+        # applies no RGB profile to a grey page (its master has none, the
+        # flag tells the decoder to write none back). Round 124, measured on
+        # a SilverFast scan's IR page.
+        if isinstance(s_icc, bytes) and s_icc[16:20] != b"GRAY":
+            try:
+                tags, bo = pages["src"][0], pages["src"][1]
+                photometric = (_raw_numbers(tags[262], bo) or [2])[0] if 262 in tags else 2
+                spp = (_raw_numbers(tags[277], bo) or [1])[0] if 277 in tags else 1
+            except (KeyError, struct.error, _RawTiffError):
+                photometric, spp = 2, 3
+            if photometric in (0, 1) or spp in (1, 2):
+                s_icc = None
     if skind == "jxl" and dkind == "tiff" and _VERIFY_ICC_INHERITED in stokens:
         if d_icc is None:
             s_icc = None                         # written back without one
-    if s_icc == "codestream" or d_icc == "codestream":
-        _codestream_icc_diff(src, dst, s_icc, d_icc, add)
+    exif_icc = None
+    if skind == "jxl" and dkind == "tiff" and sdirs is not None:
+        _t = sdirs["IFD0"].get(34675)
+        exif_icc = bytes(_t.value) if _t is not None and _t.value is not None else None
+    if exif_icc is not None and isinstance(d_icc, bytes) and d_icc == exif_icc \
+            and s_icc != d_icc:
+        # Round 124: the decoder writes the source EXIF's IFD0 whole, and in a
+        # TIFF its tag 34675 is the file's profile: a JPEG that kept its
+        # profile only there (a SilverFast TIFF saved as JPEG) gives a TIFF
+        # tagged with it, not with the codestream's colour encoding. Said
+        # (reported), never silent: the colour tag changed.
+        add("ICC", "profile", "changed", _ICC_FROM_EXIF)
+    elif s_icc == "codestream" or d_icc == "codestream":
+        _codestream_icc_diff(src, dst, s_icc, d_icc, add, g)
     elif s_icc != d_icc:
         if s_icc is None:
             add("ICC", "profile", "added", f"{len(d_icc)} bytes")
@@ -12204,6 +13245,37 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
 
     fill = dict(IPTC_TO_XMP_FILL)
     xmp_twin_of = {x: "IPTC:" + i for i, x in IPTC_TO_XMP_FILL}
+    # Round 124: a JPEG's IPTC record rides WHOLE into its JXL as the
+    # jxlphoto-tifftag:33723 token (round 121, _iptc_token_lines): every
+    # field of it is carried when the token holds the JPEG's IIM stream byte
+    # for byte (measured: TimeCreated, DigitalCreationDate/Time, a second
+    # record's fields -- none of them has an XMP twin).
+    iim_carried = False
+    if skind == "jpeg" and dkind == "jxl":
+        try:
+            head = b"Photoshop 3.0\x00"
+            body = b"".join(pl[len(head):] for mk, pl in _jpeg_app_segments(str(src))
+                            if mk == 0xED and pl.startswith(head))
+            iim = b"".join(pl for rid, pl in _irb_resources(body) if rid == 0x0404)
+            tok = _tifftag_tokens(dtokens).get(33723)
+            iim_carried = bool(iim) and tok is not None and bytes(tok[1]) == iim
+        except (_RawTiffError, OSError, ValueError):
+            iim_carried = False
+    if skind == "png" and dkind == "jxl":
+        # Round 124 (the battery's ImageMagick PNG): a PNG's IPTC record in a
+        # "Raw profile type iptc" text chunk rides WHOLE into its JXL as a
+        # jxlphoto-pngchunk token (round 123), and a PNG export puts it back:
+        # every field is carried when each such chunk is a token byte for byte.
+        chunks = _png_iptc_chunks(src)
+        held = []
+        for t in dtokens:
+            if t.startswith(PNGCHUNK_PREFIX):
+                kind_, _, b64 = t[len(PNGCHUNK_PREFIX):].partition(":")
+                try:
+                    held.append((kind_, base64.b64decode(b64, validate=True)))
+                except ValueError:
+                    pass
+        iim_carried = bool(chunks) and all(c in held for c in chunks)
     for key in sorted(set(sread) | set(dread)):
         if not key.startswith(_DIFF_GROUPS) or key in _STRUCTURE_KEYS:
             continue
@@ -12215,6 +13287,8 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                 continue
             if dkind == "tiff" and dst_page != 0 or skind == "tiff" and src_page != 0:
                 continue
+            if mn_state == "differ":
+                continue                         # judged whole below (M-3)
             if key.rsplit(":", 1)[-1] in _MAKER_NOTE_OFFSETS:
                 if va is not None and vb is None:
                     add(group, key, "lost", "")
@@ -12242,7 +13316,10 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
             continue
         if key.startswith("IPTC:") and dkind == "jxl" and empty(vb):
             # A JXL has no IPTC: the field is carried when its XMP twin
-            # (IPTC_TO_XMP_FILL) holds the same value.
+            # (IPTC_TO_XMP_FILL) holds the same value, or the whole record
+            # rides as the 33723 token.
+            if iim_carried:
+                continue
             twin = fill.get(key[5:])
             tb = dread.get(twin) if twin else None
             if twin_holds(va, tb, sread.get(twin) if twin else None):
@@ -12297,42 +13374,436 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
         # M-5: the bytes, as their own kind, next to what ExifTool reads of
         # them (it reads no unknown tag and only the size of a binary value).
         # ExifTool moves a maker note's data and corrects its offsets when it
-        # rewrites a file, so a copy of a good maker note may differ here.
+        # rewrites a file, and rebuilds a note it can parse: the bytes of a
+        # good copy may differ. Round 124 (M-3 of round 119's check): such a
+        # note passes only when ExifTool reads every value of the source's
+        # note in it (_maker_note_reading_problem: but what a rebuild drops
+        # and the preview offsets and sizes); one it reads nothing of in the
+        # source, or on a page whose note it does not read, stays a
+        # difference.
         if (skind == "tiff" and src_page != 0) or (dkind == "tiff" and dst_page != 0):
-            mn_bytes += "; on a page whose maker note ExifTool does not read"
-        elif not any(k.startswith("MakerNotes:") for k in sread):
-            mn_bytes += "; ExifTool reads no maker note in the source"
-        add("MakerNotes", _VERIFY_MAKER_NOTE, "bytes", mn_bytes)
+            problem = "on a page whose maker note ExifTool does not read"
+        else:
+            problem = _maker_note_reading_problem(sread, dread)
+        va = vb = None
+        if mn_pair is not None:
+            va = None if mn_pair[0].value is None else bytes(mn_pair[0].value)
+            vb = None if mn_pair[1].value is None else bytes(mn_pair[1].value)
+        if (problem and problem.startswith(_MN_NOTHING_READ) and va is not None
+                and vb is not None and not _printim_drop_only(va, vb)):
+            # N-10 of round 124's check: only the PrintIM ExifTool drops from
+            # a note it cannot parse is that drop; a note zeroed or damaged
+            # elsewhere is said in its own words.
+            problem = _MN_NOT_PRINTIM
+        elif (not (problem and problem.startswith(_MN_NOTHING_READ)) and va is not None
+              and vb is not None and len(va) == len(vb)
+              and not ((skind != "tiff" or src_page == 0)
+                       and _maker_note_exiftool_copy(g, src, *mn_pair))):
+            # M-1 of round 124's check (M-3 of round 119's): a note of the
+            # source's size that ExifTool did not rebuild differs only in
+            # the offsets it moved (_maker_note_relocated, which already
+            # failed here), or is ExifTool's own copy of the source's note
+            # (_maker_note_exiftool_copy: it repairs a malformed note at the
+            # same size) -- any other byte is a difference WHATEVER ExifTool
+            # reads (an offset out of range, a text it does not read). A
+            # rebuilt note (another size) has no exact rule: its reading is
+            # all there is (a known limit). What ExifTool reads differently,
+            # when it does, stays the words.
+            problem = problem or ("the note has the source's size but bytes other than "
+                                  "its moved offsets differ: values changed in place")
+        if problem:
+            add("MakerNotes", _VERIFY_MAKER_NOTE, "bytes", f"{mn_bytes}; {problem}")
     return diffs
 
 
-def _metadata_check(g, src, dst, route, pairs=None, name=None):
-    """Round 117 (report mode): compare `src` with `dst` (or each (src, dst,
-    src_page, dst_page) of `pairs`) with _metadata_diff and log ONE INFO
-    line "metadata check: N difference(s)" for the output, each difference
-    at DEBUG. Never raises while the route is not enforced
-    (_METADATA_ENFORCE): a check that cannot run is said in that line.
-    Returns the differences."""
+class _MetadataMismatch(RuntimeError):
+    """An output whose metadata differs from its source's in a way no rule
+    of its route declares or reports (round 124, D-5): the file's error.
+    Its text never says "round-trip verification": photo-backup reads that
+    phrase as the page check of JP-20."""
+
+
+def _metadata_verdicts(g, route, diffs, dst=None, src=None):
+    """(reported, unexpected) of `diffs` ((page, group, key, kind, detail)
+    each) on `route` for the output `dst`: _REPORTED's rule for the
+    difference (with its condition), or unexpected. A rule is looked up as
+    (group, key), then (group, "*"), then ("XMP-*", "*") for an XMP group.
+    reported holds (page, group, key, kind, reason). `src`: the source,
+    for "if_not_carried" (the encoder's _unarchived_content_sources: a TIFF
+    whose content it said it does not carry, round 124)."""
+    rules = _REPORTED.get(route, {})
+    # N-5 of round 124's check: only what the encoder NAMED in its "Not
+    # carried" line (_unarchived_content_keys: (group, key), "*" = the
+    # group) -- another loss on the same TIFF stays unexpected.
+    carried_not = ((_script_get(g, "_unarchived_content_keys") or {}).get(
+        os.path.normcase(str(src)), set()) if src is not None else set())
+    # _origin_unread_of's test, read through _script_get: the decoder has no
+    # _ORIGIN_UNREAD (it writes no origin).
+    origin_unread = (src is not None and os.path.normcase(os.path.abspath(str(src)))
+                     in (_script_get(g, "_ORIGIN_UNREAD") or ()))
+    old_exiftool = _exiftool_below_minimum(g)
+    by_name = (dst is not None and os.path.normcase(str(dst))
+               in (_script_get(g, "_XMP_BY_NAME") or ()))
+    exif_by_tag = (dst is not None and os.path.normcase(str(dst))
+                   in (_script_get(g, "_EXIF_BY_TAG") or ()))
+    reported, unexpected = [], []
+    source_exif_unread = any(gr == "EXIF" and str(k) == "source" and kd == "unread"
+                             for _p, gr, k, kd, _d in diffs)
+    for page, group, key, kind, detail in diffs:
+        # Every rule that names the difference is asked, the exact key first:
+        # a key with a rule of its own (D-12's mandatory tags) still falls
+        # under its group's rule when that one's condition holds.
+        found = [r for r in (rules.get((group, str(key))), rules.get((group, "*")),
+                             rules.get(("XMP-*", "*")) if str(group).startswith("XMP-")
+                             else None) if r is not None]
+        ok, rule = False, None
+        for rule in found:
+            conds = rule[1] if isinstance(rule[1], tuple) else (rule[1],)
+            ok = any(cond is None or {
+                "if_lost": kind == "lost", "if_added": kind == "added",
+                "if_unread": kind == "unread",
+                "if_old_exiftool": old_exiftool and kind == "added",
+                "if_xmp_by_name": by_name and kind in ("lost", "changed", "added"),
+                "if_xmp_by_name_unread": by_name and kind == "unread",
+                "if_later_page": bool(page),
+                "if_over_box_limit": kind == "lost" and str(detail).startswith(_OVER_BOX_LIMIT),
+                "if_source_exif_unread": kind == "unread" and source_exif_unread,
+                "if_not_carried": kind in ("lost", "bytes") and bool(
+                    {(group, str(key)), (group, "*")} & carried_not),
+                "if_exif_by_tag": exif_by_tag and kind in ("lost", "changed", "added"),
+                "if_exif_by_tag_unread": exif_by_tag and kind == "unread",
+                "if_origin_unread": origin_unread and kind == "lost",
+                "if_note_unparsed": kind == "bytes" and _MN_NOTHING_READ in str(detail),
+                "if_note_not_printim": kind == "bytes" and _MN_NOT_PRINTIM in str(detail),
+                "if_icc_from_exif": kind == "changed" and _ICC_FROM_EXIF in str(detail),
+            }.get(cond, False) for cond in conds)
+            if ok:
+                break
+        if ok:
+            reported.append((page, group, key, kind, rule[0]))
+        else:
+            unexpected.append((page, group, key, kind, detail))
+    return reported, unexpected
+
+
+def _diff_text(items, limit=4):
+    """The first differences as one short phrase."""
+    out = []
+    for page, group, key, kind, detail in items[:limit]:
+        where = f"page {page}: " if page else ""
+        out.append(f"{where}{group} {_short_value(str(key), 40)} {kind}"
+                   + (f" ({_short_value(str(detail), 80)})" if detail else ""))
+    more = len(items) - limit
+    return "; ".join(out) + (f" and {more} more" if more > 0 else "")
+
+
+def _metadata_left_out(g, sources, dst, reported, label):
+    """A reported verdict: one WARNING for the output, its sources held for
+    every delete gate and in-place swap (_metadata_keep_reason), the output
+    counted in the summary."""
+    what = _diff_text([(p, gr, k, kd, why) for p, gr, k, kd, why in reported])
+    g._METADATA_LEFT_OUT_FILES.add(os.path.normcase(str(dst)))
+    for s in sources:
+        g._METADATA_LEFT_OUT[os.path.normcase(os.path.abspath(str(s)))] = what
+    g.logger.warning(f"  >Metadata left out | {label} | {what} -- the source is kept "
+                     f"(neither deleted nor replaced)")
+    return what
+
+
+# M-3 of round 124's check (option A, the owner's call, 2026-12-10). An
+# output a run did NOT write (a delete gate's existing output) that an older
+# version wrote has its EXIF as that version's ExifTool copy (`-exif:all#`)
+# left it, not as stored. What that copy changed WITHOUT changing a value is
+# measured on real masters of v2.31.0 (E:\TESTE: 77 TIFFs, 91 masters, 70
+# JPEGs, 10 PNGs, ExifTool 13.59) and listed here, each with its reason; it
+# passes silently on such an output (_metadata_check(existing=True)), and on
+# that output only: the same difference on an output this run writes, or
+# one an as-stored version wrote, is what it always was. Any other
+# difference, and every real loss (a later page's EXIF the old decoder never
+# wrote, an XMP namespace moved, a profile turned into an enum, a PNG chunk,
+# a thumbnail page without its record), still keeps the source.
+# The first version that writes the EXIF AS STORED on each route (the
+# encoder round 118, the decoder 119, the recompressor 120, the transcoder
+# 121): an output whose own History entry names an older one is "legacy".
+_EXIF_AS_STORED_SINCE = {"tiff->jxl": "2.31.1-dev19", "jxl->tiff": "2.31.1-dev20",
+                         "jxl->jxl": "2.31.1-dev21", "jpeg->jxl": "2.31.1-dev22",
+                         "png->jxl": "2.31.1-dev22", "jxl->jpeg": "2.31.1-dev22",
+                         "jxl->png": "2.31.1-dev22"}
+# The detail's last words of a difference that is one of those
+# normalisations (_old_copy_same_value); dropped only on a legacy output.
+_OLD_COPY_MARK = "(as an older version's ExifTool copy wrote it)"
+# ExifTool's mandatory EXIF tags and the value it writes for each
+# (WriteExif.pl %mandatory, 13.59): an older copy ADDED them to every
+# output that lacked them (measured: 531 on 70 of 77 masters, 37121 and
+# 40961 on 50, 36864 on 6, GPS 0 on 4 JPEGs). Only at that exact value.
+_EXIFTOOL_MANDATORY_VALUES = {("IFD0", 531): (3, (1,)), ("ExifIFD", 36864): (7, b"0232"),
+                              ("ExifIFD", 37121): (7, b"\x01\x02\x03\x00"),
+                              ("ExifIFD", 40961): (3, (0xFFFF,)),
+                              ("GPS", 0): (1, (2, 3, 0, 0)), ("Interop", 2): (7, b"0100")}
+# jxl->tiff: the resolution tifffile writes on a TIFF page whose master has
+# none (measured: 296 on 5 of 91 TIFFs, 282/283 on 2), and the
+# YCbCrPositioning ExifTool added to the master and never wrote into a TIFF
+# (531 lost on 77 of 91).
+_OLD_DECODE_ADDED = {("IFD0", 282): (5, ((1, 1),)), ("IFD0", 283): (5, ((1, 1),)),
+                     ("IFD0", 296): (3, (1,))}
+_OLD_DECODE_LOST = {("IFD0", 531): (3, (1,))}
+# A rational ExifTool rewrote from its number: Rationalize() (Writer.pl)
+# stops at a relative error under 1e-8, from a value read to 10 digits.
+_OLD_COPY_RATIONAL_TOLERANCE = 2e-8
+# GPSLatitude/GPSLongitude: degrees and decimal minutes came back as
+# degrees, minutes and seconds of the same angle (measured on 9 JPEGs and 4
+# masters: 35/1 230895960/10000000 0/1 -> 35/1 23/1 13262/2467).
+_GPS_ANGLE_CODES = (2, 4)
+_GPS_SECONDS_TOLERANCE = 1e-6
+# GPSProcessingMethod without a character code header came back with the
+# ASCII one before the same text (measured on 2 JPEGs: "GPS").
+_GPS_TEXT_CODES = (27,)
+# UserComment's character code headers: a blank comment after one (or with
+# none) came back as the ASCII header alone (measured on 8 JPEGs).
+_USER_COMMENT_BLANK_HEADERS = (b"ASCII\x00\x00\x00", b"\x00" * 8)
+
+
+def _raw_value_numbers(typ, value, bo):
+    """A numeric tag's values (a rational as (num, den)), or None."""
+    if value is None:
+        return None
+    v = bytes(value)
+    if typ in (5, 10):
+        n = len(v) // 8
+        vals = struct.unpack(bo + ("I" if typ == 5 else "i") * (2 * n), v[:8 * n])
+        return tuple((vals[i], vals[i + 1]) for i in range(0, 2 * n, 2))
+    if typ in (1, 3, 4, 6, 8, 9):
+        size = _RAW_TIFF_TYPE_SIZES[typ]
+        return tuple(struct.unpack(bo + _RAW_TIFF_STRUCT[typ] * (len(v) // size),
+                                   v[:len(v) // size * size]))
+    return None
+
+
+def _raw_is(tag, bo, want):
+    """The tag holds exactly `want` ((type, numbers or bytes))."""
+    typ, val = want
+    if tag is None or tag.type != typ or tag.value is None:
+        return False
+    if isinstance(val, bytes):
+        return bytes(tag.value) == val
+    return _raw_value_numbers(tag.type, tag.value, bo) == val
+
+
+def _same_rational(x, y):
+    (na, da), (nb, db) = x, y
+    if not da or not db:
+        return (na, da) == (nb, db)
+    va, vb = na / da, nb / db
+    return va == vb or abs(va - vb) <= _OLD_COPY_RATIONAL_TOLERANCE * max(abs(va), abs(vb))
+
+
+def _old_copy_same_value(route, name, code, kind, a, abo, b, bbo):
+    """True when this raw EXIF difference is one an older version's
+    ExifTool copy made without changing a value (the measured list above):
+    a mandatory tag added at ExifTool's value, a rational rewritten to the
+    same number, a SHORT for a LONG of the same value, an ASCII text without
+    its trailing spaces or NULs, a blank UserComment as its header alone,
+    CFAPattern's two SHORTs in the other byte order; on jxl->tiff,
+    tifffile's 1/1 resolution and the mandatory 531 the TIFF never got.
+    Pure."""
+    key = (name, code)
+    if kind == "added":
+        return (_raw_is(b, bbo, _EXIFTOOL_MANDATORY_VALUES[key])
+                if key in _EXIFTOOL_MANDATORY_VALUES else
+                route == "jxl->tiff" and key in _OLD_DECODE_ADDED
+                and _raw_is(b, bbo, _OLD_DECODE_ADDED[key]))
+    if kind == "lost":
+        return (route == "jxl->tiff" and key in _OLD_DECODE_LOST
+                and _raw_is(a, abo, _OLD_DECODE_LOST[key]))
+    if kind != "changed" or a is None or b is None or a.value is None or b.value is None:
+        return False
+    va, vb = bytes(a.value), bytes(b.value)
+    if a.type in (3, 4) and b.type in (3, 4):
+        na, nb = _raw_value_numbers(a.type, va, abo), _raw_value_numbers(b.type, vb, bbo)
+        return na is not None and na == nb
+    if a.type == b.type and a.type in (5, 10):
+        na, nb = _raw_value_numbers(a.type, va, abo), _raw_value_numbers(b.type, vb, bbo)
+        if (na is not None and nb is not None and len(na) == len(nb) and len(na) > 0
+                and all(map(_same_rational, na, nb))):
+            return True
+        if name == "GPS" and code in _GPS_ANGLE_CODES and a.type == 5 and na and nb \
+                and len(na) == len(nb) == 3 and all(d for _n, d in na + nb):
+            # In seconds of arc: ExifTool's rational is within 1e-8 of a
+            # seconds value under 60, so 1e-6 s (0.03 mm) is that rounding.
+            sec = [sum(n / d * f for (n, d), f in zip(v, (3600, 60, 1))) for v in (na, nb)]
+            return abs(sec[0] - sec[1]) <= _GPS_SECONDS_TOLERANCE
+        return False
+    if a.type == 2 and b.type == 2:
+        return va.rstrip(b" \x00") == vb.rstrip(b" \x00")
+    if name == "GPS" and code in _GPS_TEXT_CODES and a.type == 7 and b.type == 7 \
+            and va[:8] not in _USER_COMMENT_BLANK_HEADERS + (b"UNICODE\x00", b"JIS\x00\x00\x00\x00\x00"):
+        return vb == _USER_COMMENT_BLANK_HEADERS[0] + va
+    if key == ("ExifIFD", 37510) and a.type == 7 and b.type == 7:
+        body = va[8:] if va[:8] in _USER_COMMENT_BLANK_HEADERS else va
+        return vb == _USER_COMMENT_BLANK_HEADERS[0] and not body.strip(b" \x00")
+    if key == ("ExifIFD", 41730) and a.type == 7 and b.type == 7 and len(va) == len(vb) \
+            and len(va) > 4 and va[4:] == vb[4:]:
+        for oa in "<>":
+            dims = struct.unpack(oa + "HH", va[:4])
+            if dims[0] * dims[1] == len(va) - 4 and max(dims) <= 16 and any(
+                    struct.unpack(ob + "HH", vb[:4]) == dims for ob in "<>"):
+                return True
+    return False
+
+
+def _toolkit_version_key(text):
+    """(major, minor, patch, stage, n) of "2.31.0", "2.31.1-dev19",
+    "2.30.1-rc2", "2.22.0_beta1"; stage dev < beta < rc < the release.
+    None for anything else."""
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:(-dev|_beta|-rc)(\d+))?$", (text or "").strip())
+    if not m:
+        return None
+    stage = {"-dev": 0, "_beta": 1, "-rc": 2}.get(m.group(4), 3)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), stage, int(m.group(5) or 0))
+
+
+def _output_writer_version(g, path):
+    """The toolkit version that wrote `path`: its xmpMM:History's last
+    entry of this toolkit (ExifTool's reading), or None (no such entry, a
+    reading that fails: then nothing passes as an old copy's)."""
+    try:
+        side = _exiftool_readings(g, [[str(path)]])[0]
+        reading = list(side.values())[0] if side else {}
+    except Exception:
+        return None
+    hist = reading.get("XMP-xmpMM:History")
+    hist = hist if isinstance(hist, list) else [hist] if isinstance(hist, dict) else []
+    prefix = str(g.TOOLKIT_NAME) + " "
+    for entry in reversed(hist):
+        agent = str(entry.get("SoftwareAgent", "")) if isinstance(entry, dict) else ""
+        if agent.startswith(prefix):
+            return agent[len(prefix):].split(" ", 1)[0]
+    return None
+
+
+def _written_before_as_stored(g, dst, route):
+    """True when `dst` was written by a version older than the first that
+    writes the EXIF as stored on `route` (_EXIF_AS_STORED_SINCE)."""
+    since = _toolkit_version_key(_EXIF_AS_STORED_SINCE.get(route))
+    got = _toolkit_version_key(_output_writer_version(g, dst))
+    return since is not None and got is not None and got < since
+
+
+# Round 124: an output a run did NOT write (a delete gate's skipped output,
+# _metadata_judge) is judged on what it holds of its source's metadata, not
+# on the toolkit's own marks: its provenance (jxlphoto-src names the path it
+# was written from: a renamed folder is the provenance check's to accept,
+# --provenance content, the adopt stamp) and the marks an older version did
+# not write yet (codesum since 2.31.1-dev16, origin since 2.10.0, depth).
+# The test: the same tokens lost on an output the run writes are unexpected.
+_EXISTING_OUTPUT_TOKENS = {("tokens", "jxlphoto-src"): ("changed", "lost"),
+                           ("tokens", "jxlphoto-srcsum"): ("changed", "lost"),
+                           ("tokens", "jxlphoto-codesum"): ("lost",),
+                           ("tokens", "jxlphoto-origin"): ("lost",),
+                           ("tokens", "jxlphoto-depth"): ("lost",)}
+
+
+def _metadata_check(g, src, dst, route, pairs=None, name=None, existing=False):
+    """Compare `src` with `dst` (or each (src, dst, src_page, dst_page) of
+    `pairs`) with _metadata_diff: ONE INFO line "metadata check: N
+    difference(s)" for the output, each difference at DEBUG. Round 124
+    (D-5), when the route is enforced (_METADATA_ENFORCE): a difference
+    _REPORTED names holds the sources (_metadata_left_out), any other --
+    and a check that cannot run -- raises _MetadataMismatch, the file's
+    error. `existing`: an output this run did not write
+    (_EXISTING_OUTPUT_TOKENS are not its differences). Returns the
+    differences."""
     label = name or Path(dst).name
     diffs = []
     try:
         for s, d, sp, dp in (pairs or [(src, dst, 0, 0)]):
             for diff in _metadata_diff(g, s, d, route, sp, dp):
+                if existing and diff[2] in _EXISTING_OUTPUT_TOKENS.get(
+                        (diff[0], str(diff[1])), ()):
+                    continue
                 diffs.append((dp,) + tuple(diff))
-    except Exception as e:                       # report mode: never the file's error
+    except Exception as e:
         g.logger.info(f"  >metadata check: could not run ({type(e).__name__}: "
                       f"{_short_value(str(e), 120)}) ({route}) | {label}")
-        if _METADATA_ENFORCE.get(route):
-            raise RuntimeError(f"the metadata check could not run: {e}") from e
+        if _METADATA_ENFORCE.get(route, True):
+            g._METADATA_UNEXPECTED_FILES.add(os.path.normcase(str(dst)))
+            raise _MetadataMismatch(f"the metadata check could not run ({type(e).__name__}: "
+                                    f"{_short_value(str(e), 160)}) ({route})") from e
         return [("check", "run", "unread", str(e))]
+    if existing and any(str(d[4]).endswith(_OLD_COPY_MARK) for d in diffs) \
+            and _written_before_as_stored(g, dst, route):
+        # M-3 of round 124's check: what an older version's ExifTool copy
+        # changed without changing a value passes on the output it wrote.
+        old = [d for d in diffs if str(d[4]).endswith(_OLD_COPY_MARK)]
+        diffs = [d for d in diffs if not str(d[4]).endswith(_OLD_COPY_MARK)]
+        g.logger.debug(f"  >metadata check: {len(old)} difference(s) an older version's "
+                       f"ExifTool copy made without changing a value, passed | {label}")
     g.logger.info(f"  >metadata check: {len(diffs)} difference(s) ({route}) | {label}")
     for page, group, key, kind, detail in diffs:
         where = f"page {page} " if page else ""
         g.logger.debug(f"  >metadata {where}{kind}: {group} {key}"
                        + (f": {detail}" if detail else ""))
-    if diffs and _METADATA_ENFORCE.get(route):
-        raise RuntimeError(f"metadata check: {len(diffs)} difference(s)")
+    if diffs and _METADATA_ENFORCE.get(route, True):
+        reported, unexpected = _metadata_verdicts(g, route, diffs, dst, src=src)
+        if unexpected:
+            g._METADATA_UNEXPECTED_FILES.add(os.path.normcase(str(dst)))
+            raise _MetadataMismatch(
+                f"metadata check: {len(unexpected)} unexpected difference(s) from the "
+                f"source ({route}): {_diff_text(unexpected)}")
+        if reported:
+            sources = [src] + [p[0] for p in (pairs or ())]
+            _metadata_left_out(g, sources, dst, reported, label)
     return [d[1:] for d in diffs]
+
+
+def _metadata_judge(g, src, dst, route, pairs=None, name=None):
+    """The verdict on an output this run did NOT write (a delete gate's
+    skipped output): None when it carries its source's metadata (or the
+    route is not enforced), else (kind, text), kind "left out" or
+    "unexpected" -- never raises (a check that cannot run is "unexpected").
+    The output is counted in the summary like one this run wrote."""
+    label = name or Path(dst).name
+    if not _METADATA_ENFORCE.get(route, True):
+        return None
+    try:
+        _metadata_check(g, src, dst, route, pairs=pairs, name=label, existing=True)
+    except _MetadataMismatch as e:
+        return "unexpected", str(e)
+    except Exception as e:                       # never the gate's crash
+        g._METADATA_UNEXPECTED_FILES.add(os.path.normcase(str(dst)))
+        return "unexpected", f"the metadata check could not run ({type(e).__name__}: {e})"
+    what = _metadata_keep_reason(g, src)
+    return ("left out", what) if what else None
+
+
+def _metadata_keep_reason(g, *paths):
+    """Why a source must be kept because its output left metadata out (a
+    reported verdict, _metadata_left_out), or None."""
+    seen = _script_get(g, "_METADATA_LEFT_OUT") or {}
+    for p in paths:
+        if p is None:
+            continue
+        what = seen.get(os.path.normcase(os.path.abspath(str(p))))
+        if what:
+            return what
+    return None
+
+
+def _log_metadata_summary(g) -> None:
+    """The run's summary line of the metadata verdicts (round 124): said
+    only when a file had something left out or an unexpected difference.
+    WARNING, never ERROR (each failure logged its own ERROR line)."""
+    left = _script_get(g, "_METADATA_LEFT_OUT_FILES") or ()
+    bad = _script_get(g, "_METADATA_UNEXPECTED_FILES") or ()
+    if left or bad:
+        g.logger.warning(f"Metadata: {len(left)} file(s) with something left out, "
+                         f"{len(bad)} with an unexpected difference")
+
+
+def _metadata_summary_keys(g) -> dict:
+    """The two ##JXLSUM## keys of the metadata verdicts (round 124)."""
+    return {"metadata_left_out": len(_script_get(g, "_METADATA_LEFT_OUT_FILES") or ()),
+            "metadata_unexpected": len(_script_get(g, "_METADATA_UNEXPECTED_FILES") or ())}
 
 
 # === Serve mode (--serve) ===

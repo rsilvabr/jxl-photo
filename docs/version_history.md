@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.1-dev24](#v2311-dev24) | 2026-12-09 | Development version, not published (tag only). The metadata check decides: what an output cannot hold keeps its source, any other difference is the file's error; PNG exports through ImageMagick hold no copies of the metadata in text chunks; a copy of a JPEG archive keeps its profile's bytes (#995–#1013). |
 | [v2.31.1-dev23](#v2311-dev23) | 2026-12-09 | Development version, not published (tag only). A staged output gone before its move is an error, a file that cannot be looked at is never taken for "not there", and a PNG's chunks ride in its JXL and come back in a PNG exported from it, a TIFF's large private tags and Photoshop block ride in a box of the master and come back byte for byte, and the lossy round-trip check asks more of a master the finer its distance (#978–#994). |
 | [v2.31.1-dev22](#v2311-dev22) | 2026-12-09 | Development version, not published (tag only). The JPEG transcoder's lossy JXLs and its JPEG/PNG exports carry the source's EXIF and XMP as stored: maker notes whole, XMP values and namespaces as written; a JPEG's IPTC record and a profile cjxl described in its own terms ride as markers; a JPEG whose maker notes ExifTool cannot parse converts (#972–#977). |
 | [v2.31.1-dev21](#v2311-dev21) | 2026-12-08 | Development version, not published (tag only). A recompressed JXL, a derivative and a file replaced in place carry the master's EXIF as stored: nothing rewritten, added or moved (#971); new `--exiftool-ignore-minor` for the recompressor. |
@@ -144,6 +145,43 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1-dev24
+
+**Not published: a development version** (2026-12-09), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.1-dev24` in
+its `xmpMM:History`. Round 124 of the cross-review fixes, and the fixes of
+its check (#1005–#1013):
+
+- The metadata check decides. Every output is compared with its source,
+  tag by tag; what a conversion changes on purpose passes, what the output
+  cannot hold (a JPEG's comment, an XMP copied by name, a private TIFF tag
+  over the tag box's limit) is said per file (`Metadata left out`) and keeps
+  the source at every delete and in-place replacement, and any other
+  difference is the file's error (exit 1). The run counts them
+  (`Metadata: N file(s) with something left out, M with an unexpected
+  difference`; `metadata_left_out`, `metadata_unexpected` in
+  `##JXLSUM##`) (#995).
+- An ExifTool older than 12.71 adds the tags the EXIF standard calls
+  mandatory to every block it writes: the run warns, and those tags keep
+  the source (#996).
+- A maker note ExifTool rebuilt must still read every value of the
+  original's (previews aside) (#997); the EXIF editor never writes over a
+  Nikon note's data past its declared size (#998).
+- A Canon DPP JPEG whose XMP is copied by name keeps its source (#999); the
+  transcoder's lossy delete asks for 25 dB of PSNR (#1000); the encoder's
+  delete checks the tag box's mark of every page (#1001).
+- A PNG exported through ImageMagick no longer holds a text chunk for every
+  property ImageMagick read (#1002); a derivative of a JPEG archive keeps
+  its profile's bytes (#1003).
+- The decoder's `--delete-skipped` compares every page of an existing TIFF
+  (#1005); a maker note of the source's size must hold its bytes, apart
+  from the offsets that moved with it (#1006); a TIFF decoded from a lossy
+  JXL that keeps its profile in its codestream only holds the photo's own
+  profile, not djxl's linear sRGB ([known issues](known_issues.md), #1007).
+- An output an older version wrote is not held back for what its ExifTool
+  copy changed without changing a value (#1008); a lossy JXL the
+  transcoder wrote below its 25 dB floor is the file's error (#1009).
 
 ## v2.31.1-dev23
 

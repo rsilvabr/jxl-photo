@@ -191,6 +191,7 @@ def test_delete_skipped_keeps_source_when_existing_output_marker_mismatches(
     assert dec._delete_stats["deleted_archived"] == 0
 
 
+@pytest.mark.usefixtures("metadata_unchecked")  # stub files (round 124)
 @pytest.mark.usefixtures("codesum_unchecked")   # round 115: stub JXLs
 def test_delete_skipped_deletes_source_when_existing_output_marker_matches(
         monkeypatch, tmp_path):

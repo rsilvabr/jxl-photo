@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #995.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1014.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published) | #995–#1013 (19) |
 | [Round-122/123 — counters, fail-open leftovers and a PNG's chunks](#round-122123--counters-fail-open-leftovers-and-a-pngs-chunks-2026-12-09) | 2026-12-09 | v2.31.1-dev23 (not published) | #978–#994 (17) |
 | [Round-121 — the transcoder writes EXIF and XMP as stored](#round-121--the-transcoder-writes-exif-and-xmp-as-stored-2026-12-09) | 2026-12-09 | v2.31.1-dev22 (not published) | #972–#977 (6) |
 | [Round-120 — the recompressor writes the master's EXIF as stored](#round-120--the-recompressor-writes-the-masters-exif-as-stored-2026-12-08) | 2026-12-08 | v2.31.1-dev21 (not published) | #971 (1) |
@@ -140,6 +141,50 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-124 — the metadata check decides (2026-12-09)
+
+Round 124 of the cross-review fixes (plan
+`AI_tools/jxl-photo/261207_Fable_plan_crossreview-fixes.md`, section 3.3, the
+owner's decisions D-5, D-11 and D-12; round 119's M-3, round 120's N-10,
+round 121's N-3, dev23's R-1 and R-2). The metadata check of round 117 is
+enforced on every route (`_METADATA_ENFORCE`): a difference the route makes
+on purpose (`_MAY_CHANGE`) passes, one it cannot carry (`_REPORTED`, common)
+is a WARNING per file (`Metadata left out`) and keeps the source at every
+delete gate and in-place swap (`_metadata_keep_reason`, `_metadata_judge`
+for an output a run did not write), any other is the file's error
+(`_MetadataMismatch`). The run counts them (`Metadata: N file(s) with
+something left out, M with an unexpected difference`, `##JXLSUM##`
+`metadata_left_out`/`metadata_unexpected`). Measured on the owner's real
+files (TIFF16_varied, TIFF_scans_varied, silverfast_xmp, JPEG_varied,
+PNG_varied, every route): the verifier's own blind readings were fixed
+first, so no real file has an unexpected difference. Pinned by
+`tests/test_crossfix_r124_metadata_enforced.py` and
+`tests/test_crossfix_r124_free_tail.py` (hostile folders, real codecs).
+The check of round 124 (2026-12-10) found #1005–#1013, fixed in the same
+version: `tests/test_crossfix_r124_checker_fixes.py`.
+
+| # | Bug | Script | Status |
+|---|---|---|---|
+| 995 | U-29 (D-5): the metadata check only counted. An output that lost a maker note, a caption or its profile still let its source be deleted or replaced in place. Each difference is now declared, reported (the source kept) or the file's error, in the four scripts' gates and in the recompressor's in-place swap; an existing output (`--delete-skipped`) is judged too and keeps its source. | all four backends, jxl_photo_common.py | Fixed |
+| 996 | D-12: an ExifTool older than 12.71 has no `NoMandatory` option and adds the tags the EXIF standard calls mandatory to every block it writes, without a word. The run warns once and the check reports those tags (the source kept); the setup's minimum is 12.71. | jxl_photo_common.py, jxl_photo.py | Fixed |
+| 997 | M-3 of round 119's check: a maker note ExifTool rebuilt passed when ExifTool read anything of it in the output: values it no longer reads were not counted. A value lost is now a difference, except what a rebuild drops on purpose (`PreviewImage`, `ThumbnailImage`, `JpgFromRaw`, `OtherImage`, `ContrastCurve`) and the preview offsets; a note ExifTool reads on neither side with other bytes is reported, the source kept (nothing tells a rebuild from damage: a real Sony note whose PrintIM ExifTool drops), and one with the source's size and directory whose values changed in place is a difference (the same bytes, a SilverFast blob, pass). | jxl_photo_common.py, jxl_tiff_decoder.py | Fixed |
+| 998 | N-10 of round 120's re-check: the EXIF editor's free tail took a maker note's end as its declared size, while a Nikon note that counts from its own TIFF header points past it (a preview, four SHORTs "14 0 0 0"): those bytes were written over. The tail now starts after everything a note points at. Never released. | jxl_photo_common.py | Fixed |
+| 999 | N-3 of round 121's check: a Canon DPP JPEG (an XMP property written twice) has its XMP copied by name, and the values ExifTool writes back differently (`4.97604661319388` as `4.99999992042916`) were said nowhere. They are reported for that file (`_XMP_BY_NAME`): the source is kept. | jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
+| 1000 | The transcoder's lossy delete gate counted a PSNR of 20 dB as "the same picture" at any distance. Its floor is 25 dB (`VERIFY_LOSSY_MIN_PSNR`). | jxl_jpeg_transcoder.py | Fixed |
+| 1001 | R-2 of dev23: the encoder's delete gate checked the `jxlphoto-tagbox` mark of page 0 only: a later page whose mark disagreed with its box (or had no box) let the TIFF go. Every page is checked. | jxl_tiff_encoder.py | Fixed |
+| 1002 | A PNG exported through ImageMagick (a colour conversion, a resize, a JPEG turned back to its stored orientation) held a `tEXt` chunk for every property ImageMagick read (`exif:*`, `xmp:*`, `crs:*`, `Raw profile type icc`) and an `orNT` chunk, next to the real EXIF and XMP: 148 such chunks on 52 of 71 real exports. Every text chunk and `orNT` is taken out before the metadata copy. | jxl_jpeg_transcoder.py | Fixed |
+| 1003 | A derivative or re-encode of a lossless JPEG archive (`--jbrd-policy convert`) whose profile lives only in the codestream got cjxl's colour encoding for it and no copy of the profile's bytes (22 of 67 real archives). It now carries `jxlphoto-iccprofile`, as the transcoder's lossy JXLs do (#975). | jxl_recompressor.py | Fixed |
+| 1004 | The check read as differences what was none, on the owner's real files: a later TIFF page without XMP of its own (it takes page 0's), the decoded TIFF's single XMP packet, a grey page that inherits no RGB profile, libjxl's and the toolkit's own profiles of an encoding (a gamma included), a PNG's `gAMA`, an ICC blob in a codestream (now read back with djxl), the gain-map XMP the transcoder removes (#645), a JPEG's IPTC record carried whole as the 33723 token, an IPTC record only in the EXIF (ExifTool's `IPTC2`, also inside a TIFF's Photoshop block), an EXIF block the raw reader refuses on both sides that is the same block, an XMP packet stored in UTF-16 (the reader cut its last character), a PNG gamma of 1.0 (cjxl's linear transfer), a PNG whose colour is in `sRGB`/`cHRM`/`cICP` chunks (carried as tokens), the decoder's own JPEG preview page, a TIFF's layout tags of another image, the orientation a recompressed copy keeps in its `jxlphoto-orientation` token, a split written before `jxlphoto-pages`, a JPEG whose EXIF IFD0 holds a TIFF's layout tags, profile and IPTC record (they land in the decoded TIFF's own tags; a TIFF tagged with that profile instead of the codestream's encoding is reported), and a PNG's IPTC record in ImageMagick's `Raw profile type iptc` chunk, carried whole as its token. Each would have been an error under enforcement. Never released. | jxl_photo_common.py | Fixed |
+| 1005 | B-1 of round 124's check: the decoder's `--delete-skipped` judged page 0 of an existing multi-page TIFF only: a later page that lost or changed a tag let the JXLs go. Every page of the TIFF is compared with its JXL. Never released. | jxl_tiff_decoder.py | Fixed |
+| 1006 | M-1 of round 124's check: a maker note of the source's size passed whenever ExifTool read the same values in it: one offset out of range, the last byte of a value or a letter of a text changed in place passed (a real Olympus note). With the same size, the note must now be the source's bytes or ExifTool's own copy of them (`exiftool -b -MakerNotes` of the source: ExifTool repairs a malformed note at the same size, a Casio entry of count 0, a Panasonic note another program wrote over), apart from the offsets moved with it; anything else is a difference, whatever ExifTool reads. A note ExifTool rebuilt (another size) is still judged by ExifTool's reading of both: a known limit. Never released. | jxl_photo_common.py, jxl_tiff_decoder.py | Fixed |
+| 1007 | M-2 of round 124's check: the decoder's `basic` route (a JXL with no profile in its XMP) wrote a lossy JXL that keeps its profile as a blob in its codestream (the transcoder's JXL of a JPEG or PNG with a phone's or a scanner's own profile) as djxl gives it: linear sRGB numbers with djxl's linear sRGB profile, not the photo's own profile. It is now converted to the JXL's own profile, as the roundtrip route does. The difference's words say what it means: "the output holds another colour profile than the JXL's own". [Known issues](known_issues.md). | jxl_tiff_decoder.py, jxl_photo_common.py | Fixed |
+| 1008 | M-3 of round 124's check: an output an older version wrote, before its route wrote the EXIF as stored, kept its source for what that version's ExifTool copy changed without changing a value: the mandatory tags ExifTool adds (`ExifVersion`, `ColorSpace`, ...), a rational written with other numbers for the same value, a SHORT for a LONG, a GPS position in degrees and minutes written in seconds, a text without its trailing spaces. Those pass on such an output (its `xmpMM:History` names the version), each a measured case; anything else, a lost tag included, still keeps the source. Never released. | jxl_photo_common.py | Fixed |
+| 1009 | N-2 of round 124's check: a lossy JXL the transcoder wrote that decodes below its 25 dB floor only kept its source. It is now the file's `ERROR` (exit 1), the source kept and the JXL left for a look. Never released. | jxl_jpeg_transcoder.py | Fixed |
+| 1010 | N-1 of round 124's check: a route name the metadata check did not know was not enforced. It is now enforced (fail closed). Never released. | jxl_photo_common.py | Fixed |
+| 1011 | N-5 of round 124's check: the encoder's "not carried" passed any difference of a TIFF that had something not carried. It passes only the tags the encoder named. Never released. | jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
+| 1012 | N-6 of round 124's check: an existing JXL whose XMP the writing run had to copy by name (a Canon DPP JPEG) was "unexpected" at the next run's `--delete-skipped`. The run asks the source again and calls it "left out". Never released. | jxl_jpeg_transcoder.py | Fixed |
+| 1013 | N-10 of round 124's check: a maker note zeroed in the output was told in the words of the PrintIM block ExifTool drops. Only a difference inside the source's PrintIM block (and its entry's offset) is that drop; anything else has its own words. Never released. | jxl_photo_common.py | Fixed |
 
 ## Round-122/123 — counters, fail-open leftovers and a PNG's chunks (2026-12-09)
 

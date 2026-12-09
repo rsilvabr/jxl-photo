@@ -1,4 +1,4 @@
-"""Round 117 (U-29, base; report mode): ONE function compares, tag by tag,
+"""Round 117 (U-29, base; enforced since round 124): ONE function compares, tag by tag,
 what went into a conversion with what came out, on every route, by reading
 both files (never by trusting the writer's exit code).
 
@@ -9,8 +9,10 @@ both files (never by trusting the writer's exit code).
   jxlphoto-tifftag tokens, IPTC/Photoshop blocks, the ICC profile, the page
   count, round 116's JPEG segments and PNG chunks).
 - Each script logs one INFO line per output, "metadata check: N
-  difference(s)", the detail at DEBUG; no verdict changes (_METADATA_ENFORCE
-  is False on every route).
+  difference(s)", the detail at DEBUG. Round 124 enforces every route
+  (_METADATA_ENFORCE): a declared difference is silent, a reported one a
+  WARNING and a kept source, any other the file's error
+  (tests/test_crossfix_r124_metadata_enforced.py).
 
 The tests: one mutator per unit of _VERIFIER_UNITS (a unit nobody changes
 here fails test_every_unit_has_a_mutator -- the tiff-workflow's B-1, a
@@ -351,16 +353,15 @@ def _png(path, text=None):
 
 # ================================================================= structure
 def test_the_lists_live_in_one_place():
-    """The lists of the plan, in the common module; nothing enforced. No
-    _REPORTED: round 117 had one that nothing read (N-11 of its check);
-    round 124 brings it with its reader."""
+    """The lists of the plan, in the common module. Round 124: every route
+    enforced, and _REPORTED -- with its reader, _metadata_verdicts -- has a
+    table per route (tests/test_crossfix_r124_metadata_enforced.py)."""
     c = _common()
     for name in ("_TIFF_STRUCTURAL_TAGS", "_MAY_CHANGE", "_OWN_KEYS", "_METADATA_ENFORCE",
-                 "_DIFF_GROUPS", "_VERIFIER_UNITS", "_STRUCTURE_TOKENS"):
+                 "_DIFF_GROUPS", "_VERIFIER_UNITS", "_STRUCTURE_TOKENS", "_REPORTED"):
         assert hasattr(c, name), name
-    assert not hasattr(c, "_REPORTED")
-    assert set(c._METADATA_ENFORCE) == set(c._MAY_CHANGE)
-    assert not any(c._METADATA_ENFORCE.values())          # report mode
+    assert set(c._METADATA_ENFORCE) == set(c._MAY_CHANGE) == set(c._REPORTED)
+    assert all(c._METADATA_ENFORCE.values())              # round 124: enforced
     for code in (254, 256, 257, 258, 259, 262, 273, 277, 278, 279, 284, 317, 338, 339):
         assert code in c._TIFF_STRUCTURAL_TAGS, code
     assert set(c._DIFF_GROUPS) == {"XMP-", "IPTC:", "Photoshop:", "MakerNotes:"}
@@ -646,7 +647,9 @@ def test_an_exiftool_that_does_not_answer_is_a_difference(tmp_path, monkeypatch)
     assert diffs and all(d[2] == "unread" for d in diffs), diffs
 
 
-def test_a_check_that_raises_is_said_and_never_the_files_error(tmp_path, monkeypatch):
+def test_a_check_that_raises_is_said_and_is_the_files_error(tmp_path, monkeypatch):
+    """Round 117 said it and went on (report mode); since round 124 a check
+    that cannot run is the file's error (fail closed), still said."""
     tr = _tr()
 
     def boom(*a, **k):
@@ -655,8 +658,8 @@ def test_a_check_that_raises_is_said_and_never_the_files_error(tmp_path, monkeyp
     monkeypatch.setattr(tr._common, "_metadata_diff", boom)
     lines = []
     monkeypatch.setattr(tr._G.logger, "info", lambda m, *a, **k: lines.append(m))
-    out = tr._metadata_check(tmp_path / "a.tif", tmp_path / "b.jxl", "tiff->jxl")
-    assert out and out[0][2] == "unread"
+    with pytest.raises(tr._common._MetadataMismatch, match="could not run"):
+        tr._metadata_check(tmp_path / "a.tif", tmp_path / "b.jxl", "tiff->jxl")
     assert any("metadata check: could not run" in m for m in lines), lines
 
 
@@ -786,7 +789,7 @@ def runs(tmp_path_factory):
     return out
 
 
-# ----------------------------------------------------------------- wiring, report mode
+# ----------------------------------------------------------------- wiring
 WIRING = {
     "encode": ("tiff->jxl", "masters", 7),
     "decode": ("jxl->tiff", "back", 2),
@@ -801,9 +804,9 @@ WIRING = {
 @needs_tools
 @pytest.mark.parametrize("step", sorted(WIRING))
 def test_each_route_says_its_check(runs, step):
-    """Each route logs its line and the run ends as it did; that the line
-    changes no verdict was proven against the code before (side_by_side, the
-    check's p9_gates), not here (N-10)."""
+    """Each route logs its line, and the synthetic files of the run carry
+    everything (round 124: an unexpected difference would be the file's
+    error and exit 1 -- rc 0 also says no file had one)."""
     route, folder, at_least = WIRING[step]
     rc, log = runs[step]
     assert rc == 0, log[-3000:]
@@ -811,6 +814,7 @@ def test_each_route_says_its_check(runs, step):
                        log)
     assert len(lines) >= at_least, log[-3000:]
     assert "could not run" not in log, log[-3000:]
+    assert "unexpected difference" not in log, log[-3000:]
     files = [f for f in (runs["root"] / folder).rglob("*") if f.is_file()
              and f.suffix.lower() in (".jxl", ".tif", ".jpg", ".png")]
     assert len(files) >= at_least
@@ -1170,7 +1174,10 @@ def test_m3_a_profile_in_the_codestream_only_is_compared_or_unread(tmp_path):
     jpg = _jpeg(tmp / "none.jpg")
     tif = build_tiff(tmp / "none.tif", [dict(bits=8)])
     blob = ("ICC", "profile", "unread")
-    assert blob in _keys(_diff(a, b, "jxl->jxl"))
+    # Round 124: two ICC blobs in their codestreams are read back with djxl
+    # and compared byte for byte; against no profile there is still no copy.
+    assert ("ICC", "profile", "changed") in _keys(_diff(a, b, "jxl->jxl"))
+    assert not [x for x in _diff(a, a, "jxl->jxl") if x[0] == "ICC"]
     assert blob in _keys(_diff(a, jpg, "jxl->jpeg"))
     assert blob in _keys(_diff(a, tif, "jxl->tiff"))
     assert blob in _keys(_diff(tif, a, "tiff->jxl"))
@@ -1220,8 +1227,11 @@ def test_n10_a_maker_note_is_read_under_its_brand_without_the_owner_s_files(tmp_
     reading = tr._common._exiftool_readings(tr._G, [[jpg]])[0][str(jpg)]
     assert any(re.match(r"MakerNotes:Nikon:\w+$", k) for k in reading), reading
     other = _nikon_jpeg(tmp / "q.jpg", quality=b"NORMAL ")
-    keys = _keys(_diff(jpg, other, "jpeg->jpeg"))
-    assert ("MakerNotes", "MakerNotes:Nikon:Quality", "changed") in keys, keys
+    # Round 124 (M-3): a note whose bytes differ is judged whole: one
+    # "bytes" difference that names the value ExifTool reads differently.
+    d = [x for x in _diff(jpg, other, "jpeg->jpeg") if x[0] == "MakerNotes"]
+    assert [x[:3] for x in d] == [("MakerNotes", "37500", "bytes")], d
+    assert "Quality" in d[0][3], d
 
 
 @needs_tools

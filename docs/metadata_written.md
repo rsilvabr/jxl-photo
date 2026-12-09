@@ -67,6 +67,15 @@ and so is a packet ExifTool reads but will not edit (a property written
 twice, as some older programs did) (log line `XMP copied by name`). Verbatim copies and the `jbrd` container
 keep every byte.
 
+Every output is then **read back and compared with its source**, tag by
+tag (the EXIF directories as stored, ExifTool's reading of XMP, IPTC and the
+maker note, the ICC profile, the TIFF tags carried as markers or in the tag
+box): what the conversion changes on purpose is listed per route in the
+code; what the output cannot hold (a JPEG's comment, an XMP copied field by
+field) keeps its source and is said per file (`Metadata left out`); anything
+else is the file's error. The messages:
+[troubleshooting.md](troubleshooting.md#metadata-check-n-differences-in-the-log).
+
 No field the toolkit writes contains a readable file name, folder, user name
 or computer name. Two of them are hashes of the source's path, so they cover
 whatever that path holds (`C:\Users\<name>\...` includes your user name). See
@@ -381,7 +390,11 @@ which has the details.
     and mark), and the encoder's `--delete-skipped` keeps the TIFF. A
     16-bit PNG export never deletes a master with a tag box at all: a PNG
     has no place for those tags. Reveals nothing the box does not hold.
-    Versions up to 2.31.1-dev22 read neither the box nor the mark (see
+    `exiftool -all=` (or any "strip all metadata") removes the box AND the
+    mark: nothing of those tags is then left in the JXL, and nothing can
+    tell it ever had them. The encoder's overwrite guard and its delete
+    gate keep the TIFF of such a master; keep the TIFF yourself before you
+    strip a master this way. Versions up to 2.31.1-dev22 read neither the box nor the mark (see
     [known issues](known_issues.md)).
 
 The decoder removes the tokens that describe the JXL (page structure, depth,
