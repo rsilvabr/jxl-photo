@@ -166,7 +166,7 @@ py jxl_recompressor.py "D:\Archive" --mode 8 --distance 1.0
 ```
 
 - Modes 0 (without an output folder) and 8 replace the files in place, and ask first: type the current time (`HHMM`) for a lossy run. In the wizard, task 3 with mode 0 or 8 asks the same, and its review says so. Every other mode writes a new folder and keeps the masters.
-- Each master is replaced only after its re-encode passed the pixel check (brightness and PSNR for a lossy step); a multi-page document is replaced whole or not at all ([in place](README_jxl_recompressor.md#in-place)).
+- Each master is replaced only after its re-encode passed the pixel check (brightness and, for a lossy step, a PSNR floor that goes by the new distance: 32 dB up to `0.1`, 25 dB up to `0.25`, 22 dB up to `0.5`, 20 dB above) and the metadata check: a re-encode that leaves metadata out of its master keeps the original (`REPLACE HELD, source kept`; `GROUP HELD IN PLACE` holds a whole multi-page document); a multi-page document is replaced whole or not at all ([in place](README_jxl_recompressor.md#in-place)).
 - **The generation guard.** Each lossy re-encode costs a little quality on top of the distance (measured: about 0.2 to 0.6 dB of PSNR per extra generation), and a chain of small steps ends far below one direct encode. Every JXL records its encodes (`gen=1 | cjxl d=0.1 e=7`, [the encode record](metadata_written.md#the-encode-record)).
 - The first recompression of a master is expected. From the second lossy one on (`gen=2` or more, or a master that came from a JPEG or another lossy file), `--on-regeneration` decides (default: `ask`; an unattended run reads it as *skip*).
 - In the wizard the same rule is the "Recompressed before" row, which starts at `copy` (the wizard cannot ask during a run): such a master is copied as it is. Set the row to `convert` on the review screen when you do want another lossy generation.
@@ -205,6 +205,8 @@ py jxl_jpeg_transcoder.py "D:\Photos\2025\Wedding [final]\_EXPORT\16B_JXL" --mod
 - **`REFUSED` at a destination**: a file there is not one of this recipe's copies (your own export, a master, an export you retouched). Move it, or write the copies to another folder.
 - **A folder stays empty, with a warning about copies that got none**: the copy was asked at the master's own distance ([what a re-run redoes](#what-a-re-run-redoes)).
 - **Colours look dull** in one program and right in another: that program ignores the profile. Make an sRGB copy for it ([colours look wrong](troubleshooting.md#colours-look-wrong)).
+- **A master was not replaced (`REPLACE HELD`, `GROUP HELD IN PLACE`)**: the re-encode would have left metadata out of it, or a page of its document did not convert. The new file is dropped and the master stays as it was ([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
+- **A JXL master whose maker notes ExifTool cannot parse is an error** when the copy needs ExifTool to edit its EXIF; `--exiftool-ignore-minor` carries the note over unchecked (refused in place and with a delete) ([the recompressor's options](README_jxl_recompressor.md#deleting-and-checking)).
 
 ## Every option
 

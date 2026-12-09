@@ -99,7 +99,7 @@ The scripts find exiftool under either name, `exiftool.exe` or the download's `e
 
 `jxlinfo.exe` comes in the same libjxl zip, next to `cjxl.exe` and `djxl.exe`: keep the three together. The scripts ask it whether a JXL holds float or animated content (and came from a rotated JPEG); without it they warn once and read both from the JXL's header themselves (a delete that cannot tell keeps the JXL).
 
-Tested with libjxl 0.13.0 (0.12.0 and 0.11.2 still work), exiftool 13.59, ImageMagick 7.1.2-27, numpy 2.5.1, tifffile 2026.6.1, Pillow 12.3.0, imagecodecs 2026.6.26 and rich 15.0.0. The scripts detect the libjxl version and adapt. A high `--workers` is safe: the encoder and the recompressor run only as many cjxl at once as the free memory holds ([how much each takes](README_jxl_tiff_encoder.md#ram-per-worker)).
+Tested with libjxl 0.13.0 (0.12.0 and 0.11.2 still work), exiftool 13.59, ImageMagick 7.1.2-27, numpy 2.5.1, tifffile 2026.6.1, Pillow 12.3.0, imagecodecs 2026.6.26 and rich 15.0.0. The scripts detect the libjxl version and adapt. ExifTool 12.71 is the oldest the scripts are tested with: an older one still runs, but each run warns once, ExifTool then adds EXIF tags the photo did not have, and the metadata check keeps the source of every file where that happened (`python jxl_photo.py setup` shows it as a warning, not an error). numpy and tifffile are needed by the encoder and the decoder to run at all (setup reports them as an error); numpy and imagecodecs are also what the transcoder compares pixels with before it deletes a JPEG or PNG for its lossy JXL: without them that source is kept, with a `KEEP` line. A high `--workers` is safe: the encoder and the recompressor run only as many cjxl at once as the free memory holds ([how much each takes](README_jxl_tiff_encoder.md#ram-per-worker)).
 
 ### 3. Add to PATH (PowerShell)
 
@@ -127,7 +127,7 @@ Restart PowerShell, then:
 ```powershell
 cjxl --version          # cjxl v0.XX.X
 jxlinfo -h              # prints its usage (it comes in the same zip)
-exiftool -ver           # 12.XX or 13.XX
+exiftool -ver           # 12.71 or newer
 magick -version         # ImageMagick version
 python -c "import tifffile, numpy, PIL, rich, imagecodecs; print('All Python packages OK')"
 py jxl_photo.py         # from the repository folder
@@ -142,6 +142,7 @@ You should see: `[✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffil
 | `cjxl` not recognized | Downloaded `jxl-x64-windows` (runtime DLLs only) | Download `jxl-x64-windows-static` |
 | `exiftool` not recognized at the prompt | Its folder is not on PATH, or the file is still named `exiftool(-k).exe` — the scripts accept that name, your shell does not | Add the folder to PATH (step 3) and reopen the terminal; rename or copy to `exiftool.exe` if you want the bare command to work too |
 | `exiftool` returns nothing | Downloaded `.tar.gz` (Perl source) | Download `.zip` with `_64` suffix |
+| Each run warns `ExifTool X is older than 12.71` | Your ExifTool is older than the one the scripts are tested with (it adds EXIF tags the photos did not have) | Update it: `python jxl_photo.py setup`, `[d]` downloads the tested version |
 | `jxl_photo_common.py is missing next to ...` or `jxl_photo_common.py is version ... and ... is ...` | Only some of the files were copied, or files from two releases were mixed | Keep every `.py` file of one release together in the same folder: the five scripts and `jxl_photo_common.py`, which holds the code they share |
 | `ModuleNotFoundError` | Packages in different Python version | Run `python -m pip install tifffile numpy pillow rich imagecodecs` with the Python you run the scripts with |
 | PATH not working | Terminal not restarted | Close and reopen PowerShell completely |

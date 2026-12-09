@@ -128,6 +128,8 @@ Things that differ by script:
 - The transcoder's `--repair-jbrd` ends `1` when an archive is still broken, rebuilds another JPEG or cannot be read; the recompressor's `--refresh-explorer-thumbnails` ends `1` when a file failed.
 - The wizard ends `130` on Ctrl+C in a menu; `jxl_photo.py setup --check` ends `1` on an error it found, and writes nothing.
 
+A source kept by a delete gate (a `KEEP` line, including `Metadata left out`) is not an error: the run still ends `0`. An unexpected metadata difference is the file's `ERROR`, and the run ends `1`.
+
 A program reads the code like any other:
 
 ```powershell
@@ -152,7 +154,7 @@ Every script writes its own log, one file per run:
 
 - The file holds the lines the window shows (`HH:MM:SS | INFO | ...`) plus the `DEBUG` ones (why a delete gate kept a file, which profile was used, why a stamp was skipped); the window shows `INFO` and above.
 - The first lines name the version and the script (`jxl-photo 2.31.0 | jxl_tiff_encoder.py`), the settings file and the settings it changed (`Script settings overlay: <file>: N value(s): ...`, [how it is chosen](settings.md#three-ways-to-change-a-setting)), the log's own path, and one line with the settings the run uses (mode, distance, effort, workers, whether it deletes).
-- Each file logs one line (`[n/total] OK | photo.tif -> D:\Archive\photo.jxl`, or `OVERWRITE`, `SKIP (...)`, `ERROR`), and the run ends with `Done: N OK | ... | N errors` and the `Log` line again.
+- Each file logs one line (`[n/total] OK | photo.tif -> D:\Archive\photo.jxl`, or `OVERWRITE`, `SKIP (...)`, `ERROR`), and the run ends with `Done: N OK | ... | N errors` and the `Log` line again. When it applies, the run also prints: `Metadata: N file(s) with something left out, M with an unexpected difference` (a WARNING, said only when one of the numbers is not zero) and `N file(s) carry no integrity record (written before 2.31.1, or by another program): their picture data could not be checked` (INFO).
 - `rejected_files.log` in the same folder lists, one line each with the reason, the files a script refused to convert (a TIFF type it does not support, a refused overwrite, a `--force-transcode` JXL with no JPEG inside).
 - **The wizard** streams the script's output and writes a log of its own only for a **manifest run**, a combined summary of every row: `Logs\jxl_photo\YYYYMMDD_HHMMSS_<pid>.log`, with the full failure list and the log of each row.
 - **A serve process** keeps one log for all its jobs, and a job's lines are written before its answer ([serve mode](#serve-mode)).
@@ -188,7 +190,7 @@ The call is made before the wizard loads, so there is no menu and no dependency 
 `--summary-json` (in the four scripts) prints one machine-readable line at the end of the run, on standard output, besides the normal lines:
 
 ```
-##JXLSUM## {"script": "jxl_tiff_decoder", "ok": 1, "overwritten": 0, "skipped": 0, "errors": 0, "dry_run": false, "extras": {}, "failures": [], "failures_truncated": false, "log": "C:\\Logs\\jxl_tiff_decoder\\20261201_030000_4172.log"}
+##JXLSUM## {"script": "jxl_tiff_decoder", "ok": 1, "overwritten": 0, "skipped": 0, "errors": 0, "dry_run": false, "metadata_left_out": 0, "metadata_unexpected": 0, "extras": {}, "failures": [], "failures_truncated": false, "log": "C:\\Logs\\jxl_tiff_decoder\\20261201_030000_4172.log"}
 ```
 
 The line starts with `##JXLSUM## ` and the rest is JSON, one line, UTF-8. The wizard reads it to total a folder list. A program may read it the same way: find the line that starts with the prefix.
@@ -200,6 +202,7 @@ The line starts with `##JXLSUM## ` and the rest is JSON, one line, UTF-8. The wi
 | `dry_run` | `true`: the counts are "would have", nothing was written |
 | `extras` | Counts the script chose to report, by label, only the non-zero ones. The delete counts have fixed labels: `Sources deleted`, `Sources deleted (already archived)`, `Sources KEPT by a delete gate`, `Refused (output belongs to another source)` |
 | `failures` | `{"file", "reason"}` of the failed files, 200 at most; `failures_truncated` is `true` when there were more |
+| `metadata_left_out`, `metadata_unexpected` | All four scripts, since v2.31.1: how many outputs the metadata check reported as leaving something out (their sources were kept, and the run still ends `0` for them) and how many had an unexpected difference. An unexpected difference in an output this run wrote is also one of `errors` (exit `1`); in an existing output judged by `--delete-skipped` it only keeps the source |
 | `unreadable`, `unreadable_files` | Encoder and recompressor only: the files that could not be read, apart from the failures |
 | `log` | The path of the run's log |
 

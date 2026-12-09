@@ -47,7 +47,7 @@ Viewers: Windows Explorer needs a JXL thumbnail handler, and IrfanView reads the
 
 - **`cjxl did not transcode it losslessly`**: the file is not a JPEG cjxl can repack (often another format named `.jpg`). It stays; rename it to its real extension, or use [lossy instead](#lossy-instead).
 - **`MD5 FAIL` on the way back**: the JXL is not the file the line was written for (rewritten since, or another program's JXL). The rebuilt JPEG is removed and the JXL kept.
-- **An archive or a JPEG was not deleted**: the proof was missing for that file (no line, a rebuild that gave other bytes, a file changed meanwhile). The log says why on a `KEEP` line.
+- **An archive or a JPEG was not deleted**: the proof was missing for that file (no line, a rebuild that gave other bytes, a file changed meanwhile; for a lossy JXL, a picture that is not the same or a JXL that leaves metadata out). The log says why on a `KEEP` line.
 - Every message about archives: [troubleshooting](troubleshooting.md#jpeg-archives).
 
 ## Get the original JPEG back
@@ -114,7 +114,7 @@ py jxl_jpeg_transcoder.py "D:\Photos\Old phone" --force-convert --mode 1 --dista
 - The JPEG cannot come back from such a JXL. It is a second lossy generation of the photo, and the recompressor counts it so: [the generation guard](guide_copies.md#recompress-an-archive-smaller).
 - The JXL carries the photo's EXIF and XMP, the JPEG's IPTC fields copied into its XMP (and its whole IPTC record in a marker), and the marks that tie it to its JPEG (`jxlphoto-src`, `jxlphoto-srcsum`) ([metadata written](metadata_written.md)).
 - `--distance 0` on a JPEG gives the lossless archive of the sections above, with its `checksums.md5` lines.
-- With `--delete-source` the run asks for the current time (`HHMM`). A JPEG is deleted only when its JXL carries its marks and the JPEG has not changed since; one whose phone extras the JXL cannot hold is kept ([below](#phone-photos)), and so is one with a header segment the JXL does not carry (a comment, a phone's own APP segment, Photoshop resources other than IPTC), named per file ([what is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
+- With `--delete-source` the run asks for the current time (`HHMM`). A JPEG is deleted only when its JXL, decoded again, is the same picture (a PSNR of at least 25 dB at any distance; this needs numpy and imagecodecs, and without them the JPEG is kept), carries its marks and everything the JXL can hold of the JPEG's metadata, and the JPEG has not changed since; one whose phone extras the JXL cannot hold is kept ([below](#phone-photos)), and so is one with a header segment the JXL does not carry (a comment, a phone's own APP segment, Photoshop resources other than IPTC), named per file ([what is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
 - The JXL holds the JPEG's EXIF block as stored, maker notes included, also when ExifTool calls it malformed ([details](behavior_and_limitations.md#a-jpeg-with-a-malformed-exif-converted-lossy-to-jxl)).
 
 ## Phone photos

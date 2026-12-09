@@ -42,7 +42,7 @@ This document tracks changes that improve code maintainability, compatibility, a
 - Replaced `Path.is_relative_to()` with a `_is_relative_to()` backport function (Python 3.8 compatible).
 - Replaced `str | None` type-hint syntax with `Optional[str]` (Python 3.8 compatible).
 
-**Why:** The project supports Python 3.8+, but some modern syntax was introduced inadvertently. These backports ensure compatibility without changing runtime behavior.
+**Why:** The project supported Python 3.8+ at the time (the minimum is now 3.9, see [install.md](install.md)), but some modern syntax was introduced inadvertently. These backports ensure compatibility without changing runtime behavior.
 
 ---
 

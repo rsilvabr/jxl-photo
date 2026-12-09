@@ -95,6 +95,51 @@ that says why. What a command line you already use may do differently:
   delete gate that cannot read a JXL's header keeps the JXL.
 - The encoder's ICC test cache is refreshed once.
 
+**What a run keeps or refuses now**
+
+- **A damaged or cut-short TIFF, JPEG or PNG is an error** (exit 1): nothing
+  is written for it and nothing is deleted. A TIFF the encoder reads, and a
+  JPEG or PNG the transcoder converts with `--force-convert` (not a JPEG at
+  `--distance 0`), are checked first; before, the codecs filled the missing
+  part and the run said OK ([what is checked](behavior_and_limitations.md#a-damaged-tiff-is-an-error-never-converted-or-deleted)).
+- **A lossy JPEG or PNG -> JXL compares pixels before it deletes the source**
+  (it needs numpy and imagecodecs; without them the source is kept), at 25 dB
+  of PSNR at any distance, and the source is kept when it holds what the JXL
+  leaves out (a comment, JUMBF/C2PA, a vendor's APP segment, a PNG's private
+  chunk; [the list](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
+- **A lossy master asks more of its pixels at a low distance**: the encoder
+  and the recompressor take 32 dB of PSNR up to distance 0.1, 25 up to 0.25,
+  22 up to 0.5 and 20 above (it was 20 at every distance). A page below its
+  floor is an error and its source is kept.
+- **A TIFF page's private tag or Photoshop block over 4 KB**, up to 64 MB,
+  rides in the master's tag box and comes back in the decoded TIFF. Above
+  64 MB, or with layers, SubIFDs or DNG private data, `--delete-source`
+  keeps the TIFF.
+- **Every output is read back and compared with its source, tag by tag.**
+  What it cannot hold (a JPEG's comment, an XMP copied field by field, a
+  private tag over the tag box's limit...) is said per file (`Metadata left
+  out`) and the source is kept at every delete and every in-place
+  replacement; a difference nobody expected is that file's error (exit 1)
+  and nothing takes its final name. The end of the run counts them
+  (`Metadata: N file(s) with something left out, M with an unexpected
+  difference`), and `--summary-json` has two new keys, `metadata_left_out`
+  and `metadata_unexpected` ([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
+- **`--delete-skipped` reads an existing output the same way**: a master that
+  never carried its TIFF's metadata (a plain `cjxl` file adopted with
+  `--provenance adopt`) keeps its TIFF.
+- **An ExifTool older than 12.71** gives one warning per run: it adds the EXIF
+  tags it calls mandatory to every block it writes, those differences count
+  as "left out", and their sources are kept. `py jxl_photo.py setup` updates it.
+- **The EXIF is carried as stored** (master, decoded TIFF, recompressed copy,
+  the transcoder's lossy outputs): nothing is added (`ColorSpace`,
+  `ExifVersion`, `YCbCrPositioning`...) and no value is rewritten. A
+  comparison with a file an older version wrote shows those tags missing.
+- **A staged output that is gone when its folder leaves staging is an error**
+  (`STAGING FILE MISSING`, exit 1); it used to count as written.
+- The recompressor has a new opt-in flag, `--exiftool-ignore-minor` (the
+  decoder's was there before): an EXIF whose maker notes ExifTool cannot
+  parse is written past, unchecked.
+
 **The wizard**
 
 - **"Recompressed before" starts at `copy`** (it was `convert`): a JXL copy

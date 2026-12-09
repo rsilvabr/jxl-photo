@@ -56,7 +56,7 @@ only for the programs in `SCANNER_SOFTWARE` or a TIFF with an IR page. Both
 lists are settings at the top of the encoder. See the
 [encoder README](README_jxl_tiff_encoder.md#thumbnail-pages---thumbnail-mode).
 
-## v2.15.0 (unreleased)
+## v2.15.0 (2026-10-16)
 
 ### The D50 patch's `auto` reads the profile, not the Software tag (encoder)
 

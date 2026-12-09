@@ -174,6 +174,11 @@ its check (#1005–#1013):
 - A PNG exported through ImageMagick no longer holds a text chunk for every
   property ImageMagick read (#1002); a derivative of a JPEG archive keeps
   its profile's bytes (#1003).
+- The check's readers were fixed on the owner's real files: what it called a
+  difference and was none (a later TIFF page without XMP of its own, the
+  decoded TIFF's single XMP packet, a grey page's profile, libjxl's and the
+  toolkit's profile of one encoding, a PNG's colour chunks, XMP in UTF-16/32)
+  is no longer one (#1004).
 - The decoder's `--delete-skipped` compares every page of an existing TIFF
   (#1005); a maker note of the source's size must hold its bytes, apart
   from the offsets that moved with it (#1006); a TIFF decoded from a lossy
@@ -382,7 +387,7 @@ its `xmpMM:History`. Round 118 of the cross-review fixes, the encoder's EXIF:
 
 **Not published: a development version** (2026-12-08), tagged in git with
 no GitHub release and no exe. Every file it writes records `2.31.1-dev18` in
-its `xmpMM:History`. Since v2.31.1-rc1 -- round 117 of the cross-review
+its `xmpMM:History`. Since v2.31.1-rc1 (never published) -- round 117 of the cross-review
 fixes, a metadata check that only reports:
 
 - After each conversion the script reads the file it wrote and its source

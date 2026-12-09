@@ -16,7 +16,7 @@ The script chooses the operation from the file:
 ```
 Python 3.9+, pip install pillow
 cjxl, djxl   libjxl release (jxl-x64-windows-static: a .7z from 0.13.0, a .zip before)
-exiftool     https://exiftool.org
+exiftool     https://exiftool.org (12.71 or newer)
 magick       ImageMagick: colour conversion, resize, sharpening, a JPEG turned back to its rotation
 ```
 
@@ -369,6 +369,8 @@ The lossless directions refuse by default (`DELETE_SOURCE_REQUIRE_MD5 = True`), 
 ### Other reasons a source is kept
 
 - A lossy conversion whose metadata copy or marker write fails is an error for that file: the output is removed and the source kept. A source with nothing to copy ("No writable tags") is not a failure.
+- A lossy output that leaves metadata out which the script does not declare: `KEEP (its output leaves metadata out: ...)`, with a `>Metadata left out | ...` WARNING. The end of the run counts them.
+- A JXL with a `jxlphoto-codesum` that does not match its picture data is not exported (an error). A jbrd archive carries no record and is not affected.
 - A source changed on disk since this run read it is kept; the next run judges it.
 - A run interrupted with Ctrl+C deletes nothing after the press.
 
@@ -556,7 +558,7 @@ A pixel re-encode (`--force-convert`) of a JPEG or PNG whose metadata carries no
 - One `xmpMM:History` entry naming this toolkit's version, from the `--force-convert` encode and from the JXL to JPEG or PNG decode (`derived` when resized or sharpened). A lossy JPEG to JXL ends it with the encode record (`gen=1 | cjxl d=1.0 e=7`). The lossless `jbrd` directions write no XMP and gain none. Format: [processing history](metadata_written.md#processing-history-xmpmmhistory).
 - The JPEG's IPTC fields that its XMP lacks (caption, keywords, author, title, copyright, place, credit and the like), copied into the JXL's XMP, because a JXL has no IPTC box. The XMP already there wins ([IPTC copied into the XMP](metadata_written.md#iptc-copied-into-the-xmp)). Lossy JXLs made by v2.31.0 or older lack them ([known issues](known_issues.md)). The whole IPTC record also rides in `jxlphoto-tifftag:33723`, which the decoder writes back as a TIFF's IPTC block.
 - The source's EXIF block as stored (the JPEG's APP1, the PNG's `eXIf`), maker notes included, and its XMP as one block (a JPEG's Extended XMP put back together). A block ExifTool refuses is copied tag by tag once (`EXIF copied tag by tag`).
-- The source's ICC profile as `jxlphoto-iccprofile` when cjxl did not keep it as a profile (a lossy encode describes sRGB, Display P3 or a grey gamma in its own terms): an export or a decoded TIFF gets the original profile back. Lossy JXLs written by v2.31.1-dev21 or older: [known issues](known_issues.md).
+- The source's ICC profile as `jxlphoto-iccprofile` when cjxl did not keep it as a profile (a lossy encode describes sRGB, Display P3 or a grey gamma in its own terms): an export or a decoded TIFF gets the original profile back. Lossy JXLs written by v2.31.0 or older: [known issues](known_issues.md).
 
 ### IrfanView and the EXIF
 

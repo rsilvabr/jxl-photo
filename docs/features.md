@@ -10,7 +10,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 
 - **16-bit masters, lossless or near-lossless.** One JXL per TIFF at its own bit depth: `--distance 0` is pixel-identical; the default, `0.1`, is about a tenth of the TIFF. [Which distance](guide_archive_tiffs.md#which-distance)
 - **The exact colour profile, lossy files included.** The original ICC travels byte for byte in the JXL's XMP, where plain `djxl` would give a lossy file a generic profile. [What is kept](guide_archive_tiffs.md#what-is-kept)
-- **The metadata, whole.** The EXIF by value (an aperture of f/2.83 stays 2.83), the XMP as one block (keywords, ratings, a scanner's own settings), the IPTC block and a scanner's private tags of up to 4 KB each. [What is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)
+- **The metadata, whole.** The EXIF by value (an aperture of f/2.83 stays 2.83), the XMP as one block (keywords, ratings, a scanner's own settings), the IPTC block and a scanner's private tags and Photoshop block (up to 4 KB each as markers, larger ones up to 64 MB each in a box of the master). [What is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)
 - **Multi-page TIFFs.** One JXL per page, each with its own profile and EXIF; embedded preview pages are kept, except Capture One's tiny one, which is recorded and rebuilt. [Multi-page TIFFs](behavior_and_limitations.md#multi-page-tiffs-every-page-is-converted-by-default)
 - **8-bit TIFFs are archived lossless** at `d=0.1` and below, where lossless is smaller than lossy (`--eight-bit-distance`, default: `auto`). [8-bit TIFFs](README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance)
 - **Where the JXLs go.** Nine modes: next to each TIFF, in a subfolder, in one flat folder, or only inside your export folders (`_EXPORT` by default) for Capture One and Lightroom layouts. [Modes](modes.md#the-modes-at-a-glance)
@@ -46,7 +46,8 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 - **A checksum file** (`checksums.md5`) beside the archives records which JPEG each JXL holds; it is the proof a delete needs. [The checksum file](guide_jpeg_archive.md#the-checksum-file)
 - **Phone photos whole:** an HDR gain map, a Motion Photo's video and a camera's preview images stay in the archive. [Phone photos](guide_jpeg_archive.md#phone-photos)
 - **Lossy instead, when size matters more** (`--force-convert`, default distance `1.0`); a JPEG whose gain map or video the JXL cannot hold is never deleted for it. [Lossy instead](guide_jpeg_archive.md#lossy-instead)
-- **What a lossy convert leaves out is said per file** (a JPEG's comment or a phone's own APP segment, a PNG's `pHYs` or text chunks), and such a source is never deleted for it. [What is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)
+- **What a lossy convert leaves out is said per file** (a JPEG's comment or a phone's own APP segment, a PNG's private chunk or more than 4 KB of its `pHYs`, `tIME` and text chunks), and such a source is never deleted for it. [What is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)
+- **A PNG's chunks come back.** Its resolution (`pHYs`), date (`tIME`), significant bits (`sBIT`), background (`bKGD`) and text chunks, up to 4 KB, travel in the JXL as markers; a PNG exported from it gets them back, without the colour chunks the PNG did not have. [What is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)
 - **Rotated JPEGs** keep their orientation, in the archive and in a JPEG made back from a lossy JXL. [Rotated JPEGs](guide_jpeg_archive.md#rotated-jpegs)
 - **Archives from old versions** (v2.0.0 to v2.0.3) are audited and repaired by `--repair-jbrd` or menu 7. [Repair archives](guide_jpeg_archive.md#repair-archives-from-old-versions)
 - **A file that is not really a JPEG** (a PNG named `.jpg`) is an error, never a lossy JXL passed off as an archive. [When something goes wrong](guide_jpeg_archive.md#when-something-goes-wrong)
@@ -104,9 +105,10 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 
 - **Your metadata is copied; the toolkit adds a few fields:** the original ICC, the encode record, a few `jxlphoto-*` marks and one history entry per write, with no readable path or name. [Metadata written](metadata_written.md)
 - **The encode record** (`gen=1 | cjxl d=0.1 e=7`) tells later runs how a file was made, and guards against piling up generations of loss. [The encode record](metadata_written.md#the-encode-record)
+- **EXIF and XMP are carried as stored:** every tag with its own bytes, maker notes whole, the XMP as one block. ExifTool 12.71 or newer is what the scripts are tested with; an older one runs with a warning and the metadata check keeps the sources where it added tags. [Metadata written](metadata_written.md), [install](install.md)
 - **IPTC fields** go into the XMP, since a JXL has no IPTC box. [IPTC copied into the XMP](metadata_written.md#iptc-copied-into-the-xmp)
 - **How a JXL stores colour**, and why a lossy one needs the profile copy. [Colour internals](jxl_color_internals.md)
-- **What a JXL cannot hold:** Photoshop layers, odd bit depths, a large Photoshop resources block. [What a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc)
+- **What a JXL cannot hold:** Photoshop layers, odd bit depths, a Photoshop resources block over 64 MB. [What a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc)
 
 ## Windows Explorer and viewers
 
@@ -120,7 +122,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 - **A file is never written over on an old judgement:** a source changed during the run, or an output changed after it was judged, is left alone. [Details](behavior_and_limitations.md#a-file-changed-during-a-run-is-never-deleted-or-written-over-on-an-older-judgement)
 - **A master changed on the disk is never decoded, replaced or trusted:** every JXL encoded from pixels carries an integrity record of its picture data, checked first. [Details](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word)
 - **Every output records the source that made it**, so a re-export into a folder that now holds another photo's master is refused (the overwrite guard). [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
-- **Every output is read back and compared with its source's metadata**, tag by tag: what it cannot hold keeps the source, anything unexpected is the file's error. [The messages](troubleshooting.md#metadata-check-n-differences-in-the-log)
+- **Every output but a lossless JPEG archive is read back and compared with its source's metadata**, tag by tag: what it cannot hold keeps the source, anything unexpected is the file's error. [The messages](troubleshooting.md#metadata-check-n-differences-in-the-log)
 - **A refused or kept file says why** in one log line. [A file was refused](troubleshooting.md#a-file-was-refused), [a file was kept](troubleshooting.md#a-file-was-kept)
 - **Settings that protect files** (deleting, confirmations, checks) cannot be changed from the settings file. [Safety settings](settings.md#safety-settings)
 - **Mixed releases are caught:** a script next to a shared module of another version stops with one line. [Errors at the start of a run](troubleshooting.md#errors-at-the-start-of-a-run)

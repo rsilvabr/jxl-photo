@@ -14,7 +14,7 @@ This page is the reference for every option, setting and rule of the script. The
 - **Safe by default.** A film scan is copied, not re-encoded lossy. A JPEG archive (jbrd) is copied. A re-encode that is not smaller becomes a verbatim copy. An existing output of another photo is refused. A derivative never replaces a master and never deletes anything.
 - **Deleting is gated.** `--delete-source` removes a source only after its output is written, checked, matched to it and, for a re-encode, compared pixel by pixel ([Deleting the originals](#deleting-the-originals)).
 - **Needs:**
-  - `cjxl` and `exiftool` on PATH (metadata never goes through cjxl; it is copied with ExifTool);
+  - `cjxl` and `exiftool` 12.71 or newer on PATH (metadata never goes through cjxl; it is copied with ExifTool);
   - `djxl`, for the pixel check, for Explorer thumbnails and for derivatives;
   - `numpy` and `imagecodecs`, for the pixel check (`--verify-roundtrip`, and every run that deletes its sources or replaces them in place);
   - ImageMagick (`magick`) and Pillow, for derivatives and thumbnails.
@@ -387,6 +387,8 @@ A source is **kept**, never deleted, when:
 
 - it changed on disk since this run read it, or its output changed since this run wrote it. Both are checked when the gate judges the file and asked again right before the delete; for a multi-page document every page is checked again before the first is deleted;
 - its marks could not be read, so its re-encode carries no `jxlphoto-origin` that only this file could give it;
+- its re-encode leaves metadata out that the script does not declare: `REPLACE HELD, source kept` (in place) or `its output leaves metadata out`, and `GROUP HELD IN PLACE` for a multi-page group. The WARNING `>Metadata left out | <file> | ...` names what; the end of the run counts them (`metadata_left_out`, `metadata_unexpected` in `--summary-json`);
+- the source's picture data does not match its `jxlphoto-codesum` record (an error: nothing is re-encoded, replaced or deleted, and the Explorer thumbnail refresh skips it);
 - or the gate cannot tell for another reason: an unverifiable output blocks the deletion, it is never waved through. A check that raises keeps its own source only; after a Ctrl+C no new check starts and nothing is deleted.
 
 The pixel check (check 4) is `VERIFY_ROUNDTRIP`. It runs in every run that deletes its sources and for every file replaced in place; a re-encode that does not compare is an error, and its source stays. A plain copy to another folder without a delete is not checked, and a derivative never is (it is not a copy). `--verify-roundtrip` checks every re-encode of the run. A run that checks needs `djxl`, `numpy` and `imagecodecs`: without them it stops before any file (exit 2 when a delete or an in-place replacement asks for it, exit 1 for `--verify-roundtrip`). The check of an output that was already there (`--delete-skipped`) runs in the gate, in parallel (the run's worker count, capped by memory): ten 45 MP masters already recompressed take 12.4 s instead of 20.3 s with 16 workers. What the checks cost and what turning one off risks: [speed_and_checks.md](speed_and_checks.md#checks-the-settings-file-cannot-turn-off).

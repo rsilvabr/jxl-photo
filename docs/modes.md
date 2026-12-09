@@ -139,7 +139,7 @@ ERROR |     <- from: D:\Photos\Summer\a.tif
 
 It comes with the modes that fold folders together: 2 always, 4 and 5 when two folders share a name, 6 and 7 because one folder level goes (`_EXPORT\Print\a.tif` and `_EXPORT\Web\a.tif` meet in `16B_JXL`; so do `X\X\a.tif` and `X\a.tif`). Rename one file, pick a mode that keeps the folders (3 or 8), or split the run. A folder list runs each row as its own process, so the wizard checks for collisions across the rows itself: [the manifest](README_manifest.md).
 
-An output that is another file this run takes as a source also stops the run (`Output would overwrite another input`, exit 2), for example an output folder inside the input folder, in a mode that writes there.
+An output that is another file this run takes as a source also stops the run (`Output would overwrite another input` in the transcoder, `Output would overwrite another source of this run` in the recompressor, exit 2), for example an output folder inside the input folder, in a mode that writes there.
 
 ## Auto Mode
 

@@ -16,6 +16,8 @@ lossless JPEG archives (those of v2.0.0–v2.0.3, those made with libjxl 0.13
 before v2.30.1-rc2, and lineless ones recovered with an older djxl before
 v2.31.0-rc7).
 
+Entries that name `v2.31.1-dev` and a number (or `v2.31.1-rc1`) refer to development builds that were never published. Read "before v2.31.1-devN" as "v2.31.0 and every earlier version", and "since v2.31.1-devN" as "v2.31.1 and later": the release has the fix. Only someone who ran such a build from git has files written by the versions in between, and the commands below list those too.
+
 ## Find the files a version wrote
 
 Since v2.13.0 every file the toolkit writes records the version that wrote it

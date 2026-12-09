@@ -121,7 +121,7 @@ These are the settings marked **safety** in [settings and options](settings.md#s
 - Cost: one batch read while planning; a re-run of 8 up-to-date masters with the guard off was within noise (under 0.5 s).
 - If you do: `--no-overwrite-guard` with `--delete-source` exits with 2.
 
-**Thresholds and policies**: `VERIFY_LOSSY_MIN_PSNR`, `VERIFY_LOSSY_MIN_MEAN_RATIO` (E T R), `ADOPT_MIN_PSNR`, `MASTER_MAX_DISTANCE` (E R), and the recompressor's `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY`, `KEEP_SMALLER`. None of them changes the time. The thresholds decide what counts as the same picture and which TIFFs a JXL may replace; the policies decide what happens to a file a lossy re-encode would worsen, and have their own flags.
+**Thresholds and policies**: `VERIFY_LOSSY_MIN_PSNR`, `VERIFY_LOSSY_MIN_MEAN_RATIO` (E T R) (the encoder and the recompressor ask 32 dB up to distance 0.1, 25 up to 0.25, 22 up to 0.5 and 20 above; the transcoder asks 25 dB at any distance), `ADOPT_MIN_PSNR`, `MASTER_MAX_DISTANCE` (E), and the recompressor's `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY`, `KEEP_SMALLER`. None of them changes the time. The thresholds decide what counts as the same picture and which TIFFs a JXL may replace; the policies decide what happens to a file a lossy re-encode would worsen, and have their own flags.
 
 ## Do not turn these off
 

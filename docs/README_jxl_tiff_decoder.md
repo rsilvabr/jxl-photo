@@ -12,7 +12,7 @@ How to use it, step by step: [Archive TIFFs as JXL and get them back](guide_arch
 - **Writes:** one TIFF per JXL, or one multi-page TIFF for the pages of a TIFF the encoder split ([Multi-Page TIFF Reconstruction](#multi-page-tiff-reconstruction)).
 - **Never overwrites an original:** a TIFF this tool did not decode (your master) is refused, not replaced ([details](#original-tiff-masters-are-never-overwritten)).
 - **Deletes the JXL only on request** (`--delete-source`), and only after the TIFF is written and read back in full, and the decode was a full one, not a reduced copy; the pixels are not compared, since the TIFF is that JXL's decode ([what is kept](#about---delete-source)).
-- **Needs:** Python 3.9 or newer with `tifffile numpy pillow imagecodecs`, plus `djxl` and `exiftool` on `PATH`. `magick` (ImageMagick) is needed only for a lossy JXL that stores its profile as a blob: without it such a file is refused and never decoded to wrong colours. Download, `PATH` and checks: [install.md](install.md).
+- **Needs:** Python 3.9 or newer with `tifffile numpy pillow imagecodecs`, plus `djxl` and `exiftool` (12.71 or newer) on `PATH`. `magick` (ImageMagick) is needed only for a lossy JXL that stores its profile as a blob: without it such a file is refused and never decoded to wrong colours. Download, `PATH` and checks: [install.md](install.md).
 
 ```powershell
 # One file, next to the JXL
@@ -199,6 +199,8 @@ A TIFF replaces its JXL only when it is a full decode of it: the TIFF opens and 
 - **Kept when it cannot tell:** if neither `jxlinfo` nor the script's own reading of the JXL header can say what the JXL holds, the JXL is kept. Without `jxlinfo` the header read in Python decides.
 - **Refused with exit 2 before any file:** `--none`, `--no-overwrite-guard` and `--exiftool-ignore-minor` next to a delete.
 - **A TIFF without a metadata copy** (`METADATA COPY FAILED`) counts as a file error, and its JXL stays.
+- **A TIFF that leaves metadata out** keeps its JXL: the run logs `>Metadata left out | <file> | ...`, and the KEEP line reads `the TIFF leaves metadata out: ... so the JXL stays the archive`. The same check judges an existing TIFF under `--delete-skipped`; a mismatch keeps the JXL, it never raises. The end of the run counts them (`Metadata: N file(s) with something left out, M with an unexpected difference`; `--summary-json`: `metadata_left_out`, `metadata_unexpected`).
+- **A JXL whose picture data does not match its `jxlphoto-codesum` record** is an error: nothing is decoded and nothing is deleted. A JXL with no record (written before 2.31.1, or by another program) is used as before; the run ends with `N file(s) carry no integrity record ...`.
 - This script has no `--verify-roundtrip`: its output depends on too many choices (depth, depth policy, mode, preview page) to be re-derived and compared. The check before a delete is the TIFF's integrity plus the rules above.
 
 The first run of a deleting command asks you to type the current time as `HHMM` (exit 3 if you decline). The token is only asked when the plan can actually delete something: a re-run over a folder that is already decoded deletes nothing and exits 0 without asking.
@@ -348,7 +350,7 @@ What the toolkit writes into a file, in all: [metadata_written.md](metadata_writ
 
 ## Private TIFF tags and the IPTC block
 
-The encoder keeps a TIFF's private tags (SilverFast's `35243` and `35244`, a program's own) and its IPTC block (tag 33723) in `jxlphoto-tifftag` marks. The decoder writes them back, byte for byte for the byte types, and for numeric types (SHORT, LONG, RATIONAL, DOUBLE) with their values in the new TIFF's byte order. The IPTC block comes back on page 0 as an UNDEFINED tag, whatever the original's declared type, and of any size. The decoder does not turn XMP fields into IPTC, and a master written by v2.26.1 or older has no IPTC block to return. A malformed mark is skipped, never a failed decode; a LONG8 tag (a BigTIFF type) is left out of the classic TIFF the decoder writes, with a warning.
+The encoder keeps a TIFF's private tags (SilverFast's `35243` and `35244`, a program's own) and its IPTC block (tag 33723) in `jxlphoto-tifftag` marks. The decoder writes them back, byte for byte for the byte types, and for numeric types (SHORT, LONG, RATIONAL, DOUBLE) with their values in the new TIFF's byte order. The IPTC block comes back on page 0 as an UNDEFINED tag, whatever the original's declared type, and of any size. The decoder does not turn XMP fields into IPTC, and a master written by v2.26.1 or older has no IPTC block to return. A malformed mark is skipped, never a failed decode; a LONG8 tag (a BigTIFF type) is left out of the classic TIFF the decoder writes, with a warning. A tag too large for a marker (over 4 KB) comes back from the JXL's tag box (a `uuid` box with a `jxlphoto-tagbox` mark), byte for byte. A tag box that does not match its mark, or a TIFF page that does not hold the box's tags as they are, is a reason to keep the JXL.
 
 ## Known limits
 

@@ -85,11 +85,11 @@ With jxl-photo, both:      TIFF (ProPhoto) → JXL (+ the original ICC in XMP)  
 
 To see that a master carries it: `exiftool -XMP-dc:Relation photo.jxl | findstr "jxlphoto-iccprofile:"`. Where it is stored and what it reveals: [the ICC copy](metadata_written.md#the-icc-copy-jxlphoto-iccprofile); why it is built this way: [design notes](design_notes.md#the-original-icc-travels-in-the-xmp).
 
-**The metadata.** The EXIF (by value, so an aperture of f/2.83 stays 2.83), the XMP as a whole block (keywords, ratings, captions, a scanner's own settings), the IPTC block (its fields copied into the XMP as well, since a JXL has no IPTC box), and a scanner's private TIFF tags of up to 4 KB each ([what is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)).
+**The metadata.** The EXIF (as stored, every tag with its own bytes, so an aperture of f/2.83 stays 2.83), the XMP as a whole block (keywords, ratings, captions, a scanner's own settings), the IPTC block (its fields copied into the XMP as well, since a JXL has no IPTC box), and a scanner's private TIFF tags and Photoshop resources block (as markers up to 4 KB each; larger ones, up to 64 MB each, in a box of the master that the decoder writes back byte for byte) ([what is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)).
 
-**What the toolkit adds.** A record of the source (`jxlphoto-src`, `jxlphoto-srcsum`), how it was encoded (`cjxl d=0.1 e=7`, in the processing history), and a small thumbnail box for Windows Explorer (in lossless outputs, or in every output when jxl-thumb is installed). Every field, and what it reveals about your files: [metadata_written.md](metadata_written.md).
+**What the toolkit adds.** A record of the source (`jxlphoto-src`, `jxlphoto-srcsum`), a record of the picture data (`jxlphoto-codesum`, so a master changed on the disk later is an error and is never decoded or trusted), how it was encoded (`cjxl d=0.1 e=7`, in the processing history), and a small thumbnail box for Windows Explorer (in lossless outputs, or in every output when jxl-thumb is installed). Every field, and what it reveals about your files: [metadata_written.md](metadata_written.md).
 
-**What a JXL cannot hold.** Photoshop layers (the JXL holds the flattened image, and the TIFF is never deleted for it), 10- and 12-bit TIFFs (refused with an error, the TIFF untouched), a Photoshop resources block over 4 KB (a preview, print settings) and DNG private data (said per file; the TIFF is never deleted for them), XMP elements with an empty value. The full list: [what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc).
+**What a JXL cannot hold.** Photoshop layers (the JXL holds the flattened image, and the TIFF is never deleted for it), 10- and 12-bit TIFFs (refused with an error, the TIFF untouched), a Photoshop resources block or a private tag over 64 MB, images in SubIFDs and DNG private data (said per file; the TIFF is never deleted for them), XMP elements with an empty value. The full list: [what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc).
 
 The TIFF that comes back is not the same file byte for byte (its compression and layout are the decoder's), but its pixels, profile and metadata are the original's.
 
@@ -158,7 +158,7 @@ magick compare -metric PSNR "DSC_0412.tif[0]" "original.tif[0]" null:   # lossy 
 
 ImageMagick reads `[ ]` and `%` in a file name as its own syntax: for such names, compare copies with plain names. When the profile or the colours differ, the checks in order: [colours look wrong](troubleshooting.md#colours-look-wrong).
 
-**Or let the encoder check as it writes.** `--verify-roundtrip` (in a run that does not delete) decodes every page the run writes and compares it with its TIFF page before the JXL takes its final name: identical pixels for a lossless page, the same picture (brightness and a PSNR floor) for a lossy one. A page that fails is an error and gets no JXL; the log file lists each page checked (`Round-trip verified page 0`, a DEBUG line: in the log only, not on the screen). It costs about a quarter more time ([what can be turned off](speed_and_checks.md#what-can-be-turned-off)). A run with `--delete-source` makes the same check before each delete without being asked.
+**Or let the encoder check as it writes.** `--verify-roundtrip` (in a run that does not delete) decodes every page the run writes and compares it with its TIFF page before the JXL takes its final name: identical pixels for a lossless page, the same picture (brightness and a PSNR floor that rises as the distance falls: 32 dB up to `0.1`, 25 dB up to `0.25`, 22 dB up to `0.5`, 20 dB above) for a lossy one. A page that fails is an error and gets no JXL; the log file lists each page checked (`Round-trip verified page 0`, a DEBUG line: in the log only, not on the screen). It costs about a quarter more time ([what can be turned off](speed_and_checks.md#what-can-be-turned-off)). A run with `--delete-source` makes the same check before each delete without being asked.
 
 ## Film scans and 8-bit TIFFs
 
@@ -173,7 +173,7 @@ The encode record of each master (`cjxl d=0` or `d=0.1`) says what it got.
 
 ## Deleting the TIFFs
 
-`--delete-source` (default: off), or `[D]` in the wizard's mode step, deletes each TIFF once its JXL is written, checked and decoded back: identical pixels for a lossless master, the same picture for a lossy one. A TIFF encoded above distance 0.1, one with pages left out or with layers, and one re-exported during the run are kept. Try it with `--dry-run` first.
+`--delete-source` (default: off), or `[D]` in the wizard's mode step, deletes each TIFF once its JXL is written, checked and decoded back: identical pixels for a lossless master, the same picture for a lossy one. A TIFF encoded above distance 0.1, one with pages left out, with layers or with a private tag over 64 MB, one whose JXL leaves metadata out (`KEEP source (its JXL leaves metadata out: ...)`) or whose tag box or integrity record does not check, and one re-exported during the run are kept. Try it with `--dry-run` first.
 
 ```powershell
 py jxl_tiff_encoder.py "D:\Photos\2025" --mode 6 --delete-source --dry-run
@@ -197,8 +197,10 @@ From the masters you can also make lighter copies: a 16-bit sRGB JXL, JPEGs for 
 - **A TIFF is skipped although you changed a setting.** The sync compares dates only. `--overwrite` redoes it ([skipped when you wanted it redone](troubleshooting.md#skipped-when-you-wanted-it-redone)).
 - **A file is refused because its output "names another source".** Usually a renamed folder: `--restamp-moved` once, or menu 5 ([a file was refused](troubleshooting.md#a-file-was-refused)).
 - **The run stops before the first file with exit code 2.** A wrong option, two TIFFs that would land on one JXL, or a temp folder the tools cannot use; the reason is on the screen ([errors at the start of a run](troubleshooting.md#errors-at-the-start-of-a-run)).
-- **An ERROR for one TIFF.** A 10- or 12-bit TIFF, a damaged file, a tool that failed. The other files go on; the run ends with exit code 1 and lists the failures again at the end. The TIFF is never touched.
+- **An ERROR for one TIFF.** A 10- or 12-bit TIFF, a damaged file, a tool that failed, a JXL whose metadata check found an unexpected difference (`metadata check: N unexpected difference(s) from the source`; nothing takes the final name, please report it). The other files go on; the run ends with exit code 1 and lists the failures again at the end. The TIFF is never touched.
 - **A file named `<name>_jxlphoto-error.jxl`.** A JXL that failed its pixel check before a delete: it is kept for a look, the TIFF stays, and the next run encodes it again ([if a check fails](guide_delete_safely.md#if-a-check-fails)).
+- **A TIFF kept with `Metadata left out`.** The JXL was written and is usable, but it cannot hold something the TIFF has (a private tag over the box limit, an EXIF that had to be copied tag by tag, a camera note ExifTool cannot read); the line names it and the TIFF is never deleted for it ([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
+- **`its picture data does not match its integrity record`** when decoding a master. A bit changed on the disk, or another program rewrote the file; nothing was decoded or deleted on its word. Take the master from a backup ([a file was refused](troubleshooting.md#a-file-was-refused)).
 - **The JXL looks dark or off in a viewer.** Decode it and look at the TIFF first ([colours look wrong](troubleshooting.md#colours-look-wrong)).
 - **The run is slow.** The effort, the workers and the staging folder are what count ([what is worth changing](speed_and_checks.md#what-is-worth-changing), [a run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow)).
 

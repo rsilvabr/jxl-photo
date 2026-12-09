@@ -112,7 +112,7 @@ A conversion compares the file it wrote with its source, tag by tag (EXIF, XMP, 
   >Metadata left out | DSC_0412.jxl | JPEG segment COM comment (36 bytes) lost (a JPEG segment a pixel re-encode does not carry ...) -- the source is kept (neither deleted nor replaced)
   ```
 
-  The output is written; its source is never deleted for it, and a recompression in place keeps the original (`REPLACE HELD, source kept`, `GROUP HELD IN PLACE`). The delete line says it: `KEEP source (its JXL leaves metadata out: ...)`, `KEEP (its output leaves metadata out: ...)`, `KEPT ... the TIFF leaves metadata out`.
+  The output is written; its source is never deleted for it, and a recompression in place keeps the original (`REPLACE HELD, source kept`, `GROUP HELD IN PLACE`). The delete line says it: `KEEP source (its JXL leaves metadata out: ...)`, `KEEP (its output leaves metadata out: ...)`, `KEPT ... the TIFF leaves metadata out`. For an output a run found already there (`--delete-skipped`) the reason reads `metadata left out: ...` or `metadata unexpected: ...` after the output's name.
 - **Unexpected**: anything else. It is an `ERROR` for that file, nothing takes its final name, the source stays, and the run ends with exit 1:
 
   ```

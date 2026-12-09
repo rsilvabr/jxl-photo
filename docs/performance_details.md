@@ -54,9 +54,11 @@ story by theme.
 | [v2.30.2](version_history.md#v2302-rc2) | Full-size decodes stay in memory: the thumbnail, copies, decoded TIFFs, the checks before a delete | resized JPEG copy of a 45 MP master: 14.1 → 4.5 s |
 | [v2.30.2](version_history.md#v2302) | A new master written once instead of seven times; planning reads a stub of each JXL; a decoded TIFF rewritten fewer times | archiving writes 79 MB instead of 520; decoding 15.8 → 5.6 s |
 | [v2.31.0-rc2](version_history.md#v2310-rc2) | sRGB derivative: colour converted in Python, image to cjxl in memory | 60 masters, sRGB copies at d=0.7 e7: 133 → 123 s (temp folder on an NVMe drive), 176–196 → 121 s (on a SATA SSD); 16 % less CPU |
-| v2.31.0 | ExifTool kept open; a decoded TIFF written once; one decode for the thumbnail and the page check, then none (the thumbnail from the image in memory); cjxl's threads shared among the encodes; the decoder's preview by a table; the delete gate's checks in parallel; ImageMagick's PNG in memory; `--serve`; `jxl_photo.py encode` (and the other script commands) dispatched before the wizard loads | 4 TIFFs archived one call each with every page checked: 16.9 → 13.2 s; 6 masters decoded: 5.1 → 4.2 s; a deleting run of 6 TIFFs: 11.3 → 9.0 s; 6 masters resized to 2048 px: 4.1 → 3.6 s; 30 JPEGs archived through one `--serve` process instead of a call each: 8.9 → 4.8 s; `jxl_photo.py encode`/`transcode --version`: 413 → 379 ms, 312 → 272 ms; since rc5 (cjxl's threads shared among the encodes, the Explorer thumbnail from the image in memory, the decoder's preview by a table), 37 varied exports with 8 workers: archived 22.3 → 17.6 s, sRGB copies 32.5 → 26.0 s, decoded 13.5 → 11.8 s; since rc6 the plain recompression too, 40 masters: 23.3 → 19.7 s |
-
+| [v2.31.0](version_history.md#v2310) | ExifTool kept open; a decoded TIFF written once; one decode for the thumbnail and the page check, then none (the thumbnail from the image in memory); cjxl's threads shared among the encodes; the decoder's preview by a table; the delete gate's checks in parallel; ImageMagick's PNG in memory; `--serve`; `jxl_photo.py encode` (and the other script commands) dispatched before the wizard loads | 4 TIFFs archived one call each with every page checked: 16.9 → 13.2 s; 6 masters decoded: 5.1 → 4.2 s; a deleting run of 6 TIFFs: 11.3 → 9.0 s; 6 masters resized to 2048 px: 4.1 → 3.6 s; 30 JPEGs archived through one `--serve` process instead of a call each: 8.9 → 4.8 s; `jxl_photo.py encode`/`transcode --version`: 413 → 379 ms, 312 → 272 ms; since rc5 (cjxl's threads shared among the encodes, the Explorer thumbnail from the image in memory, the decoder's preview by a table), 37 varied exports with 8 workers: archived 22.3 → 17.6 s, sRGB copies 32.5 → 26.0 s, decoded 13.5 → 11.8 s; since rc6 the plain recompression too, 40 masters: 23.3 → 19.7 s |
 | [v2.31.1-dev7](version_history.md#v2311-dev7) | Recompressor: the delete gate's pixel checks of outputs already there (`--delete-skipped`) run in a pool, as the encoder's | 10 masters of 45 MP already recompressed, `--delete-source --delete-skipped`: 20.3 → 12.4 s (16 workers), 19.9 → 16.0 s (2 workers) |
+| [v2.31.1-dev14](version_history.md#v2311-dev14) | A TIFF's structure read on the standard library before it is encoded and after it is decoded (a damaged TIFF is an error): a cost, not a gain | about 0.3 s per TIFF with its Deflate strips inflated (the 160 real TIFFs of the battery); planning reads the structure without inflating |
+| [v2.31.1-dev15](version_history.md#v2311-dev15) | A JPEG or PNG checked before a pixel encode, and its JXL decoded and compared before the source is deleted: a cost | JPEG check about 0.03 s per MP (0.54 s at 20 MP), comparison about 0.045 s per MP (0.86 s at 20 MP), 8 real JPEGs of 7 to 45 MP; a 16-bit PNG of 24 MP, 0.55 s |
+| [v2.31.1-dev16](version_history.md#v2311-dev16) | Every JXL encoded from pixels carries the SHA-256 of its codestream, checked before each decode, in-place replacement or delete that rests on it: a cost | the hash itself about 1 GB/s with a warm cache (16 masters, 500 MB, 0.52 s); on a cold disk, the time to read the file |
 | [v2.31.1-dev18](version_history.md#v2311-dev18) | Every output read back and compared with its source (the metadata check): a cost, not a gain | 0.04-0.12 s per output with ExifTool kept open |
 
 ## The starting design
@@ -96,8 +98,7 @@ transcoder a folder's outputs leave staging as soon as its last photo is done
 (the recompressor moves each file as it finishes), so staging never holds the
 whole batch. The library's hard disk then mostly reads, and the new files reach
 it in bulk moves instead of small writes scattered between the reads, which
-would keep its heads seeking back and forth. The move is checked: a failed one is an error, and a source is deleted
-only once its output has passed its checks at the final destination.
+would keep its heads seeking back and forth. The move is checked: a failed one is an error, a staged file that is gone when its folder leaves staging is an error too (it used to be a warning counted as written), and a source is deleted only once its output has passed its checks at the final destination.
 
 ### Smart sync: redo only what changed
 
@@ -213,7 +214,7 @@ run. Ten 45 MP masters already recompressed, `--delete-source
 --delete-skipped`: 20.3 → 12.4 s with the default 16 workers, 19.9 → 16.0 s
 with 2. It does not fall further because each check decodes two full images
 with djxl, which already uses every core: ten decodes one after another take
-6.0 s, ten at once 4.7 s.
+6.0 s, ten at once 4.7 s. These timings are those of v2.31.1-dev7; the same gate has since gained a hash of each master's codestream (dev16) and a read of each output's metadata against its source's (dev24), neither timed on this case.
 
 ### More workers are not always faster
 
@@ -291,9 +292,9 @@ An output is read back and compared with its source (the conversions that
 run no check are listed in [troubleshooting.md](troubleshooting.md)).
 It costs one ExifTool reading of both files per output, on the kept-open
 ExifTool, and a read of the EXIF directories in Python (the IFDs only, never
-the pixel data). Measured 2026-12-08: 0.035 s for a 77 MB TIFF and its
+the pixel data). Measured 2026-12-08, at v2.31.1-dev18: 0.035 s for a 77 MB TIFF and its
 master, 0.12 s for a 6 MB TIFF with IPTC and a maker note, 0.45 s for the
-first file of a run (ExifTool starting).
+first file of a run (ExifTool starting). The later rounds added one decode with djxl of a JXL whose profile lives only in its codestream (made from a camera JPEG with a profile of its own, or a JPEG archive), and the same check of an output an earlier run wrote (`--delete-skipped`); neither was timed.
 
 ## Less written to disk
 
@@ -396,8 +397,8 @@ Since v2.31.0 those four are one. They were apart because a command that
 writes the XMP as a block (the way it keeps a namespace ExifTool can only read,
 such as SilverFast's) ignores every XMP field it also edits. Now the block goes
 into a small file of its own first, the edits (the markers, the history, the
-orientation) are made there, and one command writes the EXIF, that block and
-the IPTC into the TIFF. On 19 real TIFFs decoded by the code before and after,
+orientation) are made there, and one command writes the maker note, that block and
+the IPTC into the TIFF (since v2.31.1 the EXIF directories themselves are written by the decoder right after tifffile, [as stored](design_notes.md#the-decoded-tiffs-tags-are-written-as-stored): a small appended write, not a rewrite of the file). On 19 real TIFFs decoded by the code before and after,
 every page's pixels and every tag are the same (only the preview's offset in
 the file moved); with ExifTool kept open, the 19 took 23.3 s instead of 34.3
 (4 workers), and six masters with 6 workers 5.1 → 4.2 s.

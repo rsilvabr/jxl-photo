@@ -438,7 +438,7 @@ The bar at the top says which tools the wizard found (`[✓]` or `[✗]`), and i
 | Item | Needed for |
 |---|---|
 | `cjxl/djxl` | Every JXL encode and decode. Shown as a warning when `jxlinfo`, which ships beside them, is missing |
-| `exiftool` | Metadata, and the marks the checks read |
+| `exiftool` | Metadata, and the marks the checks read (12.71 or newer; setup says OLD below it) |
 | `magick` | ImageMagick: colour conversion, resize and sharpening of copies |
 | `tifffile` | TIFF jobs |
 | `imagecodecs` | LZW/ZIP-compressed TIFFs, and the round-trip check |

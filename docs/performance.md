@@ -6,7 +6,7 @@ the aim is simple: almost all of a run's time should go to the codec.
 
 None of it costs anything in the files. Each speed change writes the same
 images and the same metadata values as the code before it, and every check
-before a delete still runs.
+before a delete still runs. (The metadata changes of v2.31.1 are fixes, not speed changes: [what's new](whats_new.md).)
 
 This page is the summary: where the time went, why, and what changed. Every
 change, with the release that made it and what it measured, is in
@@ -31,6 +31,8 @@ A few measurements from the releases that made the changes (Windows, real
 
 The single-photo rows ran one photo at a time on an NVMe drive. Every number,
 with its conditions: [At a glance](performance_details.md#at-a-glance).
+
+The checks added since v2.31.0 (a damaged-file check, an integrity record of each master, the metadata check) cost time on top of these figures. What each one costs, as measured, and what turning it off would risk: [speed_and_checks.md](speed_and_checks.md#checks-the-settings-file-cannot-turn-off).
 
 ## Where the time went, and why
 
@@ -58,9 +60,7 @@ decoder writes the preview together with the image, and all of a TIFF's
 metadata in one ExifTool command: the XMP is edited first in a small file of
 its own (v2.31.0).
 
-**What stays.** ExifTool itself: it is what writes EXIF and XMP correctly, and
-replacing it with home-made code would put the metadata at risk. If the stub
-route meets anything unusual, the old steps run on the untouched file.
+**What stays.** ExifTool itself: it writes the XMP, the IPTC and the maker notes, and replacing it there with home-made code would put the metadata at risk. The EXIF directories are the exception since v2.31.1: they are copied as stored, written by the toolkit's own code from the source's raw block (the reason is in [the design notes](design_notes.md#the-exif-is-written-as-stored)). If the stub route meets anything unusual, the old steps run on the untouched file.
 → [Less written to disk](performance_details.md#less-written-to-disk)
 
 ### Images went through temporary files
@@ -166,6 +166,7 @@ failing every file left.
 - **Reading each TIFF once.** Every byte has to come from the disk.
 - **The checks before a delete.** The pixel check decodes the whole image every
   time: a check skipped to save time is not a check. It now decodes in memory.
+  Since v2.31.1 more checks stand before a delete (a damaged input, the master's integrity record, the metadata of every output), and none of them is optional either.
 
 ## One photo, start to finish
 

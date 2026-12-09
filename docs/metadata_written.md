@@ -32,7 +32,7 @@ carried`). A tag the block cannot hold (a value over 1 MiB, a 64-bit or IFD
 type) is said per file (`Not carried`) and a delete keeps the TIFF. A
 multi-page TIFF gives each page its own EXIF; a later page with none of its
 own gets page 0's and the mark `jxlphoto-exif:inherited`. Masters written by
-v2.31.1-dev18 or older had the EXIF copied tag by tag by ExifTool, with a
+v2.31.0 or older had the EXIF copied tag by tag by ExifTool, with a
 few values rewritten and tags added or dropped
 ([known issues](known_issues.md)).
 
@@ -41,8 +41,15 @@ stored, into a re-encode, a derivative and a file replaced in place; the
 only EXIF edits it makes (the orientation reset of a JXL made from a JPEG,
 a derivative's sizes, `ENCODE_TAG_MODE = "software"`) are made in that
 block, each value where it was and the maker note untouched.
-Recompressed files written by v2.31.1-dev20 or older had the EXIF copied
+Recompressed files written by v2.31.0 or older had the EXIF copied
 tag by tag ([known issues](known_issues.md)).
+
+The decoder does the same for the TIFF it writes: each page gets its JXL's
+EXIF block as stored, nothing added and no value rewritten, a later page with
+the tags of its own ([what comes back](README_jxl_tiff_decoder.md#metadata-what-comes-back)).
+A block that cannot be read as stored is copied tag by tag (log line
+`EXIF copied tag by tag`). TIFFs written by v2.31.0 or older had the EXIF
+written tag by tag ([known issues](known_issues.md)).
 
 The JPEG transcoder does the same on its lossy routes: a JPEG or PNG
 converted to JXL with `--force-convert` gets its source's EXIF block (the
@@ -54,7 +61,7 @@ sizes, the `InteropIndex` of a colour-converted one) are made in that block,
 each value where it was. A block that cannot be read as stored, or that is
 larger than a JPEG's EXIF segment holds (a PNG's or a TIFF's can be), is
 copied tag by tag as before (log line `EXIF copied tag by tag`). Files the
-transcoder wrote with v2.31.1-dev21 or older had the EXIF copied tag by tag
+transcoder wrote with v2.31.0 or older had the EXIF copied tag by tag
 ([known issues](known_issues.md)).
 
 Every script copies the XMP as **one block**, so it keeps namespaces ExifTool
@@ -210,7 +217,7 @@ which has the details.
 | `jxlphoto-derived:<recipe>` | this file is a **derivative**, and how it was made ⁹ | recompressor, transcoder (derivatives only) | decoder |
 | `jxlphoto-reduced:<what>` | the decoder's TIFF is **not a full copy** of its JXL ¹⁰ | decoder (on the TIFF) | the next decode; the encoder |
 | `jxlphoto-codesum:<32 hex>` | the JXL's **integrity record**: a hash of its picture data (its codestream), checked before the JXL is decoded, replaced or used as proof ¹¹ | encoder, recompressor, transcoder (a JXL encoded from pixels; never a JPEG archive) | the decoder and the transcoder's exports; each re-encode writes its own |
-| `jxlphoto-tagbox:<64 hex>` | the SHA-256 of the records of the JXL's **tag box**: the box and its mark must agree ¹³ | encoder (a master with a tag box); kept by a recompressor re-encode | the decoder, the transcoder's exports, the recompressor, the verifier; never a derivative, a JPEG, a PNG or the decoded TIFF |
+| `jxlphoto-tagbox:<64 hex>` | the SHA-256 of the records of the JXL's **tag box**: the box and its mark must agree ¹³ | encoder (a master with a tag box); kept by a recompressor re-encode | the decoder, the transcoder's exports, a recompressor derivative; never carried into a derivative, a JPEG, a PNG or the decoded TIFF |
 | `jxlphoto-pngchunk:<type>:<base64>` | a chunk of the **PNG** this JXL was made from that a JXL has no place for (resolution, date, significant bits, background, text) or its colour chunk, byte for byte ¹² | transcoder (PNG → JXL) | the transcoder's PNG export (written back as the chunk), every other export, the decoder |
 | `jxlphoto-pngchunks:d<bits>c<type>:<types>` | the **PNG**'s bit depth, colour type and chunk types in their order ¹² | transcoder (PNG → JXL) | same as `pngchunk` |
 
@@ -394,7 +401,7 @@ which has the details.
     mark: nothing of those tags is then left in the JXL, and nothing can
     tell it ever had them. The encoder's overwrite guard and its delete
     gate keep the TIFF of such a master; keep the TIFF yourself before you
-    strip a master this way. Versions up to 2.31.1-dev22 read neither the box nor the mark (see
+    strip a master this way. Versions before 2.31.1 read neither the box nor the mark (see
     [known issues](known_issues.md)).
 
 The decoder removes the tokens that describe the JXL (page structure, depth,

@@ -224,6 +224,8 @@ with a table-curve grey profile behaves the same (djxl returns linear grey):
 every path converts it back to the file's own grey profile, never to an RGB
 `--output-icc` (bug #438).
 
+The transcoder's delete gate meets the same case from the other side. A lossy JXL made from a JPEG or PNG that keeps its source's profile as an ICC blob decodes to linear sRGB, so a direct comparison with the source would call it another picture and the source would never be deleted (3 of 80 test files). The gate converts the decode to the source's profile with littleCMS (the profile's raw bytes, through imagecodecs) and compares then, 40-46 dB in the check that measured it; if the conversion fails, the source is kept. The metadata check reads such a profile back from the codestream with `djxl --orig_icc_out` and compares it byte for byte.
+
 ### Why the fix goes through a float decode (the plain version)
 
 A lossy JPEG XL never stores the pixels in the original colour space. cjxl
@@ -289,7 +291,7 @@ In practice:
 
 The encoder writes the TIFF's profile, byte for byte and base64-encoded, into
 the JXL's XMP; the decoder's Roundtrip mode puts it back (converting the pixels
-first when djxl returned them in another space: the float path above). Why it
+first when djxl returned them in another space: the float path above). The JPEG transcoder does the same for a lossy JPEG or PNG whose profile cjxl turned into its own colour description (sRGB, Display P3, a grey gamma), so that an export or a decoded TIFF gets the original bytes back and not djxl's equivalent profile; the recompressor does it for a derivative or re-encode of a lossless JPEG archive whose profile lives only in its codestream. Why it
 is built this way: [design_notes.md](design_notes.md#the-original-icc-travels-in-the-xmp).
 Every field, and what it reveals:
 [metadata_written.md](metadata_written.md#the-icc-copy-jxlphoto-iccprofile).
