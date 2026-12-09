@@ -10,8 +10,8 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| [v2.31.1-rc1](version_history.md#v2311-rc1) | 2026-12-08 | Pre-release. Damaged TIFFs, JPEGs and PNGs are errors, never converted nor deleted; every master carries an integrity record of its picture data; deletes compare pixels first; what a conversion leaves out is said per file and keeps the source; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish |
-| **[v2.31.0](version_history.md#v2310)** | 2026-11-23 | Faster with the same files (archiving, decoding and deleting about a fifth faster, sRGB copies 8–38 %, recompression 15 %); safer deletes in many edge cases; film scans; exact EXIF values; `--serve` and `--verify-roundtrip` for programs |
+| **[v2.31.1](version_history.md#v2311)** | DATE | Damaged TIFFs, JPEGs and PNGs are errors, never converted nor deleted; every master carries an integrity record of its picture data; deletes compare pixels first; every output is read back and its metadata compared with its source's, and what it cannot hold keeps the source; EXIF and XMP carried as stored; a PNG's chunks and a TIFF's large tags travel in the master; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish |
+| [v2.31.0](version_history.md#v2310) | 2026-11-23 | Faster with the same files (archiving, decoding and deleting about a fifth faster, sRGB copies 8–38 %, recompression 15 %); safer deletes in many edge cases; film scans; exact EXIF values; `--serve` and `--verify-roundtrip` for programs |
 | [v2.31.0-rc8](version_history.md#v2310-rc8) | 2026-11-23 | Pre-release. A run that deletes keeps the original in more edge cases (a Motion Photo, a JXL with extra channels, a copy out of staging that changed, a mark ExifTool could not read, a PNG export the run did not write); multi-page documents stay whole after a Ctrl+C or a page held open; long paths, another program's bare JXL and three wizard combinations no longer stop a run |
 | [v2.31.0-rc7](version_history.md#v2310-rc7) | 2026-11-22 | Pre-release. Film scans: VueScan's infrared no longer taken for transparency, grey profiles really tested, no copy of a SilverFast infrared page; the JPEG recovery deletes an archive only on its checksum, a 16-bit PNG keeps a master with TIFF tags, adopt no longer takes a burst frame for the archived photo; auto mode's `--sync` resume and "convert to sRGB" on JPEG archives work |
 | [v2.31.0-rc6](version_history.md#v2310-rc6) | 2026-11-22 | Pre-release. A later page of a multi-page TIFF no longer comes out turned upside down (rc5); a manifest's "no" to deleting converted originals reaches every row, and a missing Source no longer stops the other rows; settings changed in the wizard reach the next job; plain JXL → JXL recompression 15 % faster |
@@ -52,15 +52,16 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 
 Every release since v1.0: [version_history.md](version_history.md#release-history).
 
-## v2.31.1-rc1
+## v2.31.1
 
-2026-12-08. The first test release (pre-release) of v2.31.1; the last stable release is [v2.31.0](version_history.md#v2310). Most of it closes edge cases.
+DATE. The stable release after [v2.31.0](version_history.md#v2310); everything of its development versions is in it. Most of it closes edge cases.
 
 - **Damaged files are errors:** a TIFF, JPEG or PNG that is damaged or cut short is never converted nor deleted (the codecs used to fill the missing part and say OK).
 - **An integrity record in every master:** a master changed on the disk since it was written is an error, never decoded, replaced or trusted to delete its source. Do not recompress with an older version what this one wrote ([upgrading](upgrading.md)).
-- **Safer deletes:** a JPEG, PNG or JXL is deleted only after its pixels are compared; what a lossy conversion leaves out (a comment, Photoshop resources, a phone's own data, a TIFF's layers) is named per file and the source kept; a TIFF encoded above distance 0.1 is kept.
-- **The TIFF that comes back is the TIFF that went in:** each page keeps its own resolution, EXIF, XMP and bit depth; the whole IPTC block travels.
-- **Smoother runs:** Ctrl+C lets the files in progress finish; the wizard checks what you type against the scripts and `<` goes back one step; `jxl_photo.py setup` checks the tools on PATH.
+- **Every output is read back:** its metadata is compared with its source's; what an output cannot hold (a JPEG's comment, an XMP copied field by field) is said per file (`Metadata left out`) and the source is kept, and any other difference is that file's error. EXIF and XMP are copied as stored: maker notes whole, no tag invented.
+- **Safer deletes:** a JPEG, PNG or JXL is deleted only after its pixels are compared (a finer master is asked for more); what a lossy conversion leaves out is named per file and the source kept; a TIFF encoded above distance 0.1 is kept.
+- **The TIFF that comes back is the TIFF that went in:** each page keeps its own resolution, EXIF, XMP and bit depth; the whole IPTC block and a TIFF's large private tags travel.
+- **Smoother runs:** Ctrl+C lets the files in progress finish; the wizard checks what you type against the scripts and `<` goes back one step; `jxl_photo.py setup` checks the tools on PATH. ExifTool 12.71 or newer is the tested minimum (an older one only warns).
 
 ## v2.31.0
 

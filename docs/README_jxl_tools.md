@@ -19,7 +19,7 @@ The wizard needs Python 3.9 or newer, the libjxl tools (`cjxl`, `djxl`, `jxlinfo
 At start it checks the tools, then shows the main menu:
 
 ```
-┌────────────────────────────────── jxl-photo 2.31.0 — tools found ─────────────────────────────────────────┐
+┌────────────────────────────────── jxl-photo 2.31.1 — tools found ─────────────────────────────────────────┐
 │ [✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] imagecodecs | [✓] pillow | [✓] rich        │
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────── Main Menu ────────────────────────────────────────────────┐

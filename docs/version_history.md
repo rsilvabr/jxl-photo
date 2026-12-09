@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| **[v2.31.1](#v2311)** | DATE | Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; every output is read back and its metadata compared with its source's, what it cannot hold keeps the source and any other difference is the file's error; EXIF and XMP copied as stored (maker notes whole, no tag invented); a JPEG, PNG or JXL is deleted only after its pixels are compared, with a PSNR floor that goes by distance; what a conversion leaves out is said per file and keeps the source; a PNG's chunks and a TIFF's large private tags ride in the JXL; ExifTool 12.71 is the tested minimum (a warning); Ctrl+C lets the files in progress finish; everything in the 24 development versions (#765–#1013); v2.31.1-rc1 was prepared but never published |
 | [v2.31.1-dev24](#v2311-dev24) | 2026-12-09 | Development version, not published (tag only). The metadata check decides: what an output cannot hold keeps its source, any other difference is the file's error; PNG exports through ImageMagick hold no copies of the metadata in text chunks; a copy of a JPEG archive keeps its profile's bytes (#995–#1013). |
 | [v2.31.1-dev23](#v2311-dev23) | 2026-12-09 | Development version, not published (tag only). A staged output gone before its move is an error, a file that cannot be looked at is never taken for "not there", and a PNG's chunks ride in its JXL and come back in a PNG exported from it, a TIFF's large private tags and Photoshop block ride in a box of the master and come back byte for byte, and the lossy round-trip check asks more of a master the finer its distance (#978–#994). |
 | [v2.31.1-dev22](#v2311-dev22) | 2026-12-09 | Development version, not published (tag only). The JPEG transcoder's lossy JXLs and its JPEG/PNG exports carry the source's EXIF and XMP as stored: maker notes whole, XMP values and namespaces as written; a JPEG's IPTC record and a profile cjxl described in its own terms ride as markers; a JPEG whose maker notes ExifTool cannot parse converts (#972–#977). |
@@ -23,7 +24,7 @@ For the complete list of individual fixes see
 | [v2.31.1-dev20](#v2311-dev20) | 2026-12-08 | Development version, not published (tag only). The TIFF that comes back from a JXL carries each page's EXIF as the master holds it: nothing rewritten or added, a later page's own tags kept, the original's `Software` and `ImageDescription` no longer removed (#961–#965). |
 | [v2.31.1-dev19](#v2311-dev19) | 2026-12-08 | Development version, not published (tag only). The master's EXIF is the TIFF page's own, as stored: nothing rewritten, added or left out by the copy; a later page without EXIF of its own carries page 0's and says so; a TIFF whose maker note ExifTool cannot parse is archived. |
 | [v2.31.1-dev18](#v2311-dev18) | 2026-12-08 | Development version, not published (tag only). A conversion reads back the file it wrote and compares its metadata with its source's, tag by tag, and says how many differences it found in the log; a report only, nothing is refused, kept or deleted for it (#954). |
-| [v2.31.1-rc1](#v2311-rc1) | 2026-12-08 | Pre-release. Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; a JPEG, PNG or JXL is deleted only after its pixels are compared; what a conversion leaves out is said per file and keeps the source; a file that could not be read is never taken for one without a mark; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish; the wizard says and sends what the script does; everything in the seventeen development versions (#765–#953) |
+| [v2.31.1-rc1](#v2311-rc1) | 2026-12-08 | Prepared, never published (local tag only, no GitHub release; superseded by v2.31.1). Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; a JPEG, PNG or JXL is deleted only after its pixels are compared; what a conversion leaves out is said per file and keeps the source; a file that could not be read is never taken for one without a mark; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish; the wizard says and sends what the script does; everything in the seventeen development versions (#765–#953) |
 | [v2.31.1-dev17](#v2311-dev17) | 2026-12-08 | Development version, not published (tag only). What a lossy JPEG or PNG → JXL does not carry (a comment, a phone's own APP segments, Photoshop resources other than IPTC, images an MPF index does not call previews; a PNG's `pHYs`, `tIME` or text chunks) and what a TIFF's JXL does not hold (layers, a Photoshop block over 4 KB, DNG private data) is said per file and keeps the source; a lossy ICC blob is compared in its own profile (#948–#953). |
 | [v2.31.1-dev16](#v2311-dev16) | 2026-12-08 | Development version, not published (tag only). Every JXL encoded from pixels carries an integrity record of its picture data (`jxlphoto-codesum`): a master changed on the disk since it was written is an error, never decoded, replaced in place or taken as proof for a delete; a 16-bit PNG with `sBIT` of 1 or 2 bits is compared exactly (#946–#947). |
 | [v2.31.1-dev15](#v2311-dev15) | 2026-12-07 | Development version, not published (tag only). A damaged or cut-short JPEG or PNG converted with `--force-convert` is an error and is never converted nor deleted; before a JPEG or PNG is deleted its JXL is decoded and compared with it; a 16-bit PNG export is proven whole and pixel-identical to its JXL before the JXL is deleted (#942–#945). |
@@ -41,7 +42,7 @@ For the complete list of individual fixes see
 | [v2.31.1-dev3](#v2311-dev3) | 2026-11-28 | Development version, not published (tag only). `--delete-source` keeps a TIFF encoded above distance 0.1 (`MASTER_MAX_DISTANCE`): its JXL is written, but it is not an archive of the TIFF. |
 | [v2.31.1-dev2](#v2311-dev2) | 2026-11-27 | Development version, not published (tag only). A Ctrl+C lets the files in progress finish (the tools no longer receive it); the transcoder's JPEG/PNG exports record their image data and an edited one is not written over; `setup` says what Windows really starts. |
 | [v2.31.1-dev1](#v2311-dev1) | 2026-11-27 | Development version, not published (tag only). The manifest table's OK and ovw counted like the other scripts; `jxl_photo.py setup`; on Python 3.13+ a codec's input written without a thread (#765, #766) |
-| **[v2.31.0](#v2310)** | 2026-11-23 | Faster with the same files: archiving, decoding and deleting 18–22 %, sRGB copies 8–38 %, recompression 15 %; deletes hardened in many edge cases (colour-converted exports, JPEG archives, Motion Photos, multi-page documents, Ctrl+C); film scans (VueScan RGB + infrared, grey profiles); exact EXIF values; `--serve` and `--verify-roundtrip` for programs; a temp folder with `%` or a TMP of 261+ characters refused; everything in the eight test releases (#684–#764) |
+| [v2.31.0](#v2310) | 2026-11-23 | Faster with the same files: archiving, decoding and deleting 18–22 %, sRGB copies 8–38 %, recompression 15 %; deletes hardened in many edge cases (colour-converted exports, JPEG archives, Motion Photos, multi-page documents, Ctrl+C); film scans (VueScan RGB + infrared, grey profiles); exact EXIF values; `--serve` and `--verify-roundtrip` for programs; a temp folder with `%` or a TMP of 261+ characters refused; everything in the eight test releases (#684–#764) |
 | [v2.31.0-rc8](#v2310-rc8) | 2026-11-23 | Pre-release. The fixes of a sweep of rc7 by sibling rules (#746–#764): a delete keeps the source in more cases — a profile that could not be read, an export the run did not write, a Motion Photo, a copy out of staging that changed, more channels than one alpha; multi-page groups stay whole after a Ctrl+C or a page held open; long output paths, another program's bare JXL and three wizard paths no longer stop a run; everything in v2.31.0-rc7 |
 | [v2.31.0-rc7](#v2310-rc7) | 2026-11-22 | Pre-release. The fixes of a targeted review of the parts the sweeps had not read in full (#729–#745): VueScan's RGB+IR scans no longer have their infrared taken for transparency, a grey profile is really tested, no copy of a scan's infrared page; `--provenance adopt` no longer stamps another photo's archive; the JPEG recovery deletes an archive only on its checksum, neither a 16-bit PNG nor a decode to TIFF replaces a master or a JPEG archive they cannot hold whole, JPEG exports are not archived; auto mode's `--sync` resume and "convert to sRGB" work on JPEG archives; everything in v2.31.0-rc6 |
 | [v2.31.0-rc6](#v2310-rc6) | 2026-11-22 | Pre-release. The fixes of a second sweep, of rc5 (#712–#728): a later page of a multi-page TIFF no longer comes out with the orientation "Rotate 180" (rc5's own bug); a manifest's "no" to deleting converted originals reaches every row, a missing Source no longer stops the other rows, file rows of one output are caught; settings changed in the wizard reach the next job, a preset keeps its marker, a delete typed in the expert flags gets [D]'s checks; plain JXL → JXL recompression 15 % faster; everything in v2.31.0-rc5 |
@@ -145,6 +146,120 @@ GitHub release notes before v1.8.2:
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
 ---
+
+## v2.31.1
+
+**Released DATE**, the stable release after [v2.31.0](#v2310). It holds the
+twenty-four development versions since v2.31.0 — [dev1](#v2311-dev1) to
+[dev24](#v2311-dev24), whose technical notes follow — and its code is dev24's,
+with the version number only. [v2.31.1-rc1](#v2311-rc1) was prepared on
+2026-12-08 (from dev17) but **never published**: the owner went on to round 124
+instead, so there is no GitHub release for it, only a local git tag, and no
+test release of v2.31.1 exists. Most of this release closes edge cases: a
+damaged file, a file another program held or changed during a run, a metadata
+value a conversion rewrote, an unusual combination of options. Against v2.31.0:
+
+**Damaged files are errors.** A TIFF, JPEG or PNG that is damaged or cut short
+(a strip missing, a JPEG cut before its end, a PNG whose checksum fails) is an
+`ERROR`: nothing is written for it and it is never deleted. The codecs used to
+fill the missing part and the run said OK (dev14, dev15).
+
+**An integrity record in every master.** A lossless JXL has no checksum of its
+own: a single bit changed on the disk decodes without an error, to other
+pixels. Every JXL encoded from pixels now carries `jxlphoto-codesum`, a hash of
+its picture data, and a JXL that does not match it is an error — never decoded,
+replaced in place or taken as proof for a delete (dev16). Masters written
+before have no record and are used as before.
+
+**Every output is read back and compared with its source** (dev18, enforced in
+dev24). The script reads the file it wrote and its source and compares their
+metadata tag by tag: the EXIF directories as stored, the XMP, IPTC, Photoshop
+and maker-note fields as ExifTool reads them, the TIFF tags carried as
+markers, the ICC profile, the page count, the JPEG segments and PNG chunks a
+lossy conversion leaves out. What the conversion changes on purpose passes;
+what the output cannot hold is said per file (`Metadata left out`) and keeps
+the source at every delete and every in-place replacement; any other
+difference, and a check that cannot run, is the file's error (exit 1) and the
+output does not take its final name. The run counts them (`Metadata: N file(s)
+with something left out, M with an unexpected difference`; `metadata_left_out`
+and `metadata_unexpected` in `##JXLSUM##`). Over every route on the owner's
+real files: no unexpected difference (dev24).
+
+**EXIF and XMP as stored** (dev19–dev22). The master, the decoded TIFF, the
+recompressed JXL and the transcoder's lossy JXLs and exports carry the source's
+EXIF block byte for byte in type, count and value: maker notes whole, no
+mandatory tag added by ExifTool, each page of a multi-page TIFF with its own
+EXIF (a later page without any gets page 0's, marked `jxlphoto-exif:inherited`).
+The XMP is copied as one block, values and namespaces as written. An ExifTool
+older than 12.71 (no `NoMandatory`) adds those tags: the run warns once and
+reports them, the source is kept (dev24). The recompressor takes
+`--exiftool-ignore-minor`, as the decoder does (dev21).
+
+**Deletes compare pixels, and ask more of a finer master.** Before a JPEG or
+PNG is deleted after a pixel encode, its JXL is decoded and compared with it
+(dev15); the decoder deletes a JXL only when the TIFF it wrote reads back with
+the same pixels (dev14); a recompression that deletes or replaces in place
+compares each re-encode (dev6); every delete and every swap checks, right
+before it acts, that the file it judged is still that file (dev6). The lossy
+round-trip check asks 32 dB of PSNR up to distance 0.1, 25 dB up to 0.25, 22 dB
+up to 0.5 and 20 dB above (it was 20 dB at every distance), and the JPEG
+transcoder's lossy delete asks 25 dB (dev23, dev24). A TIFF encoded above
+distance 0.1 is kept (`MASTER_MAX_DISTANCE`, dev3).
+
+**What a conversion leaves out is said, or carried.** A lossy JPEG or PNG →
+JXL names, per file, what its JXL does not hold, and `--delete-source` keeps
+that source (dev17). A PNG's resolution, date, significant bits, background
+and text chunks, and its colour chunks, ride in its JXL as markers (up to 4 KB)
+and a PNG exported from it gets them back; a TIFF's private tags and Photoshop
+resources over 4 KB ride in a `uuid` box of the master (`jxlphoto-tagbox`, up
+to 64 MB each) and the decoder writes them back byte for byte, so such a TIFF
+may be deleted once the box is checked, and a box that is gone or changed keeps
+it (dev23).
+
+**"Cannot tell" is never "nothing there".** A JPEG archive held open by another
+program for an instant, an XMP ExifTool cannot parse, a JXL header nothing
+could read, an output or source that cannot be looked at: each is kept or
+refused, never taken for a file without a mark or for one that is not there
+(dev4, dev5, dev23). Only a faithful copy proves a source archived (dev7).
+`--delete-skipped` reads an existing output and compares it with its source
+too: a master without its source's metadata keeps its TIFF (dev24).
+
+**The TIFF that comes back is the TIFF that went in.** Each page of a
+multi-page TIFF keeps its own resolution, EXIF and XMP; the whole IPTC block
+and numeric private tags travel in the master; a Capture One export comes back
+with its preview page; every page comes back at its own bit depth (dev9).
+
+**Exports and lineage.** An 8-bit export with a colour conversion is converted
+from 16 bits (more exact); a lossy JPEG → JXL keeps its IPTC fields and its
+encode record; a PNG follows its master's depth; a recompression puts other
+programs' boxes back (dev10); a JPEG or PNG export records its image data, and
+one edited since is not written over by a sync (dev2); a PNG exported through
+ImageMagick no longer holds a text chunk for every property it read (dev24).
+
+**Ctrl+C, the wizard and the rest.** A Ctrl+C lets the files in progress
+finish (dev2). The wizard says and sends what the script does (dev8) and `<`
+goes back one step in a New job (dev13); `python jxl_photo.py setup` checks and
+fixes the tools on PATH (dev1, dev2). A relative input works in every mode, a
+staging or temp folder inside the input is refused, and the recompressor's
+output folder inside its input works from the second run on (dev11, dev12). The
+D50 patch is off by default. A staged output gone before its move is an error
+(`STAGING FILE MISSING`, dev23).
+
+240 bugs fixed, #765–#1004 (rounds 96–124,
+[bug tracker](bug_tracking_since_v1.0.md)). What an existing command line does
+differently: [upgrading](upgrading.md#v2311-from-v2310-what-an-existing-command-line-does-differently)
+— among them, do not recompress or re-encode with a version before 2.31.1 what
+this version wrote. The files earlier versions wrote wrong, how to find and fix
+them: [known issues](known_issues.md).
+
+**Verification.** With libjxl 0.13.0: [6461] tests pass (4 skipped); the
+real-photo battery passes all [201] checks, in folders named with Japanese
+characters, `[ ]`, a space and `%`; photo-backup's contract test passes (34,
+JP-1 to JP-24). Every round was checked by an independent review, and every
+fix has a test that fails without it. [[old × new on the same copies of real
+photos, v2.31.0 against v2.31.1 (AGENTS.md): state the result here; r124's
+side-by-side vs v2.31.0 ran 27 scenarios with only the intended differences.]]
+[[numbers in square brackets are dev24's: re-run on the final commit]]
 
 ## v2.31.1-dev24
 
@@ -423,8 +538,9 @@ fixes, a metadata check that only reports:
 
 ## v2.31.1-rc1
 
-**Released 2026-12-08, a test release (pre-release) of v2.31.1**; the last
-stable release is [v2.31.0](#v2310). It holds the seventeen development
+**Not published: prepared 2026-12-08 as a test release of v2.31.1, tagged in
+git only (no GitHub release, no exe); its changes are in [v2.31.1](#v2311).**
+The last stable release is [v2.31.0](#v2310). It holds the seventeen development
 versions since v2.31.0 — [dev1](#v2311-dev1) to [dev17](#v2311-dev17), whose
 technical notes follow — and its code is dev17's, with the version number
 only. Most of it closes edge cases: a damaged file, a file another program
@@ -492,7 +608,7 @@ from the second run on (dev11, dev12). The D50 patch is off by default.
 
 189 bugs fixed, #765–#953 (rounds 96–116,
 [bug tracker](bug_tracking_since_v1.0.md)). What an existing command line
-does differently: [upgrading](upgrading.md#v2311-rc1-from-v2310-what-an-existing-command-line-does-differently)
+does differently: [upgrading](upgrading.md#v2311-from-v2310-what-an-existing-command-line-does-differently)
 — among them, do not recompress or re-encode with a version before 2.31.1
 what this version wrote. The files earlier versions wrote wrong, how to find
 and fix them: [known issues](known_issues.md).

@@ -11,10 +11,9 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
-## v2.31.1-rc1 (from v2.31.0): what an existing command line does differently
+## v2.31.1 (from v2.31.0): what an existing command line does differently
 
-A test release (pre-release); coming from v2.31.0, this section and the
-v2.31.1-dev3 one below apply. Nothing to do for most libraries: the masters, the copies and the archives
+Coming from v2.31.0, this section and the next one apply. Nothing to do for most libraries: the masters, the copies and the archives
 earlier versions wrote stay valid. Most changes keep a file in a case where
 it used to be deleted or written over, each with a `KEEP` or `REFUSED` line
 that says why. What a command line you already use may do differently:
@@ -156,7 +155,7 @@ that says why. What a command line you already use may do differently:
 
 ---
 
-## v2.31.1-dev3 (development version, 2026-11-28): --delete-source keeps a TIFF encoded above distance 0.1
+## v2.31.1: --delete-source keeps a TIFF encoded above distance 0.1
 
 An existing `--delete-source` command line of the TIFF encoder at a distance
 above 0.1 now keeps those TIFFs, and says so (a `KEEP source` line per TIFF

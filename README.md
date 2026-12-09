@@ -2,7 +2,7 @@
 
 Batch JPEG XL conversion tools with **full ICC color profile and EXIF metadata preservation**. Designed for photographers working with 16-bit TIFF files who want compact JXL archives without losing color accuracy or metadata. Tested with Capture One, Lightroom, NX Studio, Photoshop, and Fuji Hyper Utility exported 16-bit TIFFs.
 
-**Current version: v2.31.1-rc1** (2026-12-08, pre-release; last stable: [v2.31.0](docs/version_history.md#v2310)) · [What's new](#whats-new-in-v2311-rc1) · [Upgrading from an older version](docs/upgrading.md) · [All releases](docs/version_history.md)
+**Current version: v2.31.1** (DATE) · [What's new](#whats-new-in-v2311) · [Upgrading from an older version](docs/upgrading.md) · [All releases](docs/version_history.md)
 
 **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — unzip and double-click; cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included.
 
@@ -87,7 +87,7 @@ plus three tools on PATH: [cjxl / djxl / jxlinfo](https://github.com/libjxl/libj
 Run `py jxl_photo.py`. It checks the tools, then shows the main menu:
 
 ```
-┌────────────────────────────────── jxl-photo 2.31.0 — tools found ─────────────────────────────────────────┐
+┌────────────────────────────────── jxl-photo 2.31.1 — tools found ─────────────────────────────────────────┐
 │ [✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] imagecodecs | [✓] pillow | [✓] rich        │
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────── Main Menu ────────────────────────────────────────────────┐
@@ -212,17 +212,18 @@ py jxl_recompressor.py "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run   #
 
 ---
 
-## What's new in v2.31.1-rc1
+## What's new in v2.31.1
 
-2026-12-08. The first test release (pre-release) of v2.31.1; the last stable release is [v2.31.0](docs/version_history.md#v2310). Most of it closes edge cases.
+DATE. The stable release after [v2.31.0](docs/version_history.md#v2310); everything of its development versions is in it. Most of it closes edge cases.
 
 - **Damaged files are errors:** a TIFF, JPEG or PNG that is damaged or cut short is never converted nor deleted (the codecs used to fill the missing part and say OK).
 - **An integrity record in every master:** a master changed on the disk since it was written is an error, never decoded, replaced or trusted to delete its source. Do not recompress with an older version what this one wrote ([upgrading](docs/upgrading.md)).
-- **Safer deletes:** a JPEG, PNG or JXL is deleted only after its pixels are compared; what a lossy conversion leaves out (a comment, Photoshop resources, a phone's own data, a TIFF's layers) is named per file and the source kept; a TIFF encoded above distance 0.1 is kept.
-- **The TIFF that comes back is the TIFF that went in:** each page keeps its own resolution, EXIF, XMP and bit depth; the whole IPTC block travels.
-- **Smoother runs:** Ctrl+C lets the files in progress finish; the wizard checks what you type against the scripts and `<` goes back one step; `jxl_photo.py setup` checks the tools on PATH.
+- **Every output is read back:** its metadata is compared with its source's; what an output cannot hold (a JPEG's comment, an XMP copied field by field) is said per file (`Metadata left out`) and the source is kept, and any other difference is that file's error. EXIF and XMP are copied as stored: maker notes whole, no tag invented.
+- **Safer deletes:** a JPEG, PNG or JXL is deleted only after its pixels are compared (a finer master is asked for more); what a lossy conversion leaves out is named per file and the source kept; a TIFF encoded above distance 0.1 is kept.
+- **The TIFF that comes back is the TIFF that went in:** each page keeps its own resolution, EXIF, XMP and bit depth; the whole IPTC block and a TIFF's large private tags travel.
+- **Smoother runs:** Ctrl+C lets the files in progress finish; the wizard checks what you type against the scripts and `<` goes back one step; `jxl_photo.py setup` checks the tools on PATH. ExifTool 12.71 or newer is the tested minimum (an older one only warns).
 
-[Technical notes](docs/version_history.md#v2311-rc1) · [what to check](docs/upgrading.md) · [earlier releases, in short](docs/whats_new.md) · [every release](docs/version_history.md#release-history)
+[Technical notes](docs/version_history.md#v2311) · [what to check](docs/upgrading.md) · [earlier releases, in short](docs/whats_new.md) · [every release](docs/version_history.md#release-history)
 
 ---
 
