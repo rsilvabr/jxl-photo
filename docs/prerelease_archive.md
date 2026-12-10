@@ -39,29 +39,29 @@ technical notes of every release are in [version_history.md](version_history.md)
 
 > **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — the same scripts with cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included. It follows the stable releases: a test release like this one has no Windows build.
 
-The seventh test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc6](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc6) is in it. A targeted review of the parts the two sweeps had not read in full — the JPEG transcoder's auto mode and archive repair, and the copies, the adopt pass and the restamp of the other scripts — found 16 bugs, and the review of the fixes one more; this release fixes them. Most close unusual setups; three concern film scans.
+The seventh test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc6](https://github.com/rsilvabr/jxl-photo/commit/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8) is in it. A targeted review of the parts the two sweeps had not read in full — the JPEG transcoder's auto mode and archive repair, and the copies, the adopt pass and the restamp of the other scripts — found 16 bugs, and the review of the fixes one more; this release fixes them. Most close unusual setups; three concern film scans.
 
 ### What you may notice
 
-- **Film scans.** VueScan's RGB + infrared scans no longer have their infrared taken for transparency (their copies were see-through and their Explorer thumbnails nearly white); a grey colour profile is really tested before a lossy encode (it was always kept in XMP only, so other programs showed such masters with the sRGB curve); no copy is made of a SilverFast scan's infrared page. The masters' pixels were never touched. If you archived such scans before, the [known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc7/docs/known_issues.md) page shows how to find them and fix them by hand.
+- **Film scans.** VueScan's RGB + infrared scans no longer have their infrared taken for transparency (their copies were see-through and their Explorer thumbnails nearly white); a grey colour profile is really tested before a lossy encode (it was always kept in XMP only, so other programs showed such masters with the sRGB curve); no copy is made of a SilverFast scan's infrared page. The masters' pixels were never touched. If you archived such scans before, the [known issues](https://github.com/rsilvabr/jxl-photo/blob/9fa90a46ac95c4df40a354d1979fa881a32ce6d7/docs/known_issues.md) page shows how to find them and fix them by hand.
 - **Deletes, hardened.** The JPEG recovery (JXL → the original JPEG) deletes an archive only when the JPEG matched its checksum — an older djxl can rebuild a slightly different JPEG from some archives; a 16-bit PNG export keeps a master that carries its TIFF's own tags (IPTC, scanner data), which a PNG cannot hold, and a decode to TIFF keeps a JPEG archive; `--provenance adopt` no longer takes a burst frame of the same name for the archived photo; the toolkit's own JPEG exports are not archived as photos.
 - **Auto mode.** The documented `--sync` resume of a folder of JPEGs and their archives runs (it stopped with "Output would overwrite another input"), and "convert to sRGB" converts the JPEG archives too (they came back in their own profile).
 - **Smaller fixes:** `--repair-jbrd` checks its "OK" against the checksums and reports a file it cannot read, the wizard's archive repair accepts a single file, and a few edge cases.
 
 ### Upgrading
 
-Copy the six files together. If you archived VueScan RGB + infrared scans or grey scans with a lossy distance, see the [known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc7/docs/known_issues.md). The [upgrading notes](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc7/docs/upgrading.md) list what a command line does differently now — for example, a JPEG archive without its checksum line is kept after its recovery, with a line saying why.
+Copy the six files together. If you archived VueScan RGB + infrared scans or grey scans with a lossy distance, see the [known issues](https://github.com/rsilvabr/jxl-photo/blob/9fa90a46ac95c4df40a354d1979fa881a32ce6d7/docs/known_issues.md). The [upgrading notes](https://github.com/rsilvabr/jxl-photo/blob/9fa90a46ac95c4df40a354d1979fa881a32ce6d7/docs/upgrading.md) list what a command line does differently now — for example, a JPEG archive without its checksum line is kept after its recovery, with a line saying why.
 
 ### Testing
 
 With libjxl 0.13.0: 4563 tests pass, and so does the real-photo battery (183 checks), in folders named with Japanese characters, `[ ]`, a space and `%`. A side-by-side run against rc6 on real photos differs only in the version written into the logs and the history of each file. photo-backup's contract test passes (33 tests, items JP-1 to JP-24). Every fix has a test that fails without it. Two independent reviews checked the fixes; everything they found is fixed.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc7/docs/version_history.md#v2310-rc7)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc7/docs/upgrading.md)
-- [Known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc7/docs/known_issues.md)
-- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc7/docs/bug_tracking_since_v1.0.md) (#729–#745)
-- Previous test release: [v2.31.0-rc6](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc6)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/9fa90a46ac95c4df40a354d1979fa881a32ce6d7/docs/version_history.md#v2310-rc7)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/9fa90a46ac95c4df40a354d1979fa881a32ce6d7/docs/upgrading.md)
+- [Known issues](https://github.com/rsilvabr/jxl-photo/blob/9fa90a46ac95c4df40a354d1979fa881a32ce6d7/docs/known_issues.md)
+- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/9fa90a46ac95c4df40a354d1979fa881a32ce6d7/docs/bug_tracking_since_v1.0.md) (#729–#745)
+- Previous test release: [v2.31.0-rc6](https://github.com/rsilvabr/jxl-photo/commit/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8)
 - Last stable: [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2)
 
 ---
@@ -72,11 +72,11 @@ With libjxl 0.13.0: 4563 tests pass, and so does the real-photo battery (183 che
 
 > **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — the same scripts with cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included. It follows the stable releases: a test release like this one has no Windows build.
 
-The sixth test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc5](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc5) is in it. A second independent sweep, of rc5, found 17 bugs — one of them in rc5 itself, most of the others in the wizard's manifests and menus; this release fixes them, and makes a plain JXL → JXL recompression faster with the same files.
+The sixth test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc5](https://github.com/rsilvabr/jxl-photo/commit/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d) is in it. A second independent sweep, of rc5, found 17 bugs — one of them in rc5 itself, most of the others in the wizard's manifests and menus; this release fixes them, and makes a plain JXL → JXL recompression faster with the same files.
 
 ### What you may notice
 
-- **A fix for rc5.** The JXL of page 1 and after of a multi-page TIFF (a camera TIFF's thumbnail page, for example) could come out with a wrong EXIF orientation ("Rotate 180", or the first page's) and the first page's resolution unit. If you archived multi-page TIFFs with rc5, the [known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc6/docs/known_issues.md) page has an ExifTool command that lists those masters; encode their TIFFs again with `--overwrite`. The whole TIFF the decoder rebuilds was right.
+- **A fix for rc5.** The JXL of page 1 and after of a multi-page TIFF (a camera TIFF's thumbnail page, for example) could come out with a wrong EXIF orientation ("Rotate 180", or the first page's) and the first page's resolution unit. If you archived multi-page TIFFs with rc5, the [known issues](https://github.com/rsilvabr/jxl-photo/blob/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8/docs/known_issues.md) page has an ExifTool command that lists those masters; encode their TIFFs again with `--overwrite`. The whole TIFF the decoder rebuilds was right.
 - **Manifests.** A "no" to deleting the already-converted originals now reaches every row (each row had kept the earlier answer). A row whose Source is missing — a drive not plugged in — is an error of its own, and the other rows still run. Two file rows that would write one output (`a.tif` and `a.tiff`) are caught before the run.
 - **The wizard.** A setting changed in Settings reaches the next job of the same session; a preset keeps the export marker it ran with; a `--delete-source` typed in the expert flags gets the same checks as [D], before the confirmation instead of a refusal by the script after it.
 - **Smaller fixes:** the transcoder's resized or colour-converted copies of scans with an infrared channel, the colours of some Explorer thumbnails of lossy scans, a distance typed as `nan`, and a menu question that did nothing.
@@ -84,18 +84,18 @@ The sixth test release (pre-release) of v2.31.0; the last stable release is [v2.
 
 ### Upgrading
 
-Copy the six files together. If you archived multi-page TIFFs with rc5, see the [known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc6/docs/known_issues.md). The [upgrading notes](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc6/docs/upgrading.md) list what a manifest or a preset does differently now.
+Copy the six files together. If you archived multi-page TIFFs with rc5, see the [known issues](https://github.com/rsilvabr/jxl-photo/blob/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8/docs/known_issues.md). The [upgrading notes](https://github.com/rsilvabr/jxl-photo/blob/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8/docs/upgrading.md) list what a manifest or a preset does differently now.
 
 ### Testing
 
 With libjxl 0.13.0: 4526 tests pass, and so does the real-photo battery (183 checks, one of them new: it fails on rc5's later TIFF pages), in folders named with Japanese characters, `[ ]`, a space and `%`. A side-by-side run against rc5 on real photos differs only in the version written into the logs and the history of each file. photo-backup's contract test passes (33 tests, items JP-1 to JP-24). Every fix has a test that fails without it. Two independent reviews checked the fixes; everything they found is fixed.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc6/docs/version_history.md#v2310-rc6)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc6/docs/upgrading.md)
-- [Known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc6/docs/known_issues.md)
-- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc6/docs/bug_tracking_since_v1.0.md) (#712–#728)
-- Previous test release: [v2.31.0-rc5](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc5)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8/docs/version_history.md#v2310-rc6)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8/docs/upgrading.md)
+- [Known issues](https://github.com/rsilvabr/jxl-photo/blob/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8/docs/known_issues.md)
+- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8/docs/bug_tracking_since_v1.0.md) (#712–#728)
+- Previous test release: [v2.31.0-rc5](https://github.com/rsilvabr/jxl-photo/commit/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d)
 - Last stable: [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2)
 
 ---
@@ -106,7 +106,7 @@ With libjxl 0.13.0: 4526 tests pass, and so does the real-photo battery (183 che
 
 > **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — the same scripts with cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included. It follows the stable releases: a test release like this one has no Windows build.
 
-The fifth test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc4](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc4) is in it. An independent full sweep of rc4 found 22 bugs, most of them in unusual combinations; this release fixes them all, and makes archiving and sRGB copies about a fifth faster with the same files.
+The fifth test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc4](https://github.com/rsilvabr/jxl-photo/commit/fbbfae2a2320c40c03d75017072ec6d959b3ff90) is in it. An independent full sweep of rc4 found 22 bugs, most of them in unusual combinations; this release fixes them all, and makes archiving and sRGB copies about a fifth faster with the same files.
 
 ### What you may notice
 
@@ -119,18 +119,18 @@ The fifth test release (pre-release) of v2.31.0; the last stable release is [v2.
 
 ### Upgrading
 
-Copy the six files together. Check the [upgrading notes](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc5/docs/upgrading.md) if a command line of yours combines a colour conversion with `--delete-source`, or reads the exit code of a deleting run. The [known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc5/docs/known_issues.md) page lists the files older versions wrote that these fixes concern, and what to do.
+Copy the six files together. Check the [upgrading notes](https://github.com/rsilvabr/jxl-photo/blob/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d/docs/upgrading.md) if a command line of yours combines a colour conversion with `--delete-source`, or reads the exit code of a deleting run. The [known issues](https://github.com/rsilvabr/jxl-photo/blob/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d/docs/known_issues.md) page lists the files older versions wrote that these fixes concern, and what to do.
 
 ### Testing
 
 With libjxl 0.13.0: 4464 tests pass, and so does the real-photo battery (182 checks), in folders named with Japanese characters, `[ ]`, a space and `%`. A side-by-side run against rc4 on real photos differs only in the version written into the logs and the history of each file. photo-backup's contract test passes (33 tests, items JP-1 to JP-24). Every fix has a test that fails without it. Two independent reviews checked the fixes; everything they found is fixed.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc5/docs/version_history.md#v2310-rc5)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc5/docs/upgrading.md)
-- [Known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc5/docs/known_issues.md)
-- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc5/docs/bug_tracking_since_v1.0.md) (#690–#711)
-- Previous test release: [v2.31.0-rc4](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc4)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d/docs/version_history.md#v2310-rc5)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d/docs/upgrading.md)
+- [Known issues](https://github.com/rsilvabr/jxl-photo/blob/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d/docs/known_issues.md)
+- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d/docs/bug_tracking_since_v1.0.md) (#690–#711)
+- Previous test release: [v2.31.0-rc4](https://github.com/rsilvabr/jxl-photo/commit/fbbfae2a2320c40c03d75017072ec6d959b3ff90)
 - Last stable: [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2)
 
 ---
@@ -141,7 +141,7 @@ With libjxl 0.13.0: 4464 tests pass, and so does the real-photo battery (182 che
 
 > **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — the same scripts with cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included. It follows the stable releases: a test release like this one has no Windows build.
 
-The fourth test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc3](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc3) is in it. Three small changes; none changes a file the scripts write.
+The fourth test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc3](https://github.com/rsilvabr/jxl-photo/commit/43eebdec952a718d136ff4847a13bd3a5e09efb7) is in it. Three small changes; none changes a file the scripts write.
 
 ### What you may notice
 
@@ -151,17 +151,17 @@ The fourth test release (pre-release) of v2.31.0; the last stable release is [v2
 
 ### Upgrading
 
-Copy the six files together. Nothing to do, unless a program of yours starts the scripts with a TMP of 261 characters or more ([upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc4/docs/upgrading.md)).
+Copy the six files together. Nothing to do, unless a program of yours starts the scripts with a TMP of 261 characters or more ([upgrading](https://github.com/rsilvabr/jxl-photo/blob/fbbfae2a2320c40c03d75017072ec6d959b3ff90/docs/upgrading.md)).
 
 ### Testing
 
 With libjxl 0.13.0: 4394 tests pass, and so does the real-photo battery (182 checks), in folders named with Japanese characters, `[ ]`, a space and `%`. A side-by-side run against rc3 on real photos differs only where a tool's error is quoted. photo-backup's contract test passes (31 tests, items JP-1 to JP-23). An independent review checked the changes; its three findings are fixed.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc4/docs/version_history.md#v2310-rc4)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc4/docs/upgrading.md)
-- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc4/docs/bug_tracking_since_v1.0.md) (#688–#689)
-- Previous test release: [v2.31.0-rc3](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc3)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/fbbfae2a2320c40c03d75017072ec6d959b3ff90/docs/version_history.md#v2310-rc4)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/fbbfae2a2320c40c03d75017072ec6d959b3ff90/docs/upgrading.md)
+- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/fbbfae2a2320c40c03d75017072ec6d959b3ff90/docs/bug_tracking_since_v1.0.md) (#688–#689)
+- Previous test release: [v2.31.0-rc3](https://github.com/rsilvabr/jxl-photo/commit/43eebdec952a718d136ff4847a13bd3a5e09efb7)
 - Last stable: [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2)
 
 ---
@@ -172,7 +172,7 @@ With libjxl 0.13.0: 4394 tests pass, and so does the real-photo battery (182 che
 
 > **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — the same scripts with cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included. It follows the stable releases: a test release like this one has no Windows build.
 
-The third test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc2) and [v2.31.0-rc1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc1) is in it.
+The third test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2). Everything in [v2.31.0-rc2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc2) and [v2.31.0-rc1](https://github.com/rsilvabr/jxl-photo/commit/0f7b30a9113a3b3d0ccd4da0419942af2be236e5) is in it.
 
 ### What you may notice
 
@@ -181,21 +181,21 @@ The third test release (pre-release) of v2.31.0; the last stable release is [v2.
 - **A temp folder with `%` in its name is refused.** ExifTool reads a `%` in a file name as a format code, so a run whose temp folder (`TEMP_DIR`, or Windows' TEMP when it is unset) has one now stops before its first file and says what to change.
 - **The failed files are listed again at the end** of a run with errors, for whoever reads only the last lines.
 - **For programs: `--serve`.** The encoder, the decoder and the JPEG transcoder can stay open and convert files sent to them one per line, exactly as single calls: a program that converts photo by photo saves the start of every call (30 JPEGs in 4.8 s instead of 8.9). The wizard does not use it; each script's page has a "Serve mode" section.
-- **[Known issues](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc3/docs/known_issues.md):** a new page with the bugs that changed files earlier versions wrote, how to find those files and what to do. Most need nothing.
+- **[Known issues](https://github.com/rsilvabr/jxl-photo/blob/43eebdec952a718d136ff4847a13bd3a5e09efb7/docs/known_issues.md):** a new page with the bugs that changed files earlier versions wrote, how to find those files and what to do. Most need nothing.
 
 ### Upgrading
 
-Copy the six files together. One thing to check: a temp folder with `%` in its path is now refused ([upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc3/docs/upgrading.md)). `EXIFTOOL_STAY_OPEN = False`, at the top of a script or in the settings overlay, goes back to one ExifTool per step.
+Copy the six files together. One thing to check: a temp folder with `%` in its path is now refused ([upgrading](https://github.com/rsilvabr/jxl-photo/blob/43eebdec952a718d136ff4847a13bd3a5e09efb7/docs/upgrading.md)). `EXIFTOOL_STAY_OPEN = False`, at the top of a script or in the settings overlay, goes back to one ExifTool per step.
 
 ### Testing
 
 With libjxl 0.13.0: 4369 tests pass, and so does the real-photo battery (182 checks), in folders named with Japanese characters, `[ ]`, a space and `%`. A side-by-side run against rc2 on real photos shows only the intended differences. Two independent reviews, and a focused review of the delete gate, the kept-open ExifTool, the decoder's single write and the serve mode, checked the round; what they found is fixed.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc3/docs/version_history.md#v2310-rc3)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc3/docs/upgrading.md)
-- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc3/docs/bug_tracking_since_v1.0.md) (#684–#687)
-- [Performance](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc3/docs/performance_details.md)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/43eebdec952a718d136ff4847a13bd3a5e09efb7/docs/version_history.md#v2310-rc3)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/43eebdec952a718d136ff4847a13bd3a5e09efb7/docs/upgrading.md)
+- [Bug tracking](https://github.com/rsilvabr/jxl-photo/blob/43eebdec952a718d136ff4847a13bd3a5e09efb7/docs/bug_tracking_since_v1.0.md) (#684–#687)
+- [Performance](https://github.com/rsilvabr/jxl-photo/blob/43eebdec952a718d136ff4847a13bd3a5e09efb7/docs/performance_details.md)
 - Previous test release: [v2.31.0-rc2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.0-rc2)
 - Last stable: [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2)
 
@@ -211,7 +211,7 @@ A test release (pre-release) of v2.31.0; the last stable release is [v2.30.2](ht
 
 ### What you may notice
 
-- **`--verify-roundtrip` now also checks when nothing is deleted.** In a TIFF → JXL run without `--delete-source`, every page is decoded and compared with its TIFF page before it gets its final name. A page that does not match, or cannot be checked, gets no JXL and the run reports an error. Until now the flag checked only before a deletion and otherwise did nothing. [photo-backup](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc1/docs/related_projects.md) uses it for every TIFF it keeps as JXL.
+- **`--verify-roundtrip` now also checks when nothing is deleted.** In a TIFF → JXL run without `--delete-source`, every page is decoded and compared with its TIFF page before it gets its final name. A page that does not match, or cannot be checked, gets no JXL and the run reports an error. Until now the flag checked only before a deletion and otherwise did nothing. [photo-backup](https://github.com/rsilvabr/jxl-photo/blob/0f7b30a9113a3b3d0ccd4da0419942af2be236e5/docs/related_projects.md) uses it for every TIFF it keeps as JXL.
 - **Nothing changes** for runs without the flag, for runs that delete (checked exactly as before), or for the wizard and its presets, which send the flag only together with `--delete-source`.
 
 ### Upgrading
@@ -223,8 +223,8 @@ Copy the six files together. A command line of your own that passes `--verify-ro
 With libjxl 0.13.0: 4217 tests pass, and so does the real-photo battery (176 checks), in folders named with Japanese characters, `[ ]`, a space and `%`. The battery now runs the check on every TIFF fixture — camera exports, film scans (8/16-bit, gray, RGB+IR, 84 MP), SilverFast originals, tagless and multi-page TIFFs: 91 TIFFs, 107 pages, all verified (40 with identical pixels, 67 lossy). On 69 of them, 8 at a time, the check added 18 % to the time.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc1/docs/version_history.md#v2310-rc1)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.31.0-rc1/docs/upgrading.md)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/0f7b30a9113a3b3d0ccd4da0419942af2be236e5/docs/version_history.md#v2310-rc1)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/0f7b30a9113a3b3d0ccd4da0419942af2be236e5/docs/upgrading.md)
 - Last stable: [v2.30.2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2)
 
 ---
@@ -237,7 +237,7 @@ With libjxl 0.13.0: 4217 tests pass, and so does the real-photo battery (176 che
 
 > **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — the same scripts with cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included.
 
-The second test release (pre-release) of v2.30.2; the last stable release is [v2.30.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.1). Everything in [v2.30.2-rc1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2-rc1) is in it.
+The second test release (pre-release) of v2.30.2; the last stable release is [v2.30.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.1). Everything in [v2.30.2-rc1](https://github.com/rsilvabr/jxl-photo/commit/85a357cfac958eaa5031d73294a26f65f45e428d) is in it.
 
 ### What you may notice
 
@@ -255,9 +255,9 @@ Copy the six files together. Nothing else to do. A copy now holds the decoded ph
 With libjxl 0.13.0: 4197 tests pass, and so does the real-photo battery (174 checks in 611 s), in folders named with Japanese characters, `[ ]`, a space and `%`. Every output of the changed steps was compared byte for byte with the previous code on about 840 real files (resized and sRGB copies, decoded TIFFs, masters with and without Explorer thumbnails, recompressions) from camera exports and film scans.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.30.2-rc2/docs/version_history.md#v2302-rc2)
-- [Bug tracker (round 87)](https://github.com/rsilvabr/jxl-photo/blob/v2.30.2-rc2/docs/bug_tracking_since_v1.0.md)
-- Previous test release: [v2.30.2-rc1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2-rc1) · last stable: [v2.30.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.1)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/dacc939786148f97faf23b0dc43e135f423127cf/docs/version_history.md#v2302-rc2)
+- [Bug tracker (round 87)](https://github.com/rsilvabr/jxl-photo/blob/dacc939786148f97faf23b0dc43e135f423127cf/docs/bug_tracking_since_v1.0.md)
+- Previous test release: [v2.30.2-rc1](https://github.com/rsilvabr/jxl-photo/commit/85a357cfac958eaa5031d73294a26f65f45e428d) · last stable: [v2.30.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.1)
 
 ---
 
@@ -265,7 +265,7 @@ With libjxl 0.13.0: 4197 tests pass, and so does the real-photo battery (174 che
 
 **v2.30.2-rc1 — Explorer Thumbnails Without Temp Files (Pre-release)** — published 2026-11-14 06:11:58 UTC, tag `v2.30.2-rc1`, commit `85a357cfac958eaa5031d73294a26f65f45e428d`.
 
-> **Superseded by [v2.30.2-rc2](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.2-rc2)**, the next test release (everything in rc1 is in it).
+> **Superseded by [v2.30.2-rc2](https://github.com/rsilvabr/jxl-photo/commit/dacc939786148f97faf23b0dc43e135f423127cf)**, the next test release (everything in rc1 is in it).
 
 > **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — the same scripts with cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included.
 
@@ -285,8 +285,8 @@ Copy the six files together. Nothing else to do. While it makes a thumbnail, a s
 With libjxl 0.13.0: 4149 tests pass, and so does the real-photo battery (174 checks in 690 s), in folders named with Japanese characters, `[ ]`, a space and `%`. The new thumbnails are byte for byte the old ones on 114 files: film scans (8/16-bit gray, gray with alpha, RGB+IR, RGBA, no ICC profile, 84 MP), camera exports, phone PNGs, JPEG archives and 12-bit images.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.30.2-rc1/docs/version_history.md#v2302-rc1)
-- [Bug tracker (round 86)](https://github.com/rsilvabr/jxl-photo/blob/v2.30.2-rc1/docs/bug_tracking_since_v1.0.md)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/85a357cfac958eaa5031d73294a26f65f45e428d/docs/version_history.md#v2302-rc1)
+- [Bug tracker (round 86)](https://github.com/rsilvabr/jxl-photo/blob/85a357cfac958eaa5031d73294a26f65f45e428d/docs/bug_tracking_since_v1.0.md)
 - Last stable: [v2.30.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.1)
 
 ---
@@ -299,7 +299,7 @@ With libjxl 0.13.0: 4149 tests pass, and so does the real-photo battery (174 che
 
 > **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases) — the same scripts with cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included. The package of this pre-release is `v2.30.1-rc2-exe1`, now with **libjxl 0.13.0**.
 
-The second test release of v2.30.1: tested with **libjxl 0.13.0** (released 2026-11-12), and two fixes for it. Everything in [v2.30.1-rc1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.1-rc1) is in it. The last stable release is v2.30.0.
+The second test release of v2.30.1: tested with **libjxl 0.13.0** (released 2026-11-12), and two fixes for it. Everything in [v2.30.1-rc1](https://github.com/rsilvabr/jxl-photo/commit/e61356432e664a412b8bce145d87fab01a10c7ee) is in it. The last stable release is v2.30.0.
 
 ### What you may notice
 
@@ -316,9 +316,9 @@ Copy the six files together. Updating libjxl to 0.13.0 is optional; 0.12.0 and 0
 With libjxl 0.13.0: 4118 tests pass (16 more than rc1), and so does the real-photo battery (174 checks in 1260 s, in folders named with Japanese characters, `[ ]`, a space and `%`; rc1 had 173, the alpha channel above). The lossless archives of 76 JPEG structures (phones, cameras, scans, 4:4:4, gray, progressive) made by this release with cjxl 0.13 are rebuilt bit for bit by djxl 0.11.2, 0.12.0 and 0.13.0, and archives made with 0.12 are rebuilt bit for bit by djxl 0.13. Masters, copies and sizes of nine photos and scans were compared between 0.12.0 and 0.13.0.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.30.1-rc2/docs/version_history.md#v2301-rc2)
-- [Bug tracker (round 85)](https://github.com/rsilvabr/jxl-photo/blob/v2.30.1-rc2/docs/bug_tracking_since_v1.0.md)
-- Previous: [v2.30.1-rc1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.1-rc1) (test release) · [v2.30.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.0) (stable)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/899f7bc4bc07e75f47fb733b1ca6dec218fc04b4/docs/version_history.md#v2301-rc2)
+- [Bug tracker (round 85)](https://github.com/rsilvabr/jxl-photo/blob/899f7bc4bc07e75f47fb733b1ca6dec218fc04b4/docs/bug_tracking_since_v1.0.md)
+- Previous: [v2.30.1-rc1](https://github.com/rsilvabr/jxl-photo/commit/e61356432e664a412b8bce145d87fab01a10c7ee) (test release) · [v2.30.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.0) (stable)
 
 ---
 
@@ -354,8 +354,8 @@ Copy the six files together, as with v2.30.0. Nothing else to do.
 4102 tests pass (60 more than v2.30.0), and so does the real-photo battery (174 checks in 1463 s, in folders named with Japanese characters, `[ ]`, a space and `%`). Run side by side with v2.30.0 on 27 scenarios with real photos, this release writes the same files. The review's own check — the wizard's plan of each manifest row against the script's dry run of the same command, 1 058 rows — agrees on every row a script runs (930; v2.30.0 differed on 49), and every deliberate break of the code the review found going unnoticed is now caught by a test.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.30.1-rc1/docs/version_history.md#v2301-rc1)
-- [Bug tracker (round 84)](https://github.com/rsilvabr/jxl-photo/blob/v2.30.1-rc1/docs/bug_tracking_since_v1.0.md)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/e61356432e664a412b8bce145d87fab01a10c7ee/docs/version_history.md#v2301-rc1)
+- [Bug tracker (round 84)](https://github.com/rsilvabr/jxl-photo/blob/e61356432e664a412b8bce145d87fab01a10c7ee/docs/bug_tracking_since_v1.0.md)
 - Previous: [v2.30.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.30.0)
 
 ---
@@ -373,7 +373,7 @@ A pre-release of v2.30.0: faster metadata writing, a stricter command line and t
 ### What you may notice
 
 - **Faster.** Each file's metadata is written by one ExifTool process instead of several, and the encoder no longer compresses its temporary PNG. On the photos measured (16-bit exports up to 45 MP), archiving a TIFF takes about half the time it did; decoding one back, 10–25% less.
-- **Flags must be written in full.** A shortened flag such as `--work 4` for `--workers 4` is now refused before anything runs (exit code 2). The wizard writes every flag in full; if you run the scripts from your own `.bat` files or scheduled tasks, check them ([upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.30.0_beta1/docs/upgrading.md)).
+- **Flags must be written in full.** A shortened flag such as `--work 4` for `--workers 4` is now refused before anything runs (exit code 2). The wizard writes every flag in full; if you run the scripts from your own `.bat` files or scheduled tasks, check them ([upgrading](https://github.com/rsilvabr/jxl-photo/blob/f7ee16bec6b6ebdbe007e38fe5ae8c570d5998ad/docs/upgrading.md)).
 - **Each output's history names the libjxl version that made it**: `jxl-photo 2.30.0 (…) with libjxl 0.12.0`. Useful in a long-term archive, because the same settings do not always give the same file in two libjxl versions. Nothing reads it back.
 - **New:** `python jxl_photo.py encode|decode|recompress|transcode …` runs a script directly, with the names of the Windows program. The scripts still run on their own.
 
@@ -388,16 +388,16 @@ The wizard now asks each script how it reads its flags and which files a run tak
 
 ### Upgrading
 
-Copy the six files together, as with v2.29.1. Check your own command lines for shortened flags. [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.30.0_beta1/docs/upgrading.md).
+Copy the six files together, as with v2.29.1. Check your own command lines for shortened flags. [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/f7ee16bec6b6ebdbe007e38fe5ae8c570d5998ad/docs/upgrading.md).
 
 ### Testing
 
 4007 tests pass, and so does the real-photo battery (174 checks in 1535 s, in folders named with Japanese characters, `[ ]`, a space and `%`). Run side by side with v2.29.1 on 27 scenarios with real photos, this release writes the same files (pixels, codestream, boxes, every metadata tag, exit codes), apart from the libjxl version in the history and one new line in the log file.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.30.0_beta1/docs/version_history.md#v2300_beta1)
-- [Bug tracker (round 82)](https://github.com/rsilvabr/jxl-photo/blob/v2.30.0_beta1/docs/bug_tracking_since_v1.0.md)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.30.0_beta1/docs/upgrading.md)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/f7ee16bec6b6ebdbe007e38fe5ae8c570d5998ad/docs/version_history.md#v2300_beta1)
+- [Bug tracker (round 82)](https://github.com/rsilvabr/jxl-photo/blob/f7ee16bec6b6ebdbe007e38fe5ae8c570d5998ad/docs/bug_tracking_since_v1.0.md)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/f7ee16bec6b6ebdbe007e38fe5ae8c570d5998ad/docs/upgrading.md)
 - Previous: [v2.29.1](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.29.1)
 
 ---
@@ -424,15 +424,15 @@ Until now each script carried its own copy of the helpers they have in common (t
 
 ### Upgrading
 
-Copy the six files together. Nothing else to do: [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.29.0_beta1/docs/upgrading.md#v2290-the-scripts-need-jxl_photo_commonpy-next-to-them).
+Copy the six files together. Nothing else to do: [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/f31f5caa18ab1425c4e5f95a065b54f3b9482caa/docs/upgrading.md#v2290-the-scripts-need-jxl_photo_commonpy-next-to-them).
 
 ### Testing
 
 Every moved function was compared with every copy it replaced in v2.28.0 (413 copies, no difference in logic), and apart from the move each script is statement for statement the v2.28.0 one. 3700 tests and the real-photo battery pass (174 checks in 1448 s, in folders named with Japanese characters, `[ ]`, a space and `%`); the battery also passed through the Windows program carrying the six files.
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.29.0_beta1/docs/version_history.md#v2290_beta1)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.29.0_beta1/docs/upgrading.md)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/f31f5caa18ab1425c4e5f95a065b54f3b9482caa/docs/version_history.md#v2290_beta1)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/f31f5caa18ab1425c4e5f95a065b54f3b9482caa/docs/upgrading.md)
 - Previous release: [v2.28.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.28.0)
 
 ---
@@ -451,16 +451,16 @@ A pre-release. One default changes for 8-bit TIFFs, and the wizard now tells you
 
 ### Upgrading
 
-If you use `--delete-skipped` over 8-bit masters archived at `d=0.1` or less by an earlier version, add `--eight-bit-distance same` to that run (otherwise their TIFFs are kept, with a line saying why). Details: [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.24.0_beta1/docs/upgrading.md#v2240-8-bit-tiffs-are-archived-lossless-at-d01-and-below).
+If you use `--delete-skipped` over 8-bit masters archived at `d=0.1` or less by an earlier version, add `--eight-bit-distance same` to that run (otherwise their TIFFs are kept, with a line saying why). Details: [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/da21da8ff5d82caca8d29c0239ec0387a907cf74/docs/upgrading.md#v2240-8-bit-tiffs-are-archived-lossless-at-d01-and-below).
 
 ### Testing
 
 New tests fail on the code before the change, including real-codec ones in folders with Japanese characters, `[ ]`, a space and `%`: an 8-bit TIFF comes back bit-exact next to a lossy 16-bit one, and a deleting run checks each at its own distance. 3455 tests and the real-photo battery pass (134 checks; a new one archives two real 8-bit camera TIFFs at `d=0.1` and checks they come back bit-exact).
 
 **Full detail:**
-- [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.24.0_beta1/docs/version_history.md#v2240_beta1)
-- [File sizes, every distance](https://github.com/rsilvabr/jxl-photo/blob/v2.24.0_beta1/docs/file_sizes.md#every-distance-from-a-16-bit-and-an-8-bit-tiff)
-- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.24.0_beta1/docs/upgrading.md)
+- [Version history](https://github.com/rsilvabr/jxl-photo/blob/da21da8ff5d82caca8d29c0239ec0387a907cf74/docs/version_history.md#v2240_beta1)
+- [File sizes, every distance](https://github.com/rsilvabr/jxl-photo/blob/da21da8ff5d82caca8d29c0239ec0387a907cf74/docs/file_sizes.md#every-distance-from-a-16-bit-and-an-8-bit-tiff)
+- [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/da21da8ff5d82caca8d29c0239ec0387a907cf74/docs/upgrading.md)
 - Previous release: [v2.23.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.23.0)
 
 ---
@@ -489,7 +489,7 @@ New tests for each fix fail on the commit before it, including real-codec and re
 
 **Previous release:** [v2.21.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.21.0)
 
-**Full detail:** [Version history](https://github.com/rsilvabr/jxl-photo/blob/v2.22.0_beta1/docs/version_history.md#v2220_beta1) | [Bug tracking (#600–#607)](https://github.com/rsilvabr/jxl-photo/blob/v2.22.0_beta1/docs/bug_tracking_since_v1.0.md#round-71--delivery-b-of-the-wrapper-redesign-2026-11-04) | [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.22.0_beta1/docs/upgrading.md#v2220-a-jxl--jpeg-never-deletes-the-jxl-modes-67-anchor-below-the-input-and-leave-derivatives-out)
+**Full detail:** [Version history](https://github.com/rsilvabr/jxl-photo/blob/f7cbcbaf66ae2913b5fb4522cacc8a27fc899b69/docs/version_history.md#v2220_beta1) | [Bug tracking (#600–#607)](https://github.com/rsilvabr/jxl-photo/blob/f7cbcbaf66ae2913b5fb4522cacc8a27fc899b69/docs/bug_tracking_since_v1.0.md#round-71--delivery-b-of-the-wrapper-redesign-2026-11-04) | [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/f7cbcbaf66ae2913b5fb4522cacc8a27fc899b69/docs/upgrading.md#v2220-a-jxl--jpeg-never-deletes-the-jxl-modes-67-anchor-below-the-input-and-leave-derivatives-out)
 
 ---
 
@@ -514,7 +514,7 @@ Pre-release. One safer default and a round of hardening from an audit of everyth
 
 2835 tests, and the real-photo battery passes (125 checks, run inside a folder with Japanese, brackets, a space and `%`).
 
-**Full detail:** [version history](https://github.com/rsilvabr/jxl-photo/blob/v2.18.0_beta1/docs/version_history.md#v2180_beta1) · [upgrading](https://github.com/rsilvabr/jxl-photo/blob/v2.18.0_beta1/docs/upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pages-are-removed-derivatives-skip-them) · [bug tracking](https://github.com/rsilvabr/jxl-photo/blob/v2.18.0_beta1/docs/bug_tracking_since_v1.0.md) · previous release: [v2.17.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.17.0)
+**Full detail:** [version history](https://github.com/rsilvabr/jxl-photo/blob/34882abea1e6b8078c283004fb66e9e25a49baa7/docs/version_history.md#v2180_beta1) · [upgrading](https://github.com/rsilvabr/jxl-photo/blob/34882abea1e6b8078c283004fb66e9e25a49baa7/docs/upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pages-are-removed-derivatives-skip-them) · [bug tracking](https://github.com/rsilvabr/jxl-photo/blob/34882abea1e6b8078c283004fb66e9e25a49baa7/docs/bug_tracking_since_v1.0.md) · previous release: [v2.17.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.17.0)
 
 ---
 

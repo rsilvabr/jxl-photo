@@ -145,6 +145,52 @@ GitHub release notes before v1.8.2:
 [v1.7.0](https://github.com/rsilvabr/jxl-photo/releases/tag/v1.7.0).
 Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refactoring.md).
 
+## Tags without a release
+
+Tags that never became a release or a pre-release were removed on 2026-12-11. Each pointed at the commit below, which stays in the history. The development builds of v2.31.1 are listed in [its own table](#development-builds).
+
+| Tag | Commit | Date |
+|---|---|---|
+| v1.01 | [`00d1d5a`](https://github.com/rsilvabr/jxl-photo/commit/00d1d5a9803c90bf03bd8d1c9b37b619b6cc10df) | 2026-04-04 |
+| v1.4.1 | [`94bb0d9`](https://github.com/rsilvabr/jxl-photo/commit/94bb0d93e827de2962075de95da6b99ba233f64f) | 2026-04-12 |
+| v1.4.2 | [`f9dce52`](https://github.com/rsilvabr/jxl-photo/commit/f9dce521faaab2567408845afd770f11c52a19c9) | 2026-04-12 |
+| v1.4.3 | [`3a2ff6d`](https://github.com/rsilvabr/jxl-photo/commit/3a2ff6d9c6bcc0e12f385624322a66dc2e962615) | 2026-04-12 |
+| v1.5.0.1 | [`373eba1`](https://github.com/rsilvabr/jxl-photo/commit/373eba14435d428445a41e21c6b0a80d95174ded) | 2026-04-12 |
+| v1.5.2.1 | [`76e1913`](https://github.com/rsilvabr/jxl-photo/commit/76e19138f25492c56529b9886ef05a5e971f7f74) | 2026-04-13 |
+| v1.7.0_beta | [`72c0ebf`](https://github.com/rsilvabr/jxl-photo/commit/72c0ebf47bde4e550a6e3a15a2791c033f267057) | 2026-07-12 |
+| v1.7.1_beta | [`04c0f23`](https://github.com/rsilvabr/jxl-photo/commit/04c0f2347d1f39dab06ec1d14b3ae4c48a0063b3) | 2026-07-12 |
+| v1.7.1_beta2 | [`586f3dc`](https://github.com/rsilvabr/jxl-photo/commit/586f3dcd4cad95814f85e8cf5e462381301ae2b7) | 2026-07-12 |
+| v1.7.1_beta3 | [`c1f569f`](https://github.com/rsilvabr/jxl-photo/commit/c1f569fc9570816f0293d201a3024a5a411e9a04) | 2026-07-12 |
+| v1.7.1_beta4 | [`936ac1b`](https://github.com/rsilvabr/jxl-photo/commit/936ac1b2f8358dee280d97fe413ca42176f448b1) | 2026-07-12 |
+| v1.7.1_beta5 | [`817950f`](https://github.com/rsilvabr/jxl-photo/commit/817950f6e1e48588595966bfa4981ed636cd8998) | 2026-07-12 |
+| v1.7.1_beta6 | [`6a8156b`](https://github.com/rsilvabr/jxl-photo/commit/6a8156b935acbaadde6008dd21b10af70ae9c24f) | 2026-07-12 |
+| v1.7.1_beta7 | [`bc3be7f`](https://github.com/rsilvabr/jxl-photo/commit/bc3be7f65eec06f10c6f05f0db2fe725eecfb16e) | 2026-07-12 |
+| v1.8.1_before_update | [`4e0ebdd`](https://github.com/rsilvabr/jxl-photo/commit/4e0ebdd81fdded44bc5a800e8832701dc81e05f7) | 2026-07-26 |
+| v1.8.1_beta1 | [`2a708ad`](https://github.com/rsilvabr/jxl-photo/commit/2a708ade147665f12211d4a91f6edf256d4b7eff) | 2026-07-19 |
+| v1.8.3_beta1 | [`1db899c`](https://github.com/rsilvabr/jxl-photo/commit/1db899c420c28a0812fcb885a3ac21c428190cf5) | 2026-07-27 |
+| v1.8.4_beta1 | [`bc4fac8`](https://github.com/rsilvabr/jxl-photo/commit/bc4fac8cb433585d7c2d43b676a4e87275ece757) | 2026-07-28 |
+| v1.9.0_beta1 | [`4d9e290`](https://github.com/rsilvabr/jxl-photo/commit/4d9e2900073203800975e922eea4b45917c3f359) | 2026-07-31 |
+| v1.9.0_beta2 | [`0469e87`](https://github.com/rsilvabr/jxl-photo/commit/0469e879182e451cb9a4a81a6208c707b7b163e8) | 2026-08-01 |
+| v1.9.0_beta3 | [`66e733b`](https://github.com/rsilvabr/jxl-photo/commit/66e733b94d4d6a38a35f6ed473674da116c8669c) | 2026-08-01 |
+| v2.1.1_beta1 | [`f4e0d0f`](https://github.com/rsilvabr/jxl-photo/commit/f4e0d0f813870906e6a2769bd920ad9a592c172d) | 2026-09-20 |
+| v2.17.0_beta1 | [`546b82d`](https://github.com/rsilvabr/jxl-photo/commit/546b82d586fbda8684e08b4e6f95601cd0e23674) | 2026-10-23 |
+| v2.18.0_beta1 | [`34882ab`](https://github.com/rsilvabr/jxl-photo/commit/34882abea1e6b8078c283004fb66e9e25a49baa7) | 2026-10-29 |
+| v2.22.0_beta1 | [`f7cbcba`](https://github.com/rsilvabr/jxl-photo/commit/f7cbcbaf66ae2913b5fb4522cacc8a27fc899b69) | 2026-11-04 |
+| v2.24.0_beta1 | [`da21da8`](https://github.com/rsilvabr/jxl-photo/commit/da21da8ff5d82caca8d29c0239ec0387a907cf74) | 2026-11-06 |
+| v2.29.0_beta1 | [`f31f5ca`](https://github.com/rsilvabr/jxl-photo/commit/f31f5caa18ab1425c4e5f95a065b54f3b9482caa) | 2026-11-12 |
+| v2.30.0_beta1 | [`f7ee16b`](https://github.com/rsilvabr/jxl-photo/commit/f7ee16bec6b6ebdbe007e38fe5ae8c570d5998ad) | 2026-11-13 |
+| v2.30.1-rc1 | [`e613564`](https://github.com/rsilvabr/jxl-photo/commit/e61356432e664a412b8bce145d87fab01a10c7ee) | 2026-11-13 |
+| v2.30.1-rc2 | [`899f7bc`](https://github.com/rsilvabr/jxl-photo/commit/899f7bc4bc07e75f47fb733b1ca6dec218fc04b4) | 2026-11-14 |
+| v2.30.2-rc1 | [`85a357c`](https://github.com/rsilvabr/jxl-photo/commit/85a357cfac958eaa5031d73294a26f65f45e428d) | 2026-11-14 |
+| v2.30.2-rc2 | [`dacc939`](https://github.com/rsilvabr/jxl-photo/commit/dacc939786148f97faf23b0dc43e135f423127cf) | 2026-11-14 |
+| v2.31.0-rc1 | [`0f7b30a`](https://github.com/rsilvabr/jxl-photo/commit/0f7b30a9113a3b3d0ccd4da0419942af2be236e5) | 2026-11-20 |
+| v2.31.0-rc3 | [`43eebde`](https://github.com/rsilvabr/jxl-photo/commit/43eebdec952a718d136ff4847a13bd3a5e09efb7) | 2026-11-22 |
+| v2.31.0-rc4 | [`fbbfae2`](https://github.com/rsilvabr/jxl-photo/commit/fbbfae2a2320c40c03d75017072ec6d959b3ff90) | 2026-11-22 |
+| v2.31.0-rc5 | [`f23f2e7`](https://github.com/rsilvabr/jxl-photo/commit/f23f2e7d7ed6b490ebed333d76d6c3c6bc351b3d) | 2026-11-22 |
+| v2.31.0-rc6 | [`aac57f1`](https://github.com/rsilvabr/jxl-photo/commit/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8) | 2026-11-22 |
+| v2.31.0-rc7 | [`9fa90a4`](https://github.com/rsilvabr/jxl-photo/commit/9fa90a46ac95c4df40a354d1979fa881a32ce6d7) | 2026-11-23 |
+| v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
+
 ---
 
 ## v2.31.1
