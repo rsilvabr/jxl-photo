@@ -42,6 +42,37 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A delete refused for an output an earlier version wrote: the check is cautious on purpose — v2.31.1
+
+**What:** before a run deletes a source, it reads the output back and
+compares its metadata with the source's, tag by tag, and keeps the source
+over any difference it cannot prove harmless. That is on purpose. For an
+output an earlier version wrote, whose original you kept and that a run of
+this version finds again (`--delete-skipped`, `--provenance adopt`), the
+check may refuse the delete over a difference that is technically minimal.
+The known cases:
+
+- a TIFF's thumbnail page that the earlier version left out of the JXL
+  without recording it (`pages count changed`);
+- a later page of a multi-page TIFF whose JXL got tags with page 0's values
+  (`Make`, `Model`, `Orientation`, `Software`... shown as `added`);
+- a PNG whose JXL lacks only the toolkit's mark of the PNG's layout
+  (`PNG chunk layout lost`);
+- a JPEG's or a PNG's colour profile kept in the JXL as a colour encoding
+  rather than as the profile's bytes (the same colours, without the
+  profile's own bytes).
+
+A refused delete keeps the source: nothing is lost, and the `KEEP` line
+says which difference held it.
+**Which files:** outputs written by v2.31.0 and earlier versions. This
+version writes none of these differences.
+**How to tell:** the run's `KEEP` lines name the difference
+([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
+**What to do:** to delete such a source anyway, back it up first, run the
+same conversion again with this version and `--overwrite`, so the output is
+written again and checked as it is written, then delete the source
+(`--delete-source` in that run, or `--delete-skipped` in a later one).
+
 ### A TIFF decoded from a lossy JXL that keeps its profile in its codestream only — before v2.31.1-dev24 (#1007)
 
 **What:** the decoder wrote a TIFF from a lossy JXL that holds its colour

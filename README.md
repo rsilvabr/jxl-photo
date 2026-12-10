@@ -2,7 +2,7 @@
 
 Batch JPEG XL conversion tools with **full ICC color profile and EXIF metadata preservation**. Designed for photographers working with 16-bit TIFF files who want compact JXL archives without losing color accuracy or metadata. Tested with Capture One, Lightroom, NX Studio, Photoshop, and Fuji Hyper Utility exported 16-bit TIFFs.
 
-**Current version: v2.31.1** (DATE) · [What's new](#whats-new-in-v2311) · [Upgrading from an older version](docs/upgrading.md) · [All releases](docs/version_history.md)
+**Current version: v2.31.1** (2026-12-11) · [What's new](#whats-new-in-v2311) · [Upgrading from an older version](docs/upgrading.md) · [All releases](docs/version_history.md)
 
 **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — unzip and double-click; cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included.
 
@@ -214,11 +214,11 @@ py jxl_recompressor.py "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run   #
 
 ## What's new in v2.31.1
 
-DATE. The stable release after [v2.31.0](docs/version_history.md#v2310); everything of its development versions is in it. Most of it closes edge cases.
+2026-12-11. The stable release after [v2.31.0](docs/version_history.md#v2310); everything of its development versions is in it. Most of it closes edge cases.
 
 - **Damaged files are errors:** a TIFF, JPEG or PNG that is damaged or cut short is never converted nor deleted (the codecs used to fill the missing part and say OK).
 - **An integrity record in every master:** a master changed on the disk since it was written is an error, never decoded, replaced or trusted to delete its source. Do not recompress with an older version what this one wrote ([upgrading](docs/upgrading.md)).
-- **Every output is read back:** its metadata is compared with its source's; what an output cannot hold (a JPEG's comment, an XMP copied field by field) is said per file (`Metadata left out`) and the source is kept, and any other difference is that file's error. EXIF and XMP are copied as stored: maker notes whole, no tag invented.
+- **Every output is read back:** its metadata is compared with its source's; what an output cannot hold (a JPEG's comment, an XMP copied field by field) is said per file (`Metadata left out`) and the source is kept, and any other difference is that file's error. EXIF and XMP are copied as stored: maker notes whole, no tag invented. The check is cautious with outputs an earlier version wrote: it may keep a source over a minimal difference ([known issues](docs/known_issues.md)).
 - **Safer deletes:** a JPEG, PNG or JXL is deleted only after its pixels are compared (a finer master is asked for more); what a lossy conversion leaves out is named per file and the source kept; a TIFF encoded above distance 0.1 is kept.
 - **The TIFF that comes back is the TIFF that went in:** each page keeps its own resolution, EXIF, XMP and bit depth; the whole IPTC block and a TIFF's large private tags travel.
 - **Smoother runs:** Ctrl+C lets the files in progress finish; the wizard checks what you type against the scripts and `<` goes back one step; `jxl_photo.py setup` checks the tools on PATH. ExifTool 12.71 or newer is the tested minimum (an older one only warns).

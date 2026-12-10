@@ -16,7 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| **[v2.31.1](#v2311)** | DATE | Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; every output is read back and its metadata compared with its source's, what it cannot hold keeps the source and any other difference is the file's error; EXIF and XMP copied as stored (maker notes whole, no tag invented); a JPEG, PNG or JXL is deleted only after its pixels are compared, with a PSNR floor that goes by distance; what a conversion leaves out is said per file and keeps the source; a PNG's chunks and a TIFF's large private tags ride in the JXL; ExifTool 12.71 is the tested minimum (a warning); Ctrl+C lets the files in progress finish; everything in the 24 development versions (#765–#1013); v2.31.1-rc1 was prepared but never published |
+| **[v2.31.1](#v2311)** | 2026-12-11 | Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; every output is read back and its metadata compared with its source's, what it cannot hold keeps the source and any other difference is the file's error; EXIF and XMP copied as stored (maker notes whole, no tag invented); a JPEG, PNG or JXL is deleted only after its pixels are compared, with a PSNR floor that goes by distance; what a conversion leaves out is said per file and keeps the source; a PNG's chunks and a TIFF's large private tags ride in the JXL; ExifTool 12.71 is the tested minimum (a warning); Ctrl+C lets the files in progress finish; everything in the 24 development versions (#765–#1013); v2.31.1-rc1 was prepared but never published |
 | [v2.31.1-dev24](#v2311-dev24) | 2026-12-09 | Development version, not published (tag only). The metadata check decides: what an output cannot hold keeps its source, any other difference is the file's error; PNG exports through ImageMagick hold no copies of the metadata in text chunks; a copy of a JPEG archive keeps its profile's bytes (#995–#1013). |
 | [v2.31.1-dev23](#v2311-dev23) | 2026-12-09 | Development version, not published (tag only). A staged output gone before its move is an error, a file that cannot be looked at is never taken for "not there", and a PNG's chunks ride in its JXL and come back in a PNG exported from it, a TIFF's large private tags and Photoshop block ride in a box of the master and come back byte for byte, and the lossy round-trip check asks more of a master the finer its distance (#978–#994). |
 | [v2.31.1-dev22](#v2311-dev22) | 2026-12-09 | Development version, not published (tag only). The JPEG transcoder's lossy JXLs and its JPEG/PNG exports carry the source's EXIF and XMP as stored: maker notes whole, XMP values and namespaces as written; a JPEG's IPTC record and a profile cjxl described in its own terms ride as markers; a JPEG whose maker notes ExifTool cannot parse converts (#972–#977). |
@@ -149,7 +149,7 @@ Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refac
 
 ## v2.31.1
 
-**Released DATE**, the stable release after [v2.31.0](#v2310). It holds the
+**Released 2026-12-11**, the stable release after [v2.31.0](#v2310). It holds the
 twenty-four development versions since v2.31.0 — [dev1](#v2311-dev1) to
 [dev24](#v2311-dev24), whose technical notes follow — and its code is dev24's,
 with the version number only. [v2.31.1-rc1](#v2311-rc1) was prepared on
@@ -203,7 +203,8 @@ compares each re-encode (dev6); every delete and every swap checks, right
 before it acts, that the file it judged is still that file (dev6). The lossy
 round-trip check asks 32 dB of PSNR up to distance 0.1, 25 dB up to 0.25, 22 dB
 up to 0.5 and 20 dB above (it was 20 dB at every distance), and the JPEG
-transcoder's lossy delete asks 25 dB (dev23, dev24). A TIFF encoded above
+transcoder's lossy delete asks 25 dB: below it the file is an error and its
+source is kept (dev23, dev24). A TIFF encoded above
 distance 0.1 is kept (`MASTER_MAX_DISTANCE`, dev3).
 
 **What a conversion leaves out is said, or carried.** A lossy JPEG or PNG →
@@ -222,12 +223,18 @@ could read, an output or source that cannot be looked at: each is kept or
 refused, never taken for a file without a mark or for one that is not there
 (dev4, dev5, dev23). Only a faithful copy proves a source archived (dev7).
 `--delete-skipped` reads an existing output and compares it with its source
-too: a master without its source's metadata keeps its TIFF (dev24).
+too, every page of a TIFF the decoder finds already there included: a master
+without its source's metadata keeps its TIFF (dev24). That check is cautious
+with an output an earlier version wrote: what that version's ExifTool copy
+changed without changing a value passes, any other difference keeps the
+source ([known issues](known_issues.md)).
 
 **The TIFF that comes back is the TIFF that went in.** Each page of a
 multi-page TIFF keeps its own resolution, EXIF and XMP; the whole IPTC block
 and numeric private tags travel in the master; a Capture One export comes back
-with its preview page; every page comes back at its own bit depth (dev9).
+with its preview page; every page comes back at its own bit depth (dev9). A TIFF decoded from a lossy
+JXL that keeps its profile in its codestream only holds the photo's own
+profile, no longer djxl's linear sRGB (dev24, [known issues](known_issues.md)).
 
 **Exports and lineage.** An 8-bit export with a colour conversion is converted
 from 16 bits (more exact); a lossy JPEG → JXL keeps its IPTC fields and its
@@ -245,21 +252,52 @@ output folder inside its input works from the second run on (dev11, dev12). The
 D50 patch is off by default. A staged output gone before its move is an error
 (`STAGING FILE MISSING`, dev23).
 
-240 bugs fixed, #765–#1004 (rounds 96–124,
+249 bugs fixed, #765–#1013 (rounds 96–124,
 [bug tracker](bug_tracking_since_v1.0.md)). What an existing command line does
 differently: [upgrading](upgrading.md#v2311-from-v2310-what-an-existing-command-line-does-differently)
 — among them, do not recompress or re-encode with a version before 2.31.1 what
 this version wrote. The files earlier versions wrote wrong, how to find and fix
 them: [known issues](known_issues.md).
 
-**Verification.** With libjxl 0.13.0: [6461] tests pass (4 skipped); the
-real-photo battery passes all [201] checks, in folders named with Japanese
+**Verification.** With libjxl 0.13.0: 6517 tests pass (4 skipped); the
+real-photo battery passes all 201 checks, in folders named with Japanese
 characters, `[ ]`, a space and `%`; photo-backup's contract test passes (34,
-JP-1 to JP-24). Every round was checked by an independent review, and every
-fix has a test that fails without it. [[old × new on the same copies of real
-photos, v2.31.0 against v2.31.1 (AGENTS.md): state the result here; r124's
-side-by-side vs v2.31.0 ran 27 scenarios with only the intended differences.]]
-[[numbers in square brackets are dev24's: re-run on the final commit]]
+JP-1 to JP-24). Every route was run on copies of real photos with the metadata
+of every output compared with its source: no unexpected difference. SBS_LINE
+Every round was checked by an independent review, and every fix has a test
+that fails without it.
+
+### Development builds
+
+Tagged in git only, never published (no GitHub release, no exe). Each one's
+notes are in its own section below.
+
+| Tag | Commit | Date | What |
+|---|---|---|---|
+| [v2.31.1-dev1](#v2311-dev1) | [`d99296d`](https://github.com/rsilvabr/jxl-photo/commit/d99296d55646b34f660c30aae8a5bcf50f4a2a14) | 2026-11-27 | Python 3.13's thread for a child's input; the recompressor's counts in the manifest table (rounds 96–97) |
+| [v2.31.1-dev2](#v2311-dev2) | [`ff1bc80`](https://github.com/rsilvabr/jxl-photo/commit/ff1bc80f752f096eb0d53c45532f80d577de4585) | 2026-11-28 | Ctrl+C stops the tools; an edited export is not written over; the checksums lock survives a killed writer (round 98) |
+| [v2.31.1-dev3](#v2311-dev3) | [`ba22530`](https://github.com/rsilvabr/jxl-photo/commit/ba225303e4a91472da03b8ff98b4775fd39ba702) | 2026-11-28 | `MASTER_MAX_DISTANCE`: a TIFF encoded above distance 0.1 is never deleted |
+| [v2.31.1-dev4](#v2311-dev4) | [`b05ad5b`](https://github.com/rsilvabr/jxl-photo/commit/b05ad5be3b21dc7a96f272f78f56d95c14b7255e) | 2026-11-30 | a file that could not be read is never taken for one without a record (round 99) |
+| [v2.31.1-dev5](#v2311-dev5) | [`ed78b0b`](https://github.com/rsilvabr/jxl-photo/commit/ed78b0bddae56524a7aaaeda28abf2a7b908c893) | 2026-11-30 | an XMP ExifTool could not parse is never read as "no tag" (round 100) |
+| [v2.31.1-dev6](#v2311-dev6) | [`8cb9ffa`](https://github.com/rsilvabr/jxl-photo/commit/8cb9ffa073ad5e72be6a14a47a249e78e55de764) | 2026-11-30 | the file a gate judged is checked again right before it acts (round 101) |
+| [v2.31.1-dev7](#v2311-dev7) | [`508d6e0`](https://github.com/rsilvabr/jxl-photo/commit/508d6e0d2104d65a432850117b3ec5fbff0b64da) | 2026-11-30 | only a faithful copy proves an archive; a file of another origin is not written over (round 102) |
+| [v2.31.1-dev8](#v2311-dev8) | [`3594760`](https://github.com/rsilvabr/jxl-photo/commit/359476011557c4a908fd917a87b98cefbf05ba98) | 2026-11-30 | the wizard says and sends what the script does (round 103) |
+| [v2.31.1-dev9](#v2311-dev9) | [`1670696`](https://github.com/rsilvabr/jxl-photo/commit/167069663754af9cee7b25852acfc2004f3514a3) | 2026-11-30 | the TIFF that comes back keeps every page's own tags, its IPTC and private tags (round 104) |
+| [v2.31.1-dev10](#v2311-dev10) | [`26dd46e`](https://github.com/rsilvabr/jxl-photo/commit/26dd46ec40302587c678aa4133df47a1757f849b) | 2026-11-30 | exports converted at 16 bits, IPTC kept in a lossy JPEG → JXL, a recompression keeps other programs' boxes (round 105) |
+| [v2.31.1-dev11](#v2311-dev11) | [`85342e7`](https://github.com/rsilvabr/jxl-photo/commit/85342e74295e2b303b4ee9f6a1cb37d10bdf6eb9) | 2026-12-01 | gates hold on every "cannot tell"; box rewrites are atomic; an unreadable TIFF is an error (round 106) |
+| [v2.31.1-dev12](#v2311-dev12) | [`fbbd242`](https://github.com/rsilvabr/jxl-photo/commit/fbbd242ce57abb9c100375b1ba3e1e0e3bd47bf5) | 2026-12-01 | renamed output folders, long temp paths, relative inputs, clearer exit codes (round 107) |
+| [v2.31.1-dev13](#v2311-dev13) | [`c16c981`](https://github.com/rsilvabr/jxl-photo/commit/c16c9812af0773181e0ca8325dde8f63075f244d) | 2026-12-01 | a recovered JPEG copy leaves the sources only when its content proves it; messages, setup, wizard (rounds 108–112) |
+| [v2.31.1-dev14](#v2311-dev14) | [`9e0fa73`](https://github.com/rsilvabr/jxl-photo/commit/9e0fa7384a371b021bae4392a8d6e117b42c8e45) | 2026-12-07 | a damaged or cut-short TIFF is an error, never archived or deleted (round 113) |
+| [v2.31.1-dev15](#v2311-dev15) | [`d29e974`](https://github.com/rsilvabr/jxl-photo/commit/d29e974ba3b2ed063a7531db359f860e57528fe0) | 2026-12-07 | a damaged JPEG or PNG is an error; the transcoder compares pixels before it deletes (round 114) |
+| [v2.31.1-dev16](#v2311-dev16) | [`d10a9be`](https://github.com/rsilvabr/jxl-photo/commit/d10a9be27e79152efdfed858a5456af76b467e44) | 2026-12-08 | every JXL encoded from pixels carries an integrity record of its picture data (round 115) |
+| [v2.31.1-dev17](#v2311-dev17) | [`3f78567`](https://github.com/rsilvabr/jxl-photo/commit/3f7856793007273e57dff9dc48d27370a176e8d2) | 2026-12-08 | what a conversion leaves out is said per file and keeps the source (round 116) |
+| [v2.31.1-dev18](#v2311-dev18) | [`af6bc1b`](https://github.com/rsilvabr/jxl-photo/commit/af6bc1b393ccf207280627382dfbcaaaab2fc91e) | 2026-12-08 | every output read back, its metadata compared with its source (report only) (round 117) |
+| [v2.31.1-dev19](#v2311-dev19) | [`474b09c`](https://github.com/rsilvabr/jxl-photo/commit/474b09cc1e3a276fb48d652ac7230deaf5a24e1b) | 2026-12-08 | the encoder writes the TIFF page's EXIF as stored (round 118) |
+| [v2.31.1-dev20](#v2311-dev20) | [`323687a`](https://github.com/rsilvabr/jxl-photo/commit/323687a28fd77afca628b4fddee95fd359cb160e) | 2026-12-08 | the decoder writes each page's EXIF as stored (round 119) |
+| [v2.31.1-dev21](#v2311-dev21) | [`72ebcca`](https://github.com/rsilvabr/jxl-photo/commit/72ebcca4c1d16e432e0e48bd5e3274315fec9d20) | 2026-12-09 | the recompressor writes the master's EXIF as stored (round 120) |
+| [v2.31.1-dev22](#v2311-dev22) | [`a8b2c66`](https://github.com/rsilvabr/jxl-photo/commit/a8b2c666ea2a3fdadadf75a638c11a02791d9003) | 2026-12-09 | the transcoder writes EXIF and XMP as stored (round 121) |
+| [v2.31.1-dev23](#v2311-dev23) | [`68d8683`](https://github.com/rsilvabr/jxl-photo/commit/68d8683430eda75070f0025bf0a9812aefb1d0e4) | 2026-12-09 | counters, fail-open leftovers, a PNG's chunks and a TIFF's large private tags (rounds 122–123) |
+| [v2.31.1-dev24](#v2311-dev24) | [`c5ddfc9`](https://github.com/rsilvabr/jxl-photo/commit/c5ddfc9932fdc0443902d9a4a2786ca7f378bf4e) | 2026-12-10 | the metadata check decides: what an output cannot hold keeps its source (round 124) |
 
 ## v2.31.1-dev24
 

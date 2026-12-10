@@ -103,7 +103,8 @@ that says why. What a command line you already use may do differently:
   part and the run said OK ([what is checked](behavior_and_limitations.md#a-damaged-tiff-is-an-error-never-converted-or-deleted)).
 - **A lossy JPEG or PNG -> JXL compares pixels before it deletes the source**
   (it needs numpy and imagecodecs; without them the source is kept), at 25 dB
-  of PSNR at any distance, and the source is kept when it holds what the JXL
+  of PSNR at any distance (below it the file is an error, exit 1, and the
+  source is kept), and the source is kept when it holds what the JXL
   leaves out (a comment, JUMBF/C2PA, a vendor's APP segment, a PNG's private
   chunk; [the list](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
 - **A lossy master asks more of its pixels at a low distance**: the encoder
@@ -125,7 +126,11 @@ that says why. What a command line you already use may do differently:
   and `metadata_unexpected` ([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
 - **`--delete-skipped` reads an existing output the same way**: a master that
   never carried its TIFF's metadata (a plain `cjxl` file adopted with
-  `--provenance adopt`) keeps its TIFF.
+  `--provenance adopt`) keeps its TIFF, and the decoder compares every page
+  of a TIFF it finds already there. An output an earlier version wrote is not
+  held back for what that version's ExifTool copy changed without changing a
+  value; any other difference keeps its source, even a minimal one
+  ([known issues](known_issues.md): how to delete such a source anyway).
 - **An ExifTool older than 12.71** gives one warning per run: it adds the EXIF
   tags it calls mandatory to every block it writes, those differences count
   as "left out", and their sources are kept. `py jxl_photo.py setup` updates it.
