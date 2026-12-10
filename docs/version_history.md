@@ -263,9 +263,12 @@ them: [known issues](known_issues.md).
 real-photo battery passes all 201 checks, in folders named with Japanese
 characters, `[ ]`, a space and `%`; photo-backup's contract test passes (34,
 JP-1 to JP-24). Every route was run on copies of real photos with the metadata
-of every output compared with its source: no unexpected difference. SBS_LINE
-Every round was checked by an independent review, and every fix has a test
-that fails without it.
+of every output compared with its source: no unexpected difference.
+v2.31.0 and v2.31.1 were run side by side on the same copies of real photos
+(27 scenarios): the same exit codes and the same pixels at every step; what
+differs is this release's own (the metadata check's lines and counts, the
+integrity record, the EXIF as stored). Every round was checked by an
+independent review, and every fix has a test that fails without it.
 
 ### Development builds
 
