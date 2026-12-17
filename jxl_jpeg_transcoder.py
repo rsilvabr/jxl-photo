@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1"
+TOOLKIT_VERSION = "2.31.2-dev1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -861,6 +861,7 @@ _MIN_EFFECTIVE_DISTANCE_PRE_012 = _common._MIN_EFFECTIVE_DISTANCE_PRE_012
 
 
 _min_effective_distance = _common._min_effective_distance
+_effective_distance = _common._effective_distance
 
 
 def _warn_distance_clamp(*a, **k): return _common._warn_distance_clamp(_G, *a, **k)
@@ -1488,7 +1489,8 @@ def _write_converted_metadata(src_path: Path, write_path: Path,
                            "integrity record")
     skind = _meta_kind(src_path)
     record = ("" if distance is None or effort is None
-              else _append_encode_entry("", distance, effort)[0])
+              else _append_encode_entry("", _effective_distance("cjxl", distance),
+                                        effort)[0])   # round 125: as cjxl encodes it
     tokens = (["-XMP-dc:Relation+=" + codesum] + _iptc_token_lines(src_path, skind)
               + _icc_token_lines(src_path, skind, write_path)
               + _png_chunk_token_lines(src_path, skind))               # U-16

@@ -195,7 +195,7 @@ What is written into the files besides pixels. [Every field](metadata_written.md
 | Setting | Flag | Scripts | Default | What it does | Where | More |
 |---|---|---|---|---|---|---|
 | `ENCODE_TAG_MODE` | `--encode-tag` | E R | `"history"` | Where a visible copy of the encode record goes: `"history"` (none), `"comment"`, `"title"`, `"software"` or `"off"` | overlay | [the encode record](metadata_written.md#the-encode-record) |
-| `STRIP_METADATA` | `--strip` | E | `False` | Write no EXIF or XMP into the JXL (the encode record stays) | **safety** | [metadata written](metadata_written.md#the-fields-at-a-glance) |
+| `STRIP_METADATA` | `--strip` | E | `False` | Write no EXIF or XMP into the JXL (the encode record stays). Refused with `--delete-source` (exit 2) | **safety** | [metadata written](metadata_written.md#the-fields-at-a-glance) |
 | `EXPLORER_THUMBNAIL` | `--explorer-thumbnail` | E R | `"auto"` | Small JPEG stored in the JXL for jxl-thumb: `"auto"`, `"on"` or `"off"` | overlay · speed | [Explorer thumbnails](troubleshooting.md#viewers) |
 | `EXPLORER_THUMBNAIL_SIZE` | — | E R | `768` | Longest side of that thumbnail, in pixels | overlay | [Explorer thumbnails](troubleshooting.md#viewers) |
 | `EXPLORER_THUMBNAIL_MAX_SHARE` | — | E R | `0.1` | No thumbnail when it would be more than this share of the file | overlay | [Explorer thumbnails](troubleshooting.md#viewers) |

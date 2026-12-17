@@ -127,7 +127,7 @@ The mode decides where the JXL lands: [Output modes](#output-modes) below, and i
 
 | Setting | Flag | Default | What it does | Where |
 |---|---|---|---|---|
-| `STRIP_METADATA` | `--strip` | `False` | No EXIF, XMP, provenance or ICC copy in the JXL. The encode record stays in `xmpMM:History` | **safety** |
+| `STRIP_METADATA` | `--strip` | `False` | No EXIF, XMP, provenance or ICC copy in the JXL. The encode record stays in `xmpMM:History`. Refused with `--delete-source` (exit 2): such a JXL is not a copy of the TIFF | **safety** |
 | `ENCODE_TAG_MODE` | `--encode-tag` | `"history"` | Where a visible copy of the encode record goes: `"history"` (none), `"comment"`, `"title"`, `"software"`, `"xmp"` (= history) or `"off"` | overlay |
 | `EXPLORER_THUMBNAIL` | `--explorer-thumbnail` | `"auto"` | A small JPEG stored in the JXL for jxl-thumb: `"auto"`, `"on"` or `"off"`. See [Explorer thumbnails](#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail) | overlay · speed |
 | `EXPLORER_THUMBNAIL_SIZE` | none | `768` | Longest side of that thumbnail, in pixels | overlay |
@@ -256,7 +256,7 @@ Renamed folders and the guard: [behavior_and_limitations.md](behavior_and_limita
 | `--icc-cache-dir DIR` | `ICC_CACHE_DIR_OVERRIDE` | Where the cautious test keeps its verdicts. Without it: `%APPDATA%\jxl-photo\icc-cache` on Windows, `~/.config/jxl-photo/icc-cache` elsewhere |
 | `--clear-icc-cache` | off | Delete those verdicts and exit. Use it after replacing a profile the test has already judged |
 | `--d50-patch on\|off\|auto` | `D50_PATCH_MODE` (off) | [D50 Illuminant Patch](#d50-illuminant-patch) |
-| `--strip` | off | No EXIF, XMP, provenance or ICC copy; no multi-page or grayscale markers either, so split pages decode as plain files; no Explorer thumbnail. The encode record is still written to `xmpMM:History` |
+| `--strip` | off | No EXIF, XMP, provenance or ICC copy; no multi-page or grayscale markers either, so split pages decode as plain files; no Explorer thumbnail. The encode record is still written to `xmpMM:History`. Refused with `--delete-source` (exit 2): the JXL is not a copy of the TIFF, so a `--strip` run never deletes ([delete safely](guide_delete_safely.md)) |
 | `--encode-tag MODE` | `ENCODE_TAG_MODE` (history) | The record always goes to `xmpMM:History`; this adds a visible copy: `comment` (Explorer's Comments), `title` (dc:Description), `software` (EXIF Software). `off` records nothing and also strips any `gen=` / `cjxl d=` record the TIFF carries: the only way to discard the lineage on purpose |
 | `--explorer-thumbnail auto\|on\|off` | `EXPLORER_THUMBNAIL` (auto) | [Explorer thumbnails](#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail) |
 | `--embed-thumbnail` | off | Deprecated and ignored: use `--explorer-thumbnail` |

@@ -143,7 +143,6 @@
   "--effort",
   "9",
   "--no-ram",
-  "--strip",
   "--modular",
   "on",
   "--overwrite",

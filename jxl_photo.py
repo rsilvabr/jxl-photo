@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1"
+TOOLKIT_VERSION = "2.31.2-dev1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -4020,7 +4020,9 @@ REGISTRY: Tuple[Opt, ...] = (
         "PNG in RAM", "Hand cjxl the intermediate PNG through memory.",
         neg_flag="--no-ram", legacy_key="workflow.use_ram"),
     Opt("strip", "--strip", _TIFF2JXL, "flag", "metadata", "advanced",
-        "Strip metadata", "Write no EXIF/XMP into the JXL.", legacy_key="advanced.strip"),
+        "Strip metadata", "Write no EXIF/XMP into the JXL. Never with Delete originals: "
+        "such a JXL is not a copy of the TIFF.", legacy_key="advanced.strip",
+        conflicts=("delete_source",)),
     Opt("d50_patch", "--d50-patch", _TIFF2JXL, "value", "colour", "expert",
         "D50 patch", "Rewrite a near-D50 ICC header illuminant before cjxl (default: the encoder's D50_PATCH_MODE).", choices=('on', 'off', 'auto'),
         legacy_key="advanced.d50_patch"),
@@ -4324,6 +4326,24 @@ def _opt_is_on(opt: "Opt", ctx: "_CmdCtx") -> bool:
     return v is not None if opt.kind == "notnone" else bool(v)
 
 
+def _all_skipped_note(summary: Optional[Dict]) -> Optional[str]:
+    """The line a run that wrote nothing and skipped every file ends with,
+    instead of "Conversion completed successfully!" (round 125, the owner's
+    note of 2026-12-14: a preset whose every photo a policy held ended as a
+    plain success); None for any other run, a dry run, or no summary (the
+    child's ##JXLSUM## line, _parse_child_summary)."""
+    if not summary or summary.get("dry_run"):
+        return None
+    if summary.get("ok") or summary.get("overwritten") or summary.get("errors"):
+        return None
+    n = summary.get("skipped") or 0
+    if n <= 0:
+        return None
+    return (f"Nothing was written: all {n} file(s) were skipped. The SKIP lines above (and "
+            f"the log) say why: up to date, or held by a policy or a guard, whose line "
+            f"names the option that writes them.")
+
+
 def _registry_rule_problem(workflow: Dict) -> Optional[str]:
     """Why the run's options cannot go together (an entry's `conflicts` or
     `requires`), or None. Checked before a run and before the HHMM token, so
@@ -4368,6 +4388,12 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
     ctx = _CmdCtx(origin, dest, workflow.get('input_dir'), None, workflow.get('mode'),
                   workflow.get('workers'), workflow, adv, False, None)
     on = {o.id for o in REGISTRY if _opt_is_on(o, ctx)}
+    # STRIP_METADATA = True at the top of the encoder strips like the option
+    # (round 125, B1): with a delete the child refuses it, exit 2 after the
+    # HHMM -- refused here first.
+    if ctx.direction == "tiff2jxl" and _child_bool_setting('jxl_tiff_encoder',
+                                                           'STRIP_METADATA', False):
+        on.add("strip")
     # Any option typed in the expert flags is "on" for the conflicts too (the
     # review of rc6, S1: --restamp-then-sync or --exiftool-ignore-minor typed
     # there next to a delete reached the child, refused after the HHMM). A
@@ -12277,6 +12303,12 @@ class InteractiveMenu:
                 _msg = (f"Nothing to convert: no {_o} file in the scope of mode {mode} "
                         f"under {input_dir}.")
                 self.ui.markup(f"[yellow]{_rich_safe(_msg)}[/yellow]", _msg)
+                return True
+            # Round 125: every file skipped is no plain "completed" either.
+            _skipped_all = (None if workflow.get('dry_run')
+                            else _all_skipped_note(self._last_child_summary))
+            if _skipped_all:
+                self.ui.markup(f"[yellow]{_rich_safe(_skipped_all)}[/yellow]", _skipped_all)
                 return True
             self._print_success("Dry run finished — nothing was written.\n"
                                 if workflow.get('dry_run')

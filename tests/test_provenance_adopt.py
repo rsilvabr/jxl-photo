@@ -191,8 +191,9 @@ def test_a_clean_run_still_exits_zero(tmp_path):
 
 def test_strip_warns_that_it_leaves_no_provenance(tmp_path):
     _tiff(tmp_path / "root" / "A" / "foto.tif", 1000)
-    r = _run("root", "--mode", "5", "--distance", "0", "--strip",
-             "--delete-source", "--delete-confirm-off", cwd=tmp_path)
+    # A collapsing mode is where it bites (with --delete-source, --strip is
+    # refused since round 125: B1).
+    r = _run("root", "--mode", "5", "--distance", "0", "--strip", cwd=tmp_path)
     assert "--strip writes NO provenance marker" in r.stdout
     assert "--provenance adopt" in r.stdout, "the way out must be named"
 

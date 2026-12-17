@@ -11,6 +11,19 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v2.31.2-dev1 (a development version, not published): what an existing command line does differently
+
+- **`--strip` with `--delete-source` is refused** (exit 2, nothing touched),
+  in the encoder, the wizard, a manifest, a preset and `--serve`; so is
+  `STRIP_METADATA = True` with a delete. Such a JXL holds none of the TIFF's
+  EXIF, XMP, IPTC or GPS: run the delete without `--strip`.
+- **A `MASTER_MAX_DISTANCE` set below 0.05** (with libjxl 0.12 or newer):
+  a TIFF encoded at a distance below 0.05 is encoded at 0.05, its record
+  says so, and the TIFF is kept like any TIFF above the limit. The default
+  (0.1) is not concerned.
+
+---
+
 ## v2.31.1 (from v2.31.0): what an existing command line does differently
 
 Coming from v2.31.0, this section and the next one apply. Nothing to do for most libraries: the masters, the copies and the archives

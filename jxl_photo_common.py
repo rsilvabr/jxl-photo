@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.1"
+TOOLKIT_VERSION = "2.31.2-dev1"
 
 
 class Script:
@@ -6055,7 +6055,8 @@ def _warn_distance_clamp(g, distance, floor: float = _MIN_EFFECTIVE_DISTANCE) ->
     if 0 < d < floor:
         g.logger.warning(
             f"--distance {d} behaves exactly like {floor}: this cjxl "
-            f"clamps every lossy distance below that to the same output. "
+            f"clamps every lossy distance below that to the same output, and "
+            f"the file's encode record says {floor}. "
             f"Use --distance 0 for true lossless.")
 
 
@@ -6070,6 +6071,27 @@ def _min_effective_distance(exe: str) -> float:
     if v is not None and v[:2] < (0, 12):
         return _MIN_EFFECTIVE_DISTANCE_PRE_012
     return _MIN_EFFECTIVE_DISTANCE
+
+
+def _effective_distance(exe: str, distance):
+    """The distance the cjxl that `exe` names really encodes at, for the
+    encode record (round 125, the owner's note of 2026-12-14): a lossy
+    distance below its floor (_min_effective_distance: 0.05 from libjxl 0.12
+    on, 0.01 before) is that floor -- cjxl clamps it to the same output, and
+    a record saying `d=0.01` was read by another cjxl's floor as a master it
+    is not. 0 (lossless) and every distance at or above the floor come back
+    as they were given (the same text in the record); anything that is not a
+    number too. Only the entry this encode appends: an older entry of a
+    chain is never rewritten."""
+    try:
+        d = float(distance)
+    except (TypeError, ValueError):
+        return distance
+    if d > 0:
+        floor = _min_effective_distance(exe)
+        if d < floor:
+            return floor
+    return distance
 
 
 def _tool_at_least(exe: str, major: int, minor: int) -> bool:
@@ -9704,6 +9726,21 @@ _OVER_BOX_LIMIT = "a private tag of the page is over the tag box's limit, none c
 _REPORTED["tiff->jxl"][("tifftag", "*")] = (
     "a private tag of the page is over the tag box's limit (PRIVATE_TAG_BOX_MAX_BYTES): "
     "none of its private tags are carried", ("if_over_box_limit", "if_not_carried"))
+# Round 125 (m4 of the whole-series review): the tags the encoder names in its
+# "Not carried" line for a reason of their own get that reason, not the
+# group's "over the tag box's limit" (an exact rule is tried before the
+# group's). The test: the same tag lost on a TIFF the encoder did not name is
+# unexpected.
+for _code, _why in (
+        (37724, "the Photoshop layers (TIFF tag 37724) are never carried into the JXL "
+                "(\"Not carried\"): the TIFF is kept"),
+        (50740, "the DNG private data (TIFF tag 50740) holds offsets into the TIFF and is "
+                "never carried (\"Not carried\"): the TIFF is kept"),
+        (34377, "the Photoshop image resources are not carried as they are (stored in a "
+                "type that is not bytes, or over PRIVATE_TAG_BOX_MAX_BYTES; \"Not "
+                "carried\"): the TIFF is kept")):
+    _REPORTED["tiff->jxl"][("tifftag", str(_code))] = (_why, "if_not_carried")
+del _code, _why
 # Round 124: what the encoder itself says it does not carry ("Not carried",
 # _record_unarchived: Photoshop layers 37724, DNG private data 50740, a
 # Photoshop block of another type or over the box's limit, EXIF tags of a

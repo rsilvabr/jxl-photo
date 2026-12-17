@@ -42,6 +42,29 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### An encode record that names a distance cjxl could not encode — before v2.31.2-dev1 (#1018)
+
+**What:** cjxl 0.12 and newer encode every lossy distance below 0.05 as
+0.05 (the run said so: `--distance 0.01 behaves exactly like 0.05`), but the
+JXL's encode record named the distance asked for: `cjxl d=0.01`. The pixels
+are those of a d=0.05 encode; only the record is wrong. The encoder, the
+recompressor and the JPEG transcoder all wrote it that way.
+**Which files:** lossy JXLs written with a distance from 0.01 to 0.049 by a
+toolkit version that ran libjxl 0.12 or newer (the *SoftwareAgent* of the
+History says `with libjxl 0.12` or `0.13` since v2.30.0). With libjxl 0.11
+the distances 0.02 to 0.04 were real and their records are right.
+**How to tell:**
+
+```
+exiftool -r -ext jxl -if "$HistoryParameters =~ /cjxl d=0\.0[1-4]\d* e=/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+**What to do:** nothing is needed. The recompressor already reads such a
+record as the floor of the cjxl it runs, and an existing derivative is not
+made again for it. Only a `MASTER_MAX_DISTANCE` set below 0.05 reads it as
+the distance it names. The entry stays as it is: a later encode appends its
+own entry and never rewrites an older one.
+
 ### A delete refused for an output an earlier version wrote: the check is cautious on purpose — v2.31.1
 
 **What:** before a run deletes a source, it reads the output back and

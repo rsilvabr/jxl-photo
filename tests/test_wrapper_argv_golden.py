@@ -79,7 +79,8 @@ CASES = {
     "enc_mode8_delete": ("direct", _wf(
         "tiff", "jxl", "jxl_tiff_encoder", 8, distance=0.0, effort=9,
         use_ram=False, dry_run=True,
-        advanced_options={"overwrite": True, "sync": False, "strip": True,
+        # No "strip" here: refused with Delete originals since round 125 (B1).
+        advanced_options={"overwrite": True, "sync": False,
                           "modular": "on", "delete_source": True,
                           "verify_roundtrip": True, "delete_skipped": True,
                           "provenance": "content"}), None),

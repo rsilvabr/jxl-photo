@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1"
+TOOLKIT_VERSION = "2.31.2-dev1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1129,6 +1129,7 @@ _MIN_EFFECTIVE_DISTANCE_PRE_012 = _common._MIN_EFFECTIVE_DISTANCE_PRE_012
 
 
 _min_effective_distance = _common._min_effective_distance
+_effective_distance = _common._effective_distance
 
 
 def _warn_distance_clamp(*a, **k): return _common._warn_distance_clamp(_G, *a, **k)
@@ -2163,6 +2164,58 @@ def _policy_action(category: str, jbrd: bool) -> str:
 _ACTION_RANK = {"convert": 0, "ask": 1, "copy": 2, "skip": 3}
 
 
+def _policy_flags_for(jbrd, category, regen, scan_act) -> tuple:
+    """The options, each 'convert', that let a file the policies hold
+    through (round 125): every guard that holds it, in the order the
+    classification asks them -- the jbrd policy first, then the
+    classification's own (--on-downgrade, or --on-unknown: a JPEG archive
+    carries no encode record, so it holds one too when ON_UNKNOWN is not
+    'convert'), the regeneration guard, the film-scan guard. Pure but for
+    the policy settings it reads."""
+    flags = []
+    if jbrd and JBRD_POLICY != "convert":
+        flags.append("--jbrd-policy convert")
+    if category == "downgrade" and ON_DOWNGRADE != "convert":
+        flags.append("--on-downgrade convert")
+    elif category not in ("ok", "downgrade") and ON_UNKNOWN != "convert":
+        flags.append("--on-unknown convert")
+    if regen is not None and regen != "convert":
+        flags.append("--on-regeneration convert")
+    if scan_act is not None and scan_act != "convert":
+        flags.append("--on-scan convert")
+    return tuple(flags)
+
+
+# What each option of _policy_flags_for says about the file it lets through.
+_POLICY_FLAG_WHY = {
+    "--jbrd-policy convert": "a lossless JPEG archive (jbrd box)",
+    "--on-downgrade convert": "already at this distance or a finer one",
+    "--on-unknown convert": "no encode record",
+    "--on-regeneration convert": "at its regeneration limit",
+    "--on-scan convert": "a film scan",
+}
+
+
+def _no_derivative_advice(skipped) -> list:
+    """The lines after "N file(s) got NO derivative" (round 125): the
+    skipped items grouped by the options that would write them, each group
+    with its reason and its count; a file no option lets through (its
+    multi-page group held, an interactive 'skip') says so. Pure."""
+    groups = {}
+    for it in skipped:
+        groups.setdefault(tuple(it.get("policy_flags") or ()), []).append(it)
+    lines = []
+    for flags, members in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        if flags:
+            why = ", ".join(_POLICY_FLAG_WHY.get(f, f) for f in flags)
+            lines.append(f"  {len(members)} file(s): {why} -- pass {' '.join(flags)} "
+                         f"to write them")
+        else:
+            lines.append(f"  {len(members)} file(s): held for another reason (a multi-page "
+                         f"group held together, or a 'skip' answered): see their SKIP lines")
+    return lines
+
+
 def _more_conservative(a: str, b: str) -> str:
     """The safer of two policy actions: skip > copy > ask > convert."""
     return a if _ACTION_RANK[a] >= _ACTION_RANK[b] else b
@@ -2322,8 +2375,11 @@ def _next_record(desc: str, software: str, history: str = "",
     merged_chain = " | ".join(
         ([f"gen={merged_stored}"] if merged_stored else [])
         + [f"cjxl d={_fixed_distance(d)} e={e}" for d, e in merged_entries])
+    # Round 125: the distance cjxl really encodes at (a lossy one below its
+    # floor is the floor), never the one asked for.
     record, stored, counted, _o = _append_encode_entry(
-        merged_chain, CJXL_DISTANCE, CJXL_EFFORT)
+        merged_chain, _effective_distance(_get_cjxl_cmd() or "cjxl", CJXL_DISTANCE),
+        CJXL_EFFORT)
     _log_gen_notes_once(stored, counted)
     return record
 
@@ -4976,6 +5032,14 @@ def process_group(items, workers: int):
                 # Round 115: each page that replaces its only copy names its
                 # own codestream.
                 _cs_own = _own_codesum_problem(_new)
+                # Round 125 (m3 of the whole-series review): and holds its
+                # source's tag box and the box's mark, read again here as
+                # _replace_in_place does for one file -- a group waits for
+                # all its pages, the longest window after convert_one's check.
+                if not _cs_own:
+                    _cs_own = _tagbox_carry_problem(it["src"], _new)
+                    _cs_own = _cs_own or _tagbox_mark_problem(_new)
+                    _cs_own = _cs_own and f"the tag box: {_cs_own}"
                 if _cs_own:
                     failed[str(it["src"])] = _cs_own
         if failed:
@@ -7205,6 +7269,7 @@ def main():
         it["category"], it["reason"] = _classify(info["params"],
                                                  CJXL_DISTANCE, CJXL_EFFORT,
                                                  gen=it["gen"], floor=_floor)
+        _category0 = it["category"]
         _t0 = time.monotonic()
         # None: the box could not be read (A-013) — "cannot tell", set
         # aside as skip_unread below, never classified as "not jbrd".
@@ -7260,6 +7325,11 @@ def main():
             if combined == "ask" and scan_act == "ask":
                 it["category"] = "film scan"
             it["action"] = combined
+        # Round 125 (the owner's note of 2026-12-14): the options that would
+        # let this file through, for the advice at the end of a derivative
+        # run -- a JPEG archive (jbrd) needs --jbrd-policy convert, which
+        # that advice never named.
+        it["policy_flags"] = _policy_flags_for(it["jbrd"], _category0, regen, scan_act)
         # A derivative of a split TIFF's THUMBNAIL page (the reduced preview it
         # carried, flagged or a camera's unflagged 160 px one:
         # _is_camera_thumbnail_page) is no delivery copy of the photo: none is
@@ -7590,6 +7660,7 @@ def main():
     # --- Work ----------------------------------------------------------------
     work_items = []
     n_policy_skip = 0
+    policy_skipped = []             # round 125: for the advice at the end
     n_thumb_skip = 0
     n_uptodate_skip = 0
     for it in items:
@@ -7610,6 +7681,7 @@ def main():
             continue
         if it["action"] == "skip":
             n_policy_skip += 1
+            policy_skipped.append(it)
             logger.info(f" SKIP (policy) | {it['src'].name} | {it['reason']}")
             continue
         if it["in_place"]:
@@ -7755,11 +7827,11 @@ def main():
     # In a derivative run a policy skip means NO derivative at all, not "up to
     # date"; folded into "skipped" above it read like a finished folder.
     if DERIVATIVE and n_policy_skip:
-        logger.warning(f"{n_policy_skip} file(s) got NO derivative (SKIP (policy) above): "
-                       f"the master is already at this distance or a finer one, at its "
-                       f"regeneration limit, or carries no encode record. Pass "
-                       f"--on-downgrade convert (or --on-regeneration / --on-unknown "
-                       f"convert) to write them.")
+        # Round 125: the option that writes each one, by its reason (a JPEG
+        # archive needs --jbrd-policy convert, which the old line never named).
+        logger.warning("\n".join(
+            [f"{n_policy_skip} file(s) got NO derivative (SKIP (policy) above):"]
+            + _no_derivative_advice(policy_skipped)))
     if n_thumb_skip:
         logger.info(f"{n_thumb_skip} thumbnail or IR mask page(s) of split TIFFs skipped: "
                     f"a derivative is made of the photo, not of the preview or the "

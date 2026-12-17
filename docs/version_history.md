@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.2-dev1](#v2312-dev1) | 2026-12-18 | Development version, not published (tag only). `--strip` with `--delete-source` is refused; a TIFF with two things a JXL cannot hold converts again; the encode record names the distance cjxl really encoded at; a derivative run names the option that writes each skipped file |
 | **[v2.31.1](#v2311)** | 2026-12-11 | Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; every output is read back and its metadata compared with its source's, what it cannot hold keeps the source and any other difference is the file's error; EXIF and XMP copied as stored (maker notes whole, no tag invented); a JPEG, PNG or JXL is deleted only after its pixels are compared, with a PSNR floor that goes by distance; what a conversion leaves out is said per file and keeps the source; a PNG's chunks and a TIFF's large private tags ride in the JXL; ExifTool 12.71 is the tested minimum (a warning); Ctrl+C lets the files in progress finish; everything in the 24 development versions (#765–#1013); v2.31.1-rc1 was prepared but never published |
 | [v2.31.1-dev24](#v2311-dev24) | 2026-12-09 | Development version, not published (tag only). The metadata check decides: what an output cannot hold keeps its source, any other difference is the file's error; PNG exports through ImageMagick hold no copies of the metadata in text chunks; a copy of a JPEG archive keeps its profile's bytes (#995–#1013). |
 | [v2.31.1-dev23](#v2311-dev23) | 2026-12-09 | Development version, not published (tag only). A staged output gone before its move is an error, a file that cannot be looked at is never taken for "not there", and a PNG's chunks ride in its JXL and come back in a PNG exported from it, a TIFF's large private tags and Photoshop block ride in a box of the master and come back byte for byte, and the lossy round-trip check asks more of a master the finer its distance (#978–#994). |
@@ -192,6 +193,33 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.2-dev1
+
+**Not published: a development version** (2026-12-18), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.2-dev1` in
+its `xmpMM:History`. Round 125: the fixes of the review of rounds 113–124
+read as one change, and two notes of the owner (#1014–#1019):
+
+- `--strip` (or `STRIP_METADATA = True`) with `--delete-source` is refused
+  by the encoder (exit 2), as the decoder refuses `--none --delete-source`:
+  such a JXL holds none of the TIFF's EXIF, XMP, IPTC or GPS. The wizard's
+  "Strip metadata" cannot go with Delete originals (#1014).
+- A TIFF with two things a JXL cannot hold (Photoshop layers and DNG private
+  data, say) converts again and keeps its TIFF; its `Not carried` line names
+  both (v2.31.1 made it an error with no JXL) (#1015).
+- The recompressor's in-place swap of a multi-page document reads each
+  page's tag box and its mark again right before the swap, as it does for
+  one file (#1016).
+- `Metadata left out` gives the real reason for Photoshop layers, DNG
+  private data and Photoshop resources (#1017).
+- The encode record names the distance cjxl really encoded at: with libjxl
+  0.12 or newer, `--distance 0.01` is recorded `d=0.05`, which is what cjxl
+  encodes ([known issues](known_issues.md)); `MASTER_MAX_DISTANCE` compares
+  the same distance (#1018).
+- A derivative run's "got NO derivative" names the option that writes each
+  file (`--jbrd-policy convert` for a JPEG archive); the wizard ends a run
+  that skipped every file with a line that says so (#1019).
 
 ## v2.31.1
 

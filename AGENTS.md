@@ -124,7 +124,14 @@
   (`_limit_check_fresh_pages`); a safety setting, in
   `_OVERLAY_SAFETY_SETTINGS` of the four; the JXL keeps `jxlphoto-src`/`srcsum`
   and is never a derivative; the wizard only notes it (`_master_limit_note`,
-  the child's setting, no literal)
+  the child's setting, no literal); a page this run writes is compared by
+  the distance cjxl really encodes it at (`_encoded_distance_for`, round 125).
+  `--strip` / `STRIP_METADATA` with a delete is refused, exit 2, like the
+  decoder's `--none` (round 125, B1, the owner's call; the wizard's "Strip
+  metadata" conflicts with Delete originals, and `_metadata_gate_why` keeps
+  a TIFF under it). `_note_unarchivable_content` records EVERY finding of
+  every page (round 125, m2): one finding only made a second loss the
+  file's error
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts
   `--exclude-folders` (same semantics as the encoder's). Smart sync never
   overwrites a TIFF that lacks its own `jxlphoto-src` marker (an original
@@ -802,7 +809,7 @@ changes first.
 
 ## Architecture gotchas
 - **Every output is read back: the metadata verifier (round 117, 2.31.1-dev18,
-  U-29 base; REPORT MODE).** `_metadata_diff(g, src, dst, route, src_page=0,
+  U-29 base; ENFORCED since round 124, 2.31.1-dev24).** `_metadata_diff(g, src, dst, route, src_page=0,
   dst_page=0)` (common) compares an output with its source by READING both
   files, never by trusting the writer's exit code, and returns a list of
   `(group, key, kind, detail)`, kind `lost`/`changed`/`added`/`unread`, and
@@ -825,8 +832,14 @@ changes first.
   struct only through the reading); (c) an inventory: `jxlphoto-tifftag`
   tokens, the IPTC 33723 and Photoshop 34377 blocks, the ICC bytes (a profile
   only in a JXL's codestream: its enum colour encoding read from the header,
-  `_header_fields(...)["colour"]`, no profile = sRGB; an ICC blob there is
-  `unread`, `_codestream_icc_diff`), the page count, and round 116's
+  `_header_fields(...)["colour"]`, no profile = sRGB (a PNG's lone `gAMA` =
+  its gamma, `_png_gamma_colour`; a PNG whose colour is in `sRGB`/`cHRM`/`cICP`
+  chunks is carried by tokens, `_png_named_colour_chunks`); an ICC blob there
+  is read back with djxl `--orig_icc_out` (`_codestream_icc_blob`, round 124;
+  cannot read = `unread`); an enum and libjxl's or littleCMS's generated
+  profile of the same encoding are the same (`_libjxl_profile_colour`,
+  `_same_colour`: a gamma within 50 of 1e7), `_codestream_icc_diff`), the page
+  count, and round 116's
   `_jpeg_left_out`/`_png_left_out` (transcoder only); (d) the structure
   tokens: against the TIFF page in `tiff->jxl` and `jxl->tiff`
   (`_structure_token_problems`, which RUNS the rule functions of the dict
@@ -841,13 +854,58 @@ changes first.
   src, dst, route, pairs=None, name=None)` wraps it for the scripts: ONE INFO
   line `metadata check: N difference(s) (<route>)` per output, each
   difference at DEBUG, `metadata check: could not run (...)` when the diff
-  itself raises. While `_METADATA_ENFORCE[route]` is False (every route
-  today; round 124 turns them on) it must NEVER raise, never change an exit
-  code and never keep or delete a file: the call sits after the output's last
-  metadata write and before its verdict, and everything passed to it must be
-  computed without raising. Not called for: the transcoder's lossless `jbrd`
-  route, the encoder under `STRIP_METADATA`, the decoder in `none` mode or
-  after a failed metadata copy.
+  itself raises. **Since round 124 every route is enforced**
+  (`_METADATA_ENFORCE`, the owner's D-5). Each difference gets one of three
+  verdicts (`_metadata_verdicts`):
+  - DECLARED (`_MAY_CHANGE`) is silent.
+  - REPORTED (`_REPORTED`) is one WARNING `Metadata left out | <file> | ...`
+    per output (`_metadata_left_out`). The sources go in the script's
+    `_METADATA_LEFT_OUT`, and every delete gate AND the recompressor's
+    in-place swap keep them (`_metadata_keep_reason`).
+  - Anything else, and a check that cannot run, raises `_MetadataMismatch`:
+    the file's error. Its text never says "round-trip verification" (JP-20).
+  So a call to `_metadata_check` CAN raise: it sits after the output's last
+  metadata write and BEFORE its final name / its verdict, and everything
+  passed to it must be computed without raising. An output a run did not
+  write (a `--delete-skipped` gate's, an adoption's) is judged with
+  `_metadata_judge(..., existing=True)`: it never raises, "left out" or
+  "unexpected" keeps the source, and it does not ask for the toolkit's own
+  marks an older version did not write (`_EXISTING_OUTPUT_TOKENS`). Counted
+  in `Metadata: N file(s) with something left out, M with an unexpected
+  difference` (`_log_metadata_summary`, WARNING) and in `##JXLSUM##`
+  `metadata_left_out`/`metadata_unexpected` (`_metadata_summary_keys`). The
+  run-state sets (`_METADATA_LEFT_OUT`, `_METADATA_LEFT_OUT_FILES`,
+  `_METADATA_UNEXPECTED_FILES`, the transcoder's `_XMP_BY_NAME` and
+  `_EXIF_BY_TAG`) are in `_SERVE_FILE_CACHES`. Not called for: the
+  transcoder's lossless `jbrd` route, the encoder under `STRIP_METADATA`
+  (which therefore never deletes: `--strip` with a delete is refused, exit 2,
+  round 125's B1, and `_metadata_gate_why` keeps the TIFF under it), and the
+  decoder in `none` mode or after a failed metadata copy. **No real file of
+  the owner's fixtures may give an unexpected difference** (measured over
+  every route in round 124): a new one there is a finding to fix in the
+  writer or the reader, never a `_MAY_CHANGE` entry. An ExifTool below
+  `_EXIFTOOL_MINIMUM` (12.71, D-12: no `NoMandatory`) warns once, and the
+  mandatory tags it adds are reported (`if_old_exiftool`). Stub JXLs in
+  tests take `@pytest.mark.usefixtures("metadata_unchecked")`.
+  An existing output an older version wrote, before its route wrote the
+  EXIF as stored (`_EXIF_AS_STORED_SINCE`, read from the last
+  `SoftwareAgent` of its `xmpMM:History`, `_written_before_as_stored`),
+  passes the raw EXIF differences that version's ExifTool copy made without
+  changing a value (`_old_copy_same_value`, marked `_OLD_COPY_MARK` by
+  `_metadata_diff`): the mandatory tags at ExifTool's values
+  (`_EXIFTOOL_MANDATORY_VALUES`), tifffile's 1/1 and the lost 531 on
+  `jxl->tiff`, a rational of the same value, SHORT<->LONG, a GPS angle
+  rewritten in seconds, `GPSProcessingMethod` given its ASCII header, an
+  ASCII without trailing spaces, a blank `UserComment`, `CFAPattern`'s
+  dimensions in the other byte order. Each entry is measured on real masters
+  and has a test where the same key changes otherwise; never widen it to a
+  loss. A maker note of the source's size passes only when every byte that
+  differs lies in an offset moved with it (`_maker_note_relocated`), against
+  the source's bytes or ExifTool's own extraction of them
+  (`_maker_note_exiftool_copy`: ExifTool repairs a malformed note at the same
+  size; a failed extraction is no proof), whatever ExifTool reads; one
+  ExifTool reads nothing of passes as "reported" only when it differs inside
+  its PrintIM block (`_printim_drop_only`), else `_MN_NOT_PRINTIM`.
   The rules that keep it from going blind:
   - **Its lists live in ONE place** (common, next to the function):
     `_TIFF_STRUCTURAL_TAGS` (layout tags never compared), `_MAY_CHANGE[route]`
@@ -859,9 +917,29 @@ changes first.
     `_STRUCTURE_KEYS` (keys that describe a container's storage; it only
     grows with a test), `_TOKENS_ELSEWHERE`,
     `_MAKER_NOTE_OFFSETS` (compared by presence) and
-    `_METADATA_ENFORCE[route]` (same keys as `_MAY_CHANGE`). There is no
-    `_REPORTED` yet: round 117 had an empty one nothing read; round 124 adds
-    it WITH its reader. Never exclude a key anywhere else, and never add an
+    `_METADATA_ENFORCE[route]` (same keys as `_MAY_CHANGE`), and
+    `_REPORTED[route]` (same shape as `_MAY_CHANGE`). Every rule that matches
+    a difference is tried: the exact key, the group's `"*"` and `"XMP-*"` (an
+    exact rule must not shadow the group's; round 125 gave tags 37724, 50740
+    and 34377 exact rules of their own so a "Not carried" tag is not said to
+    be over the tag box's limit). A condition may be a tuple (any of them
+    holds). Its conditions, read by `_metadata_verdicts` only: general
+    `if_lost`, `if_added`, `if_unread`, `if_old_exiftool`; XMP copied by name
+    `if_xmp_by_name`, `if_xmp_by_name_unread` (the transcoder's
+    `_XMP_BY_NAME`); pages and large tags `if_later_page`,
+    `if_over_box_limit`; EXIF `if_source_exif_unread`, `if_not_carried` (what
+    the encoder logged `Not carried`, `_unarchived_content_keys`: ONLY the
+    keys the line names, every finding of every page since round 125),
+    `if_exif_by_tag` and `if_exif_by_tag_unread` (the transcoder's
+    `_EXIF_BY_TAG`: the EXIF went by tag); origin `if_origin_unread`
+    (`_ORIGIN_UNREAD`); maker note `if_note_unparsed` (`_MN_NOTHING_READ`,
+    which the decoder's `_maker_notes_landed` leaves to the verifier),
+    `if_note_not_printim` (`_MN_NOT_PRINTIM`); ICC `if_icc_from_exif`
+    (`_ICC_FROM_EXIF`, `jxl->tiff`). `_MAY_CHANGE`'s conditions add
+    `if_reduced` (a `jxlphoto-reduced:` decode), `if_incomplete_allowed`
+    (`ALLOW_INCOMPLETE_GROUPS`) and `if_lost_pointer` (a private tag that is
+    a pointer). `tests/test_crossfix_r124_metadata_enforced.py` checks every
+    condition is known and every entry has its reason. Never exclude a key anywhere else, and never add an
     entry to make a count go to zero: an entry needs a reason in its text and
     a test that the SAME key still shows when it changes for another reason.
     A field added to the table "The fields at a glance" of
@@ -898,13 +976,12 @@ changes first.
     that group, or the exact list left) -- a bare `assert not finding` also
     passes when the verifier stops seeing. Never remove a mark because the
     count changed for another reason.
-  - **Known blind spots at 2.31.1-dev22** (after round 121; remove
+  - **Known blind spots at 2.31.1-dev24** (after round 124; remove
     each here when closed): not compared at all: IFD1, SubIFDs (330), a
     JXL's other boxes (`jumb`, `uuid`, `jhgm`), and whether an export's IPTC
-    fields really reached its XMP; an ICC blob held only in a JXL's
-    codestream is `unread`, never compared; a maker note whose bytes differ
-    is said (`bytes`) but its unknown tags and binary values are not
-    compared one by one (a note ExifTool MOVED, every differing byte an
+    fields really reached its XMP; a maker note ExifTool REBUILT (another
+    size) is judged by ExifTool's reading of both: its unknown tags and
+    binary values are not compared one by one (a note ExifTool MOVED, every differing byte an
     offset grown by the move, is `_maker_note_relocated`: not a difference;
     the same bytes at another place are counted by their offsets that now
     point outside the note, `_maker_note_pointers_outside` -- a note that is
@@ -927,7 +1004,9 @@ changes first.
     not compared; on `jxl->tiff` page N >= 1 of a JXL marked
     `jxlphoto-exif:inherited`, a directory equal to page 0's is taken as
     inherited (not written, not counted) -- a page whose OWN ExifIFD
-    happens to equal page 0's byte for byte cannot be told from it.
+    happens to equal page 0's byte for byte cannot be told from it; a page
+    of a split written before `jxlphoto-pages` (a group mark, no count) has
+    its page count not compared in `jxl->tiff`.
 - **djxl returns a lossy ICC-blob file in LINEAR sRGB**: never paste/assign the
   original ICC without checking `--icc_out` == `--orig_icc_out`
   (`_djxl_icc_args`/`_decoded_in_original_space`, parity-pinned in all four
@@ -1083,7 +1162,12 @@ changes first.
   every `|` of a caption); a block is a WHOLE `|` segment on both sides
   (`_MACHINE_BLOCK_RE`, A-046: "cjxl d=1 e=7 was my export setting" is a
   caption, never a generation) and a distance is written in fixed notation
-  (`_fixed_distance`, A-039; `_DISTANCE_NUM` still reads `1e-05`). Since
+  (`_fixed_distance`, A-039; `_DISTANCE_NUM` still reads `1e-05`). The entry
+  an encode appends names the distance cjxl really encoded at
+  (`_effective_distance`, common, round 125: a lossy distance below the
+  installed cjxl's floor -- 0.05 from 0.12, 0.01 before -- is the floor),
+  in the encoder, the recompressor and the transcoder; an older entry of a
+  chain is never rewritten. Since
   2.31.1-dev10 the transcoder's lossy JPEG/PNG → JXL ends its entry with the
   record too (A-037); an older one without it (its transcoder History entry
   and `jxlphoto-src`, `_transcoder_unrecorded`) counts as one hidden

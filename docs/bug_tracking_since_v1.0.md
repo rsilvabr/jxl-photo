@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1014.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1020.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1019 (6) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
 | [Round-122/123 — counters, fail-open leftovers and a PNG's chunks](#round-122123--counters-fail-open-leftovers-and-a-pngs-chunks-2026-12-09) | 2026-12-09 | v2.31.1-dev23 (not published), v2.31.1 | #978–#994 (17) |
 | [Round-121 — the transcoder writes EXIF and XMP as stored](#round-121--the-transcoder-writes-exif-and-xmp-as-stored-2026-12-09) | 2026-12-09 | v2.31.1-dev22 (not published), v2.31.1 | #972–#977 (6) |
@@ -141,6 +142,24 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-125 — the review of rounds 113–124 (2026-12-18)
+
+The fixes of a review of rounds 113–124 read as one change
+(`AI_tools/jxl-photo/261217_whole_series_review.md`: its blocker B1 with S2,
+its minors m2–m4; m1 was AGENTS.md only) and two notes of the owner
+(2026-12-14: the distance record, the derivative advice). Pinned by
+`tests/test_crossfix_r125_review_fixes.py` (hostile folders, real codecs),
+whose tests that change behaviour fail on v2.31.1.
+
+| # | Bug | Script | Status |
+|---|---|---|---|
+| 1014 | B1 of the review (the owner's call: refuse): `--strip --delete-source` deleted a TIFF whose JXL held none of its EXIF, XMP, IPTC or GPS (the metadata check does not run under `--strip`, and its gate answered "nothing to keep"; the tag box gate alone kept a TIFF with a large Photoshop block). The encoder now refuses `--strip` or `STRIP_METADATA = True` with `--delete-source` or `DELETE_SOURCE = True` (exit 2, before any file), as the decoder refuses `--none --delete-source`; the wizard's "Strip metadata" conflicts with Delete originals (also the script's own `STRIP_METADATA`); the gate keeps a TIFF under strip, an existing master included (S2). Present in every released version that had `--strip` and `--delete-source`. | jxl_tiff_encoder.py, jxl_photo.py | Fixed |
+| 1015 | m2 of the review: a TIFF holding two things the encoder does not carry (Photoshop layers and DNG private data, layers and a private tag over the tag box's limit, two pages each with its own) was an ERROR with no JXL: `_note_unarchivable_content` named its first finding only, and the metadata check took the second loss for an unexpected one. Every finding of every page is recorded and named in the `Not carried` line; the TIFF converts and is kept, as in v2.31.0. v2.31.1 only. | jxl_tiff_encoder.py | Fixed |
+| 1016 | m3 of the review: the recompressor's in-place swap of a multi-page document read each page's integrity record again before the swap, but not its tag box against the source's nor the box's mark, which the swap of one file reads. A box changed between the page's write and the group's swap (the longest window: the group waits for every page) could replace the only copy. It reads both now. v2.31.1 only. | jxl_recompressor.py | Fixed |
+| 1017 | m4 of the review: `Metadata left out` said "over the tag box's limit" for Photoshop layers, DNG private data or Photoshop resources, which are not carried for reasons of their own. Each has its reason now (`_REPORTED`, an exact rule per tag). v2.31.1 only. | jxl_photo_common.py | Fixed |
+| 1018 | The owner's note of 2026-12-14: with libjxl 0.12 or newer, `--distance 0.01` encodes exactly as 0.05 (the run said so), but the encode record said `cjxl d=0.01`. The encoder, the recompressor and the JPEG transcoder now record the distance cjxl really encodes at (`_effective_distance`: below the installed cjxl's floor, the floor; 0 and every distance at or above it as given; an older entry is never rewritten), and `MASTER_MAX_DISTANCE` compares a page this run writes by the same distance. Present since the record exists with libjxl 0.12 ([known issues](known_issues.md)). | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_recompressor.py, jxl_jpeg_transcoder.py | Fixed |
+| 1019 | The owner's note of 2026-12-14: a derivative of a JPEG archive (jbrd box) under the default policy got NO derivative, and the warning advised `--on-downgrade` / `--on-regeneration` / `--on-unknown`; what writes it is `--jbrd-policy convert`. The warning now groups the files by the options that write them, each with its reason; the wizard ends a run that wrote nothing and skipped every file with a line that says so, not "Conversion completed successfully!". | jxl_recompressor.py, jxl_photo.py | Fixed |
 
 ## Round-124 — the metadata check decides (2026-12-09)
 

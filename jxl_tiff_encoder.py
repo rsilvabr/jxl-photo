@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.1"
+TOOLKIT_VERSION = "2.31.2-dev1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -3441,7 +3441,10 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
     Returns path to arg file.
     """
     args_lines = ["-overwrite_original"]
-    _rec_d = CJXL_DISTANCE if distance is None else distance
+    # Round 125: the distance cjxl really encoded at (a lossy one below its
+    # floor is the floor), never the one asked for.
+    _rec_d = _effective_distance(_get_cjxl_cmd() or "cjxl",
+                                 CJXL_DISTANCE if distance is None else distance)
 
     # If stripping metadata, only add minimal encoding info and exit
     if strip_metadata:
@@ -3902,6 +3905,14 @@ def _distance_for(tiff_path) -> float:
     return plan[1] if plan else CJXL_DISTANCE
 
 
+def _encoded_distance_for(tiff_path) -> float:
+    """_distance_for as cjxl really encodes it (round 125: a lossy distance
+    below the installed cjxl's floor is the floor, as the master's record
+    says): what MASTER_MAX_DISTANCE compares, for a page this run writes
+    as for the record of a master already there."""
+    return float(_effective_distance(_get_cjxl_cmd() or "cjxl", _distance_for(tiff_path)))
+
+
 def _scan_distance_hint(tiff_path) -> str:
     """'' — or, for a film scan this run judges at SCAN_DISTANCE instead of
     the run's --distance, the flag that matters: a scan archived at the run's
@@ -4101,48 +4112,49 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
     carried). The line is said per file whether or not the run deletes; a
     read that fails holds the TIFF too ("content that could not be
     checked"), never "nothing to hold"."""
-    what, keys = None, ()
+    # Round 125 (m2 of the whole-series review): EVERY finding of every
+    # page, never the first one only -- the metadata check reports what the
+    # line names (_unarchived_content_keys), and a second loss it did not
+    # name was the file's error (no JXL; v2.31.0 converted it).
+    found = []                      # (what, keys), each once, in page order
+
+    def _add(what, keys=()):
+        if all(w != what for w, _k in found):
+            found.append((what, tuple(keys)))
+
     try:
         for page in tif.pages:
             if page.tags.get(_LAYERS_TAG) is not None:
-                what = "Photoshop layers (TIFF tag 37724)"
-                keys = (("IFD0", str(_LAYERS_TAG)), ("tifftag", str(_LAYERS_TAG)))
-                break
+                _add("Photoshop layers (TIFF tag 37724)",
+                     (("IFD0", str(_LAYERS_TAG)), ("tifftag", str(_LAYERS_TAG))))
             _tags, _why = _private_tiff_tags(tif, page)
             if _why:
-                what = f"a private TIFF tag too large to carry ({_why})"
-                keys = (("tifftag", "*"),)
-                break
+                _add(f"a private TIFF tag too large to carry ({_why})", (("tifftag", "*"),))
             _ps = page.tags.get(_PHOTOSHOP_TAG)
             if _ps is not None and int(_ps.dtype) not in _PRIVATE_TAG_TYPES:
                 # Round 116, checker N-1: a block stored in a type that is not
                 # bytes is never carried (_private_tiff_tags takes the byte
                 # types only), whatever its size.
-                what = (f"Photoshop image resources in a type the JXL does not carry "
-                        f"(tag 34377, TIFF type {int(_ps.dtype)})")
-                keys = _PHOTOSHOP_KEYS
-                break
-            if (_ps is not None
+                _add(f"Photoshop image resources in a type the JXL does not carry "
+                     f"(tag 34377, TIFF type {int(_ps.dtype)})", _PHOTOSHOP_KEYS)
+            elif (_ps is not None
                     and int(_ps.valuebytecount) > PRIVATE_TAG_BOX_MAX_BYTES):
-                what = (f"Photoshop image resources too large to carry (tag 34377, "
-                        f"{int(_ps.valuebytecount):,} bytes, limit "
-                        f"{PRIVATE_TAG_BOX_MAX_BYTES:,})")
-                keys = _PHOTOSHOP_KEYS
-                break
+                _add(f"Photoshop image resources too large to carry (tag 34377, "
+                     f"{int(_ps.valuebytecount):,} bytes, limit "
+                     f"{PRIVATE_TAG_BOX_MAX_BYTES:,})", _PHOTOSHOP_KEYS)
             if page.tags.get(_DNG_PRIVATE_TAG) is not None:
-                what = "DNG private data (TIFF tag 50740)"
-                keys = (("IFD0", str(_DNG_PRIVATE_TAG)), ("tifftag", str(_DNG_PRIVATE_TAG)))
-                break
+                _add("DNG private data (TIFF tag 50740)",
+                     (("IFD0", str(_DNG_PRIVATE_TAG)), ("tifftag", str(_DNG_PRIVATE_TAG))))
             _bps = page.bitspersample
             _bps = tuple(_bps) if isinstance(_bps, (tuple, list)) else (_bps,)
             if any(int(b) not in (8, 16) for b in _bps):
-                what = f"{'/'.join(str(int(b)) for b in _bps)}-bit samples"
-                break
+                _add(f"{'/'.join(str(int(b)) for b in _bps)}-bit samples")
     except Exception as e:
-        what = f"content that could not be checked ({type(e).__name__}: {e})"
-    if not what:
+        _add(f"content that could not be checked ({type(e).__name__}: {e})")
+    if not found:
         return
-    _record_unarchived(tiff_path, what, keys=keys)
+    _record_unarchived(tiff_path, " and ".join(w for w, _k in found),
+                       keys=tuple(k for _w, ks in found for k in ks))
 
 
 def _record_unarchived(tiff_path, what, keys=()) -> None:
@@ -4385,6 +4397,7 @@ _MIN_EFFECTIVE_DISTANCE_PRE_012 = _common._MIN_EFFECTIVE_DISTANCE_PRE_012
 
 
 _min_effective_distance = _common._min_effective_distance
+_effective_distance = _common._effective_distance
 
 # TIFF compression tag -> what tifffile needs to reproduce it. The crop must be
 # stored the way the source is, because the ratio's denominator is a TIFF size:
@@ -4673,7 +4686,7 @@ def _verify_page_here(tiff_path) -> bool:
     if not _VERIFY_ABOVE_LIMIT:
         return False
     limit = _master_limit()
-    return limit is not None and float(_distance_for(tiff_path)) > limit
+    return limit is not None and _encoded_distance_for(tiff_path) > limit
 
 
 def _sync_same_bytes(tiff_path, final_path) -> bool:
@@ -7201,7 +7214,7 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
     for tiff_key, trs in results_by_tiff.items():
         key = os.path.normcase(tiff_key)
         if any(r[1] in ("ok", "overwrite") for r in trs):
-            d = float(_distance_for(tiff_key))
+            d = _encoded_distance_for(tiff_key)
             if d > limit:
                 reasons[key] = (
                     f"encoded at distance {d:g}, above MASTER_MAX_DISTANCE {limit:g}: its "
@@ -7252,7 +7265,7 @@ def _log_master_limit_plan(all_items) -> None:
     for t, j, *_ in all_items:
         if _would_skip(t, j):
             continue
-        d = float(_distance_for(t))
+        d = _encoded_distance_for(t)
         if d > limit:
             over[os.path.normcase(str(t))] = d
     if not over:
@@ -7323,13 +7336,16 @@ def _metadata_gate_why(tiff_key, tiff_results):
     holds it (_metadata_keep_reason: the reported verdict of convert_one);
     a SKIPPED page's existing master is checked here, as it is
     (_metadata_judge: something left out, or an unexpected difference --
-    never the run's error, this run did not write it). Not under
-    STRIP_METADATA: such a run writes no metadata on purpose."""
+    never the run's error, this run did not write it). Under STRIP_METADATA
+    the JXL holds none of the TIFF's metadata: the TIFF is kept (round 125,
+    B1/S2: main() refuses --strip with a delete; this is the gate's own
+    answer should anything call it so)."""
     why = _metadata_keep_reason(tiff_key)
     if why:
         return f"its JXL leaves metadata out: {why}"
     if STRIP_METADATA:
-        return None
+        return ("--strip: its JXL holds none of the TIFF's EXIF, XMP, IPTC or GPS, so "
+                "it is not a copy of the TIFF")
     for r in sorted(tiff_results, key=lambda r: r[0][1]):
         if r[1] != "skipped":
             continue
@@ -7357,7 +7373,8 @@ def _check_worth_starting(tiff_key, tiff_results, skip_proof, over_limit=None) -
             tiff_key, tiff_results, over_limit):
         return False
     if (key in _discarded_real_page_sources or _unarchived_content_sources.get(key)
-            or _origin_unread_of(tiff_key) or _metadata_keep_reason(tiff_key)):
+            or _origin_unread_of(tiff_key) or _metadata_keep_reason(tiff_key)
+            or STRIP_METADATA):
         return False
     return all(skip_proof.get((key, os.path.normcase(r[2])), False)
                for r in tiff_results if r[1] == "skipped")
@@ -8138,7 +8155,9 @@ def build_parser():
     parser.add_argument("--clear-icc-cache", action="store_true",
                         help="Clear the ICC cautious-strategy cache and exit.")
     parser.add_argument("--strip",           action="store_true",
-                        help="Strip all metadata from output (no EXIF/XMP preservation)")
+                        help="Strip all metadata from output (no EXIF/XMP preservation). "
+                             "Refused with --delete-source: such a JXL is not a copy of "
+                             "the TIFF, so no --strip run deletes a source.")
     parser.add_argument("--embed-thumbnail", action="store_true",
                         help="Deprecated since v2.12.0 and ignored; see "
                              "--explorer-thumbnail.")
@@ -8368,6 +8387,16 @@ def _configure_run(parser, args):
         STRIP_METADATA = True
     if args.explorer_thumbnail is not None:
         EXPLORER_THUMBNAIL = args.explorer_thumbnail
+    # Round 125 (B1 of the whole-series review, the owner's call): --strip
+    # writes none of the TIFF's EXIF, XMP, IPTC or GPS into the JXL, so the
+    # JXL is not a copy of the TIFF -- refused with a delete, as the
+    # decoder refuses --none --delete-source. The flag or the setting, and
+    # the delete's flag or setting: every route (the wizard, a manifest, a
+    # preset, --serve, photo-backup) reaches this main().
+    if STRIP_METADATA and DELETE_SOURCE:
+        parser.error("--strip (or STRIP_METADATA = True) writes none of the TIFF's EXIF, "
+                     "XMP, IPTC or GPS into the JXL, so the JXL is not a copy of the TIFF: "
+                     "it cannot be combined with --delete-source (or DELETE_SOURCE = True)")
     log_file = setup_logger()
 
     # A second run in the SAME process (the test suite, or anything importing
@@ -8444,12 +8473,13 @@ def _configure_run(parser, args):
         logger.warning(
             f"--distance {args.distance} behaves exactly like "
             f"{_floor}: this cjxl clamps every lossy distance below "
-            f"that to the same output. Use --distance 0 for true lossless.")
+            f"that to the same output, and the master's encode record says "
+            f"{_floor}. Use --distance 0 for true lossless.")
     if SCAN_DISTANCE is not None and 0 < SCAN_DISTANCE < _floor:
         logger.warning(
             f"SCAN_DISTANCE {SCAN_DISTANCE} behaves exactly like {_floor}: this "
-            f"cjxl clamps every lossy distance below that to the same output. "
-            f"Use 0 for true lossless.")
+            f"cjxl clamps every lossy distance below that to the same output, and "
+            f"the master's encode record says {_floor}. Use 0 for true lossless.")
 
     # Sweep the EFFECTIVE staging dir — requiring --staging alongside made the
     # flag silently inert whenever staging came from the script setting (the
@@ -8526,7 +8556,8 @@ def _configure_run(parser, args):
     # _run_collapses_structure, not a hand-written `mode == 0 and output`: mode 0
     # with an output folder EQUAL to the source folder writes in place and
     # collapses nothing.
-    if STRIP_METADATA and (DELETE_SOURCE or _warn_collapses):
+    # (A --strip run never deletes: refused above with --delete-source.)
+    if STRIP_METADATA and _warn_collapses:
         logger.warning(
             "--strip writes NO provenance marker: these outputs will carry no record "
             "of which source made them. In modes 2/4/5/6/7 — and in mode 0 with an "

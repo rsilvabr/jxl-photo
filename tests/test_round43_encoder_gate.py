@@ -565,12 +565,13 @@ def test_second_main_run_falls_back_to_defaults(tmp_path, monkeypatch):
     _main_plumbing(monkeypatch, tmp_path, _FakeLogger())
     stg = tmp_path / "staging"
 
-    # Run 1 — arm deletion (no confirmation), verify-roundtrip, strip, staging,
-    # marker and provenance overrides.
+    # Run 1 — arm deletion (no confirmation), verify-roundtrip, staging,
+    # marker and provenance overrides. (--strip is refused with a delete since
+    # round 125, B1: its fallback is checked by runs 3 and 4 below.)
     monkeypatch.setattr(sys, "argv",
                         ["jxl_tiff_encoder.py", str(src_dir), "--mode", "8",
                          "--delete-source", "--delete-confirm-off",
-                         "--delete-skipped", "--verify-roundtrip", "--strip",
+                         "--delete-skipped", "--verify-roundtrip",
                          "--provenance", "content", "--no-adopt-scan",
                          "--embed-thumbnail", "--export-marker", "_X",
                          "--staging", str(stg), "--dry-run", "--summary-json"])
@@ -579,7 +580,6 @@ def test_second_main_run_falls_back_to_defaults(tmp_path, monkeypatch):
     assert enc.DELETE_CONFIRM is False
     assert enc.DELETE_SKIPPED is True
     assert enc.VERIFY_ROUNDTRIP is True
-    assert enc.STRIP_METADATA is True
     assert enc.PROVENANCE_CHECK == "content"
     assert enc.ADOPT_SCAN is False
     assert enc.EXPORT_MARKER == "_X"
@@ -603,3 +603,16 @@ def test_second_main_run_falls_back_to_defaults(tmp_path, monkeypatch):
     assert enc.TEMP2_DIR == _SCRIPT_SETTINGS["TEMP2_DIR"], \
         "--staging leaked into run 2"
     assert enc.OVERWRITE == _SCRIPT_SETTINGS["OVERWRITE"]
+
+    # Runs 3 and 4 — --strip alone, then plain: it must fall back too.
+    monkeypatch.setattr(sys, "argv",
+                        ["jxl_tiff_encoder.py", str(src_dir), "--mode", "8", "--strip",
+                         "--dry-run", "--summary-json"])
+    enc.main()
+    assert enc.STRIP_METADATA is True, "fixture broken: run 3 did not strip"
+    monkeypatch.setattr(sys, "argv",
+                        ["jxl_tiff_encoder.py", str(src_dir), "--mode", "8",
+                         "--no-preflight"])
+    enc.main()
+    assert enc.STRIP_METADATA == _SCRIPT_SETTINGS["STRIP_METADATA"], \
+        "--strip leaked into run 4"
