@@ -16,6 +16,11 @@ distance record, the derivative advice.
 - A derivative run's "got NO derivative" names the option for each reason
   (--jbrd-policy convert for a JPEG archive); the wizard does not end a run
   that skipped every file as a plain success.
+- The fix pass after round 125's check (`test_fix_*`): MASTER_MAX_DISTANCE
+  judges an existing master's RECORDED distance through the same floor (an
+  old d=0.01 and a new d=0.05 of one encode get one answer, B1), says so
+  when the limit is below the floor, and an unknown cjxl version records the
+  distance asked (m1). Those that change behaviour fail on 0c83ebc.
 
 Hostile folder and file names; REAL cjxl, djxl and exiftool where a file is
 written (skipped without them). Each test that changes behaviour fails
@@ -298,14 +303,24 @@ def test_m3_the_group_swap_reads_the_tag_box_again(tmp_path):
 
 
 # ===================================================================== distance record
+def _fake_version(monkeypatch, mod, version):
+    """cjxl's version as `mod`'s common module reads it (None = the probe
+    failed): every floor and record of the run follows it."""
+    def fake(exe):
+        return version
+    fake._found = {}
+    fake.cache_clear = lambda: None
+    monkeypatch.setattr(mod._common, "_tool_version", fake)
+    monkeypatch.setattr(mod, "_tool_version", fake, raising=False)
+
+
 @pytest.mark.parametrize("floor,asked,recorded", [
     (0.05, 0.01, "0.05"), (0.05, 0.03, "0.05"), (0.05, 0.05, "0.05"), (0.05, 1.0, "1.0"),
     (0.05, 0, "0"), (0.01, 0.01, "0.01"), (0.01, 0.03, "0.03"), (0.01, 0.005, "0.01")])
 def test_the_recompressor_records_the_distance_cjxl_encodes_at(monkeypatch, floor, asked,
                                                                recorded):
     rec = _load("jxl_recompressor")
-    monkeypatch.setattr(rec._common, "_min_effective_distance", lambda exe: floor)
-    monkeypatch.setattr(rec, "_min_effective_distance", lambda exe: floor)
+    _fake_version(monkeypatch, rec, (0, 13, 0) if floor == 0.05 else (0, 11, 2))
     monkeypatch.setattr(rec, "CJXL_DISTANCE", asked)
     monkeypatch.setattr(rec, "CJXL_EFFORT", 7)
     record = rec._next_record("gen=1 | cjxl d=0.01 e=7", "", "")
@@ -325,8 +340,7 @@ def test_master_max_distance_compares_the_distance_cjxl_encodes_at(monkeypatch):
     0.12+ (its record says so): MASTER_MAX_DISTANCE 0.03 keeps its TIFF, as
     it keeps the TIFF of that master on the next run's --delete-skipped."""
     enc = _load("jxl_tiff_encoder")
-    monkeypatch.setattr(enc._common, "_min_effective_distance", lambda exe: 0.05)
-    monkeypatch.setattr(enc, "_min_effective_distance", lambda exe: 0.05)
+    _fake_version(monkeypatch, enc, (0, 13, 0))
     monkeypatch.setattr(enc, "MASTER_MAX_DISTANCE", 0.03)
     monkeypatch.setattr(enc, "CJXL_DISTANCE", 0.01)
     monkeypatch.setattr(enc, "DELETE_SKIPPED", False)
@@ -423,3 +437,166 @@ def test_a_run_that_skipped_every_file_is_no_plain_success():
     for s in ({"ok": 1, "skipped": 3}, {"ok": 0, "skipped": 0}, {"errors": 1, "skipped": 2},
               {"ok": 0, "skipped": 3, "dry_run": True}, None):
         assert wiz._all_skipped_note(s) is None, s
+
+
+# ===================================================================== fix pass (round 125's check)
+_NUMBER_LAUNCHER = r"""
+import importlib.util, json, sys
+from pathlib import Path
+scripts = sys.argv[1]
+settings = json.loads(sys.argv[2])
+sys.path.insert(0, scripts)
+spec = importlib.util.spec_from_file_location("jxl_tiff_encoder",
+                                              str(Path(scripts) / "jxl_tiff_encoder.py"))
+m = importlib.util.module_from_spec(spec)
+sys.modules["jxl_tiff_encoder"] = m
+spec.loader.exec_module(m)
+if settings.pop("_unknown_version", False):
+    def none(exe):
+        return None                      # the probe failed (A-093: a timeout under load)
+    none._found = {}
+    none.cache_clear = lambda: None
+    m._common._tool_version = none
+    m._tool_version = none
+for k, v in settings.items():
+    setattr(m, k, v)
+    m._RUN_DEFAULTS[k] = v
+sys.argv = ["jxl_tiff_encoder.py"] + sys.argv[3:]
+m.main()
+"""
+
+
+def _skipped_reasons(enc, record, limit, monkeypatch):
+    """The MASTER_MAX_DISTANCE answer of --delete-skipped for an existing
+    master whose encode chain names `record`."""
+    monkeypatch.setattr(enc, "MASTER_MAX_DISTANCE", limit)
+    monkeypatch.setattr(enc, "DELETE_SKIPPED", True)
+    monkeypatch.setattr(enc, "_read_encode_distance_batch",
+                        lambda paths: {str(p): record for p in paths})
+    key = (os.path.normcase("x.tif"), os.path.normcase("x.jxl"))
+    return enc._master_limit_reasons({"x.tif": [(("x.tif", 0), "skipped", "x.jxl")]},
+                                     {key: True})
+
+
+@pytest.mark.parametrize("version", [(0, 13, 0), (0, 11, 2)], ids=["cjxl0.13", "cjxl0.11"])
+@pytest.mark.parametrize("limit", [0.03, 0.05, 0.1])
+def test_fix_b1_an_old_and_a_new_record_of_one_encode_get_one_answer(monkeypatch, version,
+                                                                    limit):
+    """A master v2.31.1 wrote at --distance 0.01 records d=0.01; the one this
+    version writes from the same TIFF at the same distance records what cjxl
+    encoded (d=0.05 from libjxl 0.12, d=0.01 before). MASTER_MAX_DISTANCE
+    gives both the same answer, and the same as a page this run writes at
+    0.01: kept under 0.03 with cjxl 0.12+ (every lossy distance is 0.05
+    there), deleted under 0.05 and 0.1; deleted under all three with 0.11,
+    where 0.01 is a real encode."""
+    enc = _load("jxl_tiff_encoder")
+    _fake_version(monkeypatch, enc, version)
+    new_record = float(enc._common._effective_distance("cjxl", 0.01))
+    old = bool(_skipped_reasons(enc, 0.01, limit, monkeypatch))
+    new = bool(_skipped_reasons(enc, new_record, limit, monkeypatch))
+    monkeypatch.setattr(enc, "CJXL_DISTANCE", 0.01)
+    monkeypatch.setattr(enc, "DELETE_SKIPPED", False)
+    fresh = bool(enc._master_limit_reasons({"x.tif": [(("x.tif", 0), "ok", "x.jxl")]}, {}))
+    expected_kept = version >= (0, 12) and limit < 0.05
+    assert (old, new, fresh) == (expected_kept,) * 3, (version, limit, old, new, fresh)
+
+
+@pytest.mark.parametrize("version,limit,floor", [((0, 13, 0), 0.03, "0.05"),
+                                                 ((0, 11, 2), 0.005, "0.01")])
+def test_fix_b1_a_limit_under_the_floor_gives_advice_that_works(monkeypatch, version, limit,
+                                                               floor):
+    """Below the cjxl's floor no lossy distance meets the limit: the KEEP line
+    says --distance 0 or a higher limit, never "encode at distance 0.03 or
+    lower" (the run it says it to WAS at 0.01)."""
+    enc = _load("jxl_tiff_encoder")
+    _fake_version(monkeypatch, enc, version)
+    for reasons in (_skipped_reasons(enc, 0.01 if version < (0, 12) else 0.05, limit,
+                                     monkeypatch),
+                    _skipped_reasons(enc, 0.2, limit, monkeypatch)):
+        text = _flat(" ".join(reasons.values()))
+        assert "--distance 0 (lossless)" in text, text
+        assert f"raise MASTER_MAX_DISTANCE to {floor}" in text, text
+        assert f"at distance {limit:g} or lower" not in text, text
+    # a limit at or above the floor keeps the old advice
+    text = _flat(" ".join(_skipped_reasons(enc, 0.2, 0.1, monkeypatch).values()))
+    assert "at distance 0.1 or lower" in text and "--distance 0 (lossless)" not in text, text
+
+
+def test_fix_b1_the_start_warning_says_the_same(monkeypatch):
+    enc = _load("jxl_tiff_encoder")
+    _fake_version(monkeypatch, enc, (0, 13, 0))
+    warned = []
+    monkeypatch.setattr(enc.logger, "warning", lambda msg, *a, **k: warned.append(str(msg)))
+    monkeypatch.setattr(enc, "DELETE_SOURCE", True)
+    monkeypatch.setattr(enc, "MASTER_MAX_DISTANCE", 0.03)
+    monkeypatch.setattr(enc, "CJXL_DISTANCE", 0.01)
+    monkeypatch.setattr(enc, "_would_skip", lambda t, j: False)
+    enc._log_master_limit_plan([(Path("x.tif"), Path("x.jxl"))])
+    text = _flat(" ".join(warned))
+    assert "distance 0.05" in text and "--distance 0 (lossless)" in text, text
+    assert "at distance 0.03 or lower" not in text, text
+
+
+def test_fix_b1_the_wizard_note_judges_by_the_floor(monkeypatch):
+    """The note before the HHMM: a run at 0.01 under a 0.03 limit keeps its
+    TIFFs with cjxl 0.12+, and the note says so (it said nothing)."""
+    wiz = _load("jxl_photo")
+    enc = importlib.import_module("jxl_tiff_encoder")
+    _fake_version(monkeypatch, enc, (0, 13, 0))
+    monkeypatch.setattr(enc, "MASTER_MAX_DISTANCE", 0.03)
+    monkeypatch.setattr(enc, "CJXL_DISTANCE", 0.01)
+    monkeypatch.setattr(enc, "SCAN_DISTANCE", 0.0)
+    note = wiz._master_limit_note({"origin_format": "tiff", "dest_format": "jxl",
+                                   "distance": 0.01, "expert_flags": ""})
+    assert note and "distance 0.05" in note and "raise MASTER_MAX_DISTANCE to 0.05" in note, note
+
+
+@pytest.mark.parametrize("version", [None, (0, 11, 2), (0, 13, 0)])
+def test_fix_m1_an_unknown_version_records_the_distance_asked(monkeypatch, version):
+    """m1: a cjxl whose version probe fails is not taken as 0.12+ for the
+    RECORD (a 0.11 run at 0.02 recorded d=0.05); it still is for a judgement
+    (a TIFF is never deleted on a guess)."""
+    rec = _load("jxl_recompressor")
+    c = rec._common
+    _fake_version(monkeypatch, rec, version)
+    want = {None: (0.02, 0.01), (0, 11, 2): (0.02, 0.01), (0, 13, 0): (0.05, 0.05)}[version]
+    assert c._effective_distance("cjxl", 0.02) == want[0]
+    assert c._effective_distance("cjxl", 0.005) == (want[1] if version else 0.005)
+    assert c._effective_distance("cjxl", 0) == 0
+    assert c._min_effective_distance("cjxl") == (0.01 if version == (0, 11, 2) else 0.05)
+    monkeypatch.setattr(rec, "CJXL_DISTANCE", 0.02)
+    monkeypatch.setattr(rec, "CJXL_EFFORT", 7)
+    record = rec._next_record("", "", "")
+    assert record.endswith(f"cjxl d={want[0]:g} e=7"), record
+
+
+@needs_tools
+def test_fix_b1_m1_a_real_run_under_a_low_limit(tmp_path):
+    """A real encode at --distance 0.01 with MASTER_MAX_DISTANCE 0.03 and a
+    delete: with the installed cjxl 0.12+ the TIFF is kept and the advice
+    is --distance 0 or a higher limit; with its version probe failing the
+    record keeps d=0.01 (the distance asked) and the TIFF is kept all the
+    same (judged at the cautious 0.05), the advice saying why."""
+    launcher = tmp_path / "launch_num.py"
+    launcher.write_text(_NUMBER_LAUNCHER, encoding="utf-8")
+    floor = _floor_text()
+    for unknown in (False, True):
+        d = tmp_path / f"{HOSTILE} {int(unknown)}"
+        tif = _tiff(d / NAME)
+        settings = {"MASTER_MAX_DISTANCE": 0.03, "_unknown_version": unknown}
+        rc, out = _run(tmp_path, None, json.dumps(settings), d, "--mode", "8",
+                       "--distance", "0.01", "--effort", "1", "--no-preflight",
+                       "--delete-source", "--delete-confirm-off", launcher=launcher)
+        assert rc == 0, out[-3000:]
+        master = d / (Path(NAME).stem + ".jxl")
+        assert master.exists(), out[-3000:]
+        hist = _history(master)
+        recorded = "0.01" if unknown else floor
+        assert any(h.endswith(f"cjxl d={recorded} e=1") for h in hist), hist
+        flat = _flat(out)
+        if unknown or floor == "0.05":
+            assert tif.exists(), out[-3000:]
+            assert "--distance 0 (lossless)" in flat, out[-3000:]
+            assert "at distance 0.03 or lower" not in flat, out[-3000:]
+        if unknown:
+            assert "could not be read" in flat, out[-3000:]

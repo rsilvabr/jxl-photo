@@ -132,7 +132,7 @@ def test_nondry_run_still_gets_the_clamp_warning(monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "_min_effective_distance",
                         lambda exe: probed.append(exe) or 0.05)
     monkeypatch.setattr(tr, "_warn_distance_clamp",
-                        lambda d, floor: clamped.append((d, floor)))
+                        lambda d, floor, **k: clamped.append((d, floor)))
     monkeypatch.setattr(tr.subprocess, "run", lambda *a, **k: _FakeRun())
     monkeypatch.setattr(tr, "process_group_convert",
                         lambda *a, **k: ([], set()))
@@ -148,7 +148,7 @@ def test_nondry_auto_still_gets_the_clamp_warning(monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "_min_effective_distance",
                         lambda exe: probed.append(exe) or 0.05)
     monkeypatch.setattr(tr, "_warn_distance_clamp",
-                        lambda d, floor: clamped.append((d, floor)))
+                        lambda d, floor, **k: clamped.append((d, floor)))
     monkeypatch.setattr(tr.subprocess, "run", lambda *a, **k: _FakeRun())
     monkeypatch.setattr(tr, "process_group_transcode",
                         lambda *a, **k: [])

@@ -6038,11 +6038,14 @@ def _jxl_orientation(g, jxl_path):
     return o if o is not None else g._header_orientation(jxl_path)
 
 
-def _warn_distance_clamp(g, distance, floor: float = _MIN_EFFECTIVE_DISTANCE) -> None:
+def _warn_distance_clamp(g, distance, floor: float = _MIN_EFFECTIVE_DISTANCE,
+                         known: bool = True) -> None:
     """Say so when a requested distance buys nothing.
 
     `floor` is the installed cjxl's lossy floor (_min_effective_distance):
-    0.05 from libjxl 0.12 on, 0.01 before it.
+    0.05 from libjxl 0.12 on, 0.01 before it. `known` False: the cjxl's
+    version could not be read (the floor is then the cautious 0.05 and the
+    encode record keeps the distance asked, _effective_distance).
 
     Call AFTER setup_logger(): on the module-level logger a warning falls
     through to logging.lastResort — unformatted on stderr, never in the log
@@ -6053,22 +6056,47 @@ def _warn_distance_clamp(g, distance, floor: float = _MIN_EFFECTIVE_DISTANCE) ->
     except (TypeError, ValueError):
         return
     if 0 < d < floor:
-        g.logger.warning(
-            f"--distance {d} behaves exactly like {floor}: this cjxl "
-            f"clamps every lossy distance below that to the same output, and "
-            f"the file's encode record says {floor}. "
-            f"Use --distance 0 for true lossless.")
+        g.logger.warning(_distance_clamp_text(f"--distance {d}", d, floor, known)
+                         + " Use --distance 0 for true lossless.")
+
+
+def _distance_clamp_text(what: str, d, floor: float, known: bool = True) -> str:
+    """The sentence of a clamp warning (`what` = "--distance 0.01",
+    "SCAN_DISTANCE 0.01", ...) — pure. With the cjxl's version unknown it
+    says what is not known, and that the record keeps the distance asked."""
+    if known:
+        return (f"{what} behaves exactly like {floor}: this cjxl clamps every lossy "
+                f"distance below that to the same output, and the file's encode record "
+                f"says {floor}.")
+    return (f"{what} behaves exactly like {floor} if this cjxl is libjxl 0.12 or newer "
+            f"(its version could not be read): such a cjxl clamps every lossy distance "
+            f"below that to the same output. The file's encode record keeps {d:g}, the "
+            f"distance asked.")
 
 
 def _min_effective_distance(exe: str) -> float:
-    """The lossy distance floor of the cjxl that `exe` names.
+    """The lossy distance floor of the cjxl that `exe` names, for a
+    JUDGEMENT: 0.05 from libjxl 0.12 on, 0.01 before it.
 
-    0.05 from libjxl 0.12 on, 0.01 before it. An unknown version reads as the
-    current behaviour (0.05): the only consequence is a warning that may be
-    one version too cautious, never a skipped encode.
+    An unknown version reads as 0.05, the cautious floor, wherever a
+    judgement takes it: the clamp warnings, the preflight estimate, the
+    recompressor's classification, and MASTER_MAX_DISTANCE (a distance
+    judged 0.05 is kept under a lower limit: a TIFF is never deleted on a
+    guess). Never for the encode RECORD: _effective_distance writes the
+    distance asked when the version is unknown (round 125's check, m1: a
+    cjxl 0.11 run at 0.01 recorded d=0.05).
     """
+    floor = _known_distance_floor(exe)
+    return _MIN_EFFECTIVE_DISTANCE if floor is None else floor
+
+
+def _known_distance_floor(exe: str):
+    """The floor of the cjxl that `exe` names when its version is KNOWN
+    (0.05 from libjxl 0.12 on, 0.01 before), else None: cannot tell."""
     v = _tool_version(exe)
-    if v is not None and v[:2] < (0, 12):
+    if v is None:
+        return None
+    if v[:2] < (0, 12):
         return _MIN_EFFECTIVE_DISTANCE_PRE_012
     return _MIN_EFFECTIVE_DISTANCE
 
@@ -6076,22 +6104,39 @@ def _min_effective_distance(exe: str) -> float:
 def _effective_distance(exe: str, distance):
     """The distance the cjxl that `exe` names really encodes at, for the
     encode record (round 125, the owner's note of 2026-12-14): a lossy
-    distance below its floor (_min_effective_distance: 0.05 from libjxl 0.12
-    on, 0.01 before) is that floor -- cjxl clamps it to the same output, and
-    a record saying `d=0.01` was read by another cjxl's floor as a master it
-    is not. 0 (lossless) and every distance at or above the floor come back
-    as they were given (the same text in the record); anything that is not a
-    number too. Only the entry this encode appends: an older entry of a
-    chain is never rewritten."""
+    distance below its floor (0.05 from libjxl 0.12 on, 0.01 before) is that
+    floor -- cjxl clamps it to the same output, and a record saying `d=0.01`
+    was read by another cjxl's floor as a master it is not. 0 (lossless) and
+    every distance at or above the floor come back as they were given (the
+    same text in the record); anything that is not a number too. A cjxl
+    whose version cannot be read gives the distance asked: the record never
+    holds a guessed floor (round 125's check, m1). Only the entry this encode
+    appends: an older entry of a chain is never rewritten."""
     try:
         d = float(distance)
     except (TypeError, ValueError):
         return distance
     if d > 0:
+        floor = _known_distance_floor(exe)
+        if floor is not None and d < floor:
+            return floor
+    return distance
+
+
+def _judged_distance(exe: str, distance) -> float:
+    """A distance as MASTER_MAX_DISTANCE compares it (round 125's check, B1):
+    a lossy one below the cjxl's floor -- the CAUTIOUS floor,
+    _min_effective_distance: an unknown version is 0.05 -- is that floor, so
+    a record of the same encode gives the same answer whether it names the
+    distance asked (`d=0.01`, v2.31.1 and earlier, or a cjxl of unknown
+    version) or the one encoded (`d=0.05`). 0 stays 0. Pure but for the
+    version probe; `distance` must be a number."""
+    d = float(distance)
+    if d > 0:
         floor = _min_effective_distance(exe)
         if d < floor:
             return floor
-    return distance
+    return d
 
 
 def _tool_at_least(exe: str, major: int, minor: int) -> bool:

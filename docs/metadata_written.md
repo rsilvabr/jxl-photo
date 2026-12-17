@@ -167,7 +167,8 @@ recompressor counts it as one generation of unknown distance. The distance is
 the one cjxl really encoded at: a lossy distance below what the installed
 cjxl can encode is recorded as that floor (`--distance 0.01` is `d=0.05` with
 libjxl 0.12 or newer, which encodes both the same; libjxl 0.11 encodes down to
-0.01); an older entry is never rewritten
+0.01; a cjxl whose version cannot be read: the distance asked); an older
+entry is never rewritten
 ([known issues](known_issues.md)). The distance is
 written in fixed notation (`d=0.00001`; an older `d=1e-05` is still read). An
 entry is only ever a whole `|` segment: a caption "cjxl d=1 e=7 was my export

@@ -1129,6 +1129,7 @@ _MIN_EFFECTIVE_DISTANCE_PRE_012 = _common._MIN_EFFECTIVE_DISTANCE_PRE_012
 
 
 _min_effective_distance = _common._min_effective_distance
+_known_distance_floor = _common._known_distance_floor
 _effective_distance = _common._effective_distance
 
 
@@ -6792,7 +6793,8 @@ def _configure_run(parser, args):
     # zeroing lives here. Without it a second in-process run showed [N+1/total].
     _counter["done"] = 0
     _floor = _min_effective_distance(_get_cjxl_cmd() or "cjxl")
-    _warn_distance_clamp(CJXL_DISTANCE, _floor)
+    _warn_distance_clamp(CJXL_DISTANCE, _floor,
+                         known=_known_distance_floor(_get_cjxl_cmd() or "cjxl") is not None)
 
     if DERIVATIVE:
         # The buffering cjxl actually receives: below 0.12 the flag is dropped.

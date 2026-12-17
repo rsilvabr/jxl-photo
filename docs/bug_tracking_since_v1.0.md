@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1020.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1022.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1019 (6) |
+| [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
 | [Round-122/123 — counters, fail-open leftovers and a PNG's chunks](#round-122123--counters-fail-open-leftovers-and-a-pngs-chunks-2026-12-09) | 2026-12-09 | v2.31.1-dev23 (not published), v2.31.1 | #978–#994 (17) |
 | [Round-121 — the transcoder writes EXIF and XMP as stored](#round-121--the-transcoder-writes-exif-and-xmp-as-stored-2026-12-09) | 2026-12-09 | v2.31.1-dev22 (not published), v2.31.1 | #972–#977 (6) |
@@ -148,9 +148,11 @@ were never tagged and never shipped.
 The fixes of a review of rounds 113–124 read as one change
 (`AI_tools/jxl-photo/261217_whole_series_review.md`: its blocker B1 with S2,
 its minors m2–m4; m1 was AGENTS.md only) and two notes of the owner
-(2026-12-14: the distance record, the derivative advice). Pinned by
-`tests/test_crossfix_r125_review_fixes.py` (hostile folders, real codecs),
-whose tests that change behaviour fail on v2.31.1.
+(2026-12-14: the distance record, the derivative advice); then the two
+findings of its check (#1020, #1021), fixed before the version ran
+anywhere. Pinned by `tests/test_crossfix_r125_review_fixes.py` (hostile
+folders, real codecs), whose tests that change behaviour fail on v2.31.1,
+and those of the fix pass on its first build.
 
 | # | Bug | Script | Status |
 |---|---|---|---|
@@ -160,6 +162,8 @@ whose tests that change behaviour fail on v2.31.1.
 | 1017 | m4 of the review: `Metadata left out` said "over the tag box's limit" for Photoshop layers, DNG private data or Photoshop resources, which are not carried for reasons of their own. Each has its reason now (`_REPORTED`, an exact rule per tag). v2.31.1 only. | jxl_photo_common.py | Fixed |
 | 1018 | The owner's note of 2026-12-14: with libjxl 0.12 or newer, `--distance 0.01` encodes exactly as 0.05 (the run said so), but the encode record said `cjxl d=0.01`. The encoder, the recompressor and the JPEG transcoder now record the distance cjxl really encodes at (`_effective_distance`: below the installed cjxl's floor, the floor; 0 and every distance at or above it as given; an older entry is never rewritten), and `MASTER_MAX_DISTANCE` compares a page this run writes by the same distance. Present since the record exists with libjxl 0.12 ([known issues](known_issues.md)). | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_recompressor.py, jxl_jpeg_transcoder.py | Fixed |
 | 1019 | The owner's note of 2026-12-14: a derivative of a JPEG archive (jbrd box) under the default policy got NO derivative, and the warning advised `--on-downgrade` / `--on-regeneration` / `--on-unknown`; what writes it is `--jbrd-policy convert`. The warning now groups the files by the options that write them, each with its reason; the wizard ends a run that wrote nothing and skipped every file with a line that says so, not "Conversion completed successfully!". | jxl_recompressor.py, jxl_photo.py | Fixed |
+| 1020 | B1 of round 125's check: with #1018, `MASTER_MAX_DISTANCE` judged a page this run writes by the distance cjxl encodes it at, but an existing master by the distance its record NAMES: with libjxl 0.12 or newer and a limit below 0.05, a master v2.31.1 wrote at `--distance 0.01` (record `d=0.01`) let `--delete-skipped` delete its TIFF while the master of the same encode written now (`d=0.05`) kept it, and the KEEP lines advised "encode at distance 0.03 or lower" to a run that was at 0.01. A recorded distance now goes through the same floor (`_judged_distance`: the installed cjxl's, 0.05 when its version is unknown), so both get one answer, and when the limit is below the floor the start warning, the KEEP lines, the summary and the wizard's note say that only `--distance 0` meets it, or to raise the limit to the floor. Never published: the first build of v2.31.2-dev1 only. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_photo.py | Fixed |
+| 1021 | m1 of round 125's check: with #1018, a cjxl whose version probe failed (a timeout under load) was taken as libjxl 0.12 or newer for the record too, so a libjxl 0.11 run at 0.01-0.04 recorded `d=0.05` for a real 0.01-0.04 encode. An unknown version now records the distance asked (`_effective_distance`, `_known_distance_floor`); the judgements keep the cautious 0.05 (a TIFF is never deleted on a guess), and the clamp warnings say the version could not be read. Never published: the first build of v2.31.2-dev1 only. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_recompressor.py, jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-124 — the metadata check decides (2026-12-09)
 

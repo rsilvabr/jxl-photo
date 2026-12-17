@@ -19,7 +19,11 @@ Per-release notes: [version_history.md](version_history.md) and the
   EXIF, XMP, IPTC or GPS: run the delete without `--strip`.
 - **A `MASTER_MAX_DISTANCE` set below 0.05** (with libjxl 0.12 or newer):
   a TIFF encoded at a distance below 0.05 is encoded at 0.05, its record
-  says so, and the TIFF is kept like any TIFF above the limit. The default
+  says so, and the TIFF is kept like any TIFF above the limit; so is the
+  TIFF of an existing master whose record names such a distance
+  (`d=0.01`: the same encode). With such a cjxl only `--distance 0`
+  (lossless) meets the limit, and the KEEP lines say so: to delete those
+  TIFFs, encode at 0 or raise `MASTER_MAX_DISTANCE` to 0.05. The default
   (0.1) is not concerned.
 
 ---

@@ -861,6 +861,7 @@ _MIN_EFFECTIVE_DISTANCE_PRE_012 = _common._MIN_EFFECTIVE_DISTANCE_PRE_012
 
 
 _min_effective_distance = _common._min_effective_distance
+_known_distance_floor = _common._known_distance_floor
 _effective_distance = _common._effective_distance
 
 
@@ -10028,7 +10029,8 @@ def cmd_convert(args, from_jxl: bool = True):
     # `cjxl --version`, so it is resolved only when the run really encodes.
     # Real runs warn exactly as before.
     if not args.dry_run:
-        _warn_distance_clamp(args.distance, _min_effective_distance("cjxl"))
+        _warn_distance_clamp(args.distance, _min_effective_distance("cjxl"),
+                             known=_known_distance_floor("cjxl") is not None)
 
     # Determine direction and set defaults
     if from_jxl:
@@ -10652,7 +10654,8 @@ def cmd_auto(args):
     # A dry run runs no subprocess (see cmd_convert): the clamp floor is
     # probed only on a real run.
     if not args.dry_run:
-        _warn_distance_clamp(args.distance, _min_effective_distance("cjxl"))
+        _warn_distance_clamp(args.distance, _min_effective_distance("cjxl"),
+                             known=_known_distance_floor("cjxl") is not None)
 
     # A stale staging checksums.md5 from a crashed previous run would leak
     # wrong entries into this run's destination folders — start clean. Skipped

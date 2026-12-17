@@ -59,11 +59,15 @@ the distances 0.02 to 0.04 were real and their records are right.
 exiftool -r -ext jxl -if "$HistoryParameters =~ /cjxl d=0\.0[1-4]\d* e=/" -p "$Directory/$FileName" "D:\Photos"
 ```
 
-**What to do:** nothing is needed. The recompressor already reads such a
-record as the floor of the cjxl it runs, and an existing derivative is not
-made again for it. Only a `MASTER_MAX_DISTANCE` set below 0.05 reads it as
-the distance it names. The entry stays as it is: a later encode appends its
-own entry and never rewrites an older one.
+**What to do:** nothing is needed. The recompressor reads such a record as
+the floor of the cjxl it runs, an existing derivative is not made again for
+it, and `MASTER_MAX_DISTANCE` judges it as the distance that cjxl encodes it
+at: an old `d=0.01` record and a new `d=0.05` one of the same encode get the
+same answer (under a limit below 0.05 with libjxl 0.12 or newer, both TIFFs
+are kept; v2.31.2-dev1's first build still read the old one as 0.01 and
+deleted its TIFF). The entry stays as it is: a later encode appends its own
+entry and never rewrites an older one. A cjxl whose version cannot be read
+gets no guessed floor in the record: the distance asked is written.
 
 ### A delete refused for an output an earlier version wrote: the check is cautious on purpose — v2.31.1
 

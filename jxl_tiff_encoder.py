@@ -3442,7 +3442,8 @@ def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_
     """
     args_lines = ["-overwrite_original"]
     # Round 125: the distance cjxl really encoded at (a lossy one below its
-    # floor is the floor), never the one asked for.
+    # floor is the floor), never the one asked for -- unless the cjxl's
+    # version cannot be read: then the distance asked, never a guess.
     _rec_d = _effective_distance(_get_cjxl_cmd() or "cjxl",
                                  CJXL_DISTANCE if distance is None else distance)
 
@@ -3906,11 +3907,48 @@ def _distance_for(tiff_path) -> float:
 
 
 def _encoded_distance_for(tiff_path) -> float:
-    """_distance_for as cjxl really encodes it (round 125: a lossy distance
-    below the installed cjxl's floor is the floor, as the master's record
-    says): what MASTER_MAX_DISTANCE compares, for a page this run writes
-    as for the record of a master already there."""
-    return float(_effective_distance(_get_cjxl_cmd() or "cjxl", _distance_for(tiff_path)))
+    """_distance_for as MASTER_MAX_DISTANCE judges it (round 125: a lossy
+    distance below the installed cjxl's floor is the floor, the cautious
+    0.05 when its version is unknown -- _judged_distance, the same rule as
+    for the record of a master already there)."""
+    return _judged_distance(_get_cjxl_cmd() or "cjxl", _distance_for(tiff_path))
+
+
+def _limit_judged(d) -> float:
+    """A RECORDED distance as MASTER_MAX_DISTANCE compares it (round 125's
+    check, B1): through the installed cjxl's floor, like a page this run
+    writes -- an old `d=0.01` record and a new `d=0.05` one of the same
+    encode give the same answer."""
+    return _judged_distance(_get_cjxl_cmd() or "cjxl", d)
+
+
+def _limit_fix(limit: float, again: bool = False, purpose: str = "to delete it") -> str:
+    """What deletes a TIFF MASTER_MAX_DISTANCE keeps (round 125's check, B1):
+    "encode at distance <limit> or lower", or, when no lossy distance of the
+    installed cjxl reaches the limit (0 < limit < its floor; an unknown
+    version is taken as 0.12+, the cautious floor), the two ways that work.
+    `again` = for a JXL already there (--overwrite); `purpose` = what it is
+    for ("to delete it", "" for none)."""
+    exe = _get_cjxl_cmd() or "cjxl"
+    floor = _min_effective_distance(exe)
+    enc = "encode it again with --overwrite" if again else "encode"
+    purpose = f" {purpose}" if purpose else ""
+    if 0 < limit < floor:
+        unknown = (", its version could not be read: taken as libjxl 0.12 or newer"
+                   if _known_distance_floor(exe) is None else "")
+        tail = f",{purpose}" if purpose else ""
+        return (f"{enc} at --distance 0 (lossless), or raise MASTER_MAX_DISTANCE to "
+                f"{floor:g}{tail} — no lossy distance of this cjxl is at or under "
+                f"{limit:g} (it encodes every distance below {floor:g} as {floor:g}{unknown})")
+    return f"{enc} at distance {limit:g} or lower{purpose}"
+
+
+def _recorded_text(d: float) -> str:
+    """'distance 0.05', or 'distance 0.01 (which this cjxl encodes as 0.05)'
+    when the record names a distance below the floor it is judged by."""
+    j = _limit_judged(d)
+    return (f"distance {d:g}" if j == d
+            else f"distance {d:g} (which this cjxl encodes as {j:g})")
 
 
 def _scan_distance_hint(tiff_path) -> str:
@@ -4397,7 +4435,10 @@ _MIN_EFFECTIVE_DISTANCE_PRE_012 = _common._MIN_EFFECTIVE_DISTANCE_PRE_012
 
 
 _min_effective_distance = _common._min_effective_distance
+_known_distance_floor = _common._known_distance_floor
 _effective_distance = _common._effective_distance
+_judged_distance = _common._judged_distance
+_distance_clamp_text = _common._distance_clamp_text
 
 # TIFF compression tag -> what tifffile needs to reproduce it. The crop must be
 # stored the way the source is, because the ratio's denominator is a TIFF size:
@@ -7193,11 +7234,13 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
     """{normcase(source): reason} for every source of these results whose JXL
     is not an archive under MASTER_MAX_DISTANCE (the owner's call,
     2026-11-28): a page this run writes is judged by the distance of its
-    TIFF's class (_distance_for), a skipped page — read only when
+    TIFF's class (_encoded_distance_for), a skipped page — read only when
     DELETE_SKIPPED and its provenance is proven (skip_proof) — by the
     highest distance its whole encode chain names
-    (_read_encode_distance_batch). A record that cannot be read, or does not
-    parse, keeps the TIFF; no record keeps it unless jxlinfo says the output
+    (_read_encode_distance_batch), both through the installed cjxl's floor
+    (_judged_distance: round 125's check, B1 -- an old `d=0.01` record and a
+    new `d=0.05` one of the same encode give the same answer). A record that
+    cannot be read, or does not parse, keeps the TIFF; no record keeps it unless jxlinfo says the output
     is lossless. Per TIFF, all or nothing. {} when the limit is off (None)."""
     limit = _master_limit()
     if limit is None:
@@ -7218,8 +7261,8 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
             if d > limit:
                 reasons[key] = (
                     f"encoded at distance {d:g}, above MASTER_MAX_DISTANCE {limit:g}: its "
-                    f"JXL is written, but it is not an archive of this TIFF — encode at "
-                    f"distance {limit:g} or lower to delete it")
+                    f"JXL is written, but it is not an archive of this TIFF — "
+                    f"{_limit_fix(limit)}")
                 continue
         for r in trs:
             if r[1] != "skipped" or str(r[2]) not in recorded:
@@ -7231,8 +7274,7 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
                     f"the encode record of its existing output {name} could not be read, "
                     f"or an entry of it does not parse, so its distance cannot be told "
                     f"(MASTER_MAX_DISTANCE {limit:g}) — run again once ExifTool reads the "
-                    f"folder, or encode it again with --overwrite at distance {limit:g} or "
-                    f"lower to delete it")
+                    f"folder, or {_limit_fix(limit, again=True)}")
                 break
             if d is None:
                 if _jxl_is_lossless(Path(r[2])) is True:
@@ -7240,15 +7282,13 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
                 reasons[key] = (
                     f"its existing output {name} carries no encode record and is not "
                     f"lossless, so its distance cannot be told (MASTER_MAX_DISTANCE "
-                    f"{limit:g}) — encode it again with --overwrite at distance {limit:g} "
-                    f"or lower to delete it")
+                    f"{limit:g}) — {_limit_fix(limit, again=True)}")
                 break
-            if d > limit:
+            if _limit_judged(d) > limit:
                 reasons[key] = (
-                    f"its existing output {name} was encoded at distance {d:g}, above "
+                    f"its existing output {name} was encoded at {_recorded_text(d)}, above "
                     f"MASTER_MAX_DISTANCE {limit:g}: it is not an archive of this TIFF — "
-                    f"encode it again with --overwrite at distance {limit:g} or lower to "
-                    f"delete it")
+                    f"{_limit_fix(limit, again=True)}")
                 break
     return reasons
 
@@ -7275,8 +7315,8 @@ def _log_master_limit_plan(all_items) -> None:
     logger.warning(
         f"MASTER_MAX_DISTANCE {limit:g}: {len(over)} of {total} TIFF(s) will be encoded above "
         f"it (distance {ds}). Their JXL is written, but --delete-source keeps those TIFFs: above "
-        f"that distance a JXL is not an archive of its TIFF. To delete them, encode at "
-        f"distance {limit:g} or lower."
+        f"that distance a JXL is not an archive of its TIFF. To delete them, "
+        f"{_limit_fix(limit, purpose='')}."
         + (" --verify-roundtrip checks their pages before they take their final name, as "
            "without --delete-source." if _VERIFY_ABOVE_LIMIT else ""))
 
@@ -8469,17 +8509,15 @@ def _configure_run(parser, args):
     # module-level logger these have no handler at all, so INFO lines vanish
     # and warnings go to raw stderr instead of the log file.
     _floor = _min_effective_distance(_get_cjxl_cmd() or "cjxl")
+    _known = _known_distance_floor(_get_cjxl_cmd() or "cjxl") is not None
     if args.distance is not None and 0 < args.distance < _floor:
         logger.warning(
-            f"--distance {args.distance} behaves exactly like "
-            f"{_floor}: this cjxl clamps every lossy distance below "
-            f"that to the same output, and the master's encode record says "
-            f"{_floor}. Use --distance 0 for true lossless.")
+            _distance_clamp_text(f"--distance {args.distance}", args.distance, _floor, _known)
+            + " Use --distance 0 for true lossless.")
     if SCAN_DISTANCE is not None and 0 < SCAN_DISTANCE < _floor:
         logger.warning(
-            f"SCAN_DISTANCE {SCAN_DISTANCE} behaves exactly like {_floor}: this "
-            f"cjxl clamps every lossy distance below that to the same output, and "
-            f"the master's encode record says {_floor}. Use 0 for true lossless.")
+            _distance_clamp_text(f"SCAN_DISTANCE {SCAN_DISTANCE}", SCAN_DISTANCE, _floor, _known)
+            + " Use 0 for true lossless.")
 
     # Sweep the EFFECTIVE staging dir — requiring --staging alongside made the
     # flag silently inert whenever staging came from the script setting (the
@@ -9589,8 +9627,9 @@ def main():
                 f"Kept above MASTER_MAX_DISTANCE {_master_limit():g}: "
                 f"{_master_limit_kept['count']} source TIFF(s) — their JXL is not an archive "
                 f"of the TIFF (encoded above that distance, or at a distance that cannot be "
-                f"told). The JXLs stay; to delete those TIFFs, encode them again at distance "
-                f"{_master_limit():g} or lower (--overwrite for the ones already encoded).")
+                f"told). The JXLs stay; to delete those TIFFs, "
+                f"{_limit_fix(_master_limit(), purpose='')} "
+                f"(--overwrite for the ones already encoded).")
 
     logger.info(f"Log: {log_file}")
 

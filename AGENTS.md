@@ -124,8 +124,14 @@
   (`_limit_check_fresh_pages`); a safety setting, in
   `_OVERLAY_SAFETY_SETTINGS` of the four; the JXL keeps `jxlphoto-src`/`srcsum`
   and is never a derivative; the wizard only notes it (`_master_limit_note`,
-  the child's setting, no literal); a page this run writes is compared by
-  the distance cjxl really encodes it at (`_encoded_distance_for`, round 125).
+  the child's setting, no literal, judged by the same floor,
+  `_child_distance_floor`); a page this run writes AND an existing master's
+  recorded distance are compared through the installed cjxl's floor
+  (`_judged_distance`, common: the cautious 0.05 when its version is
+  unknown; `_encoded_distance_for`, `_limit_judged`, round 125 and its
+  check's B1 -- `d=0.01` and `d=0.05` of one encode get one answer), and a
+  limit below that floor is said as such (`_limit_fix`: only `--distance 0`
+  meets it, or raise the limit).
   `--strip` / `STRIP_METADATA` with a delete is refused, exit 2, like the
   decoder's `--none` (round 125, B1, the owner's call; the wizard's "Strip
   metadata" conflicts with Delete originals, and `_metadata_gate_why` keeps
@@ -1165,7 +1171,10 @@ changes first.
   (`_fixed_distance`, A-039; `_DISTANCE_NUM` still reads `1e-05`). The entry
   an encode appends names the distance cjxl really encoded at
   (`_effective_distance`, common, round 125: a lossy distance below the
-  installed cjxl's floor -- 0.05 from 0.12, 0.01 before -- is the floor),
+  installed cjxl's floor -- 0.05 from 0.12, 0.01 before -- is the floor;
+  a cjxl whose version cannot be read records the distance asked,
+  `_known_distance_floor` None: never a guessed floor in a record, while
+  every judgement takes the cautious 0.05, `_min_effective_distance`),
   in the encoder, the recompressor and the transcoder; an older entry of a
   chain is never rewritten. Since
   2.31.1-dev10 the transcoder's lossy JPEG/PNG → JXL ends its entry with the

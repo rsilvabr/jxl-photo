@@ -199,7 +199,8 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 **Not published: a development version** (2026-12-18), tagged in git with
 no GitHub release and no exe. Every file it writes records `2.31.2-dev1` in
 its `xmpMM:History`. Round 125: the fixes of the review of rounds 113–124
-read as one change, and two notes of the owner (#1014–#1019):
+read as one change, two notes of the owner and its check's two findings
+(#1014–#1021):
 
 - `--strip` (or `STRIP_METADATA = True`) with `--delete-source` is refused
   by the encoder (exit 2), as the decoder refuses `--none --delete-source`:
@@ -216,7 +217,10 @@ read as one change, and two notes of the owner (#1014–#1019):
 - The encode record names the distance cjxl really encoded at: with libjxl
   0.12 or newer, `--distance 0.01` is recorded `d=0.05`, which is what cjxl
   encodes ([known issues](known_issues.md)); `MASTER_MAX_DISTANCE` compares
-  the same distance (#1018).
+  the same distance (#1018), for an existing master's record too: `d=0.01`
+  and `d=0.05` of one encode get one answer, and below the floor the log
+  says that only `--distance 0` meets the limit (#1020). A cjxl whose
+  version cannot be read gets no guessed floor in the record (#1021).
 - A derivative run's "got NO derivative" names the option that writes each
   file (`--jbrd-policy convert` for a JPEG archive); the wizard ends a run
   that skipped every file with a line that says so (#1019).

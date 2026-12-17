@@ -3432,6 +3432,18 @@ def _eight_bit_effective(value, up_to, distance):
     return float(value)
 
 
+def _child_distance_floor() -> Optional[float]:
+    """The installed cjxl's lossy floor as the encoder judges
+    MASTER_MAX_DISTANCE with it (its _min_effective_distance: 0.05 from libjxl
+    0.12, 0.01 before, 0.05 when the version cannot be read). None when the
+    encoder cannot be imported: the distances are then compared as given."""
+    try:
+        mod = importlib.import_module('jxl_tiff_encoder')
+        return float(mod._min_effective_distance(mod._get_cjxl_cmd() or "cjxl"))
+    except Exception:
+        return None
+
+
 def _master_limit_note(workflow) -> Optional[str]:
     """The note printed before the HHMM token of a TIFF → JXL deleting run:
     which classes of TIFF this run encodes above the encoder's
@@ -3465,14 +3477,25 @@ def _master_limit_note(workflow) -> Optional[str]:
         eight = _eight_bit_effective(eb, up_to, d)
     except (TypeError, ValueError):
         return None
-    over = [f"{label} (distance {v:g})"
+    # As the encoder judges it (round 125's check, B1): a lossy distance below
+    # the installed cjxl's floor is encoded AT the floor.
+    floor = _child_distance_floor()
+
+    def judged(v):
+        return floor if floor is not None and 0 < v < floor else v
+
+    over = [f"{label} (distance {judged(v):g})"
             for label, v in (("TIFFs", d), ("film scans", scan), ("8-bit TIFFs", eight))
-            if v > limit]
+            if judged(v) > limit]
     if not over:
         return None
+    below_floor = (f" This cjxl encodes every lossy distance below {floor:g} as {floor:g}: "
+                   f"only distance 0 (lossless) is at or under {limit:g}, or raise "
+                   f"MASTER_MAX_DISTANCE to {floor:g}."
+                   if floor is not None and 0 < limit < floor else "")
     return (f"Note: a TIFF encoded above distance {limit:g} is not deleted "
             f"(MASTER_MAX_DISTANCE in jxl_tiff_encoder.py): {', '.join(over)}. "
-            f"Its JXL is written and the TIFF stays.")
+            f"Its JXL is written and the TIFF stays.{below_floor}")
 
 
 def _mode_title(mode, marker: Optional[str] = None) -> str:
