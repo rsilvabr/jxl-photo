@@ -2645,6 +2645,46 @@ def _set_failed_output_aside(*a, **k): return _common._set_failed_output_aside(_
 def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
 def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 def _configure_sending(*a, **k): return _common._configure_sending(_G, *a, **k)
+def _note_failure_class(*a, **k): return _common._note_failure_class(_G, *a, **k)
+_NPFailure, _NPValueFailure = _common._NPFailure, _common._NPValueFailure
+
+
+def _note_refused(refused) -> None:
+    """Round 127 fix pass 2 (B1 of its check): each refusal of the overwrite
+    guard is H where it is decided, never read from words (an output named
+    after the photo holds its name)."""
+    for _s, _o, _w in refused or ():
+        _note_not_perfect(_s, NP_SAFETY, f"refused: output {_o} already exists and {_w}",
+                          output=_o, action="not converted (error)")
+
+
+def _note_encode_failure(src_path, exc, output) -> None:
+    """Round 127 fix pass 2 (B1 of its check): the list's class of an encode
+    error from what the run knows, never from the words of its message: the
+    class it was raised with (damaged, not transcodable losslessly, a
+    metadata mismatch), else a file that is neither a JPEG nor a PNG by its
+    content (a WebP named .jpg: not supported), else a JPEG or PNG the
+    damage check finds damaged (a cut JPEG on the lossless route). Anything
+    else is left to the words: G or H only. Never raises."""
+    try:
+        if getattr(exc, "np_class", None) is not None or isinstance(exc, _MetadataMismatch):
+            _note_failure_class(src_path, exc, output=output)
+            return
+        if Path(src_path).suffix.lower() in JXL_EXTS:
+            return
+        with open(src_path, "rb") as f:
+            head = f.read(8)
+        if head[:2] != b"\xff\xd8" and head[:8] != _PNG_SIGNATURE:
+            _note_not_perfect(src_path, NP_UNSUPPORTED, f"{exc} (not a JPEG or PNG by its "
+                              f"content)", output=output, action="not converted (error)")
+            return
+        _damage = _image_damage(src_path)
+        if _damage:
+            _note_not_perfect(src_path, NP_DAMAGED, f"{exc} (the image is damaged or cut "
+                              f"short: {_damage})", output=output,
+                              action="not converted (error)")
+    except Exception:
+        pass
 def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, **k)
 def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
@@ -3370,7 +3410,8 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
                 "(locked by another program, or gone?) — cannot tell whether it is a "
                 "lossless archive")
         if not _jb:
-            raise RuntimeError(
+            raise _NPFailure(
+                NP_UNSUPPORTED,
                 "cjxl did not transcode it losslessly: the JXL has no jbrd box, so "
                 "the file could not be rebuilt from it (not a JPEG cjxl can "
                 "transcode — another format named .jpg?). --force-convert "
@@ -3436,6 +3477,7 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
         except OSError:
             _need = 0
         _abort_if_disk_full(write_path.parent, _need)
+        _note_encode_failure(src_path, e, final_path)   # round 127 fix pass 2 (B1)
         return (str(src_path), "error", str(e), None)
 
 def decode_one_transcode(jxl_path: Path, write_path: Path, final_path: Path,
@@ -5884,6 +5926,7 @@ def cmd_transcode(args, auto_decode: bool = False):
     # Which files actually failed, for the wrapper's end-of-run FAILURES list.
     failed_files = [(str(_s), f"refused: output {_o} already exists and {_w}")
                     for _s, _o, _w in _refused]
+    _note_refused(_refused)                 # round 127 fix pass 2 (B1)
     # ONE pool for the whole run: feeding it folder by folder meant a folder
     # with fewer files than --workers could never fill it, and every folder
     # boundary drained it. The staging move is still per-folder and still in
@@ -6158,7 +6201,7 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
                 _lead = ("the image cannot be proven whole"
                          if _damage.startswith(_JPEG_UNPROVEN)
                          else "the image is damaged or cut short")
-                raise RuntimeError(f"{_lead} ({_damage}) -- not converted")
+                raise _NPFailure(NP_DAMAGED, f"{_lead} ({_damage}) -- not converted")
 
         output_dirty = True
         r = _run_captured(cmd, CODEC_TIMEOUT)
@@ -6168,8 +6211,8 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         # "Corrupt JPEG data"): the picture read was not the file's whole.
         _said = _codec_damage_warning(r.stderr) if _pixel_encode else None
         if _said:
-            raise RuntimeError(f"the image is damaged or cut short (cjxl: {_said}) -- "
-                               f"not converted")
+            raise _NPFailure(NP_DAMAGED, f"the image is damaged or cut short (cjxl: "
+                                         f"{_said}) -- not converted")
 
         src_md5 = md5_of_file(src_path) if STORE_MD5 else None
         # Preserve EXIF/XMP/IPTC metadata that cjxl may drop in lossy mode —
@@ -6324,6 +6367,7 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         except OSError:
             _need = 0
         _abort_if_disk_full(write_path.parent, _need)
+        _note_encode_failure(src_path, e, final_path)   # round 127 fix pass 2 (B1)
         return (str(src_path), "error", str(e), None)
 
 
@@ -10592,6 +10636,7 @@ def cmd_convert(args, from_jxl: bool = True):
     # Which files actually failed, for the wrapper's end-of-run FAILURES list.
     failed_files = [(str(_s), f"refused: output {_o} already exists and {_w}")
                     for _s, _o, _w in _refused]
+    _note_refused(_refused)                 # round 127 fix pass 2 (B1)
     # ONE pool for the whole run (see process_group_convert): the per-folder
     # loop this replaces could never fill the pool from a small folder and
     # drained it at every boundary.
@@ -11573,6 +11618,7 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
     # subtracted the refusals from the progress total, so an auto run that
     # refused EVERY file exited 0 with an empty failure list: a scheduled job
     # saw a clean run and only the log said otherwise.
+    _note_refused(_refused)                 # round 127 fix pass 2 (B1)
     _refused_tally = {
         "ok": 0, "err": len(_refused), "skipped": 0, "aborted": 0, "overwritten": 0,
         "failures": [(str(_s), f"refused: output {_o} already exists and {_w}")

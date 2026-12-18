@@ -4549,12 +4549,21 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
         on.discard("delete_skipped")
     # Round 127 fix pass (m3 of its check): a per-class "send" (or a choice
     # that sends) typed in the expert flags sends originals too.
-    if (_flags_ns is not None and ctx.direction in ("tiff2jxl", "jpeg2jxl")
-            and (getattr(_flags_ns, 'on_imperfect', None) in ('complete', 'all')
-                 or 'send' in (getattr(_flags_ns, 'on_left_out', None),
-                               getattr(_flags_ns, 'on_content_out', None),
-                               getattr(_flags_ns, 'on_failed', None)))):
-        flag_on.add("on_imperfect")
+    # Fix pass 2 (m2 of its check): only when the run really sends something
+    # (`--on-imperfect complete --on-content-out list --on-failed list`
+    # sends nothing, and the script runs it).
+    if ctx.direction in ("tiff2jxl", "jpeg2jxl"):
+        _ns = _flags_ns
+        _choice = (getattr(_ns, 'on_imperfect', None) if _ns is not None else None) or (
+            adv.get('on_imperfect') if "on_imperfect" in on else None) or "list"
+        _sends = _common._send_classes(
+            _choice, *[getattr(_ns, k, None) if _ns is not None else None
+                       for k in ('on_left_out', 'on_content_out', 'on_failed')])
+        if _sends:
+            flag_on.add("on_imperfect")
+        else:
+            on.discard("on_imperfect")
+            flag_on.discard("on_imperfect")
     # Round 127: sending originals with the overwrite guard off is refused
     # by the scripts (exit 2): said here first, before the HHMM.
     if "on_imperfect" in on | flag_on and (adv.get('overwrite_guard') is False

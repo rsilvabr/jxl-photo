@@ -4030,33 +4030,38 @@ def _note_kept(g, source, cls, reason, output=None) -> None:
         pass
 
 
-# What a delete gate's KEEP line says about the class (_keep_class): the first
-# pattern that matches, else "safety_gate" (a gate kept a sound photo).
+# What a delete gate's KEEP line says about the class (_keep_class), read from
+# words. Round 127 fix pass 2 (B1 of its check): words never give a class
+# that sends an original (A to F): a photo named "damaged.tif" or a page
+# output "damaged_page1.jxl" turned a safety refusal into "damaged", which
+# is sent. A class that sends comes only from where the finding is made
+# (_note_not_perfect with its class, _NPFailure); words give G (the
+# environment) or H (a safety rule), never anything else.
 _NP_KEEP_RULES = (
-    (NP_ENVIRONMENT, re.compile(r"interrupted|could not delete|flushed|cannot be looked at"
-                                r"|never left staging|final output missing|integrity check|"
+    (NP_ENVIRONMENT, re.compile(r"\b(?:interrupted|could not delete|flushed|cannot be looked "
+                                r"at|never left staging|final output missing|integrity check|"
                                 r"source changed|could not be read|check itself failed|"
-                                r"marks could not be read", re.I)),
-    (NP_UNEXPECTED, re.compile(r"metadata unexpected|unexpected difference", re.I)),
-    (NP_PICTURE, re.compile(r"gain map|Motion Photo|after its picture|pages? (?:were|was) "
-                            r"discarded|layers|SubIFD|picture content", re.I)),
-    (NP_PIXELS, re.compile(r"not this picture|could not be compared|PSNR|round-trip|"
-                           r"reconstruct_jpeg does not reproduce|bit-exact recovery|"
-                           r"not the picture", re.I)),
-    (NP_UNSUPPORTED, re.compile(r"floating-point|float samples|animation|\d+-bit samples|"
-                                r"extra channels", re.I)),
-    (NP_METADATA, re.compile(r"metadata|holds |chunk|segment|Not carried|does not hold|"
-                             r"leaves .* out", re.I)),
+                                r"marks could not be read)\b", re.I)),
+    (NP_SAFETY, re.compile(r"\b(?:refus\w*|belongs to another|another source|provenance|"
+                           r"MASTER_MAX_DISTANCE|overwrite guard)\b", re.I)),
 )
 
 
-def _keep_class(reason) -> str:
-    """The class of a delete gate's KEEP reason -- pure."""
+def _keep_words_class(reason):
+    """G or H when a KEEP reason's words say so, else None -- pure. Never a
+    class that sends (B1 of round 127's second check)."""
     text = str(reason or "")
     for cls, rx in _NP_KEEP_RULES:
         if rx.search(text):
             return cls
-    return NP_SAFETY
+    return None
+
+
+def _keep_class(reason) -> str:
+    """The class of a delete gate's KEEP reason read from its words: G or H
+    only (a gate kept a sound photo: H unless the words say the environment)
+    -- pure."""
+    return _keep_words_class(reason) or NP_SAFETY
 
 
 def _np_reason_words(reason, *paths) -> str:
@@ -4102,9 +4107,22 @@ def _note_kept_line(g, source, line, output=None) -> None:
             # The decoder's "KEPT <n> source(s) | <name> | <reason>".
             parts = text.split(" | ")
             text = " | ".join(parts[2:]) if len(parts) > 2 else parts[-1]
-        # B3 of the round 127 check: the class from the reason's own words.
-        _note_kept(g, source, _keep_class(_np_reason_words(text, source, output)), text,
-                   output=output)
+        # B3 of the round 127 check: the class from the reason's own words,
+        # without the paths; fix pass 2 (B1): words give only G or H. A source
+        # the run has already classed (its finding recorded where it was
+        # made) keeps its classes and is marked kept; words add G or H only
+        # when they say so (they may only hold an original back).
+        words = _np_reason_words(text, source, output)
+        key = _np_key(source)
+        with _NOT_PERFECT_LOCK:
+            known = any(k == key for (k, _c) in g._NOT_PERFECT)
+        cls = _keep_words_class(words)
+        if known:
+            _note_kept(g, source, None, text, output=output)
+            if cls is not None:
+                _note_kept(g, source, cls, text, output=output)
+        else:
+            _note_kept(g, source, cls or NP_SAFETY, text, output=output)
     except Exception:
         pass
 
@@ -4127,32 +4145,68 @@ def _note_handled(g, pairs) -> None:
         pass
 
 
-# What an error's reason says about its class (_failure_class): the first
-# pattern that matches, else "environment" (a tool, the disk: run again).
+# What an error's reason says about its class (_failure_class), read from
+# words: since round 127's fix pass 2 (B1 of its check) only H (a safety
+# rule refused it) or G (anything else: a tool, the disk). A class that sends
+# an original (C to F) comes only from where the error is raised:
+# _NPFailure(cls, message) or _note_not_perfect with its class (the
+# encoder's and the transcoder's unsupported, damaged, pixel and metadata
+# errors, _note_failure_class).
 _NP_FAILURE_RULES = (
-    (NP_PIXELS, re.compile(r"round-trip|too far from the picture|\bPSNR\b|pixel check|"
-                           r"pixels (?:differ|do not match)|not this picture", re.I)),
-    (NP_UNEXPECTED, re.compile(r"metadata check|METADATA PARTIAL|METADATA COPY FAILED|"
-                               r"unexpected (?:metadata )?difference", re.I)),
-    (NP_DAMAGED, re.compile(r"damaged|cut short|truncated|corrupt|unreadable|no readable "
-                            r"pages|integrity record|outside the file|not converted\)",
-                            re.I)),
-    (NP_UNSUPPORTED, re.compile(r"not supported|unsupported|did not transcode it "
-                                r"losslessly|Getting pixel data failed|not a (?:JPEG|PNG|TIFF)"
-                                r"|samples? (?:format|bits)", re.I)),
-    (NP_SAFETY, re.compile(r"refus|belongs to another|another source|provenance|"
-                           r"MASTER_MAX_DISTANCE|overwrite guard", re.I)),
+    (NP_SAFETY, re.compile(r"\b(?:refus\w*|belongs to another|another source|provenance|"
+                           r"MASTER_MAX_DISTANCE|overwrite guard)\b", re.I)),
 )
 
 
 def _failure_class(reason) -> str:
-    """The class of an error (a failure the run already counted), from its
-    reason -- pure."""
+    """The class of an error the run counted that was not classed where it
+    was raised: H when its words say a safety rule refused it, else G --
+    pure. Never a class that sends."""
     text = str(reason or "")
     for cls, rx in _NP_FAILURE_RULES:
         if rx.search(text):
             return cls
     return NP_ENVIRONMENT
+
+
+class _NPFailure(RuntimeError):
+    """An error raised with the class of the list it belongs to (round 127
+    fix pass 2): the class where the finding is made, never read from the
+    words of a message that quotes a path."""
+
+    def __init__(self, np_class, message):
+        super().__init__(message)
+        self.np_class = np_class
+
+
+class _NPValueFailure(ValueError):
+    """_NPFailure for a check that raised ValueError (its callers catch it)."""
+
+    def __init__(self, np_class, message):
+        super().__init__(message)
+        self.np_class = np_class
+
+
+def _note_failure_class(g, source, exc, output=None) -> None:
+    """The error `exc` a conversion of `source` raised, on the list with the
+    class it was raised with (_NPFailure, _NPValueFailure; a metadata
+    mismatch is C). An exception without one is left to _np_entries (G or H
+    from its words). Never raises."""
+    try:
+        cls = getattr(exc, "np_class", None)
+        if cls is None and isinstance(exc, _MetadataMismatch):
+            cls = NP_UNEXPECTED
+        if cls in _NP_CLASSES:
+            _note_not_perfect(g, source, cls, str(exc), output=output,
+                              action="not converted (error)")
+    except Exception:
+        pass
+
+
+# The classes a finding of the run (not a word) gives a source whose
+# failure is then not classed again from its words.
+_NP_CODED = frozenset({NP_UNEXPECTED, NP_PIXELS, NP_DAMAGED, NP_UNSUPPORTED,
+                       NP_ENVIRONMENT, NP_SAFETY})
 
 
 def _np_entries(g, failures=(), unreadable=()) -> list:
@@ -4200,7 +4254,11 @@ def _np_entries(g, failures=(), unreadable=()) -> list:
         name, reason = (item if isinstance(item, (tuple, list)) and len(item) == 2
                         else (item, ""))
         # B3 of the round 127 check: never a word of the source's or the
-        # output's path ("Damaged negatives") for the class.
+        # output's path ("Damaged negatives") for the class; fix pass 2 (B1):
+        # an error already classed where it was raised is not classed again,
+        # and words give only G or H.
+        if any(k[0] == _np_key(name) and k[1] in _NP_CODED for k in items):
+            continue
         words = _np_reason_words(reason, name, handled.get(_np_key(name)))
         _add(_failure_class(words), name, reason, "not converted (error)")
     order = {c: i for i, c in enumerate(_NP_CLASSES)}
@@ -4655,10 +4713,22 @@ def _send_place_problem(g, source, output, dest):
         return "where a copy there would go cannot be told"
     try:
         inp = Path(os.path.abspath(str(args.input)))
-        if inp.is_file():
-            return None              # m6 (d): a single-file run never takes another file
-        root = inp
         dest_abs = Path(os.path.abspath(str(dest)))
+        want = output
+        probe = args
+        if inp.is_file():
+            # Fix pass 2 (m1 of its check): a single-file run follows the rule
+            # of a run over the file's folder in the same mode -- that later
+            # run must map the copy and the source to one output (mode 2: yes;
+            # modes 3 and 4: a folder inside the destination, never sent).
+            # Modes 4 and 5 write beside the file's folder: the run over the
+            # folder that holds both.
+            import copy as _copy
+            probe = _copy.copy(args)
+            probe.input = inp.parent.parent if args.mode in (4, 5) else inp.parent
+            root = probe.input
+        else:
+            root = inp
         if not _is_relative_to(dest_abs, root):
             return None                      # outside the tree: never a source
         if (args.mode in (0, 1)
@@ -4667,10 +4737,12 @@ def _send_place_problem(g, source, output, dest):
         with _logger_quiet(g):
             # The resolver's own warnings (mode 4's missing token) are about
             # this probe, not about a photo of the run.
-            other = plan(dest_abs, args)
+            other = plan(dest_abs, probe)
+            if probe is not args:
+                want = plan(Path(os.path.abspath(str(source))), probe)
     except Exception as e:
         return f"where a copy there would go cannot be told ({e})"
-    if other is None or _np_key(other) == _np_key(output):
+    if other is None or (want is not None and _np_key(other) == _np_key(want)):
         return None
     return (f"in mode {args.mode} a copy in {dest_abs.parent} would be taken again as a "
             f"photo and converted into {Path(str(other)).parent} (modes 2, 5, 6 and 7 can "
@@ -4688,12 +4760,13 @@ def _same_file(a, b):
         sa, sb = os.stat(str(a)), os.stat(str(b))
     except OSError:
         return None
-    if sa.st_ino and sb.st_ino:
-        return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
-    try:
-        return os.path.samefile(str(a), str(b))
-    except OSError:
+    # Fix pass 2 (B2 of its check): a spelling with no file id (0) or no
+    # volume cannot be told apart from another file: "cannot tell", never
+    # "two files" (os.path.samefile compared the zeros, and the source was
+    # deleted next to itself).
+    if not (sa.st_ino and sb.st_ino and sa.st_dev and sb.st_dev):
         return None
+    return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
 
 
 @contextlib.contextmanager
@@ -4786,6 +4859,11 @@ def _send_original(g, source, dest, move):
         if same:
             return "in_place", "the original is already in the destination folder"
         if not _same_file_bytes(source, dest):
+            older = (_script_get(g, "_SEND_STATE") or {}).get("older") or ()
+            if _np_key(dest) in older:
+                # The owner's m1 decision (round 127): left out of the run.
+                return "not_sent", (f"an older original is already there ({dest}; never "
+                                    f"overwritten nor removed)")
             return "not_sent", (f"another file named {dest.name} is already in "
                                 f"{dest.parent} (never overwritten)")
         if not move:
@@ -5015,18 +5093,48 @@ def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
     return removed
 
 
+def _has_provenance_mark(path):
+    """Does this TIFF, JPEG or PNG carry the toolkit's `jxlphoto-src` mark (a
+    decode or an export the toolkit wrote)? True, False, or None when it
+    cannot be told. Read in Python: a TIFF's XMP tag (700) of its first page
+    through tifffile (headers only), a JPEG's or PNG's first 4 MiB (their XMP
+    sits before the picture) -- the owner's m1 decision (round 127): only an
+    UNMARKED file at a sent place is an older original."""
+    try:
+        if Path(str(path)).suffix.lower() in (".tif", ".tiff"):
+            import tifffile
+            with tifffile.TiffFile(str(path)) as tf:
+                tag = tf.pages[0].tags.get(700) if tf.pages else None
+                data = tag.value if tag is not None else b""
+            if isinstance(data, str):
+                data = data.encode("utf-8", "replace")
+            return b"jxlphoto-src:" in bytes(data or b"")
+        with open(str(path), "rb") as f:
+            return b"jxlphoto-src:" in f.read(4 * 1024 * 1024)
+    except Exception:
+        return None
+
+
 def _sent_original_copies(g, pairs, read=True) -> dict:
     """{key of a source: (that source, the source it is a copy of)} for every
     source of `pairs` ((source, output)) that sits where ANOTHER source's
-    original is sent (_sent_place) and holds its bytes: an original sent
-    earlier, not a second photo. `read` False (the wizard's plan, which
-    reads no whole file, #652): the same size is taken for the same bytes;
-    the run itself compares the bytes (size + MD5). A file that cannot be
-    read is no copy: the duplicate abort then stops the run, as before."""
+    original is sent (_sent_place): an original sent earlier, not a second
+    photo. The same bytes (size + MD5): its copy (an INFO line). Other bytes
+    (the source re-saved since, or another photo of that name put there by
+    hand) and no `jxlphoto-src` mark: an OLDER original (the owner's m1
+    decision of round 127, option 2), left out too, with a WARNING naming
+    both files, and the photo is listed "not sent: an older original is
+    already there" (_SEND_STATE["older"]); it is never overwritten nor
+    removed. A file with the mark, or one whose bytes or mark cannot be
+    read, is not left out: the duplicate abort then stops the run, as
+    before. `read` False (the wizard's plan, which reads no whole file and
+    no mark, #652): any file at such a place is taken for an original sent
+    earlier."""
     keys = {}
     for s, _o in pairs:
         keys.setdefault(_np_key(s), s)
     found = {}
+    older = {}
     for s, o in pairs:
         if o is None or not _sends_this_kind(s, o):
             continue
@@ -5036,18 +5144,33 @@ def _sent_original_copies(g, pairs, read=True) -> dict:
         copy = keys[place]
         if _same_file(s, copy) is not False:
             continue                # one file under two spellings: never "a copy"
-        try:
-            same = (_same_file_bytes(s, copy) if read
-                    else os.path.getsize(s) == os.path.getsize(copy))
-        except OSError:
-            same = False
-        if same:
+        if not read:
             found[place] = (copy, s)
+            continue
+        try:
+            os.path.getsize(s), os.path.getsize(copy)
+        except OSError:
+            continue                # cannot be looked at: the abort decides
+        if _same_file_bytes(s, copy):
+            found[place] = (copy, s)
+        elif _has_provenance_mark(copy) is False:
+            found[place] = (copy, s)
+            older[place] = (copy, s)
     if read:
-        for copy, original in found.values():
-            g.logger.info(f"Left out: {copy} -- the original of {original} sent to its "
-                          f"destination folder earlier (the same bytes), not a photo of "
-                          f"its own")
+        for place, (copy, original) in found.items():
+            if place in older:
+                g.logger.warning(
+                    f"Left out: {copy} -- an older original of {original} (other bytes: "
+                    f"the photo was saved again since it was sent, or another file of that "
+                    f"name was put there). It is never overwritten nor removed; move or "
+                    f"delete it when it is no longer wanted")
+            else:
+                g.logger.info(f"Left out: {copy} -- the original of {original} sent to its "
+                              f"destination folder earlier (the same bytes), not a photo of "
+                              f"its own")
+        st = _script_get(g, "_SEND_STATE")
+        if older and st is not None:
+            st.setdefault("older", set()).update(older)
     return found
 
 

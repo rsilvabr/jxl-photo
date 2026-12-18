@@ -1091,3 +1091,179 @@ def test_m6_a_decode_says_nothing_and_a_single_file_in_mode_2_is_sent(tmp_path):
     rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", j, "--mode", "1", "--decode",
                    "--on-imperfect", "complete")
     assert "is COPIED into its JXL's folder" not in out
+
+
+# ============================================================ fix pass 2
+# B1: a class word in the photo's own name never makes H or G a class that sends.
+_CLASS_WORDS = ["damaged", "truncated", "corrupt", "unsupported", "PSNR scan",
+                "round-trip", "not supported", "cut short", "unreadable", "metadata check"]
+
+
+def test_f2_b1_words_never_give_a_class_that_sends():
+    enc = _load("jxl_tiff_encoder")
+    com = enc._common
+    sends = com._send_classes("all")
+    for w in _CLASS_WORDS:
+        src = Path(HOSTILE) / "in" / f"{w}.tif"
+        out = Path(HOSTILE) / "out" / f"{w}.jxl"
+        for reason in (f"refused: output {out.parent / (w + '_page1.jxl')} already exists",
+                       f"REFUSED to write 0123abcd_{w}_p0.jxl: it changed",
+                       f"MOVE FAILED: {w}_page1.jxl did not reach its folder cleanly",
+                       f"[Errno 28] No space left on device: '{out.parent}\\{'0' * 32}_{w}.jxl.tmp'",
+                       "the new JXL fails its own integrity record: its picture data could "
+                       "not be checked (cut short?)",
+                       f"cjxl: {w} {w}"):
+            enc._reset_not_perfect()
+            enc._note_handled([(src, out)])
+            got = com._np_entries(enc._G, failures=[(str(src), reason)])
+            assert not ({e["class"] for e in got} & sends), (w, reason, got)
+            enc._reset_not_perfect()
+            com._note_kept_line(enc._G, src, f" KEEP ({reason}) | {src.name}", output=out)
+            got = com._np_entries(enc._G)
+            assert not ({e["class"] for e in got} & sends), (w, reason, got)
+    enc._reset_not_perfect()
+
+
+def _tiff2(path, seed=1):
+    return _tiff(path, pages=2, seed=seed)
+
+
+@needs_tools
+@pytest.mark.parametrize("delete", [False, True])
+@pytest.mark.parametrize("word", ["damaged", "truncated", "unsupported"])
+def test_f2_b1_a_refused_page_of_a_photo_named_with_a_class_word_is_never_sent(
+        tmp_path, word, delete):
+    root = tmp_path / HOSTILE
+    inp = root / "in"
+    _tiff2(inp / f"{word}.tif")
+    out = root / "out"
+    out.mkdir(parents=True)
+    if delete:
+        # A markerless JXL at the page's name: the strict guard refuses.
+        shutil.copyfile(_foreign_jxl(tmp_path), out / f"{word}_page1.jxl")
+    else:
+        # A JXL of this toolkit whose marker names ANOTHER TIFF of that name,
+        # older than ours: the run would overwrite it, the guard refuses.
+        other = root / "other" / f"{word}.tif"
+        _tiff2(other, seed=9)
+        o_out = root / "other_out"
+        o_out.mkdir()
+        rc0, t0 = _run(tmp_path, "jxl_tiff_encoder.py", other.parent, o_out, "--mode", "0")
+        assert rc0 == 0, t0[-2000:]
+        shutil.copyfile(o_out / f"{word}_page1.jxl", out / f"{word}_page1.jxl")
+        old = time.time() - 3600
+        os.utime(out / f"{word}_page1.jxl", (old, old))
+    h = _md5(inp / f"{word}.tif")
+    args = [inp, out, "--mode", "0", "--on-imperfect", "complete", "--summary-json"]
+    if delete:
+        args += ["--delete-source", "--delete-confirm-off"]
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
+    s = _summary(text)
+    assert "REFUSING" in text or "refused" in text, text[-3000:]
+    assert {e["class"] for e in s["not_perfect"]} <= {"safety_gate", "environment"}, \
+        s["not_perfect"]
+    assert (inp / f"{word}.tif").exists() and _md5(inp / f"{word}.tif") == h
+    assert not (out / f"{word}.tif").exists()
+    assert "ORIGINAL" not in text.replace("ORIGINAL NOT SENT", "")
+
+
+# B2: a spelling with no file id is "cannot tell".
+def test_f2_b2_no_file_id_is_cannot_tell_and_nothing_is_deleted(tmp_path, monkeypatch):
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    a = tmp_path / HOSTILE / "in" / NAME
+    a.parent.mkdir(parents=True)
+    a.write_bytes(b"only copy " * 500)
+    b = tmp_path / HOSTILE / "noid" / NAME
+    b.parent.mkdir(parents=True)
+    b.write_bytes(b"only copy " * 500)              # same bytes, a "copy" seen without id
+    real = os.stat
+
+    class _NoId:
+        def __init__(self, st):
+            self._st = st
+
+        def __getattr__(self, k):
+            return 0 if k == "st_ino" else getattr(self._st, k)
+
+    def stat(p, *a, **k):
+        st = real(p, *a, **k)
+        return _NoId(st) if "noid" in str(p) else st
+
+    monkeypatch.setattr(com.os, "stat", stat)
+    assert com._same_file(a, b) is None
+    status, words = com._send_original(g, a, b, move=True)
+    assert status == "not_sent" and a.exists() and "cannot be told" in words
+    st0 = real(a)
+    assert com._send_delete_source(g, a, st0, b) and a.exists()
+
+
+# Minors.
+@needs_tools
+@pytest.mark.parametrize("mode", ["3", "4"])
+def test_f2_m1_a_single_file_run_in_modes_3_and_4_sends_nothing(tmp_path, mode):
+    folder = tmp_path / HOSTILE / "shoot_TIFF"
+    _cmyk(folder / "cmyk [1] 50%off.tif")
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", folder / "cmyk [1] 50%off.tif", "--mode",
+                    mode, "--on-imperfect", "complete", "--delete-source",
+                    "--delete-confirm-off", "--summary-json")
+    assert (folder / "cmyk [1] 50%off.tif").exists()
+    assert len(list((tmp_path / HOSTILE).rglob("*.tif"))) == 1, text[-3000:]
+    assert "would be taken again" in _summary(text)["not_perfect"][0]["action"]
+
+
+def test_f2_m2_typed_flags_that_send_nothing_are_not_refused(tmp_path, monkeypatch):
+    wp, menu = _menu(tmp_path, monkeypatch)
+    wf = _wf(adv={"overwrite_guard": False})
+    wf["expert_flags"] = "--on-imperfect complete --on-content-out list --on-failed list"
+    assert wp._registry_rule_problem(wf) is None
+    wf["expert_flags"] = "--on-imperfect complete --on-failed list"
+    assert "overwrite guard" in (wp._registry_rule_problem(wf) or "")
+
+
+# The owner's m1 (option 2): a photo saved again after its original was sent.
+@needs_tools
+@pytest.mark.parametrize("mode", ["2", "5", "6", "7"])
+def test_f2_owner_m1_an_older_original_never_stops_a_run(tmp_path, mode):
+    root = tmp_path / HOSTILE
+    sub = root / "_EXPORT" / "TIFF16" if mode in ("6", "7") else root / "shoot" / "TIFF"
+    _tiff(sub / "layers [1] 50%off.tif", extratags=_LAYERS, seed=2)
+    extra = ["--export-subfolder", "TIFF16"] if mode == "7" else []
+    args = [root, "--mode", mode, "--on-imperfect", "complete", *extra, "--summary-json"]
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
+    assert rc == 0, text[-3000:]
+    sent = [p for p in root.rglob("*.tif")
+            if p.name == "layers [1] 50%off.tif" and p.parent != sub]
+    assert len(sent) == 1, sent
+    old = _md5(sent[0])
+    jxl = sent[0].with_suffix(".jxl")
+    jxl_before = _md5(jxl)
+    time.sleep(1.1)
+    _tiff(sub / "layers [1] 50%off.tif", extratags=_LAYERS, seed=7)   # saved again
+    for _ in range(2):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
+        assert "Duplicate output destination" not in text and rc == 0, text[-3000:]
+        assert _md5(sent[0]) == old                     # never overwritten nor removed
+        acts = [e["action"] for e in _summary(text)["not_perfect"]]
+        if mode != "7":
+            assert "an older original of" in text
+            assert any("an older original is already there" in a for a in acts), acts
+        else:
+            # Mode 7 takes only its subfolder: the copy is never a source,
+            # and the send says another file is there.
+            assert any("never overwritten" in a for a in acts), acts
+    assert _md5(jxl) != jxl_before                       # the new version is converted
+
+
+@needs_tools
+def test_f2_owner_m1_another_photo_put_there_by_hand_is_left_out_and_kept(tmp_path):
+    root = tmp_path / HOSTILE
+    sub = root / "_EXPORT" / "TIFF16"
+    _tiff(sub / NAME, seed=1)
+    dst = root / "_EXPORT" / "16B_JXL"
+    _tiff(dst / NAME, seed=9)                            # another photo, same name
+    h = _md5(dst / NAME)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--summary-json")
+    assert rc == 0 and "Duplicate output destination" not in text, text[-3000:]
+    assert "an older original of" in text and _md5(dst / NAME) == h
+    assert (dst / Path(NAME).with_suffix(".jxl").name).exists()

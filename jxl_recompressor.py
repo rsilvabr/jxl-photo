@@ -4657,7 +4657,8 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
             ok, detail = _verify_roundtrip_jxl(jxl_path, write_path,
                                                src_distance, CJXL_DISTANCE)
             if not ok:
-                raise RuntimeError(f"round-trip verification failed: {detail}")
+                raise _common._NPFailure(NP_PIXELS, f"round-trip verification failed: "
+                                                    f"{detail}")
             logger.debug(f" >Round-trip verified ({detail})")
 
         overwritten = existed_before and not in_place
@@ -4685,6 +4686,8 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
         detail = str(e) or type(e).__name__
         _error_details[str(jxl_path)] = detail
         logger.error(f"[{n}/{total}] ERROR | {jxl_path.name} | {detail}")
+        # Round 127 fix pass 2 (B1): the list's class where it was raised.
+        _common._note_failure_class(_G, jxl_path, e, output=final_path)
         _abort_if_disk_full(write_path.parent if write_path is not None else jxl_path.parent,
                             _disk_full_need(jxl_path))
         return (str(jxl_path), "error", str(final_path))

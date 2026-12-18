@@ -2295,6 +2295,8 @@ def _note_kept_line(*a, **k): return _common._note_kept_line(_G, *a, **k)
 def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
 def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 def _configure_sending(*a, **k): return _common._configure_sending(_G, *a, **k)
+def _note_failure_class(*a, **k): return _common._note_failure_class(_G, *a, **k)
+_NPFailure, _NPValueFailure = _common._NPFailure, _common._NPValueFailure
 def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, **k)
 def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
@@ -5776,7 +5778,7 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             # a reader that is not tifffile (it pads them with zeros).
             _damage = _tiff_damage(tiff_path)
             if _damage:
-                raise ValueError(f"{_DAMAGED_PREFIX} ({_damage})")
+                raise _NPValueFailure(NP_DAMAGED, f"{_DAMAGED_PREFIX} ({_damage})")
             with tifffile.TiffFile(str(tiff_path)) as tif:
                 if page_idx >= len(tif.pages):
                     raise ValueError(
@@ -5788,7 +5790,7 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 _unsup = _page_unsupported(page)
                 if _unsup:
                     _log_rejected_file(str(tiff_path), _unsup[0])
-                    raise ValueError(_unsup[1])
+                    raise _NPValueFailure(NP_UNSUPPORTED, _unsup[1])
                 spp = int(page.samplesperpixel) if page.samplesperpixel else 1
                 icc_original, icc_inherited = get_page_icc(tif, page_idx)
                 # The role of a 2nd/4th channel (EXTRASAMPLES_XMP_PREFIX):
@@ -5851,14 +5853,16 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 try:
                     img = _page_array_strict(tif, page_idx)
                 except _common._TifffileLogged as e:
-                    raise ValueError(f"{_DAMAGED_PREFIX} ({e})") from e
+                    raise _NPValueFailure(NP_DAMAGED, f"{_DAMAGED_PREFIX} ({e})") from e
                 # Reject float/double and other unsupported integer dtypes before casting.
                 if img.dtype.kind == 'f':
                     _log_rejected_file(str(tiff_path), f"float dtype {img.dtype} not supported")
-                    raise ValueError(f"Unsupported TIFF dtype: {img.dtype}. Float TIFFs are not supported.")
+                    raise _NPValueFailure(NP_UNSUPPORTED, f"Unsupported TIFF dtype: {img.dtype}. "
+                                                          f"Float TIFFs are not supported.")
                 if img.dtype not in (np.uint8, np.uint16):
                     _log_rejected_file(str(tiff_path), f"dtype {img.dtype} not supported")
-                    raise ValueError(f"Unsupported TIFF dtype: {img.dtype}. Expected uint8 or uint16.")
+                    raise _NPValueFailure(NP_UNSUPPORTED, f"Unsupported TIFF dtype: {img.dtype}. "
+                                                          f"Expected uint8 or uint16.")
                 # #621: 10/12-bit (or 2/4-bit) samples arrive unscaled in a uint16/uint8
                 # array; archived as they are, the image comes back 16x darker.
                 _bps = page.bitspersample
@@ -5867,8 +5871,9 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 if any(int(b) != _want for b in _bps):
                     _shown = "/".join(str(int(b)) for b in _bps)
                     _log_rejected_file(str(tiff_path), f"{_shown}-bit samples not supported")
-                    raise ValueError(f"Unsupported TIFF bit depth: {_shown} bits per sample. "
-                                     f"Expected 8 or 16.")
+                    raise _NPValueFailure(NP_UNSUPPORTED,
+                                          f"Unsupported TIFF bit depth: {_shown} bits per "
+                                          f"sample. Expected 8 or 16.")
                 # Capture original bit depth before converting to 16-bit for the JXL pipeline.
                 original_depth = 8 if img.dtype == np.uint8 else 16
                 # Convert 8-bit to 16-bit with proper scaling (multiply by 257).
@@ -6260,11 +6265,12 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 _box_why = _tagbox_problem(tiff_path, page_idx, write_path,
                                            want={c for c, _t, _r, _o in _boxed_tags})
                 if _box_why:
-                    raise RuntimeError(f"the tag box was not written as the TIFF holds "
-                                       f"its tags: {_box_why}")
+                    raise _NPFailure(NP_UNEXPECTED, f"the tag box was not written as the "
+                                                    f"TIFF holds its tags: {_box_why}")
                 _box_why = _tagbox_mark_problem(write_path)
                 if _box_why:
-                    raise RuntimeError(f"the tag box and its mark do not agree: {_box_why}")
+                    raise _NPFailure(NP_UNEXPECTED,
+                                     f"the tag box and its mark do not agree: {_box_why}")
             # Round 115: after its last mutation, the master names its own
             # codestream (a thumbnail box or a reorder that touched it, or a
             # record that did not land, is this file's error).
@@ -6296,8 +6302,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                     tiff_path, page_idx, write_path, _dist)
                 _KEPT_DECODE.kept = None
                 if not _page_ok:
-                    raise RuntimeError(f"round-trip verification FAILED on page "
-                                       f"{page_idx}: {_page_detail}")
+                    raise _NPFailure(NP_PIXELS, f"round-trip verification FAILED on page "
+                                                f"{page_idx}: {_page_detail}")
                 logger.debug(f"  >Round-trip verified page {page_idx} ({_page_detail}) "
                              f"| {tiff_path.name}")
 
@@ -6376,6 +6382,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             n, total = next_count()
             page_label = f" page{page_idx}" if page_idx > 0 else ""
             logger.error(f"[{n}/{total}] ERROR{page_label} | {tiff_path.name} | {e}")
+            # Round 127 fix pass 2 (B1): the list's class where it was raised.
+            _note_failure_class(tiff_path, e, output=final_path)
             return ((str(tiff_path), page_idx), "error", str(e), None)
 
 class UnreadableTiff(Exception):
@@ -7221,6 +7229,15 @@ def process_group(group_items: list, workers: int, mode: int = 0):
             if use_staging and pending_by_dest[dest] == 0:
                 _move_dest_from_staging(tasks_by_dest[dest], status_map)
 
+    # Round 127 fix pass 2 (B1): the class where it is decided (a staged
+    # name holds the photo's own name: never read from the words).
+    for _r in results:
+        if _r[0] in refused_moves:
+            _note_not_perfect(_r[0][0], NP_SAFETY, f"refused to write {Path(str(_r[2])).name}: "
+                              f"{refused_moves[_r[0]]}", action="not converted (error)")
+        elif _r[0] in failed_moves or _r[0] in missing_staged:
+            _note_not_perfect(_r[0][0], NP_ENVIRONMENT, f"{Path(str(_r[2])).name} did not reach "
+                              f"its folder from staging", action="not converted (error)")
     if refused_moves:
         # An error like any other (#615): counted in the summary and the
         # failures list, never "written" for the stale-page cleanup, and the
@@ -9369,6 +9386,10 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
                 _o, _w = _bad_sources[_sp]
                 provenance_failures.append(
                     (_sp, f"refused: output {_o} already exists and {_w}"))
+                # Round 127 fix pass 2 (B1): H where it is decided, never read
+                # from the words of a reason that quotes a page output.
+                _note_not_perfect(_sp, NP_SAFETY, provenance_failures[-1][1],
+                                  action="not converted (error)")
             failed_files.extend(provenance_failures)
     return all_items, provenance_blocked, provenance_failures, provenance_to_stamp
 

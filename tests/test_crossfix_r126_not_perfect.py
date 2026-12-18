@@ -142,22 +142,26 @@ def test_the_record_keeps_one_entry_per_source_and_class_and_fills_the_output():
                                                      "CMYK TIFFs are not supported")],
                                   unreadable=[(str(src.with_name("c.tif")), "cut")])
     cls = [(Path(e["file"]).name, e["class"]) for e in got]
+    # Round 127 fix pass 2 (B1): an error not classed where it was raised is
+    # G or H, never a class read from its words ("not supported").
     assert cls == [(NAME, "picture_left_out"), (NAME, "metadata_left_out"),
-                   ("c.tif", "damaged"), ("b.tif", "unsupported")], got
+                   ("c.tif", "damaged"), ("b.tif", "environment")], got
     meta = got[1]
     assert meta["reason"] == "first reason" and meta["output"] == "x.jxl"
     assert meta["action"] == "source kept" and meta["retry"]
     enc._reset_not_perfect()
 
 
+# Round 127 fix pass 2 (B1 of its check): words give only G or H; the classes
+# that send an original (C to F) are given where the error is raised.
 @pytest.mark.parametrize("reason, cls", [
-    ("round-trip verification FAILED on page 0: PSNR 12 dB", "pixels"),
-    ("the pixel check failed (the JXL is not this picture: ...)", "pixels"),
-    ("the metadata check: 2 unexpected difference(s) (tiff->jxl)", "metadata_unexpected"),
-    ("the image is damaged or cut short (...) -- not converted", "damaged"),
-    ("cannot analyze TIFF: no readable pages", "damaged"),
-    ("CMYK TIFFs are not supported", "unsupported"),
-    ("cjxl: Getting pixel data failed.", "unsupported"),
+    ("round-trip verification FAILED on page 0: PSNR 12 dB", "environment"),
+    ("the pixel check failed (the JXL is not this picture: ...)", "environment"),
+    ("the metadata check: 2 unexpected difference(s) (tiff->jxl)", "environment"),
+    ("the image is damaged or cut short (...) -- not converted", "environment"),
+    ("cannot analyze TIFF: no readable pages", "environment"),
+    ("CMYK TIFFs are not supported", "environment"),
+    ("cjxl: Getting pixel data failed.", "environment"),
     ("refused: the output belongs to another source", "safety_gate"),
     ("cjxl: TIMEOUT after 600 s", "environment"),
 ])
@@ -168,13 +172,15 @@ def test_an_error_is_classed_by_its_reason(reason, cls):
 @pytest.mark.parametrize("line, cls", [
     (" KEEP (interrupted with Ctrl+C) | a.jpg", "environment"),
     (" KEEP (could not delete source) | a.jpg: [WinError 5]", "environment"),
-    (" KEEP (the JPEG carries an HDR gain map (Ultra HDR)) | a.jpg", "picture_left_out"),
-    (" KEEP (the JPEG holds COM comment (36 bytes)) | a.jpg", "metadata_left_out"),
-    (" KEEP (the JXL is not this picture: PSNR 20 dB) | a.jpg", "pixels"),
+    # Round 127 fix pass 2: a KEEP whose source the run has not classed is H
+    # (G when its words say so), never a class that sends.
+    (" KEEP (the JPEG carries an HDR gain map (Ultra HDR)) | a.jpg", "safety_gate"),
+    (" KEEP (the JPEG holds COM comment (36 bytes)) | a.jpg", "safety_gate"),
+    (" KEEP (the JXL is not this picture: PSNR 20 dB) | a.jpg", "safety_gate"),
     (" KEEP (already archived, but no checksum to prove it came from this file) | a.jpg",
      "safety_gate"),
     (" KEPT 1 source(s) | a.jxl | the TIFF is a degraded copy (--depth 8)", "safety_gate"),
-    (" KEPT 1 source(s) | a.jxl | a.jxl holds floating-point samples", "unsupported"),
+    (" KEPT 1 source(s) | a.jxl | a.jxl holds floating-point samples", "safety_gate"),
 ])
 def test_a_keep_line_is_classed_by_its_reason(line, cls):
     enc = _load("jxl_tiff_encoder")

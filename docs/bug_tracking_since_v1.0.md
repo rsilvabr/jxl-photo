@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1055.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1061.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1054 (12) |
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1060 (18) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
@@ -159,10 +159,17 @@ the five minors of round 126's last check (m5 is a note outside the repo).
 Pinned by `tests/test_crossfix_r127_send_original.py` (hostile folders, real
 codecs, the owner's fixtures), whose tests that change behaviour fail on
 v2.31.2-dev2. Then the round's check (#1047–#1054), fixed before the
-version ran anywhere; those tests fail on the first build (`6743c3b`).
+version ran anywhere; those tests fail on the first build (`6743c3b`). Then
+the check of that fix pass (#1055–#1060), whose tests fail on `d73c049`.
 
 | # | Bug | Script | Status |
 |---|---|---|---|
+| 1055 | B1 of the fix-pass check: a class word in the photo's OWN name ("damaged", "truncated", "corrupt", "unsupported", "PSNR") still made a safety refusal (H) or an environment failure (G) read as a class that sends, through names built from it (a page output `damaged_page1.jxl`, a staged name, a temp), and a deleting run moved the TIFF. A class that sends now comes only from where the finding is made (`_NPFailure`, `_note_failure_class`, the encoder's unsupported/damaged/pixel/tag-box errors, the transcoder's damage, lossless and content checks, the refusals and the staging moves noted H or G where they are decided); words give only G or H, and a KEEP line's words never add a class that sends. The decoder's and the recompressor's errors not classed where they are raised are listed G or H (they never send). Never published. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_jpeg_transcoder.py, jxl_recompressor.py | Fixed |
+| 1056 | B2 of the fix-pass check: `_same_file` answered "two files" when one spelling had no file id (0), and the "already there" move deleted the source next to itself. A missing file id or volume is "cannot tell": nothing sent, removed or deleted. Never published. | jxl_photo_common.py | Fixed |
+| 1057 | m1 of the fix-pass check: a single-file run sent its original in modes 3 and 4, and a later folder run converted it into a nested folder. A single-file run follows the rule of a run over its folder in the same mode. Never published. | jxl_photo_common.py | Fixed |
+| 1058 | m2 of the fix-pass check: the wizard refused, before the HHMM, typed flags that send nothing (`--on-imperfect complete --on-content-out list --on-failed list` with the guard off). Refused only when a class is really sent. Never published. | jxl_photo.py | Fixed |
+| 1059 | m3 of the fix-pass check: the guide and the version history claimed what the code did not do yet (words, no file id, modes 3/4 for a single file). True now. Docs only. | docs | Fixed |
+| 1060 | m1 of round 127's first check, the owner's option 2: a photo saved again after its original was sent stopped every run of modes 2, 5, 6 and 7 ("Duplicate output destination", exit 2). The older original at that place (another content, no `jxlphoto-src` mark) is left out of the run with a WARNING naming both files, never overwritten nor removed; the photo is listed "not sent: an older original is already there" and the new version is converted. Never published. | jxl_photo_common.py | Fixed |
 | 1047 | B1 of round 127's check: with an output folder that is the input folder under another name (a junction; also a symlink, a `subst` drive, a share of a local folder), a run that sends deleted its sources even without `--delete-source` ("the copy that leaves" removed the source itself), and a deleting run deleted a CMYK TIFF that has no JXL ("already there", then the move's delete). The sent place and the source are compared by file identity (`_same_file`: volume and file id) before anything is taken for a copy, removed or deleted; one file, or no way to tell, = nothing sent, removed or deleted. Never published: the first build of v2.31.2-dev3 only. | jxl_photo_common.py | Fixed |
 | 1048 | B2 of round 127's check: with `--staging`, the original went into the staging folder (an entry kept the staged write path), and a deleting run moved it there (to another volume too). The planned final output decides the place; an entry naming a staged path takes the final one, which also puts `jxlphoto_not_perfect.txt` in the JXL's folder (that part since v2.31.2-dev2). Never published. | jxl_photo_common.py | Fixed |
 | 1049 | B3 of round 127's check: the class of an error or a KEEP line was read from the whole reason, paths included: a folder named `Damaged negatives` turned the overwrite guard's refusal (H, never sent) into "damaged" (E, sent), and a deleting run moved the TIFF. The class is read from the reason without the source's and the output's paths, their folders and names (`_np_reason_words`). The list's misreading since v2.31.2-dev2. | jxl_photo_common.py | Fixed |

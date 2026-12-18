@@ -16,7 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| [v2.31.2-dev3](#v2312-dev3) | 2026-12-18 | Development version, not published (tag only). `--on-imperfect complete|all` sends the original of a photo that did not become a perfect JXL into the JXL's folder: copied, or moved when the run deletes; a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1054) |
+| [v2.31.2-dev3](#v2312-dev3) | 2026-12-18 | Development version, not published (tag only). `--on-imperfect complete|all` sends the original of a photo that did not become a perfect JXL into the JXL's folder: copied, or moved when the run deletes; a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1060) |
 | [v2.31.2-dev2](#v2312-dev2) | 2026-12-18 | Development version, not published (tag only). Every photo that did not become a perfect JXL is named, with its class and reason: at the end of the run, in `--summary-json`, in the wizard's summary, in `jxlphoto_not_perfect.txt` and, for what a JXL leaves out, in the JXL; the transcoder checks the pixels of every lossy JXL it writes; the distance floor is known only for the libjxl versions measured (#1022–#1042) |
 | [v2.31.2-dev1](#v2312-dev1) | 2026-12-18 | Development version, not published (tag only). `--strip` with `--delete-source` is refused; a TIFF with two things a JXL cannot hold converts again; the encode record names the distance cjxl really encoded at; a derivative run names the option that writes each skipped file |
 | **[v2.31.1](#v2311)** | 2026-12-11 | Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; every output is read back and its metadata compared with its source's, what it cannot hold keeps the source and any other difference is the file's error; EXIF and XMP copied as stored (maker notes whole, no tag invented); a JPEG, PNG or JXL is deleted only after its pixels are compared, with a PSNR floor that goes by distance; what a conversion leaves out is said per file and keeps the source; a PNG's chunks and a TIFF's large private tags ride in the JXL; ExifTool 12.71 is the tested minimum (a warning); Ctrl+C lets the files in progress finish; everything in the 24 development versions (#765–#1013); v2.31.1-rc1 was prepared but never published |
@@ -226,9 +226,17 @@ its `xmpMM:History`. Round 127 (#1043–#1046):
   folder under another name (a junction, a `subst` drive, a share) is the
   source itself, never its copy: nothing is sent, removed or deleted there;
   with `--staging` the original goes to the JXL's final folder (and so does
-  `jxlphoto_not_perfect.txt`); a word in a path ("Damaged negatives") never
-  decides a photo's class; the wizard passes the choice only where its row
-  offers it and checks the per-class flags typed in the expert flags.
+  `jxlphoto_not_perfect.txt`); the wizard passes the choice only where its
+  row offers it and checks the per-class flags typed in the expert flags.
+- After the check of that fix pass (#1055–#1060): a photo's class is given
+  where the problem is found, never read from words (a photo named
+  `damaged.tif` refused by the overwrite guard is a safety refusal, never
+  sent); a spelling whose file system gives no file id is "cannot tell":
+  nothing sent, removed or deleted; a single-file run in modes 3 and 4 sends
+  nothing; a photo saved again after its original was sent no longer stops
+  modes 2, 5, 6 and 7: the older original there (no `jxlphoto-src` mark) is
+  left out with a WARNING, never overwritten nor removed, and the new
+  version is converted (the owner's decision).
 
 ## v2.31.2-dev2
 
