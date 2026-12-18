@@ -5814,9 +5814,9 @@ def cmd_transcode(args, auto_decode: bool = False):
             logger.warning(f"Dry run: {len(_refused)} pair(s) would be REFUSED by "
                            f"the provenance check (see above); the real run fails "
                            f"those files.")
-        _dry_failures = _dry_run_list(_dry_pairs, _refused)          # round 126 (B1)
+        _dry_run_list(_dry_pairs, _refused)          # round 126 (B1)
         record_summary(ok=len(pairs) - _n_skip, overwritten=0, skipped=_n_skip,
-                       errors=len(_refused), failures=_dry_failures,
+                       errors=len(_refused),
                        log_file=log_file, dry_run=True)
         return (0, False)
 
@@ -8214,13 +8214,16 @@ def _dry_run_list(dry_pairs, refused=(), distance=None, pixel_to_jxl=False,
     readers only read the source), and the refusals (returned as the
     failures the real run would charge, for record_summary). What only a
     write can find (a pixel check that fails, a tool's error) is not in a
-    dry run's list."""
-    failures = [(str(s_), f"refused: output {o} already exists and {w}")
-                for s_, o, w in refused or ()]
-    failures += [(str(s_), f"refused: the existing {Path(o).name} {w}")
-                 for s_, o, w in edited or ()]
-    for s_, o, _w in refused or ():
+    dry run's list. Fix pass 2 (m7 of its check): the refusals go on the list
+    as safety_gate entries, never into the old `failures` key, which a dry
+    run left empty."""
+    for s_, o, w in refused or ():
         _note_handled([(s_, o)])
+        _note_not_perfect(s_, NP_SAFETY, f"refused: output {o} already exists and {w}",
+                          output=o, action="would be refused")
+    for s_, o, w in edited or ():
+        _note_not_perfect(s_, NP_SAFETY, f"refused: the existing {Path(o).name} {w}",
+                          output=o, action="would be refused")
     for f, out, go in dry_pairs:
         _note_handled([(f, out)])
         if not go:
@@ -8238,7 +8241,6 @@ def _dry_run_list(dry_pairs, refused=(), distance=None, pixel_to_jxl=False,
             lossless_jpeg = False
         if not lossless_jpeg:
             _note_converted_leftout(f, out)
-    return failures
 
 
 def _note_existing_leftout(src_path: Path, output: Path) -> None:
@@ -8250,7 +8252,14 @@ def _note_existing_leftout(src_path: Path, output: Path) -> None:
     not listed (cannot tell)."""
     if Path(output).suffix.lower() not in JXL_EXTS:
         return
-    for cls, what in _common._leftout_entries(_common._xmp_leftout_marks(output) or ()):
+    marks, why = _common._read_leftout_marks(output)
+    if why:
+        # Round 126 fix pass 2 (m2): a damaged output never stops the run.
+        _note_not_perfect(src_path, _common.NP_UNVERIFIED, f"the jxlphoto-leftout marks of "
+                          f"its existing JXL {Path(output).name} could not be read ({why})",
+                          output=output, action="up to date; source kept")
+        return
+    for cls, what in _common._leftout_entries(marks or ()):
         _note_not_perfect(src_path, cls, f"{what} (its existing JXL carries the mark)",
                           output=output, action="up to date; source kept")
 
@@ -10499,10 +10508,10 @@ def cmd_convert(args, from_jxl: bool = True):
                            f"the provenance check (see above); the real run fails "
                            f"those files.")
         # Round 126 (B1): the list the real run would make before writing.
-        _dry_failures = _dry_run_list(_dry_pairs, _refused, distance=args.distance,
-                                      pixel_to_jxl=(direction == "to_jxl"), edited=_ed)
+        _dry_run_list(_dry_pairs, _refused, distance=args.distance,
+                      pixel_to_jxl=(direction == "to_jxl"), edited=_ed)
         record_summary(ok=len(pairs) - _n_skip - len(_ed), overwritten=0, skipped=_n_skip,
-                       errors=len(_refused) + len(_ed), failures=_dry_failures,
+                       errors=len(_refused) + len(_ed),
                        log_file=log_file, dry_run=True)
         return (0, False)
 

@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1035.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1043.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1034 (13) |
+| [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
 | [Round-122/123 — counters, fail-open leftovers and a PNG's chunks](#round-122123--counters-fail-open-leftovers-and-a-pngs-chunks-2026-12-09) | 2026-12-09 | v2.31.1-dev23 (not published), v2.31.1 | #978–#994 (17) |
@@ -155,8 +155,8 @@ in `jxlphoto_not_perfect.txt` of the destination folder, and, when its JXL is
 written, as `jxlphoto-leftout:` in the JXL (a feature: no number). With it,
 the bugs below; then the distance floor only for the libjxl versions measured
 (the owner's call) and the three minors of round 125's fix-pass check.
-Nothing deletes more than before; exit codes do not change. Then the six findings of its check (#1029–#1034), fixed before the version ran
-anywhere. Pinned by
+Nothing deletes more than before; exit codes do not change. Then the six findings of its check (#1029–#1034) and the eight of the check of
+that fix pass (#1035–#1042), fixed before the version ran anywhere. Pinned by
 `tests/test_crossfix_r126_not_perfect.py` (hostile folders, real codecs and
 the owner's fixtures), whose tests that change behaviour fail on
 v2.31.2-dev1.
@@ -176,6 +176,14 @@ v2.31.2-dev1.
 | 1032 | m2 of round 126's check: the reader of the mark (`_xmp_leftout_marks`) looped for ever on a `brob` box of size 0 (the last box, to the end of the file), on every up-to-date skip of the transcoder. It ends there now, and an `xml ` box of size 0 is read to the end. Never published. | jxl_photo_common.py | Fixed |
 | 1033 | m3 of round 126's check: with a staging folder, a JXL that failed the transcoder's pixel check was deleted (its folder not made yet, or another volume) instead of renamed `_jxlphoto-error.jxl`. The folder is made and another volume is a copy through a temp beside the target. Never published. | jxl_photo_common.py | Fixed |
 | 1034 | m4 of round 126's check: a source whose conversion failed or was refused kept a planning entry saying "the output is written" (class A or B). Such entries are dropped at the end of the run; an up-to-date output's marks stay. Never published. | jxl_photo_common.py | Fixed |
+| 1035 | B1 of the fix-pass check: the encoder's dry run did not list what convert_one decides from the TIFF before it writes: a page refused by its header (CMYK, palette, MINISWHITE, Lab/YCbCr, planar-separate, a channel count, float, a depth) and the EXIF tags the master's block cannot hold. The header checks are one function (`_page_unsupported`) used by convert_one and by the dry run (`_dry_run_encoder_list`, which also reads the page's EXIF as convert_one does). Never published. | jxl_tiff_encoder.py | Fixed |
+| 1036 | m2 of the fix-pass check: one up-to-date master with a damaged box header (a 64-bit size cut short or past 2**63) made the encoder's whole `--sync` run end in a traceback: the mark reader let `struct.error`/`ValueError` out. Any failure of the reader is "cannot tell" (`_read_leftout_marks`) and the output is listed `not_verified`; the run goes on. Never published. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_jpeg_transcoder.py | Fixed |
+| 1037 | m3 of the fix-pass check: a kill during the cross-volume copy of an error JXL left `<uuid>_<stem>_jxlphoto-error.jxl.tmp` that no sweep took. The temp is named as the final output's (`<uuid>_<name>.jxl.tmp`), which the next run's orphan sweep removes once stale. Never published. | jxl_photo_common.py | Fixed |
+| 1038 | m4 of the fix-pass check: the encoder read an up-to-date output's marks before its overwrite guard, so an output another TIFF of the same name made (refused) put its mark under this TIFF. Read after the guard. Never published. | jxl_tiff_encoder.py | Fixed |
+| 1039 | m1 of the fix-pass check: the recompressor's dry run with the default "ask" policies and no one to ask listed nothing, while the real run skips them (and lists them). A dry run with no terminal makes the same skips; with one, it lists them "(the run would ask)". Never published. | jxl_recompressor.py | Fixed |
+| 1040 | m5 of the fix-pass check: a TIFF a policy writes nothing for (`--multipage-mode skip`) kept a planning entry saying "the output is written". Dropped as for a failure. Never published. | jxl_photo_common.py | Fixed |
+| 1041 | m6 of the fix-pass check: a master whose encode left out an EXIF tag, in a `--delete-skipped` run, was listed twice, once as an unexpected metadata difference. Its mark's tags are the TIFF's "not carried" keys, as in the run that wrote it (the TIFF is kept for them, as before). Never published. | jxl_tiff_encoder.py | Fixed |
+| 1042 | m7 of the fix-pass check: the transcoder's dry run put its refusals in the old `failures` key (empty in a dry run before) and ended with `Errors (N):`. They are `safety_gate` entries of the list only. Never published. | jxl_jpeg_transcoder.py | Fixed |
 
 ## Round-125 — the review of rounds 113–124 (2026-12-18)
 

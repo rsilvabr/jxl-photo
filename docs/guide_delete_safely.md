@@ -116,7 +116,8 @@ Every photo that did not become a perfect output is named, whether the run delet
 | `unsupported` | not converted: this kind of file is not supported | not with this version |
 | `environment` | a tool, the disk or the system failed, the run was stopped, or the source could not be deleted | yes |
 | `safety_gate` | the photo is fine; a safety rule kept it or refused to write (the reason says what to do) | with another option |
-| `policy` | a rule chosen for this run (the recompressor's policies), or no gain | with another option |
+| `policy` | a rule chosen for this run (the recompressor's policies, `--multipage-mode skip`), or no gain | with another option |
+| `not_verified` | an up-to-date JXL whose marks could not be read (a damaged box): whether it left something out is not known | check the JXL |
 
 The thumbnail page of a Capture One export that the encoder leaves out by design is not on the list (it stays a count). The list shows in five places:
 
@@ -126,7 +127,7 @@ The thumbnail page of a Capture One export that the encoder leaves out by design
 - **In the destination folder**: `jxlphoto_not_perfect.txt`, one line per photo of that folder (`class | source | output | what was done | reason`). Each run rewrites the lines of the photos it handled; a line goes when its photo becomes a perfect output or no longer exists, and the file goes when no line is left. A file of that name another program wrote is never touched. Never in a dry run, never in a serve job (its answer holds the list).
 - **In the JXL itself**, for the two classes whose output is written: the mark `jxlphoto-leftout:picture:<what>` or `jxlphoto-leftout:metadata:<what>` ([the mark](metadata_written.md#markers-in-xmp-dcrelation)). A later run (`--sync` included) that finds the JXL up to date lists it again from the mark.
 
-**A dry run** (`--dry-run`) lists what the real run decides before it writes: what a conversion cannot carry (read from the source), the marks of up-to-date outputs, a policy skip, a refusal. What only a write can find is not in it: a tool's error, a damaged source the encode reads, a pixel check that fails.
+**A dry run** (`--dry-run`) lists what the real run decides by reading the source before it writes: what a conversion cannot carry (layers, pages, a gain map, a segment or chunk, and the encoder's EXIF tags its block cannot hold), a TIFF the encoder refuses by its header (CMYK, palette, MINISWHITE, Lab or YCbCr, planar-separate, a channel count, float or a depth other than 8 or 16 bits), the marks of up-to-date outputs, a policy skip (an unattended `ask` included: it is a skip), a refusal (as a `safety_gate` entry; the old `failures` key of a dry run stays as it was). What only a write can find is not in it: an error of cjxl, djxl or ExifTool (a file cjxl cannot read, "Getting pixel data failed"), a source the encode finds damaged or cut, a pixel check that fails, a metadata difference found when the output is read back.
 
 The exit codes do not change: a photo kept by a gate still ends the run with `0`.
 

@@ -646,11 +646,14 @@ def test_fix_b1_the_transcoders_dry_run_lists_what_the_real_run_lists(tmp_path):
                        "--force-convert", "--distance", "1", "--summary-json", *extra)
         got[how] = {(n, c) for n, c in _np_of(_summary(out))
                     if c in ("picture_left_out", "metadata_left_out")}
+        if how == "dry":
+            # The dry run writes nothing: no output folder, no list file
+            # (fix pass 2, m8: the old assert was always true).
+            assert not (src / "converted_jxl").exists(), out[-3000:]
     assert got["dry"] and got["dry"] == got["real"], got
     assert ("a [1] 50%off.jpg", "metadata_left_out") in got["dry"]
     assert (_GAIN, "picture_left_out") in got["dry"]
-    # The dry run writes nothing, the list file neither.
-    assert not (src / "converted_jxl" / "jxlphoto_not_perfect.txt").exists() or got["real"]
+    assert (src / "converted_jxl" / "jxlphoto_not_perfect.txt").exists()
 
 
 @needs_tools
@@ -785,3 +788,210 @@ def test_fix_m3_with_staging_the_failed_jxl_gets_the_error_name(tmp_path):
         assert (src / _LOW).exists()
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+
+
+# ============================================================ fix pass 2
+def _r118():
+    spec = importlib.util.spec_from_file_location(
+        "r118_for_r126b", str(SCRIPTS / "tests" / "test_crossfix_r118_encoder_raw_exif.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(SCRIPTS / "tests"))
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(str(SCRIPTS / "tests"))
+    return mod
+
+
+@needs_tools
+def test_fix2_b1_the_encoders_dry_run_lists_its_header_and_exif_decisions(tmp_path):
+    """B1 of the fix pass's check: a CMYK TIFF (class F, refused by its
+    header) and an EXIF tag the block cannot hold (class A, found by the
+    encode's reading of the TIFF) are on a first-run dry run's list, as on
+    the real run's."""
+    src = tmp_path / HOSTILE / "in"
+    _long8_tiff(src / NAME)
+    rng = np.random.default_rng(3)
+    tifffile.imwrite(str(src / "cmyk [2].tif"),
+                     (rng.random((32, 40, 4)) * 255).astype(np.uint8),
+                     photometric="separated")
+    _tiff(src / "plain.tif", seed=4)
+    out = tmp_path / "out"
+    got = {}
+    for how, extra in (("dry", ["--dry-run"]), ("real", [])):
+        rc, log = _run(tmp_path, "jxl_tiff_encoder.py", src, out, "--mode", "0",
+                       "--summary-json", *extra)
+        got[how] = _np_of(_summary(log))
+    assert got["dry"] == got["real"] == {(NAME, "metadata_left_out"),
+                                         ("cmyk [2].tif", "unsupported")}, got
+
+
+def test_fix2_m2_a_damaged_box_is_cannot_tell_never_a_crash(tmp_path):
+    """m2 of the fix pass's check: a box whose size field reads 1 and whose
+    64-bit size is cut short, or past 2**63, raised out of the reader."""
+    com = _load("jxl_tiff_encoder")._common
+    box = lambda t, p: (len(p) + 8).to_bytes(4, "big") + t + p
+    head = b"\x00\x00\x00\x0cJXL \r\n\x87\n" + box(b"ftyp", b"jxl \x00\x00\x00\x00jxl ")
+    p = tmp_path / HOSTILE / "d [1].jxl"
+    p.parent.mkdir(parents=True)
+    for tail in (b"\x00\x00\x00\x01jxlc\x00\x00",
+                 b"\x00\x00\x00\x01jxlc\xff\xff\xff\xff\xff\xff\xff\xff"):
+        p.write_bytes(head + tail)
+        assert _marks_within(com, p) is None
+        marks, why = com._read_leftout_marks(p) if hasattr(com, "_read_leftout_marks") \
+            else (None, None)
+        assert marks is None and why, why
+
+
+@needs_tools
+def test_fix2_m2_a_damaged_up_to_date_master_never_stops_a_sync_run(tmp_path):
+    src = tmp_path / HOSTILE / "in"
+    _tiff(src / NAME, seed=5)
+    _tiff(src / "b.tif", seed=6)
+    out = tmp_path / "out"
+    rc, log = _run(tmp_path, "jxl_tiff_encoder.py", src, out, "--mode", "0")
+    assert rc == 0, log[-3000:]
+    jxl = out / "a [1] 50%off.jxl"
+    data = jxl.read_bytes()
+    # A container whose first box after ftyp claims a 64-bit size cut short:
+    # its XMP box cannot be reached.
+    i = data.index(b"ftyp") - 4 + int.from_bytes(data[data.index(b"ftyp") - 4:
+                                                     data.index(b"ftyp")], "big")
+    jxl.write_bytes(data[:i] + b"\x00\x00\x00\x01jxlc\x00\x00")
+    os.utime(jxl, (os.stat(src / NAME).st_mtime + 60,) * 2)
+    rc, log = _run(tmp_path, "jxl_tiff_encoder.py", src, out, "--mode", "0", "--sync",
+                   "--summary-json")
+    assert "Traceback" not in log, log[-4000:]
+    s = _summary(log)
+    assert s["skipped"] == 2, s
+    assert (NAME, "not_verified") in _np_of(s), s["not_perfect"]
+
+
+def test_fix2_m3_the_cross_volume_temp_is_the_sweeps_kind(tmp_path, monkeypatch):
+    """m3: the temp of the cross-volume copy is named as the final output's
+    temp (<uuid>_<name>.jxl.tmp), which the next run's orphan sweep removes."""
+    enc = _load("jxl_tiff_encoder")
+    enc.setup_logger()
+    stage = tmp_path / "stage"
+    dest = tmp_path / HOSTILE / "out"
+    stage.mkdir()
+    bad = stage / "x_a [1].jxl"
+    bad.write_bytes(b"jxl")
+    final = dest / "a [1] 50%off.jxl"
+    seen = []
+    real_replace = os.replace
+
+    def fake_replace(a, b):
+        if Path(a) == bad:
+            raise OSError(17, "not the same device")
+        seen.append(Path(a).name)
+        return real_replace(a, b)
+
+    monkeypatch.setattr(enc._common.os, "replace", fake_replace)
+    words = enc._set_failed_output_aside(bad, final=final)
+    assert "moved to" in words, words
+    assert (dest / "a [1] 50%off_jxlphoto-error.jxl").read_bytes() == b"jxl"
+    assert seen and enc._ORPHAN_TEMP_RE.match(seen[0]), seen
+    assert enc._ORPHAN_TEMP_RE.match(seen[0]).group(1) == final.name, seen
+
+
+@needs_tools
+def test_fix2_m4_a_refused_up_to_date_output_is_not_listed_under_this_tiff(tmp_path):
+    """m4: in a deleting run of a collapsing mode, an up-to-date output that
+    another TIFF of the same name made is refused; its mark is not this
+    TIFF's."""
+    one, two = tmp_path / HOSTILE / "one", tmp_path / HOSTILE / "two"
+    _long8_tiff(one / NAME)
+    out = tmp_path / "out"
+    rc, log = _run(tmp_path, "jxl_tiff_encoder.py", one, out, "--mode", "2")
+    assert rc == 0, log[-3000:]
+    _tiff(two / NAME, seed=9)
+    os.utime(two / NAME, (os.stat(out / "a [1] 50%off.jxl").st_mtime - 60,) * 2)
+    rc, log = _run(tmp_path, "jxl_tiff_encoder.py", two, out, "--mode", "2",
+                   "--delete-source", "--delete-confirm-off", "--summary-json")
+    s = _summary(log)
+    assert ("a [1] 50%off.tif", "safety_gate") in _np_of(s), s["not_perfect"]
+    assert not [e for e in s["not_perfect"] if e["class"] == "metadata_left_out"], \
+        s["not_perfect"]
+    assert (two / NAME).exists()
+
+
+@needs_tools
+def test_fix2_m5_a_policy_skip_keeps_no_written_output_entry(tmp_path):
+    """m5: a 2-page TIFF with layers under --multipage-mode skip writes
+    nothing: its policy entry only, in the dry run and the real run."""
+    folder = tmp_path / HOSTILE
+    _tiff(folder / NAME, extratags=[(37724, 7, 16, b"\x00" * 16, True)], pages=2)
+    for extra in (["--dry-run"], []):
+        rc, log = _run(tmp_path, "jxl_tiff_encoder.py", folder, tmp_path / "out",
+                       "--mode", "2", "--multipage-mode", "skip", "--summary-json", *extra)
+        assert rc == 0, log[-3000:]
+        assert _np_of(_summary(log)) == {(NAME, "policy")}, _summary(log)["not_perfect"]
+
+
+@needs_tools
+def test_fix2_m6_an_a4_master_in_a_delete_skipped_run_is_one_entry(tmp_path):
+    src = tmp_path / HOSTILE / "in"
+    _long8_tiff(src / NAME)
+    out = tmp_path / "out"
+    rc, log = _run(tmp_path, "jxl_tiff_encoder.py", src, out, "--mode", "0")
+    assert rc == 0, log[-3000:]
+    rc, log = _run(tmp_path, "jxl_tiff_encoder.py", src, out, "--mode", "0", "--sync",
+                   "--delete-source", "--delete-skipped", "--delete-confirm-off",
+                   "--summary-json")
+    s = _summary(log)
+    assert _np_of(s) == {(NAME, "metadata_left_out")}, s["not_perfect"]
+    assert (src / NAME).exists()
+
+
+@needs_tools
+@needs_fixtures
+def test_fix2_m7_a_transcoder_dry_run_keeps_failures_empty(tmp_path):
+    """m7: the refusals of a dry run are safety_gate entries; the old
+    `failures` key stays as it was (empty) and no `Errors (N):` recap. An
+    older output made from ANOTHER JPEG of the same name: --sync would write
+    over it, so the provenance check refuses it."""
+    other = _copy_fixtures(tmp_path / HOSTILE / "other", [_COM],
+                           rename={_COM: "a [1] 50%off.jpg"})
+    mine = _copy_fixtures(tmp_path / HOSTILE / "mine", [_COM],
+                          rename={_COM: "a [1] 50%off.jpg"})
+    rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", other, "--mode", "1",
+                   "--force-convert", "--distance", "1")
+    assert rc == 0, out[-3000:]
+    (mine / "converted_jxl").mkdir()
+    dst = mine / "converted_jxl" / "a [1] 50%off.jxl"
+    shutil.copy2(other / "converted_jxl" / "a [1] 50%off.jxl", dst)
+    old = os.stat(mine / "a [1] 50%off.jpg").st_mtime - 86400
+    os.utime(dst, (old, old))
+    for summary in (True, False):
+        rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", mine, "--mode", "1", "--sync",
+                       "--force-convert", "--distance", "1", "--dry-run",
+                       *(["--summary-json"] if summary else []))
+        assert "REFUS" in out, out[-3000:]
+        if summary:
+            s = _summary(out)
+            assert s["errors"] == 1 and s["failures"] == [], s
+            assert ("a [1] 50%off.jpg", "safety_gate") in _np_of(s), s["not_perfect"]
+        else:
+            assert "Errors (" not in out, out[-3000:]
+
+
+@needs_tools
+def test_fix2_m8_the_decoders_dry_run_lists_its_refusals(tmp_path):
+    """m8: an original master where the decode goes: the dry run and the real
+    run list the same refusal."""
+    src = tmp_path / HOSTILE / "tif"
+    _tiff(src / NAME, seed=11)
+    jx, dec = tmp_path / HOSTILE / "jxl", tmp_path / HOSTILE / "dec"
+    rc, log = _run(tmp_path, "jxl_tiff_encoder.py", src, jx, "--mode", "2")
+    assert rc == 0, log[-3000:]
+    dec.mkdir()
+    shutil.copyfile(src / NAME, dec / NAME)          # an original master there
+    os.utime(jx / "a [1] 50%off.jxl")
+    got = {}
+    for how, extra in (("dry", ["--dry-run"]), ("real", [])):
+        rc, log = _run(tmp_path, "jxl_tiff_decoder.py", jx, dec, "--mode", "2", "--sync",
+                       "--summary-json", *extra)
+        got[how] = _np_of(_summary(log))
+    assert got["dry"] == got["real"] == {("a [1] 50%off.jxl", "safety_gate")}, got

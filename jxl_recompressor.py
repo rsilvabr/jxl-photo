@@ -7428,8 +7428,12 @@ def main():
 
     asks = [it for it in items if it["action"] == "ask"]
     if args.dry_run:
+        # Round 126 fix pass 2 (m1 of its check): with no one to ask, the
+        # real run skips every "ask" (_ask_batch_resolution); its dry run
+        # says the same, so its list holds the same policy skips.
+        _tty = sys.stdin.isatty() and sys.stdout.isatty()
         for it in asks:
-            it["action"] = "ask (dry run: would prompt)"
+            it["action"] = "ask (dry run: would prompt)" if _tty else "skip"
     else:
         _ask_batch_resolution(asks)
 
@@ -7656,9 +7660,11 @@ def main():
             # Round 126 fix pass (B1): the dry run lists what the real run
             # would list before writing: a policy skip (not in place), an
             # item whose marks could not be read.
-            if (it["action"] == "skip" and os.path.normcase(str(it.get("final")))
+            if (it["action"] in ("skip", "ask (dry run: would prompt)")
+                    and os.path.normcase(str(it.get("final")))
                     != os.path.normcase(str(it["src"]))):
-                _note_not_perfect(it["src"], NP_POLICY, it["reason"],
+                _note_not_perfect(it["src"], NP_POLICY, it["reason"]
+                                  + (" (the run would ask)" if it["action"] != "skip" else ""),
                                   output=it.get("final"), action="no output (policy)")
             elif it["action"] == "skip_unread":
                 _note_not_perfect(it["src"], _common._failure_class(it["reason"]),

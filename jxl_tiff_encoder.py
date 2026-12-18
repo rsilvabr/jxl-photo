@@ -4346,6 +4346,101 @@ def _leftout_tokens_for(tiff_path) -> list:
         return list(_LEFTOUT_TOKENS.get(os.path.normcase(str(tiff_path)), ()))
 
 
+def _page_unsupported(page, dtype=False):
+    """(rejected-file note, error message) when convert_one refuses this TIFF
+    page by its header, else None -- pure, the same checks in the same order
+    (round 126 fix pass 2, B1 of its check: a dry run lists them). `dtype`:
+    also the sample type and depth, which convert_one checks on the array it
+    reads (the header's dtype is the array's)."""
+    photometric = page.photometric
+    if photometric == tifffile.PHOTOMETRIC.SEPARATED:
+        return "CMYK not supported", "CMYK TIFFs are not supported"
+    if photometric == tifffile.PHOTOMETRIC.PALETTE:
+        return ("palette-color not supported",
+                "Palette-color TIFFs are not supported. Convert to RGB first.")
+    # MINISWHITE (0): page.asarray() returns the RAW samples, where 0 means
+    # WHITE, and the JXL comes back MINISBLACK -- the archived image is
+    # tonally INVERTED, silently. Rejected like the other photometrics
+    # instead of inverting on read (a predictor or a partial palette makes a
+    # sample flip risky).
+    if photometric == tifffile.PHOTOMETRIC.MINISWHITE:
+        return ("MINISWHITE (white=0) not supported",
+                "TIFF photometric MINISWHITE (white=0) is not supported. "
+                "Invert to MINISBLACK first.")
+    # Lab-family and YCbCr photometrics: tifffile returns the RAW samples, so
+    # encoding them as RGB silently reinterprets the colours.
+    if photometric in (tifffile.PHOTOMETRIC.CIELAB, tifffile.PHOTOMETRIC.ICCLAB,
+                       tifffile.PHOTOMETRIC.ITULAB, tifffile.PHOTOMETRIC.YCBCR):
+        return (f"{photometric.name} not supported",
+                f"TIFF photometric {photometric.name} is not supported. Convert to RGB first.")
+    # Planar-separate TIFFs return (samples, H, W) from asarray(), which
+    # make_png_bytes would misread as (H, W, C).
+    planar = getattr(page, 'planarconfig', None)
+    if planar is not None and int(planar) != 1:
+        return ("planar-separate not supported",
+                "Planar-separate TIFFs (PLANARCONFIG=2) are not supported. Convert to "
+                "chunky/contig first.")
+    spp = int(page.samplesperpixel) if page.samplesperpixel else 1
+    if spp not in (1, 2, 3, 4):
+        return (f"unsupported samples-per-pixel: {spp}",
+                f"Unsupported channel count: {spp}. Expected 1 (gray), 2 (gray+alpha), "
+                f"3 (RGB) or 4 (RGBA).")
+    # A-045: the colour model must match the channel count.
+    if photometric == tifffile.PHOTOMETRIC.MINISBLACK and spp in (3, 4):
+        return (f"grayscale with {spp} samples per pixel not supported",
+                f"TIFF photometric MINISBLACK with {spp} samples per pixel (grey + "
+                f"{spp - 1} extra) is not supported: it would be archived as RGB")
+    if photometric == tifffile.PHOTOMETRIC.RGB and spp in (1, 2):
+        return (f"RGB with {spp} sample(s) per pixel not supported",
+                f"TIFF photometric RGB with {spp} sample(s) per pixel is not supported")
+    if dtype:
+        dt = np.dtype(page.dtype) if page.dtype is not None else None
+        if dt is not None and dt.kind == 'f':
+            return (f"float dtype {dt} not supported",
+                    f"Unsupported TIFF dtype: {dt}. Float TIFFs are not supported.")
+        if dt is not None and dt not in (np.uint8, np.uint16):
+            return (f"dtype {dt} not supported",
+                    f"Unsupported TIFF dtype: {dt}. Expected uint8 or uint16.")
+        if dt is not None:
+            _bps = page.bitspersample
+            _bps = tuple(_bps) if isinstance(_bps, (tuple, list)) else (_bps,)
+            _want = 8 if dt == np.uint8 else 16
+            if any(int(b) != _want for b in _bps):
+                _shown = "/".join(str(int(b)) for b in _bps)
+                return (f"{_shown}-bit samples not supported",
+                        f"Unsupported TIFF bit depth: {_shown} bits per sample. "
+                        f"Expected 8 or 16.")
+    return None
+
+
+def _dry_run_encoder_list(all_items) -> None:
+    """Round 126 fix pass 2 (B1 of its check): what convert_one decides from
+    the TIFF before it writes, for every page a dry run would encode (not an
+    up-to-date one: its marks are read by _note_skipped_leftout): a page it
+    refuses by its header (class F, _page_unsupported) and the EXIF tags the
+    master's block cannot hold (class A, _note_exif_left_out, from the same
+    reading as convert_one's). Read-only; a dry run only (the real run's
+    convert_one records the same). A TIFF that cannot be read here adds
+    nothing (the real run says why)."""
+    for t, j, page_idx, *_ in all_items:
+        try:
+            if _would_skip(t, j):
+                continue
+            with tifffile.TiffFile(str(t)) as tif:
+                if page_idx >= len(tif.pages):
+                    continue
+                unsup = _page_unsupported(tif.pages[page_idx], dtype=True)
+            if unsup:
+                _note_not_perfect(t, NP_UNSUPPORTED, unsup[1], output=j,
+                                  action="not converted")
+                continue
+            if not STRIP_METADATA:
+                _blob, left_out, _info = _exif_blob_from_tiff_page(t, page_idx)
+                _note_exif_left_out(t, left_out)
+        except Exception as e:      # a dry run's list never stops the run
+            logger.debug(f"  dry run list: {Path(t).name} page {page_idx}: {e}")
+
+
 def _note_skipped_leftout(all_items) -> None:
     """Round 126 fix pass (B2 of the round's check): for every output this
     run will skip as up to date (_would_skip, the same answer convert_one
@@ -4365,9 +4460,34 @@ def _note_skipped_leftout(all_items) -> None:
                 continue
         except Exception:
             continue
-        for cls, what in _common._leftout_entries(_common._xmp_leftout_marks(j) or ()):
-            _note_not_perfect(t, cls, f"{what} (its existing JXL {Path(j).name} carries "
-                                      f"the mark)", output=j, action="up to date; source kept")
+        marks, why = _common._read_leftout_marks(j)
+        if why:
+            # Fix pass 2 (m2): a damaged master never stops the run.
+            _note_not_perfect(t, _common.NP_UNVERIFIED, f"the jxlphoto-leftout marks of its "
+                              f"existing JXL {Path(j).name} could not be read ({why})",
+                              output=j, action="up to date; source kept")
+            continue
+        if marks is None:
+            continue                # cannot tell (a compressed XMP box)
+        for tok in marks:
+            for cls, what in _common._leftout_entries([tok]):
+                _why = f"{what} (its existing JXL {Path(j).name} carries the mark)"
+                codes = re.fullmatch(r"jxlphoto-leftout:metadata:exif((?:-\d+)+)", tok)
+                if codes:
+                    # Fix pass 2 (m6): the EXIF tags its encode found the
+                    # block cannot hold are this TIFF's "not carried" keys,
+                    # as in the run that wrote it, so the gate's check of
+                    # the skipped master reports them left out, not as an
+                    # unexpected difference (both keep the TIFF).
+                    tags = [c for c in codes.group(1).split("-") if c]
+                    _record_unarchived(
+                        t, f"EXIF tag(s) the JXL's EXIF cannot hold ({', '.join(tags)}; "
+                           f"its existing JXL {Path(j).name} carries the mark)",
+                        keys=[(d, c) for c in tags
+                              for d in ("IFD0", "ExifIFD", "GPS", "Interop")]
+                        + [("MakerNotes", "*") for c in tags if c == "37500"],
+                        items=[])
+                _note_not_perfect(t, cls, _why, output=j, action="up to date; source kept")
 
 
 def _metadata_gate_class(why) -> str:
@@ -5645,64 +5765,13 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                         f"Page index {page_idx} out of range ({len(tif.pages)} pages)"
                     )
                 page = tif.pages[page_idx]
-                # Reject unsupported TIFFs early with clear messages.
-                photometric = page.photometric
-                if photometric == tifffile.PHOTOMETRIC.SEPARATED:
-                    _log_rejected_file(str(tiff_path), "CMYK not supported")
-                    raise ValueError("CMYK TIFFs are not supported")
-                if photometric == tifffile.PHOTOMETRIC.PALETTE:
-                    _log_rejected_file(str(tiff_path), "palette-color not supported")
-                    raise ValueError("Palette-color TIFFs are not supported. Convert to RGB first.")
-                # MINISWHITE (0): page.asarray() returns the RAW samples, where
-                # 0 means WHITE, and the JXL comes back MINISBLACK — the
-                # archived image is tonally INVERTED, silently, and the source
-                # stays deletable by --delete-source. Reject like the other
-                # photometrics instead of inverting on read: TIFFs with a
-                # predictor or partial palettes make a sample flip risky.
-                if photometric == tifffile.PHOTOMETRIC.MINISWHITE:
-                    _log_rejected_file(str(tiff_path), "MINISWHITE (white=0) not supported")
-                    raise ValueError(
-                        "TIFF photometric MINISWHITE (white=0) is not supported. "
-                        "Invert to MINISBLACK first.")
-                # Lab-family and YCbCr photometrics: tifffile returns the RAW
-                # samples for these, so encoding them as RGB silently
-                # reinterprets the colors (a Lab master archives as RGB numbers
-                # and never comes back). Reject like CMYK/PALETTE instead of
-                # writing a false color model into the archive.
-                if photometric in (tifffile.PHOTOMETRIC.CIELAB,
-                                   tifffile.PHOTOMETRIC.ICCLAB,
-                                   tifffile.PHOTOMETRIC.ITULAB,
-                                   tifffile.PHOTOMETRIC.YCBCR):
-                    _log_rejected_file(str(tiff_path), f"{photometric.name} not supported")
-                    raise ValueError(
-                        f"TIFF photometric {photometric.name} is not supported. "
-                        f"Convert to RGB first.")
-                # Planar-separate TIFFs return (samples, H, W) from asarray(),
-                # which make_png_bytes would misread as (H, W, C) — reject
-                # clearly instead of scrambling the image.
-                planar = getattr(page, 'planarconfig', None)
-                if planar is not None and int(planar) != 1:
-                    _log_rejected_file(str(tiff_path), "planar-separate not supported")
-                    raise ValueError("Planar-separate TIFFs (PLANARCONFIG=2) are not supported. Convert to chunky/contig first.")
+                # Reject unsupported TIFFs early with clear messages
+                # (_page_unsupported: the same header checks a dry run makes).
+                _unsup = _page_unsupported(page)
+                if _unsup:
+                    _log_rejected_file(str(tiff_path), _unsup[0])
+                    raise ValueError(_unsup[1])
                 spp = int(page.samplesperpixel) if page.samplesperpixel else 1
-                if spp not in (1, 2, 3, 4):
-                    _log_rejected_file(str(tiff_path), f"unsupported samples-per-pixel: {spp}")
-                    raise ValueError(f"Unsupported channel count: {spp}. Expected 1 (gray), 2 (gray+alpha), 3 (RGB) or 4 (RGBA).")
-                # A-045: the colour model must match the channel count. A grey
-                # page with 2 extra samples was archived as an "RGB" master
-                # with no mark (the channels' roles lost once the TIFF goes),
-                # and an RGB page of 1 or 2 samples is not RGB at all.
-                if photometric == tifffile.PHOTOMETRIC.MINISBLACK and spp in (3, 4):
-                    _log_rejected_file(str(tiff_path),
-                                       f"grayscale with {spp} samples per pixel not supported")
-                    raise ValueError(
-                        f"TIFF photometric MINISBLACK with {spp} samples per pixel (grey + "
-                        f"{spp - 1} extra) is not supported: it would be archived as RGB")
-                if photometric == tifffile.PHOTOMETRIC.RGB and spp in (1, 2):
-                    _log_rejected_file(str(tiff_path),
-                                       f"RGB with {spp} sample(s) per pixel not supported")
-                    raise ValueError(
-                        f"TIFF photometric RGB with {spp} sample(s) per pixel is not supported")
                 icc_original, icc_inherited = get_page_icc(tif, page_idx)
                 # The role of a 2nd/4th channel (EXTRASAMPLES_XMP_PREFIX):
                 # read here, while the page is open; written as a marker below.
@@ -9478,10 +9547,6 @@ def main():
     # (the set itself is cleared at the start of the run, where it is also
     # filled by the thumbnail guard).
     _mark_sync_same_bytes(all_items, args.dry_run)
-    # Round 126 fix pass (B2): an up-to-date master that carries
-    # jxlphoto-leftout stays on the list (a finding only its encode saw, the
-    # EXIF tags its block cannot hold, is not found again by the planning).
-    _note_skipped_leftout(all_items)
 
     # Cross-RUN output collision. The guard above only sees collisions inside
     # THIS run; an output written by an earlier run can belong to a different
@@ -9498,6 +9563,12 @@ def main():
     # one) destroyed the archive of a photo deleted by an earlier run, and
     # foto.tif / foto.tiff collide in mode 8 as well.
     all_items, provenance_blocked, provenance_failures, provenance_to_stamp = _guard_existing_outputs(args, all_items, _restamped, failed_files)
+    # Round 126 fix pass (B2): an up-to-date master that carries
+    # jxlphoto-leftout stays on the list (a finding only its encode saw, the
+    # EXIF tags its block cannot hold, is not found again by the planning).
+    # After the guard (fix pass 2, m4): an output it refused is another
+    # TIFF's, and its mark is not this TIFF's.
+    _note_skipped_leftout(all_items)
 
     _counter["total"] = len(all_items)
 
@@ -9517,6 +9588,9 @@ def main():
         # by the same amount — the wrapper sums these toplines, so the lie
         # scaled across every manifest entry.
         _sync_skips = sum(1 for t, j, *_ in all_items if _would_skip(t, j))
+        # Round 126 fix pass 2 (B1): what convert_one decides from the TIFF
+        # before it writes, on the dry run's list too.
+        _dry_run_encoder_list(all_items)
         for t, j, page_idx, is_thumb, subfiletype, samples in all_items:
             thumb_label = " [thumbnail]" if is_thumb else ""
             gray_label = " [grayscale]" if samples == 1 else ""

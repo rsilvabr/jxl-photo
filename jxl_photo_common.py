@@ -4142,6 +4142,11 @@ def _np_entries(g, failures=(), unreadable=()) -> list:
     for item in list(unreadable or ()) + list(failures or ()):
         name = item[0] if isinstance(item, (tuple, list)) and len(item) == 2 else item
         failed.add(_np_key(name))
+    # Fix pass 2 (m5): a policy that writes nothing for the source (the
+    # encoder's --multipage-mode skip, a recompressor skip) is the same: no
+    # output is written.
+    failed |= {k[0] for k, e in items.items()
+               if k[1] == NP_POLICY and e["action"].startswith(("not converted", "no output"))}
     for key in [k for k, e in items.items()
                 if k[0] in failed and k[1] in (NP_PICTURE, NP_METADATA)
                 and not e["action"].startswith("up to date")]:
@@ -4359,6 +4364,23 @@ def _leftout_entries(tokens):
 
 
 def _xmp_leftout_marks(path):
+    """The marks of _read_leftout_marks, or None (cannot tell)."""
+    return _read_leftout_marks(path)[0]
+
+
+def _read_leftout_marks(path):
+    """(marks, why): _xmp_leftout_marks_walk's answer, and None for `why`;
+    or (None, why) when reading the boxes raised anything at all (round 126
+    fix pass 2, m2 of its check: a damaged box header raised struct.error or
+    ValueError, and one up-to-date master stopped a whole --sync run). The
+    caller lists such an output as not verified and goes on."""
+    try:
+        return _xmp_leftout_marks_walk(path), None
+    except Exception as e:      # never stop a run: any failure is "cannot tell"
+        return None, f"{type(e).__name__}: {e}"
+
+
+def _xmp_leftout_marks_walk(path):
     """The jxlphoto-leftout tokens of a JXL's plain XMP box, read in Python
     (no ExifTool: an up-to-date file of a --sync run costs one open and a
     few reads); [] when there are none, None when the box is compressed or
@@ -4472,7 +4494,9 @@ def _set_failed_output_aside(g, bad, final=None) -> str:
             if g._path_state(bad) == PATH_ABSENT:
                 return f"its JXL is gone ({e})"
             if final is not None and target.parent.is_dir():
-                tmp = target.with_name(f"{uuid.uuid4().hex}_{target.name}.tmp")
+                # Named as the final output's temp (fix pass 2, m3): a kill
+                # here leaves what the next run's orphan sweep removes.
+                tmp = target.with_name(f"{uuid.uuid4().hex}_{base.name}.tmp")
                 try:
                     shutil.copy2(bad, tmp)
                     os.replace(tmp, target)
