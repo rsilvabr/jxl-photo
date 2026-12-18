@@ -5355,6 +5355,15 @@ def _send_decide(g, source, output, cls, group, dry_run):
     # whatever else keeps the source: every later deleting run said "ORIGINAL
     # NOT SENT" for an original that was there. Copying deletes nothing.
     # A place no copy may go (modes 3 and 4) is said as before.
+    # Round 127R (item 3 of the re-plan): a copy its record names, sent from
+    # this source, with the size recorded and the source's date (and the
+    # source of that size) is "already there" from `stat` alone -- every run
+    # read the copy and its photo whole up to four times. Any difference
+    # takes the byte path below, as before; nothing here deletes.
+    if (_path_state(dest) == PATH_PRESENT and _same_file(source, dest) is False
+            and _recorded_twin(source, dest)
+            and not _send_place_problem(g, source, output, dest)):
+        return "there", f"the original is already in {dest.parent}"
     if (_path_state(dest) == PATH_PRESENT and _same_file(source, dest) is False
             and _same_file_bytes(source, dest)
             and not _send_place_problem(g, source, output, dest)):
@@ -5383,6 +5392,25 @@ def _send_decide(g, source, output, cls, group, dry_run):
     if status == "not_sent":
         words = "original not sent: " + words
     return status, words
+
+
+def _recorded_twin(source, dest) -> bool:
+    """The file at `dest` is the copy this toolkit sent there from `source`,
+    as it was sent, by `stat` alone (round 127R): its folder's record names
+    it ("copied", from `source`), and the copy and the source both have the
+    size recorded and the same date (_untouched_copy). Never a read; False
+    = look at the bytes."""
+    e = _ledger_read(Path(str(dest)).parent).get(os.path.normcase(Path(str(dest)).name))
+    if e is None or e.get("how") != "copied" or not e.get("source"):
+        return False
+    if _np_key(e["source"]) != _np_key(source):
+        return False
+    try:
+        if os.path.getsize(source) != e["size"]:
+            return False
+    except OSError:
+        return False
+    return _untouched_copy(dest, source, e["size"])
 
 
 def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:

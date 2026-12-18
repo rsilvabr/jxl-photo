@@ -801,3 +801,97 @@ def test_the_owners_chain_never_takes_a_sent_original(tmp_path):
         assert "Duplicate output destination" not in out and "REFUSING" not in out, out[-3000:]
     after = {str(p): _md5(p) for p in ev.rglob("*") if p.is_file() and not _skip(p.name)}
     assert after == before
+
+
+# ------------------------------------------------ no whole-file read to decide
+_COUNTING = r'''
+import importlib.util, runpy, sys
+scripts, log, script, *argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
+mod = importlib.util.module_from_spec(spec)
+sys.modules["jxl_photo_common"] = mod
+spec.loader.exec_module(mod)
+def counted(name):
+    real = getattr(mod, name)
+    def f(path, *a, **k):
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(name + "\t" + str(path) + "\n")
+        return real(path, *a, **k)
+    setattr(mod, name, f)
+counted("md5_of_file")
+sys.argv = [scripts + "/" + script, *argv]
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''
+
+
+@needs_tools
+def test_no_copy_nor_photo_is_read_whole_to_decide(tmp_path):
+    """The re-plan's cost (its rp_reads.py method): every run read each sent
+    original and its photo whole -- once each in a plain run, the copy 4
+    times and the photo 3 with `complete` (a 200 MB TIFF: 1.4 GB per photo
+    per run). Now no whole read of either when nothing changed: a plain
+    --sync, a `complete` --sync and a deleting one (the reads that protect --
+    a new copy's check, R4 before it removes -- happen only when there is
+    something to copy or to remove)."""
+    root = tmp_path / HOSTILE
+    src = root / "_EXPORT" / "TIFF16"
+    jf = root / "_EXPORT" / "16B_JXL"
+    for i in range(3):
+        _tiff(src / f"L{i} [1].tif", 10 + i, True)
+    _tiff(src / PERFECT, 2, False)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", *CMP)
+    assert rc == 0 and len([p for p in jf.glob("L*.tif")]) == 3, text[-3000:]
+    wrapper = tmp_path / "counting.py"
+    wrapper.write_text(_COUNTING, encoding="utf-8")
+    for extra in (["--sync"], ["--sync", *CMP],
+                  ["--sync", "--delete-skipped", *CMP, *DEL]):
+        log = tmp_path / "reads.log"
+        log.unlink(missing_ok=True)
+        r = subprocess.run([sys.executable, str(wrapper), str(SCRIPTS), str(log),
+                            "jxl_tiff_encoder.py", str(root), "--mode", "6", *extra],
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=900, env=_env(tmp_path),
+                           stdin=subprocess.DEVNULL)
+        out = r.stdout + r.stderr
+        assert r.returncode == 0, out[-3000:]
+        assert "ORIGINAL NOT SENT" not in out, out[-3000:]
+        if CMP[1] in extra:
+            assert out.count("ORIGINAL ALREADY THERE") == 3, out[-3000:]
+        reads = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        mine = [ln for ln in reads if Path(ln.split("\t", 1)[1]).name.startswith("L")]
+        assert mine == [], (extra, mine)
+
+
+def test_already_there_by_stat_and_any_difference_reads_the_bytes(tmp_path, monkeypatch):
+    """_send_decide's "already there": from the record, the size and the
+    date alone (a date rounded to 2 s too); any difference takes the byte
+    path of before -- "already there" when the bytes are the same, never
+    "not sent" for that alone."""
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, enc._G
+    enc._SEND_STATE.clear()
+    enc._SEND_STATE.update(classes=com._send_classes("complete"), sources={},
+                           counts={k: 0 for k in com._SEND_STATUSES}, choice="complete")
+    root = tmp_path / HOSTILE
+    a = root / "_EXPORT" / "TIFF16" / NAME
+    a.parent.mkdir(parents=True)
+    a.write_bytes(b"photo" * 300)
+    out = root / "_EXPORT" / "16B_JXL" / "a [1] 50%off.jxl"
+    out.parent.mkdir(parents=True)
+    out.write_bytes(b"JXL")
+    monkeypatch.setattr(enc, "_planned_output", lambda s, args: out, raising=False)
+    enc._SEND_STATE["args"] = enc.build_parser().parse_args([str(root), "--mode", "6"])
+    assert com._send_original(g, a, out.parent / NAME)[0] == "copied"
+    reads = []
+    real = com.md5_of_file
+    monkeypatch.setattr(com, "md5_of_file", lambda p, *x, **k: (reads.append(p), real(p))[1])
+    B = {com.NP_PICTURE}
+    assert com._send_decide(g, a, out, B, [], False)[0] == "there" and reads == []
+    copy = out.parent / NAME
+    st = os.stat(a)
+    os.utime(copy, ns=(st.st_atime_ns, st.st_mtime_ns - st.st_mtime_ns % 2_000_000_000))
+    assert com._send_decide(g, a, out, B, [], False)[0] == "there" and reads == []
+    os.utime(copy, ns=(st.st_atime_ns, st.st_mtime_ns - 5_000_000_000))   # date apart
+    status, words = com._send_decide(g, a, out, B, [], False)
+    assert status == "there" and reads, (status, words)                   # the byte path
+    enc._SEND_STATE.clear()
