@@ -2214,9 +2214,10 @@ def complete_destination_checks(fixtures, a1):
     --multipage-mode ignore leaves out) and real JPEGs (an Ultra HDR gain map,
     a COM comment, a cut file) in mode 6 of a hostile tree. list sends
     nothing; complete sends the picture-left-out and failed ones; all also
-    the metadata-left-out one. Copied without a delete (the sources stay,
-    byte for byte), moved with one; a second run changes nothing and never
-    aborts on the copies."""
+    the metadata-left-out one. Always copied: without a delete every source
+    stays byte for byte; with one, the sources of the sent originals stay
+    too (round 127 fix pass 5: copy only), only a perfect photo's goes. A
+    second run changes nothing and never aborts on the copies."""
     section("Sending the original (--on-imperfect)")
 
     def snap(root):
@@ -2270,31 +2271,30 @@ def complete_destination_checks(fixtures, a1):
             sent_j = {p.name for p in dj.glob("*.jpg")}
             same = all(md5(d / n) == orig[n] for d, names in ((dt, sent_t), (dj, sent_j))
                        for n in names)
-            if delete:
-                left = ({p.name for p in t.iterdir()} | {p.name for p in j.iterdir()})
-                moved_ok = not (left & (want_tif[choice] | want_jpg[choice]))
-            else:
-                moved_ok = all(md5(d / n) == orig[n] for d in (t, j) for n in
-                               [q.name for q in d.iterdir()])
-            check(f"--on-imperfect {choice}{' with a delete' if delete else ''}: the right "
-                  f"originals sent, byte for byte, the sources "
-                  f"{'moved' if delete else 'untouched'}",
-                  sent_t == want_tif[choice] and sent_j == want_jpg[choice] and same
-                  and moved_ok and "Traceback" not in out_e + out_t,
-                  f"enc rc={rc_e} trn rc={rc_t} tif={sorted(sent_t)} jpg={sorted(sent_j)}")
+            left = {**{q.name: t / q.name for q in t.iterdir()},
+                    **{q.name: j / q.name for q in j.iterdir()}}
+            kept_ok = all(n in left and md5(left[n]) == orig[n]
+                          for n in want_tif[choice] | want_jpg[choice])
             if not delete:
-                before = snap(root)
-                rc2, o2 = run(f"cd_enc2_{tag}", [ENC, root, "--mode", "6", "--distance", "1",
-                                                 "--effort", "2", "--no-preflight",
-                                                 "--multipage-mode", "ignore", "--sync",
-                                                 "--on-imperfect", choice])
-                rc3, o3 = run(f"cd_trn2_{tag}", [TR, root, "--mode", "6", "--force-convert",
-                                                 "--from-jpeg", "--distance", "1", "--sync",
-                                                 "--on-imperfect", choice])
-                check(f"--on-imperfect {choice}: a second run changes nothing and never "
-                      f"aborts on the copies",
-                      snap(root) == before and "Duplicate output destination" not in o2 + o3,
-                      f"rc={rc2}/{rc3}")
+                kept_ok = kept_ok and all(md5(p_) == orig[n] for n, p_ in left.items())
+            check(f"--on-imperfect {choice}{' with a delete' if delete else ''}: the right "
+                  f"originals copied, byte for byte, the sources of the sent ones kept",
+                  sent_t == want_tif[choice] and sent_j == want_jpg[choice] and same
+                  and kept_ok and "Traceback" not in out_e + out_t
+                  and "ORIGINAL MOVED" not in out_e + out_t,
+                  f"enc rc={rc_e} trn rc={rc_t} tif={sorted(sent_t)} jpg={sorted(sent_j)}")
+            before = snap(root)
+            rc2, o2 = run(f"cd_enc2_{tag}", [ENC, root, "--mode", "6", "--distance", "1",
+                                             "--effort", "2", "--no-preflight",
+                                             "--multipage-mode", "ignore", "--sync",
+                                             "--on-imperfect", choice] + dele)
+            rc3, o3 = run(f"cd_trn2_{tag}", [TR, root, "--mode", "6", "--force-convert",
+                                             "--from-jpeg", "--distance", "1", "--sync",
+                                             "--on-imperfect", choice] + dele)
+            check(f"--on-imperfect {choice}{' with a delete' if delete else ''}: a second "
+                  f"run changes nothing and never aborts on the copies",
+                  snap(root) == before and "Duplicate output destination" not in o2 + o3,
+                  f"rc={rc2}/{rc3}")
 
 
 def png_checks(pngs):

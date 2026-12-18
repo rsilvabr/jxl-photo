@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1076.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1084.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1075 (33) |
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1083 (41) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
@@ -151,8 +151,8 @@ Round 2 of the owner's decision of 2026-12-18
 (`AI_tools/jxl-photo/261218_imperfect_jxl_decision.md`, section 9): with
 `--on-imperfect complete|all` (and `--on-left-out`, `--on-content-out`,
 `--on-failed`), the encoder and the transcoder's JPEG/PNG → JXL send the
-original of an imperfect photo into its JXL's folder: copied, or moved when
-the run deletes; every finder leaves an original sent earlier out of its
+original of an imperfect photo into its JXL's folder, always copied (the
+builds up to fix pass 4 moved it when the run deleted: #1076); every finder leaves an original sent earlier out of its
 sources; a copy goes once its photo has a perfect JXL and its source is
 there with the same bytes (a feature: no number; default `list`). With it,
 the five minors of round 126's last check (m5 is a note outside the repo).
@@ -161,11 +161,20 @@ codecs, the owner's fixtures), whose tests that change behaviour fail on
 v2.31.2-dev2. Then the round's check (#1047–#1054), fixed before the
 version ran anywhere; those tests fail on the first build (`6743c3b`). Then
 the check of that fix pass (#1055–#1060), whose tests fail on `d73c049`;
-the check of fix pass 2 (#1061–#1066), whose tests fail on `dec5c50`; and
-the check of fix pass 3 (#1067–#1075), whose tests fail on `e59103d`.
+the check of fix pass 2 (#1061–#1066), whose tests fail on `dec5c50`;
+the check of fix pass 3 (#1067–#1075), whose tests fail on `e59103d`; and
+the check of fix pass 4 (#1076–#1083), whose tests fail on `11ec30c`.
 
 | # | Bug | Script | Status |
 |---|---|---|---|
+| 1076 | After the fix-pass-4 check, the owner's decision of 2026-12-19: almost every failure the checks found came from the state a MOVE leaves (the JXL folder holding the only copy of a photo). This version only copies: a deleting run copies the original of an imperfect photo like a run that deletes nothing, and the source stays (the delete gate never deletes the source of an imperfect JXL); a "moved" line the fix-pass builds wrote in the record is read as "nothing was sent here". A move gets a round of its own. Never published. | jxl_photo_common.py, jxl_photo.py, jxl_tiff_encoder.py, jxl_jpeg_transcoder.py | Fixed |
+| 1077 | B1 of the fix-pass-4 check: the record skipped every line starting with `#`, and the file name is its first column: a photo named `#7 [1] 50%.tif` was never recorded, and every later run in modes 2, 5 and 6 stopped with "Duplicate output destination" (exit 2). A name holding U+0085, U+2028 or U+2029 was cut in two by `splitlines()` the same way. Only the header and the exact column line are skipped, and the file is split on `\n` alone. Never published. | jxl_photo_common.py | Fixed |
+| 1078 | m4 of the fix-pass-4 check: after a tree was moved (or reached through a junction or a `subst` drive), an older copy whose photo was gone was refused by every deleting run (exit 1, also with `--provenance content`): its JXL names the photo's place of before. The record keeps the photo's place as its JXL writes it, and the JXL is compared with that too. Never published. | jxl_photo_common.py | Fixed |
+| 1079 | m2 of the fix-pass-4 check: the record's line was written before the copy took its name, outside the lock; another run's write in between pruned the line of a file not there yet (2 of 2000 moves lost their line). The lock is held from the line to the final name. Never published. | jxl_photo_common.py | Fixed |
+| 1080 | m3 of the fix-pass-4 check: anything at the lock's name that cannot be opened (a folder, a read-only file) or a folder where files cannot be created made each send wait 30 s, then 30 s more, and say "held by another run". Only the brief access error of a lock another run is deleting is waited for; anything else fails within a second with the real reason, and nothing waits a second time. Never published. | jxl_photo_common.py | Fixed |
+| 1081 | m5 of the fix-pass-4 check: the transcoder's sampling rule was a ratio, and a grey JPEG always passed; libjxl takes a frame only when every factor is 1 or 2. 4x1/2x1/2x1, 3x1 everywhere and a grey 4x1, 3x3 or 4x4 were "environment: run again", never sent; now "not supported". Never published. | jxl_jpeg_transcoder.py | Fixed |
+| 1082 | B2 of the fix-pass-4 check, as copy only leaves it: the user deletes a photo and edits its copy in the JXL folder; every later run ended in exit 1 with a hint (`--provenance content`, `--restamp-moved`) that does not help. The copy is left out with a WARNING that says what it is, which bytes its JXL was made from and what to do; it is never converted over that JXL, with `--overwrite` or `--no-overwrite-guard` too (in the owner's case the JXL is the only copy of a newer version). Never published. | jxl_photo_common.py | Fixed |
+| 1083 | m7 of the fix-pass-4 check: `upgrading.md` still described the round before its record (a copy you made left out, a copy of other bytes stopping the run). It describes the copy, the record and its lock, and the WARNINGs of later runs. Never published. | docs/upgrading.md | Fixed |
 | 1067 | B1 of the fix-pass-3 check: an older original's "superseded" mark was written at the very end of the run; a deleting run killed after its gate had deleted the new version never wrote it, and every later deleting run refused the old copy (exit 1) while `--sync` called it up to date. The record keeps no verdict any more: every run decides from the line and the files as they are (its photo there with other bytes: older; gone, with a JXL of that photo at its place: left out with a WARNING; gone with no JXL: a photo of the run). The same rule closes a case the check did not name: an original a deleting run MOVED beside its JXL was refused by every later deleting run (its JXL names the old place: exit 1); it is left out with a WARNING now. Never published. | jxl_photo_common.py | Fixed |
 | 1068 | B2 of the fix-pass-3 check: the transcoder read a JPEG's frame header in its first MiB only, so a CMYK JPEG with its print profile (1.8 or 2.7 MB of APP2), an arithmetic JPEG behind a large XMP and a 4:1:1 JPEG were "environment: run again", never sent. The markers are walked to the frame header segment by segment, bounded by the file; a chroma sampling libjxl cannot rebuild (a factor not 1 or 2 times the largest) is "not supported" too. Never published. | jxl_jpeg_transcoder.py | Fixed |
 | 1069 | B3 of the fix-pass-3 check: the "superseded" mark was never taken back: a photo given the copy's bytes again was deleted next to it by a deleting run, and from then on the only copy was left out of every run as "an older original ... move or delete it". Gone with #1067: the copy is the copy again while the photo has its bytes, and once the photo is gone it is never called older nor "delete it". Never published. | jxl_photo_common.py | Fixed |

@@ -701,8 +701,8 @@ ON_IMPERFECT = "list"
 # the run, --summary-json, jxlphoto_not_perfect.txt). "complete" also sends
 # the ORIGINAL into the JXL's folder (same name) when part of the picture is
 # left out (an HDR gain map, a Motion Photo) or there is no JXL; "all" also
-# when only metadata is left out. Sent = copied when the run deletes nothing,
-# MOVED when it deletes. The JPEG/PNG -> JXL direction only. The per-class
+# when only metadata is left out. Sent = always COPIED: the source stays where
+# it is, also in a run that deletes. The JPEG/PNG -> JXL direction only. The per-class
 # flags --on-left-out / --on-content-out / --on-failed refine it.
 # docs/guide_complete_destination.md. Not in the settings overlay: chosen here
 # or on the command line (photo-backup runs with "list").
@@ -2701,9 +2701,9 @@ def _note_encode_failure(src_path, exc, output) -> None:
 def _jpeg_unsupported_kind(path):
     """What makes a sound JPEG one cjxl cannot read, from its own header: its
     frame is arithmetic-coded (SOF9-11, SOF13-15), has four components
-    (CMYK/YCCK, also an Adobe APP14 with transform 2), or a chroma sampling
-    libjxl cannot rebuild (each component's factors must divide the largest
-    by 1 or 2: 4:1:1 cannot); None otherwise or when it cannot be read --
+    (CMYK/YCCK, also an Adobe APP14 with transform 2), or a sampling libjxl
+    cannot rebuild (every factor 1 or 2: 4:1:1 cannot,
+    _jpeg_sampling_unsupported); None otherwise or when it cannot be read --
     pure but for the read.
 
     Round 127 fix pass 4 (B2 of its check): the markers are walked segment
@@ -2758,24 +2758,26 @@ def _jpeg_unsupported_kind(path):
 
 
 def _jpeg_sampling_unsupported(seg, n):
-    """A frame header's (SOFn payload) chroma sampling libjxl cannot rebuild,
-    as words, or None. libjxl takes a colour JPEG only when the largest
-    horizontal and vertical factors are each 1 or 2 times every component's
-    (4:4:4, 4:2:2, 4:2:0, 4:4:0); 4:1:1 (4x1 against 1x1) and the like it
-    refuses (cjxl 0.13: "JxlEncoderProcessOutput failed"). A grey JPEG has
-    no chroma to subsample."""
-    if n < 2 or len(seg) < 6 + 3 * n:
+    """A frame header's (SOFn payload) sampling libjxl cannot rebuild, as
+    words, or None. libjxl takes a JPEG only when every component's
+    horizontal and vertical factor is 1 or 2 (libjxl's
+    YCbCrChromaSubsampling::Set: 4:4:4, 4:2:2, 4:2:0, 4:4:0 written with
+    factors 1 and 2) -- a grey JPEG too (round 127 fix pass 5, m5 of its
+    check: 4x1/2x1/2x1, 3x1 everywhere and a grey 4x1, 3x3 or 4x4 were
+    called supported); 4:1:1 (4x1 against 1x1) and the like it refuses
+    (cjxl 0.13: "JxlEncoderProcessOutput failed")."""
+    if n < 1 or len(seg) < 6 + 3 * n:
         return None
     hs = [seg[6 + 3 * i + 1] >> 4 for i in range(n)]
     vs = [seg[6 + 3 * i + 1] & 15 for i in range(n)]
     if not all(hs) or not all(vs):
         return None
-    for fs in (hs, vs):
-        top = max(fs)
-        if any(top % f or top // f not in (1, 2) for f in fs):
-            return (f"a JPEG with {':'.join(f'{h}x{v}' for h, v in zip(hs, vs))} "
-                    f"chroma sampling")
+    if any(f not in (1, 2) for f in hs + vs):
+        return (f"a JPEG with {':'.join(f'{h}x{v}' for h, v in zip(hs, vs))} "
+                f"{'chroma ' if n > 1 else ''}sampling")
     return None
+
+
 def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, **k)
 def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
@@ -12110,8 +12112,8 @@ Examples:
     # (docs/guide_complete_destination.md).
     _imp = parser.add_argument_group(
         "Photos that do not become a perfect JXL",
-        "Send the ORIGINAL into the JXL's folder (same name, its own extension): "
-        "copied when the run deletes nothing, MOVED when it deletes. Default: list "
+        "COPY the ORIGINAL into the JXL's folder (same name, its own extension); "
+        "its source is never deleted, also in a run that deletes. Default: list "
         "them only.")
     _imp.add_argument("--on-imperfect", choices=("list", "complete", "all"), default=None,
                       help="list: name them only (default: the script's ON_IMPERFECT, "

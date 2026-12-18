@@ -4,9 +4,9 @@ The owner's decision of 2026-12-18 (section 9 "Rodada 2" and section 11 of
 AI_tools 261218_imperfect_jxl_decision): `--on-imperfect list|complete|all`
 and the per-class `--on-left-out`, `--on-content-out`, `--on-failed` (default
 `list`). The original goes into the JXL's folder, same name, its own
-extension: copied when the run deletes nothing, MOVED when it deletes (a
-rename on one volume; on another a copy, read back and compared, the source
-deleted only then). Classes G, H, I, J never; never over a file; a place a
+extension: always COPIED (fix pass 5, the owner's decision of 2026-12-19:
+this version never moves an original; the source of an imperfect photo is
+never deleted, in a run that deletes too). Classes G, H, I, J never; never over a file; a place a
 copy would be converted again from (modes 3, 4) is "not sent". Every finder
 leaves out an original sent earlier (_drop_sent_originals) and a copy whose
 photo now has a perfect JXL goes while its source is there with the same
@@ -42,8 +42,8 @@ needs_tools = pytest.mark.skipif(not all(shutil.which(t) for t in _TOOLS),
 FIXTURES = Path(os.environ.get("JXLPHOTO_FIXTURES") or r"E:\TESTE")
 needs_fixtures = pytest.mark.skipif(not (FIXTURES / "JPEG_varied").is_dir(),
                                     reason="needs the owner's fixtures (JXLPHOTO_FIXTURES)")
-# A small volume of its own, another drive than the suite's temp folder: the
-# move across volumes (copy, compare, then delete).
+# A small volume of its own, another drive than the suite's temp folder: a
+# copy across volumes.
 SECOND = Path(os.environ.get("JXLPHOTO_SECOND_VOLUME") or r"C:\Users\yhang\tw_second_volume")
 _MODS = {}
 
@@ -78,7 +78,9 @@ def _run(tmp, script, *args, timeout=900):
 
 
 def _summary(out):
-    for line in out.splitlines():
+    # Split on "\n" only: a file name may hold U+2028 or U+0085 (fix pass 5).
+    for line in out.split("\n"):
+        line = line.rstrip("\r")
         if line.startswith("##JXLSUM## "):
             return json.loads(line[len("##JXLSUM## "):])
     raise AssertionError(f"no ##JXLSUM## line:\n{out[-3000:]}")
@@ -178,7 +180,7 @@ def test_a_copy_lands_once_and_is_never_written_over(tmp_path):
     src.write_bytes(b"original bytes " * 1000)
     os.chmod(src, 0o444)                              # a read-only original stays so
     dest = tmp_path / HOSTILE / "out" / NAME
-    status, words = com._send_original(g, src, dest, move=False)
+    status, words = com._send_original(g, src, dest)
     assert status == "copied", words
     assert dest.read_bytes() == src.read_bytes() and src.exists()
     assert not os.access(dest, os.W_OK)
@@ -187,35 +189,52 @@ def test_a_copy_lands_once_and_is_never_written_over(tmp_path):
     assert (dest.parent / _LEDGER).exists()                         # the send is recorded
     # Again: already there, nothing written.
     before = _snapshot(dest.parent)
-    assert com._send_original(g, src, dest, move=False)[0] == "there"
+    assert com._send_original(g, src, dest)[0] == "there"
     assert _snapshot(dest.parent) == before
     # Another content at the name: never written over.
     other = tmp_path / HOSTILE / "out2" / NAME
     other.parent.mkdir()
     other.write_bytes(b"another photo")
-    status, words = com._send_original(g, src, other, move=False)
+    status, words = com._send_original(g, src, other)
     assert status == "not_sent" and "never overwritten" in words
     assert other.read_bytes() == b"another photo"
     os.chmod(src, 0o666)
     os.chmod(dest, 0o666)
 
 
-def test_a_move_on_one_volume_is_a_rename(tmp_path):
+def test_f5_a_deleting_run_copies_and_never_touches_the_source(tmp_path, monkeypatch):
+    """Fix pass 5 (the owner's decision of 2026-12-19): a run that deletes
+    COPIES the original of an imperfect photo; the source is never moved nor
+    deleted, and _send_original has no way to move any more."""
+    import argparse
+    import inspect
     enc = _load("jxl_tiff_encoder")
     com, g = enc._common, _g(enc)
+    assert "move" not in inspect.signature(com._send_original).parameters
+    assert not hasattr(com, "_send_delete_source") and not hasattr(com, "_send_moves")
     src = tmp_path / HOSTILE / "in" / NAME
     src.parent.mkdir(parents=True)
     src.write_bytes(b"x" * 5000)
     ino = os.stat(src).st_ino
-    dest = tmp_path / HOSTILE / "out" / NAME
-    status, words = com._send_original(g, src, dest, move=True)
-    assert status == "moved", words
-    assert not src.exists() and dest.read_bytes() == b"x" * 5000
-    assert os.stat(dest).st_ino == ino                 # renamed, not copied
+    dest_dir = tmp_path / HOSTILE / "out"
+    monkeypatch.setattr(enc, "DELETE_SOURCE", True)
+    monkeypatch.setattr(enc, "DELETE_SKIPPED", True)
+    enc._SEND_STATE.update(classes=com._send_classes("complete"),
+                           args=argparse.Namespace(input=src.parent, mode=2))
+    for cls in (com.NP_PICTURE, com.NP_UNSUPPORTED):
+        group = [{"file": str(src), "class": cls, "action": "JXL written, source kept"}]
+        status, words = com._send_decide(g, src, dest_dir / "a.jxl", {cls}, group, False)
+        assert status in ("copied", "there") and "moved" not in words, (status, words)
+        assert src.read_bytes() == b"x" * 5000 and os.stat(src).st_ino == ino
+        assert (dest_dir / NAME).read_bytes() == b"x" * 5000
+        assert os.stat(dest_dir / NAME).st_ino != ino
+    assert com._send_decide(g, src, dest_dir / "a.jxl", {com.NP_PICTURE}, group,
+                            True) == ("would", f"would copy the original to {dest_dir}")
+    assert "moved" not in com._SEND_STATUSES
 
 
 @pytest.mark.skipif(not SECOND.is_dir(), reason="needs a folder on another drive")
-def test_a_move_across_volumes_is_a_compared_copy_then_the_delete(tmp_path):
+def test_a_copy_across_volumes_is_compared_and_the_source_stays(tmp_path):
     if os.path.splitdrive(str(SECOND))[0].lower() == os.path.splitdrive(str(tmp_path))[0].lower():
         pytest.skip("the second folder is on the suite's own drive")
     enc = _load("jxl_tiff_encoder")
@@ -226,29 +245,20 @@ def test_a_move_across_volumes_is_a_compared_copy_then_the_delete(tmp_path):
     data = src.read_bytes()
     out = SECOND / f"r127_{os.getpid()}_{tmp_path.name}" / HOSTILE
     try:
-        status, words = com._send_original(g, src, out / NAME, move=True)
-        assert status == "moved" and "compared" in words, words
-        assert not src.exists() and (out / NAME).read_bytes() == data
+        status, words = com._send_original(g, src, out / NAME)
+        assert status == "copied", words
+        assert src.read_bytes() == data and (out / NAME).read_bytes() == data
         assert _names(out) == [NAME]
-        # The source changed during the copy: kept, the copy removed.
-        src.write_bytes(data)
+        # The source changed during the copy: nothing takes the name.
         real = com._changed_since
         try:
             com._changed_since = lambda path, st: True
-            status, words = com._send_original(g, src, out / ("b" + NAME), move=True)
+            status, words = com._send_original(g, src, out / ("b" + NAME))
         finally:
             com._changed_since = real
         assert status == "not_sent" and "changed" in words
         assert src.read_bytes() == data and not (out / ("b" + NAME)).exists()
         assert _names(out) == [NAME]
-        # Ctrl+C before the delete: both copies stay (never zero).
-        g._ctrl_c_seen = True
-        try:
-            status, words = com._send_original(g, src, out / ("c" + NAME), move=True)
-        finally:
-            g._ctrl_c_seen = False
-        assert status == "copied" and "kept" in words
-        assert src.exists() and (out / ("c" + NAME)).read_bytes() == data
     finally:
         shutil.rmtree(SECOND / f"r127_{os.getpid()}_{tmp_path.name}", ignore_errors=True)
 
@@ -268,24 +278,20 @@ def test_ctrl_c_full_disk_or_a_folder_refused_leave_the_source_and_no_temp(tmp_p
 
     monkeypatch.setattr(com.shutil, "copyfileobj", _half)
     with pytest.raises(KeyboardInterrupt):
-        com._send_original(g, src, out / NAME, move=False)
+        com._send_original(g, src, out / NAME)
     assert src.read_bytes() == b"y" * 70000 and list(out.iterdir()) == []
 
     def _full(fsrc, fdst, n=0):
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(com.shutil, "copyfileobj", _full)
-    for move in (False, True):
-        if move:            # a rename that does not cross: the copy route
-            monkeypatch.setattr(com.os, "rename",
-                                lambda a, b: (_ for _ in ()).throw(OSError(18, "cross")))
-        status, words = com._send_original(g, src, out / NAME, move=move)
-        assert status == "not_sent" and "No space" in words
-        assert src.read_bytes() == b"y" * 70000 and list(out.iterdir()) == []
+    status, words = com._send_original(g, src, out / NAME)
+    assert status == "not_sent" and "No space" in words
+    assert src.read_bytes() == b"y" * 70000 and list(out.iterdir()) == []
     monkeypatch.undo()
     blocked = tmp_path / HOSTILE / "blocked"
     blocked.write_bytes(b"a file where the folder would be")
-    status, words = com._send_original(g, src, blocked / "sub" / NAME, move=True)
+    status, words = com._send_original(g, src, blocked / "sub" / NAME)
     assert status == "not_sent" and src.exists()
 
 
@@ -296,31 +302,16 @@ spec = importlib.util.spec_from_file_location("enc_k", os.path.join(sys.argv[1],
 enc = importlib.util.module_from_spec(spec); spec.loader.exec_module(enc)
 com = enc._common
 enc._SEND_STATE.update(classes=frozenset(), sources={}, counts={})
-where = sys.argv[4]
-if where == "copy":
-    real = com.shutil.copyfileobj
-    def slow(fsrc, fdst, n=0):
-        fdst.write(fsrc.read(4096)); fdst.flush()
-        print("IN-COPY", flush=True); time.sleep(600)
-    com.shutil.copyfileobj = slow
-else:   # after the compared copy took its name, before the source is deleted
-    real = com._send_delete_source
-    def stop(*a, **k):
-        print("BEFORE-DELETE", flush=True); time.sleep(600)
-    com._send_delete_source = stop
-    _real_rename = com.os.rename
-    def _rename(a, b):
-        if str(a).endswith(".tmp"):
-            return _real_rename(a, b)
-        raise OSError(18, "another volume")
-    com.os.rename = _rename
-print(com._send_original(enc._G, sys.argv[2], sys.argv[3], move=(where != "copy")), flush=True)
+real = com.shutil.copyfileobj
+def slow(fsrc, fdst, n=0):
+    fdst.write(fsrc.read(4096)); fdst.flush()
+    print("IN-COPY", flush=True); time.sleep(600)
+com.shutil.copyfileobj = slow
+print(com._send_original(enc._G, sys.argv[2], sys.argv[3]), flush=True)
 '''
 
 
-@pytest.mark.parametrize("where", ["copy", "move"])
-def test_a_kill_during_a_copy_or_a_move_leaves_one_temp_at_most_and_never_zero_copies(
-        tmp_path, where):
+def test_a_kill_during_a_copy_leaves_one_temp_at_most_and_never_zero_copies(tmp_path):
     src = tmp_path / HOSTILE / "in" / NAME
     src.parent.mkdir(parents=True)
     src.write_bytes(os.urandom(200_000))
@@ -328,9 +319,9 @@ def test_a_kill_during_a_copy_or_a_move_leaves_one_temp_at_most_and_never_zero_c
     dest = tmp_path / HOSTILE / "out" / NAME
     child = tmp_path / "child.py"
     child.write_text(_KILL_CHILD, encoding="utf-8")
-    p = subprocess.Popen([sys.executable, str(child), str(SCRIPTS), str(src), str(dest), where],
+    p = subprocess.Popen([sys.executable, str(child), str(SCRIPTS), str(src), str(dest)],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_env(tmp_path))
-    marker = b"IN-COPY" if where == "copy" else b"BEFORE-DELETE"
+    marker = b"IN-COPY"
     t0 = time.time()
     seen = b""
     while marker not in seen and time.time() - t0 < 120:
@@ -343,21 +334,18 @@ def test_a_kill_during_a_copy_or_a_move_leaves_one_temp_at_most_and_never_zero_c
     assert marker in seen, seen
     assert src.read_bytes() == data                   # the source is never touched
     left = [q for q in dest.parent.iterdir() if q.name != _LEDGER]
-    if where == "copy":
-        assert len(left) == 1 and left[0].name.endswith(".tmp"), left
-        # The orphan sweep of a later run that plans that output removes it.
-        enc = _load("jxl_tiff_encoder")
-        assert enc._ORPHAN_TEMP_RE.match(left[0].name).group(1) == Path(NAME).stem
-        real_age = enc._STAGING_MIN_AGE_SECONDS
-        enc._STAGING_MIN_AGE_SECONDS = 0          # a creation date cannot be aged
-        try:
-            time.sleep(0.05)
-            assert enc._sweep_orphan_temps([dest.with_suffix(".jxl")]) == 1
-        finally:
-            enc._STAGING_MIN_AGE_SECONDS = real_age
-        assert list(dest.parent.iterdir()) == []
-    else:
-        assert [q.name for q in left] == [NAME] and dest.read_bytes() == data
+    assert len(left) == 1 and left[0].name.endswith(".tmp"), left
+    # The orphan sweep of a later run that plans that output removes it.
+    enc = _load("jxl_tiff_encoder")
+    assert enc._ORPHAN_TEMP_RE.match(left[0].name).group(1) == Path(NAME).stem
+    real_age = enc._STAGING_MIN_AGE_SECONDS
+    enc._STAGING_MIN_AGE_SECONDS = 0          # a creation date cannot be aged
+    try:
+        time.sleep(0.05)
+        assert enc._sweep_orphan_temps([dest.with_suffix(".jxl")]) == 1
+    finally:
+        enc._STAGING_MIN_AGE_SECONDS = real_age
+    assert list(dest.parent.iterdir()) == []
 
 
 def _record(com, copy, source):
@@ -526,35 +514,58 @@ def test_each_objective_copies_its_classes_and_a_rerun_changes_nothing(tmp_path,
         assert _summary(out2).get("originals_copied", 0) == 0
 
 
+def _layout7(root, mode):
+    """The source folder and the base arguments of a run in mode 2 (an
+    output folder), 5, 6 or 7 (its subfolder)."""
+    sub = root / "_EXPORT" / "TIFF16" if mode in ("6", "7") else root / "shoot" / "TIFF"
+    extra = ({"2": [root / "JXL"]}.get(mode, []))
+    sub_flag = ["--export-subfolder", "TIFF16"] if mode == "7" else []
+    return sub, [root, *extra, "--mode", mode, *sub_flag, "--summary-json"]
+
+
 @needs_tools
-@pytest.mark.parametrize("choice, moved", [
-    ("complete", {"cmyk [1] 50%off.tif", "layers [1] 50%off.tif"}),
-    ("all", {"cmyk [1] 50%off.tif", "layers [1] 50%off.tif", "dng [1] 50%off.tif"}),
+@pytest.mark.parametrize("mode", ["2", "5", "6", "7"])
+@pytest.mark.parametrize("choice, sent", [
+    ("complete", {"layers [1] 50%off.tif"}),
+    ("all", {"layers [1] 50%off.tif", "dng [1] 50%off.tif"}),
 ])
-def test_a_deleting_run_moves_its_classes_and_keeps_the_rest_where_it_was(tmp_path,
-                                                                        choice, moved):
-    root, src, dst = _tree(tmp_path)
-    originals = {p.name: _md5(p) for p in src.iterdir()}
-    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--on-imperfect",
-                   choice, "--delete-source", "--delete-confirm-off", "--workers", "2",
-                   "--summary-json")
-    assert rc == 1, out[-3000:]
-    left = {p.name for p in src.iterdir()}
-    # The perfect TIFF was deleted by the gate; the sent ones were moved; "only
-    # metadata" stays at the source unless everything matters.
-    assert NAME not in left and (dst / Path(NAME).with_suffix(".jxl").name).exists()
-    assert left == set(originals) - moved - {NAME}, (left, out[-3000:])
-    for n in moved:
-        assert _md5(dst / n) == originals[n]
-    assert _summary(out).get("originals_moved") == len(moved)
-    # A second deleting run: the moved originals are sources next to their
-    # output now, and nothing is lost or written twice.
-    rc2, out2 = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--sync",
-                     "--on-imperfect", choice, "--delete-source", "--delete-confirm-off",
-                     "--workers", "2", "--summary-json")
-    assert "Duplicate output destination" not in out2, out2[-3000:]
-    for n in moved:
-        assert _md5(dst / n) == originals[n]
+def test_f5_a_deleting_run_copies_its_classes_and_keeps_every_imperfect_source(
+        tmp_path, mode, choice, sent):
+    """Fix pass 5 (the owner's decision of 2026-12-19: copy only): a
+    deleting `complete`/`all` run COPIES the original of each imperfect photo
+    beside its JXL, byte for byte; its source stays where it was (the gate
+    keeps it). The perfect photo's TIFF is deleted by the gate as before. The
+    next runs, deleting or not, with and without --sync: exit 0, the copies
+    and the sources unchanged."""
+    root = tmp_path / HOSTILE
+    sub, base = _layout7(root, mode)
+    _tiff(sub / NAME, seed=1)                                       # perfect
+    _tiff(sub / "layers [1] 50%off.tif", extratags=_LAYERS, seed=2)  # B
+    _tiff(sub / "dng [1] 50%off.tif", extratags=_DNG, seed=3)        # A
+    originals = {p.name: _md5(p) for p in sub.iterdir()}
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", choice, *_DEL,
+                   "--workers", "2")
+    assert rc == 0, out[-3000:]
+    assert "MOVED" not in out and "moved to" not in out, out[-3000:]
+    s = _summary(out)
+    assert s.get("originals_copied") == len(sent) and "originals_moved" not in s, s
+    assert not (sub / NAME).exists()                                 # the perfect one
+    assert {p.name for p in sub.iterdir()} == set(originals) - {NAME}
+    for n in set(originals) - {NAME}:
+        assert _md5(sub / n) == originals[n]                         # the sources stay
+    copies = {p.name: p for p in root.rglob("*.tif") if p.parent != sub}
+    assert set(copies) == sent, (copies, out[-3000:])
+    for n, p in copies.items():
+        assert _md5(p) == originals[n] and p.with_suffix(".jxl").exists()
+    ledger = (next(iter(copies.values())).parent / _LEDGER).read_text(encoding="utf-8")
+    assert "| moved |" not in ledger and ledger.count("| copied |") == len(sent), ledger
+    snap = _snapshot(root, lists=False)
+    for extra in (["--on-imperfect", choice, "--sync", *_DEL], ["--on-imperfect", choice, *_DEL],
+                  ["--sync"], [], ["--sync", *_DEL]):
+        rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        assert rc == 0 and "REFUSING" not in out, (extra, out[-3000:])
+        assert "Duplicate output destination" not in out
+        assert _snapshot(root, lists=False) == snap, extra
 
 
 @needs_tools
@@ -778,7 +789,7 @@ def test_the_review_row_asks_by_objective_and_is_fixed_where_nothing_can_go(tmp_
     edit()
     assert wf["advanced_options"]["on_imperfect"] == "all"
     _k, _l, shown, _e2 = menu._imperfect_row(wf, True)
-    assert "MOVED" in shown
+    assert "MOVED" not in shown and "copied" in shown
     edit()
     assert "on_imperfect" not in wf["advanced_options"]
     for mode, cfg in ((8, {}), (0, {}), (3, {}), (4, {})):
@@ -794,7 +805,7 @@ def test_the_wizard_summary_counts_the_originals(tmp_path, monkeypatch):
     wp, menu = _menu(tmp_path, monkeypatch)
     line = "##JXLSUM## " + json.dumps({
         "ok": 1, "errors": 1, "extras": {}, "failures": [], "log": "",
-        "originals_copied": 2, "originals_not_sent": 1, "originals_moved": 0,
+        "originals_copied": 2, "originals_not_sent": 1,
         "not_perfect": [{"file": f"D:\\{HOSTILE}\\{NAME}", "class": "unsupported",
                          "reason": "CMYK", "output": "", "action": "original copied to x"}]})
     s = menu._parse_child_summary(line)
@@ -872,11 +883,8 @@ def test_b1_an_alias_of_the_source_is_never_its_copy_never_deleted_never_removed
             dest = alias / NAME
             assert dest.exists(), kind
             assert com._same_file(src, dest) is True, kind
-            for move in (False, True):
-                status, words = com._send_original(g, src, dest, move=move)
-                assert status == "in_place" and src.exists(), (kind, move, status, words)
-            st0 = os.stat(src)
-            assert com._send_delete_source(g, src, st0, dest) and src.exists(), kind
+            status, words = com._send_original(g, src, dest)
+            assert status == "in_place" and src.exists(), (kind, status, words)
             # The copy that leaves: never the source itself.
             enc._reset_not_perfect()
             enc._SEND_STATE["classes"] = com._send_classes("complete")
@@ -963,7 +971,8 @@ def test_b2_with_staging_the_original_goes_to_the_final_folder(tmp_path, where, 
         rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args)
         for n, h in orig.items():
             assert (dst / n).exists() and _md5(dst / n) == h, (n, out[-3000:])
-            assert (src / n).exists() != delete, (n, out[-3000:])
+            # Fix pass 5: copied, the source kept, in a deleting run too.
+            assert (src / n).exists() and _md5(src / n) == h, (n, out[-3000:])
         assert not [p for p in stg.rglob("*") if p.is_file()], list(stg.rglob("*"))
         assert (dst / "jxlphoto_not_perfect.txt").exists()
         if (FIXTURES / "JPEG_varied").is_dir():
@@ -978,7 +987,7 @@ def test_b2_with_staging_the_original_goes_to_the_final_folder(tmp_path, where, 
             rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", *targs)
             jd = root / "_EXPORT" / "JXL_jpeg"
             assert (jd / "com [1].jpg").exists() and _md5(jd / "com [1].jpg") == h, out[-3000:]
-            assert (j / "com [1].jpg").exists() != delete
+            assert (j / "com [1].jpg").exists() and _md5(j / "com [1].jpg") == h
             assert not [p for p in stg.rglob("*") if p.is_file()], list(stg.rglob("*"))
     finally:
         if where == "other":
@@ -1075,7 +1084,7 @@ def test_m2_m3_the_wizard_passes_what_the_row_says_and_checks_typed_flags(tmp_pa
     assert wp._registry_rule_problem(wf) is None
 
 
-def test_m4_m5_a_temp_is_swept_at_the_send_and_a_copy_is_flushed_before_the_delete(
+def test_m4_a_temp_is_swept_at_the_send(
         tmp_path, monkeypatch):
     import argparse
     enc = _load("jxl_tiff_encoder")
@@ -1095,11 +1104,6 @@ def test_m4_m5_a_temp_is_swept_at_the_send_and_a_copy_is_flushed_before_the_dele
     status, _w = com._send_decide(g, src, dest_dir / "a.jxl", {com.NP_UNSUPPORTED}, group,
                                   False)
     assert status == "copied" and not old_temp.exists()
-    # m5: the "already there" move flushes the copy before the source goes.
-    monkeypatch.setattr(enc, "DELETE_SOURCE", True)
-    monkeypatch.setattr(com, "_flush_to_disk", lambda g_, p: False)
-    status, words = com._send_original(g, src, dest_dir / NAME, move=True)
-    assert status == "there" and "flushed" in words and src.exists()
 
 
 @needs_tools
@@ -1218,10 +1222,8 @@ def test_f2_b2_no_file_id_is_cannot_tell_and_nothing_is_deleted(tmp_path, monkey
 
     monkeypatch.setattr(com.os, "stat", stat)
     assert com._same_file(a, b) is None
-    status, words = com._send_original(g, a, b, move=True)
+    status, words = com._send_original(g, a, b)
     assert status == "not_sent" and a.exists() and "cannot be told" in words
-    st0 = real(a)
-    assert com._send_delete_source(g, a, st0, b) and a.exists()
 
 
 # Minors.
@@ -1366,7 +1368,7 @@ def test_f3_b1_the_owners_case_with_a_delete_never_ends_in_exit_1(tmp_path, mode
     # names the photo relative to its own folder (m3).
     ledger = (sent[0].parent / _LEDGER).read_text(encoding="utf-8").splitlines()
     line = [ln for ln in ledger if ln.startswith("a.tif | ")]
-    assert len(line) == 1 and len(line[0].split(" | ")) == 5, ledger
+    assert len(line) == 1 and len(line[0].split(" | ")) == 7, ledger
     assert not os.path.isabs(line[0].split(" | ")[4]), ledger
 
 
@@ -1602,10 +1604,10 @@ def _cmyk_v(path, v):
 @pytest.mark.parametrize("kind", ["B", "F"])
 def test_f4_b3_a_photo_put_back_makes_the_copy_its_copy_again(tmp_path, kind):
     """B3 of the fix-pass-3 check: v1 sent, v2 saved (v1 left out), the
-    source put back to v1's bytes, a deleting run (the source moves onto its
-    copy), then more runs. The copy is never called an older original once
-    the photo has its bytes again, and when it is the only copy it is a
-    photo of the run with its own class -- never left out."""
+    source put back to v1's bytes, a deleting run, then more runs. The copy
+    is never called an older original once the photo has its bytes again:
+    it is its copy, the source stays (fix pass 5: copy only) and is listed
+    with its own class."""
     root = tmp_path / HOSTILE
     src = root / "_EXPORT" / "TIFF16" / NAME
     dest = root / "_EXPORT" / "16B_JXL" / NAME
@@ -1633,19 +1635,13 @@ def test_f4_b3_a_photo_put_back_makes_the_copy_its_copy_again(tmp_path, kind):
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
         for words in ("an older original", "another version", "REFUSING"):
             assert words not in text, (i, text[-3000:])
-        assert [p for p in root.rglob("*.tif") if _md5(p) == v1], i
-        if i == 0:
-            continue
-        assert not src.exists() and dest.exists() and _md5(dest) == v1
-        mine = _entries_of(_summary(text), dest)
-        if kind == "F":
-            # The only copy, no JXL: a photo of the run, its own class.
-            assert [e["class"] for e in mine] == ["unsupported"], (i, mine)
-        else:
-            # Its JXL was made from it: left out, never "delete it".
-            assert [e["class"] for e in mine] == ["safety_gate"], (i, mine)
-            assert "was made from it" in mine[0]["reason"], mine
-            assert "delete" not in mine[0]["reason"], mine
+        assert src.exists() and _md5(src) == v1 and dest.exists() and _md5(dest) == v1, i
+        assert "the original of" in text and "the same bytes" in text, (i, text[-3000:])
+        s = _summary(text)
+        assert not _entries_of(s, dest), (i, _entries_of(s, dest))
+        want = "unsupported" if kind == "F" else "picture_left_out"
+        if "--sync" not in extra or kind == "F":
+            assert want in {e["class"] for e in _entries_of(s, src)}, (i, s["not_perfect"])
 
 
 @needs_tools
@@ -1675,14 +1671,16 @@ def test_f4_b1_a_recorded_copy_whose_photo_is_gone_is_never_skipped_silently(tmp
         lay = _entries_of(s, dst / "layers [1].tif")
         assert [e["class"] for e in lay] == ["safety_gate"], lay
         assert "was made from it" in lay[0]["reason"] and "delete" not in lay[0]["reason"]
+        assert "moved" not in text.lower().replace("removed", ""), text[-3000:]
         assert {n: _md5(dst / n) for n in h} == h
 
 
 @needs_tools
 def test_f4_m6_a_restored_earlier_version_is_never_called_the_older_one(tmp_path):
-    """m6 of the fix-pass-3 check: a deleting run MOVED v2 into the JXL's
-    folder; the user restores v1 (older date) at the source. The moved v2
-    is "another version", never "an older original ... delete it"."""
+    """m6 of the fix-pass-3 check: a deleting run sent v2 into the JXL's
+    folder (copied since fix pass 5); the user restores v1 (older date) at
+    the source. The copy of v2 is "another version", never "an older
+    original ... delete it"."""
     root = tmp_path / HOSTILE
     src = root / "_EXPORT" / "TIFF16" / NAME
     dest = root / "_EXPORT" / "16B_JXL" / NAME
@@ -1692,7 +1690,7 @@ def test_f4_m6_a_restored_earlier_version_is_never_called_the_older_one(tmp_path
     old = time.time() - 7200
     _tiff(src, extratags=_LAYERS, seed=2)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete", *_DEL)
-    assert not src.exists() and dest.exists(), text[-3000:]
+    assert src.exists() and dest.exists() and _md5(src) == _md5(dest), text[-3000:]
     v2 = _md5(dest)
     src.write_bytes(v1)
     os.utime(src, (old, old))
@@ -1923,21 +1921,275 @@ def test_f4_b2_a_print_profile_big_xmp_and_4_1_1_are_not_supported_and_sent(tmp_
         assert (root / "_EXPORT" / "JXL_jpeg" / n).exists(), n
 
 
+
+
+# ============================================================ fix pass 5
+# B1: a ledger that holds any file name.
+_ODD_NAMES = ["#7 [1] 50%.tif", " lead.tif", "a b.tif", "a\x85b.tif", "a b.tif",
+              "normal [1] 50%.tif"]
+
+
+def test_f5_b1_the_ledger_records_any_file_name(tmp_path):
+    """B1 of the fix-pass-4 check: a name starting with '#' was read as a
+    comment, and U+0085, U+2028, U+2029 cut a line in two (splitlines):
+    those originals were never recorded."""
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    a = tmp_path / HOSTILE / "TIFF16"
+    d = tmp_path / HOSTILE / "16B_JXL"
+    a.mkdir(parents=True)
+    for i, n in enumerate(_ODD_NAMES):
+        (a / n).write_bytes(b"photo %d " % i * 100)
+        status, words = com._send_original(g, a / n, d / n)
+        assert status == "copied", (n, words)
+    got = com._ledger_read(d)
+    assert sorted(e["name"] for e in got.values()) == sorted(_ODD_NAMES), got
+    for n in _ODD_NAMES:
+        assert com._ledger_entry_of(d / n) is not None, n
+        assert com._drop_sent_originals(g, [a / n, d / n], lambda s_: d / (Path(n).stem
+                                                                          + ".jxl")) == [a / n]
+    # Only the header and the exact column line are skipped.
+    text = (d / _LEDGER).read_bytes().decode("utf-8")
+    assert text.count("\r\n") == len(_ODD_NAMES) + 2 and "\n#7 [1] 50%.tif | " in text
+
+
 @needs_tools
-def test_f4_a_moved_original_never_ends_a_later_deleting_run_in_exit_1(tmp_path):
-    """Found in fix pass 4: a deleting `complete` run MOVES a layered TIFF
-    beside its JXL; every later deleting run then refused it (the overwrite
-    guard: its JXL names the old place) and ended in exit 1. It is left out
-    with a WARNING that names its JXL, and never changed."""
+@pytest.mark.parametrize("mode", ["2", "5", "6"])
+def test_f5_b1_a_photo_of_any_name_is_copied_recorded_and_never_stops_a_run(tmp_path, mode):
     root = tmp_path / HOSTILE
-    sub = root / "_EXPORT" / "TIFF16"
+    sub, base = _layout7(root, mode)
+    for i, n in enumerate(_ODD_NAMES):
+        _tiff(sub / n, extratags=_LAYERS, seed=20 + i)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert rc == 0 and _summary(text).get("originals_copied") == len(_ODD_NAMES), text[-3000:]
+    copies = [p for p in root.rglob("*.tif") if p.parent != sub]
+    assert sorted(p.name for p in copies) == sorted(_ODD_NAMES)
+    led = copies[0].parent / _LEDGER
+    names = {e["name"] for e in _load("jxl_tiff_encoder")._common._ledger_read(
+        copies[0].parent).values()}
+    assert names == set(_ODD_NAMES), led.read_bytes()
+    snap = _snapshot(root, lists=False)
+    for extra in (["--on-imperfect", "complete", "--sync"], ["--sync"],
+                  ["--on-imperfect", "complete", "--sync", *_DEL]):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        assert rc == 0 and "Duplicate output destination" not in text, (extra, text[-3000:])
+        assert "REFUSING" not in text
+        assert _snapshot(root, lists=False) == snap
+
+
+# m4: a moved tree keeps its verdicts (the photo's place as its JXL names it).
+@needs_tools
+@pytest.mark.parametrize("mode", ["2", "6"])
+def test_f5_m4_a_moved_tree_keeps_the_older_copy_out(tmp_path, mode):
+    """The checker's tree_moved_gone: v1 (layers) copied, v2 (perfect)
+    archived and deleted, then the tree renamed. Every run after the move,
+    deleting ones included: exit 0; the older copy is left out with a
+    WARNING, never touched."""
+    root = tmp_path / "before [1]" / HOSTILE
+    sub, base = _layout7(root, mode)
     _tiff(sub / NAME, extratags=_LAYERS, seed=2)
-    h = _md5(sub / NAME)
-    base = [root, "--mode", "6", "--on-imperfect", "complete", *_DEL, "--summary-json"]
-    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base)
-    moved = root / "_EXPORT" / "16B_JXL" / NAME
-    assert rc == 0 and moved.exists() and not (sub / NAME).exists(), text[-3000:]
-    for _ in range(2):
-        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--sync")
-        assert rc == 0 and "REFUSING" not in text, text[-3000:]
-        assert "was made from it" in text and _md5(moved) == h
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert rc == 0, text[-3000:]
+    time.sleep(1.1)
+    _tiff(sub / NAME, seed=5)                                    # v2: perfect
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete", *_DEL)
+    assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
+    new_root = tmp_path / "after 移動 [2] 50%" / HOSTILE
+    new_root.parent.mkdir()
+    os.rename(root, new_root)
+    sub, base = _layout7(new_root, mode)
+    copy = [p for p in new_root.rglob("*.tif")]
+    assert len(copy) == 1, copy
+    h, jxl = _md5(copy[0]), copy[0].with_suffix(".jxl")
+    hj = _md5(jxl)
+    for extra in (["--on-imperfect", "complete", "--sync", *_DEL], ["--sync"],
+                  ["--on-imperfect", "complete", "--sync", "--provenance", "content", *_DEL],
+                  [*_DEL]):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        assert rc == 0 and "REFUSING" not in text, (extra, text[-3000:])
+        assert "WARNING" in text and "no longer there" in text, text[-3000:]
+        assert _md5(copy[0]) == h and _md5(jxl) == hj
+
+
+# m2: the ledger's line and the copy's name under one hold of the lock.
+def test_f5_m2_another_write_between_the_line_and_the_name_never_drops_it(tmp_path,
+                                                                         monkeypatch):
+    import threading
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    src = tmp_path / HOSTILE / "in" / NAME
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"photo" * 999)
+    d = tmp_path / HOSTILE / "out"
+    d.mkdir()
+    (d / "other.tif").write_bytes(b"o")
+    real = com._rename_into_place
+    seen = {}
+
+    def _rename(tmp, final, may):
+        # Another run writes the ledger now (it prunes the lines whose file
+        # is not there): it must wait for this rename.
+        def other():
+            com._ledger_update(d, "other.tif", entry={
+                "name": "other.tif", "size": 1, "md5": "x" * 32, "how": "copied",
+                "source": str(d / ".." / "other.tif")})
+        t = threading.Thread(target=other)
+        t.start()
+        t.join(1.0)
+        seen["waited"] = t.is_alive()
+        real(tmp, final, may)
+        seen["t"] = t
+
+    monkeypatch.setattr(com, "_rename_into_place", _rename)
+    status, words = com._send_original(g, src, d / NAME)
+    seen["t"].join(60)
+    assert status == "copied", words
+    assert seen["waited"], "the other write did not wait for the rename"
+    got = com._ledger_read(d)
+    assert os.path.normcase(NAME) in got and "other.tif" in got, got
+
+
+# m3: a lock that cannot be made fails at once, with a true message.
+@pytest.mark.parametrize("what", ["folder", "read-only file"])
+def test_f5_m3_a_lock_that_cannot_be_made_fails_within_seconds(tmp_path, what):
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    src = tmp_path / HOSTILE / "in" / NAME
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"photo" * 999)
+    d = tmp_path / HOSTILE / "out"
+    d.mkdir()
+    lock = d / (_LEDGER + ".lock")
+    if what == "folder":
+        lock.mkdir()
+    else:
+        lock.write_bytes(b"")
+        os.chmod(lock, 0o444)
+    try:
+        t0 = time.monotonic()
+        status, words = com._send_original(g, src, d / NAME)
+        took = time.monotonic() - t0
+        assert status == "not_sent" and took < 10, (took, words)
+        assert "lock" in words and "held by another run" not in words, words
+        if what == "folder":
+            assert "a folder has its name" in words, words
+        assert src.read_bytes() == b"photo" * 999
+        assert sorted(p.name for p in d.iterdir()) == [lock.name], list(d.iterdir())
+    finally:
+        if what != "folder":
+            os.chmod(lock, 0o666)
+
+
+# m5: every sampling factor must be 1 or 2, grey too.
+def _sof(factors):
+    n = len(factors)
+    seg = bytes([8, 0, 16, 0, 16, n]) + b"".join(bytes([i + 1, (h << 4) | v, 0])
+                                                  for i, (h, v) in enumerate(factors))
+    return seg, n
+
+
+@pytest.mark.parametrize("factors, bad", [
+    (((4, 1), (2, 1), (2, 1)), True), (((3, 1), (3, 1), (3, 1)), True),
+    (((4, 1),), True), (((3, 3),), True), (((4, 4),), True),
+    (((4, 1), (1, 1), (1, 1)), True), (((1, 4), (1, 1), (1, 1)), True),
+    (((2, 2), (1, 1), (1, 1)), False), (((2, 1), (1, 2), (1, 1)), False),
+    (((1, 1), (2, 2), (2, 2)), False), (((2, 2),), False), (((1, 1),), False),
+])
+def test_f5_m5_a_factor_other_than_1_or_2_is_not_supported(tmp_path, factors, bad):
+    trn = _load("jxl_jpeg_transcoder")
+    seg, n = _sof(factors)
+    assert bool(trn._jpeg_sampling_unsupported(seg, n)) == bad, factors
+    p = tmp_path / "f [1] 50%.jpg"
+    p.write_bytes(b"\xff\xd8" + b"\xff\xc0" + (len(seg) + 2).to_bytes(2, "big") + seg
+                  + b"\xff\xd9")
+    kind = trn._jpeg_unsupported_kind(p)
+    assert bool(kind) == bad and (not bad or "sampling" in kind), (factors, kind)
+
+
+# Item 7: the copy whose photo is gone, then edited where it is.
+@needs_tools
+@pytest.mark.parametrize("case", ["deleted by hand", "owner"])
+def test_f5_an_edited_copy_whose_photo_is_gone_never_replaces_its_jxl(tmp_path, case):
+    """Fix-check 4's B2 with copy only: the user deletes the photo, then
+    edits its copy in the JXL folder. The copy is left out with a WARNING
+    that says what it is and what to do; its JXL is never overwritten --
+    with the guard off too (in the owner's case it is the only copy of v2)."""
+    root = tmp_path / HOSTILE
+    sub, base = _layout7(root, "6")
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    copy = root / "_EXPORT" / "16B_JXL" / NAME
+    jxl = copy.with_suffix(".jxl")
+    assert rc == 0 and copy.exists(), text[-3000:]
+    if case == "owner":
+        time.sleep(1.1)
+        _tiff(sub / NAME, seed=5)                               # v2: perfect
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *_DEL)
+        assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
+    else:
+        (sub / NAME).unlink()
+    time.sleep(1.1)
+    _tiff(copy, extratags=_LAYERS, seed=9)                      # the user's edit
+    h, hj = _md5(copy), _md5(jxl)
+    for extra in (["--sync"], [], ["--on-imperfect", "complete", "--sync", *_DEL],
+                  ["--sync", "--provenance", "content"], ["--overwrite"],
+                  ["--no-overwrite-guard"]):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        assert rc == 0 and "REFUSING" not in text, (extra, text[-3000:])
+        assert _md5(copy) == h and _md5(jxl) == hj, extra
+        warn = [ln for ln in text.splitlines() if "WARNING" in ln and "Left out:" in ln]
+        assert warn and "changed since" in warn[0] and "move this file out" in warn[0], warn
+        assert "--restamp-moved" not in text and "--provenance content" not in text.replace(
+            "--sync --provenance content", "")
+        if case == "owner":
+            assert "keep that JXL" in warn[0] and "remove the old JXL" not in warn[0], warn
+        else:
+            assert "remove the old JXL" in warn[0], warn
+
+
+# Item 1: a "moved" line of an earlier build is doubt, never proof.
+def test_f5_a_moved_line_of_an_earlier_build_is_doubt(tmp_path):
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    enc._reset_not_perfect()
+    a = tmp_path / HOSTILE / "TIFF16" / NAME
+    a.parent.mkdir(parents=True)
+    a.write_bytes(b"p" * 500)
+    d = tmp_path / HOSTILE / "16B_JXL"
+    d.mkdir()
+    (d / NAME).write_bytes(b"p" * 500)
+    jxl = d / (Path(NAME).stem + ".jxl")
+    jxl.write_bytes(b"JXL")
+    (d / _LEDGER).write_bytes((
+        "# jxl-photo: originals this toolkit sent into this folder\r\n"
+        "# name | size | md5 | how | source\r\n"
+        f"{NAME} | 500 | {_md5(d / NAME)} | moved | ..\\TIFF16\\{NAME}\r\n").encode("utf-8"))
+    assert com._ledger_entry_of(d / NAME) is None
+    assert com._drop_sent_originals(g, [a, d / NAME], lambda s_: jxl) == [a, d / NAME]
+    assert com._drop_sent_originals(g, [a, d / NAME], lambda s_: jxl, read=False) == [a, d / NAME]
+    enc._SEND_STATE["classes"] = com._send_classes("complete")
+    enc._note_handled([(a, jxl)])
+    assert com._drop_redundant_copies(g, None) == 0 and (d / NAME).exists()
+    # Its photo gone: no verdict either (dev2: a photo of the run).
+    a.unlink()
+    assert com._drop_sent_originals(g, [d / NAME], lambda s_: jxl) == [d / NAME]
+    enc._reset_not_perfect()
+
+
+def test_f5_no_text_says_the_original_is_moved(tmp_path, monkeypatch):
+    enc = _load("jxl_tiff_encoder")
+    trn = _load("jxl_jpeg_transcoder")
+    com = enc._common
+    for mod in (enc, trn):
+        h = mod.build_parser().format_help()
+        assert "MOVED when" not in h and "source is never deleted" in " ".join(h.split()), h
+    monkeypatch.setattr(enc, "DELETE_SOURCE", True)
+    enc._SEND_STATE.clear()
+    enc._SEND_STATE.update(classes=com._send_classes("complete"), choice="complete")
+    lines = []
+    monkeypatch.setattr(enc.logger, "info", lambda m, *a, **k: lines.append(m))
+    com._log_sending(enc._G)
+    assert lines and "COPIED" in lines[0] and "MOVED" not in lines[0], lines
+    wp, menu = _menu(tmp_path, monkeypatch)
+    opt = [o for o in wp.REGISTRY if o.id == "on_imperfect"][0]
+    assert "MOVED" not in opt.help and "COPIED" in opt.help

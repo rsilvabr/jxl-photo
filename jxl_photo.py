@@ -3498,7 +3498,7 @@ def _originals_sent_line(lines, entry_reports) -> None:
             sent[k] = sent.get(k, 0) + (v or 0)
     if any(sent.values()):
         words = [f"{sent.get(k, 0)} {w}" for k, w in (
-            ("copied", "copied"), ("moved", "moved"), ("there", "already there"),
+            ("copied", "copied"), ("there", "already there"),
             ("not_sent", "not sent"), ("removed", "earlier copies removed"),
             ("would", "would be sent")) if sent.get(k)]
         lines.append((f"  Originals sent to the destination: {', '.join(words)}", "yellow"))
@@ -4131,7 +4131,7 @@ REGISTRY: Tuple[Opt, ...] = (
         "advanced", "Imperfect photos",
         "list = name them only; complete = send the ORIGINAL into the JXL's folder when "
         "part of the picture is left out or there is no JXL; all = also when only "
-        "metadata is left out. Copied, or MOVED when the run deletes ([D]).",
+        "metadata is left out. Always COPIED: the source stays, also with [D].",
         choices=_IMPERFECT_CHOICES, legacy_key="advanced.on_imperfect",
         value=lambda c: (c.advanced.get('on_imperfect')
                          if c.advanced.get('on_imperfect') not in (None, '', 'list')
@@ -8051,8 +8051,9 @@ class InteractiveMenu:
         owner's decision of 2026-12-18): list them only (the scripts'
         default), a complete destination (the original goes into the JXL's
         folder when part of the picture is left out or there is no JXL), or
-        everything matters (also when only metadata is left out). Copied, or
-        MOVED with [D]. Fixed where nothing can be sent: in place (the
+        everything matters (also when only metadata is left out). Always
+        copied, also with [D] (round 127 fix pass 5: this version never moves
+        an original). Fixed where nothing can be sent: in place (the
         originals are already in the destination) and modes 3 and 4 (a copy
         there would be converted again into another folder)."""
         ui = self.ui
@@ -8065,7 +8066,7 @@ class InteractiveMenu:
             return ("imperfect", "Imperfect photos",
                     "listed (mode 3/4: a copy in the destination would be converted again)",
                     None)
-        how = "MOVED (with [D])" if delete_on else "copied"
+        how = "copied"
         labels = {"list": "list them only",
                   "complete": f"complete destination: the original {how} when part of the "
                               f"picture is left out or there is no JXL",
@@ -8076,7 +8077,8 @@ class InteractiveMenu:
             ui.line("A photo that does not become a perfect JXL is always named at the end "
                     "of the run and in jxlphoto_not_perfect.txt. Its ORIGINAL can also go "
                     "into the JXL's folder (same name, its own extension), "
-                    + ("MOVED there: this run deletes its sources." if delete_on
+                    + ("COPIED there: the source stays, even though this run deletes "
+                       "its other sources." if delete_on
                        else "COPIED there: the source stays.")
                     + " A safety rule, a policy or a failure of the environment never sends "
                     "it; a file of another content at that name is never overwritten.")

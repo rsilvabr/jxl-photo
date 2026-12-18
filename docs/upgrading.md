@@ -14,14 +14,29 @@ Per-release notes: [version_history.md](version_history.md) and the
 ## v2.31.2-dev3 (a development version, not published): what an existing command line does differently
 
 - **Nothing, unless you ask for it.** The new `--on-imperfect complete|all`
-  (default `list`) sends the original of a photo that did not become a
+  (default `list`) COPIES the original of a photo that did not become a
   perfect JXL into the JXL's folder ([the complete
-  destination](guide_complete_destination.md)).
-- **A file in a JXL folder with the same name and bytes as one of the run's
-  sources** (an original sent there, or a copy you made) is no longer a
-  source of its own in the encoder and the transcoder: a run that used to
-  stop with "Duplicate output destination" (modes 2, 5, 6, 7) leaves it out
-  with an INFO line. A copy of other bytes still stops the run, as before.
+  destination](guide_complete_destination.md)). It never moves one: the
+  photo's own file stays where it is, in a run with `--delete-source` too
+  (the delete gate never deletes the source of an imperfect JXL).
+- **New files in a JXL folder** where an original was copied:
+  `jxlphoto_sent_originals.txt`, the record of the originals this toolkit
+  copied there (one line each, with its size and MD5), and, for an instant
+  while a run writes it, `jxlphoto_sent_originals.txt.lock`.
+- **A copy recorded there that is still the same bytes as its photo** is not
+  a source of its own in the encoder and the transcoder: a run leaves it out
+  with an INFO line instead of stopping with "Duplicate output destination"
+  (modes 2, 5, 6, 7). Only a recorded copy counts: a copy you made yourself
+  still stops the run, as before.
+- **WARNINGs of later runs** about such a copy, which is never overwritten
+  nor removed: `an older original` (the photo was saved again since; the new
+  version is converted), `another version` (the photo's file is not newer:
+  an earlier version put back), and, when the photo is gone, `no longer
+  there` (the JXL there holds that copy's bytes, or another version of the
+  photo: then the copy may be the only one of its version) or `changed
+  since` (you deleted the photo and edited its copy: the copy is never
+  converted over that JXL; the line says how to convert your edit). Each is
+  also listed in that folder's `jxlphoto_not_perfect.txt`.
 - **`not_verified`** now also lists an up-to-date JXL whose box runs past
   the end of the file, an empty file or one that is not a JXL.
 

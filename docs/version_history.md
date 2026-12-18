@@ -16,7 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| [v2.31.2-dev3](#v2312-dev3) | 2026-12-18 | Development version, not published (tag only). `--on-imperfect complete|all` sends the original of a photo that did not become a perfect JXL into the JXL's folder: copied, or moved when the run deletes; a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1066) |
+| [v2.31.2-dev3](#v2312-dev3) | 2026-12-18 | Development version, not published (tag only). `--on-imperfect complete|all` copies the original of a photo that did not become a perfect JXL into the JXL's folder (never a move, its source stays, also in a run that deletes); a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1083) |
 | [v2.31.2-dev2](#v2312-dev2) | 2026-12-18 | Development version, not published (tag only). Every photo that did not become a perfect JXL is named, with its class and reason: at the end of the run, in `--summary-json`, in the wizard's summary, in `jxlphoto_not_perfect.txt` and, for what a JXL leaves out, in the JXL; the transcoder checks the pixels of every lossy JXL it writes; the distance floor is known only for the libjxl versions measured (#1022–#1042) |
 | [v2.31.2-dev1](#v2312-dev1) | 2026-12-18 | Development version, not published (tag only). `--strip` with `--delete-source` is refused; a TIFF with two things a JXL cannot hold converts again; the encode record names the distance cjxl really encoded at; a derivative run names the option that writes each skipped file |
 | **[v2.31.1](#v2311)** | 2026-12-11 | Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; every output is read back and its metadata compared with its source's, what it cannot hold keeps the source and any other difference is the file's error; EXIF and XMP copied as stored (maker notes whole, no tag invented); a JPEG, PNG or JXL is deleted only after its pixels are compared, with a PSNR floor that goes by distance; what a conversion leaves out is said per file and keeps the source; a PNG's chunks and a TIFF's large private tags ride in the JXL; ExifTool 12.71 is the tested minimum (a warning); Ctrl+C lets the files in progress finish; everything in the 24 development versions (#765–#1013); v2.31.1-rc1 was prepared but never published |
@@ -200,16 +200,17 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 
 **Not published: a development version** (2026-12-18), tagged in git with
 no GitHub release and no exe. Every file it writes records `2.31.2-dev3` in
-its `xmpMM:History`. Round 127 (#1043–#1046):
+its `xmpMM:History`. Round 127 (#1043–#1083):
 
 - **Send the original when the JXL is not perfect** (the encoder and the
   transcoder's JPEG/PNG → JXL; `--on-imperfect list|complete|all`, default
   `list`, and `--on-left-out`, `--on-content-out`, `--on-failed` per class;
   the setting `ON_IMPERFECT`). `complete` sends it when part of the picture
   is left out or there is no JXL, `all` also when only metadata is left out.
-  Into the JXL's folder, under its own name; copied when the run deletes
-  nothing, moved when it deletes (a rename on one volume, else a copy read
-  back and compared before the source is deleted). Never over a file, never
+  Into the JXL's folder, under its own name; always copied, read back and
+  compared: the photo's own file stays where it is, also in a run that
+  deletes (the delete gate never deletes an imperfect photo's source).
+  Never over a file, never
   in place or in modes 3 and 4, never for a photo kept by a safety rule, a
   policy or the environment, never in a serve process; refused with
   `--no-overwrite-guard` and with a derivative. A run that sends checks the
@@ -263,6 +264,21 @@ its `xmpMM:History`. Round 127 (#1043–#1046):
   another program's file of that name, and two runs at once into one folder
   take turns; a version put back from a backup is "another version", never
   "an older original".
+- After the check of fix pass 4 (#1076–#1083), the owner's decision of
+  2026-12-19: this version only COPIES an original (#1076: the builds of
+  the fix passes moved it when the run deleted; a move gets a round of its
+  own, and a "moved" line those builds wrote is read as "nothing was sent
+  here"). The record of sent originals keeps a photo whose name starts with
+  `#` or holds U+0085, U+2028 or U+2029 (#1077); it names the photo's place
+  as its JXL does, so a moved tree keeps an older copy out of every run
+  (#1078); its line and the copy's name are written under one hold of the
+  lock (#1079); a lock that cannot be made fails at once with the real
+  reason, not after 60 s as "held by another run" (#1080). A JPEG with any
+  sampling factor other than 1 or 2 (4:2:2 written 4x1/2x1/2x1, a grey 4x1)
+  is "not supported" and sent (#1081). A copy the user edited after
+  deleting its photo is left out with a WARNING that says what to do, and is
+  never converted over its JXL (#1082). `upgrading.md` describes the round
+  as it is (#1083).
 
 ## v2.31.2-dev2
 

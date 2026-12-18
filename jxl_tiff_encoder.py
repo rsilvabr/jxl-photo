@@ -743,8 +743,9 @@ ON_IMPERFECT = "list"
 # the run, --summary-json, jxlphoto_not_perfect.txt). "complete" also sends
 # the ORIGINAL TIFF into the JXL's folder (same name) when part of the picture
 # is left out or there is no JXL; "all" also when only metadata is left out.
-# Sent = copied when the run deletes nothing, MOVED when it deletes. The
-# per-class flags --on-left-out / --on-content-out / --on-failed refine it.
+# Sent = always COPIED: the TIFF itself stays where it is, also in a run that
+# deletes (its gate never deletes an imperfect photo's TIFF). The per-class
+# flags --on-left-out / --on-content-out / --on-failed refine it.
 # docs/guide_complete_destination.md. Not in the settings overlay: chosen here
 # or on the command line (photo-backup runs with "list").
 
@@ -8566,8 +8567,8 @@ def build_parser():
     # (docs/guide_complete_destination.md).
     _imp = parser.add_argument_group(
         "Photos that do not become a perfect JXL",
-        "Send the ORIGINAL into the JXL's folder (same name, its own extension): "
-        "copied when the run deletes nothing, MOVED when it deletes. Default: list "
+        "COPY the ORIGINAL into the JXL's folder (same name, its own extension); "
+        "its source is never deleted, also in a run that deletes. Default: list "
         "them only.")
     _imp.add_argument("--on-imperfect", choices=("list", "complete", "all"), default=None,
                       help="list: name them only (default: the script's ON_IMPERFECT, "
