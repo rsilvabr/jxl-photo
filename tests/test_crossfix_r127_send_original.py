@@ -88,6 +88,14 @@ def _md5(p):
     return hashlib.md5(Path(p).read_bytes()).hexdigest()
 
 
+_LEDGER = "jxlphoto_sent_originals.txt"
+
+
+def _names(folder):
+    """The file names of a folder but the toolkit's ledger of sent originals."""
+    return [p.name for p in Path(folder).iterdir() if p.name != _LEDGER]
+
+
 def _snapshot(root, lists=True):
     """{relative path: (size, md5, mtime_ns)} of every file under root.
     lists=False leaves out jxlphoto_not_perfect.txt: round 126 rewrites its
@@ -175,7 +183,8 @@ def test_a_copy_lands_once_and_is_never_written_over(tmp_path):
     assert dest.read_bytes() == src.read_bytes() and src.exists()
     assert not os.access(dest, os.W_OK)
     assert os.stat(dest).st_mtime_ns == os.stat(src).st_mtime_ns
-    assert [p.name for p in dest.parent.iterdir()] == [NAME]       # no temp left
+    assert _names(dest.parent) == [NAME]                            # no temp left
+    assert (dest.parent / _LEDGER).exists()                         # the send is recorded
     # Again: already there, nothing written.
     before = _snapshot(dest.parent)
     assert com._send_original(g, src, dest, move=False)[0] == "there"
@@ -220,7 +229,7 @@ def test_a_move_across_volumes_is_a_compared_copy_then_the_delete(tmp_path):
         status, words = com._send_original(g, src, out / NAME, move=True)
         assert status == "moved" and "compared" in words, words
         assert not src.exists() and (out / NAME).read_bytes() == data
-        assert [p.name for p in out.iterdir()] == [NAME]
+        assert _names(out) == [NAME]
         # The source changed during the copy: kept, the copy removed.
         src.write_bytes(data)
         real = com._changed_since
@@ -231,7 +240,7 @@ def test_a_move_across_volumes_is_a_compared_copy_then_the_delete(tmp_path):
             com._changed_since = real
         assert status == "not_sent" and "changed" in words
         assert src.read_bytes() == data and not (out / ("b" + NAME)).exists()
-        assert [p.name for p in out.iterdir()] == [NAME]
+        assert _names(out) == [NAME]
         # Ctrl+C before the delete: both copies stay (never zero).
         g._ctrl_c_seen = True
         try:
@@ -333,7 +342,7 @@ def test_a_kill_during_a_copy_or_a_move_leaves_one_temp_at_most_and_never_zero_c
     p.wait(30)
     assert marker in seen, seen
     assert src.read_bytes() == data                   # the source is never touched
-    left = list(dest.parent.iterdir())
+    left = [q for q in dest.parent.iterdir() if q.name != _LEDGER]
     if where == "copy":
         assert len(left) == 1 and left[0].name.endswith(".tmp"), left
         # The orphan sweep of a later run that plans that output removes it.
@@ -351,6 +360,14 @@ def test_a_kill_during_a_copy_or_a_move_leaves_one_temp_at_most_and_never_zero_c
         assert [q.name for q in left] == [NAME] and dest.read_bytes() == data
 
 
+def _record(com, copy, source, superseded=False):
+    """A ledger line for `copy`, as _send_original writes it."""
+    com._ledger_update(Path(copy).parent, Path(copy).name, entry={
+        "name": Path(copy).name, "size": Path(copy).stat().st_size,
+        "md5": hashlib.md5(Path(copy).read_bytes()).hexdigest(), "how": "copied",
+        "source": str(source), "superseded": superseded})
+
+
 def test_a_copy_leaves_only_while_its_source_is_there_with_the_same_bytes(tmp_path):
     enc = _load("jxl_tiff_encoder")
     com, g = enc._common, _g(enc)
@@ -364,6 +381,7 @@ def test_a_copy_leaves_only_while_its_source_is_there_with_the_same_bytes(tmp_pa
         src.parent.mkdir(parents=True, exist_ok=True)
         src.write_bytes(src_bytes)
         (out / name).write_bytes(copy_bytes)
+        _record(com, out / name, src)                   # as a send records it
         o = out / (Path(name).stem + ".jxl")
         if jxl:
             o.write_bytes(b"JXL")
@@ -398,13 +416,21 @@ def test_the_finders_leave_out_an_original_sent_earlier_and_only_that(tmp_path):
     a.write_bytes(b"p" * 500)
     out = tmp_path / HOSTILE / "16B_JXL" / NAME
     out.parent.mkdir()
-    out.write_bytes(b"p" * 500)                       # the copy sent earlier
+    out.write_bytes(b"p" * 500)
     jxl = out.with_suffix(".jxl")
     where = lambda s_: jxl
+    # Fix pass 3 (B1): nothing recorded = not an original sent: kept (the
+    # duplicate stop of dev2).
+    assert com._drop_sent_originals(g, [a, out], where) == [a, out]
+    _record(com, out, a)                              # the copy sent earlier
     assert com._drop_sent_originals(g, [a, out], where) == [a]
-    out.write_bytes(b"q" * 500)                       # same size, other bytes
+    out.write_bytes(b"q" * 500)                       # changed after the record
     assert com._drop_sent_originals(g, [a, out], where) == [a, out]          # the run reads
     assert com._drop_sent_originals(g, [a, out], where, read=False) == [a]   # the plan: size
+    _record(com, out, a)                              # an older original of `a`
+    assert com._drop_sent_originals(g, [a, out], where) == [a]
+    _record(com, out, tmp_path / "another photo.tif")  # sent from another source
+    assert com._drop_sent_originals(g, [a, out], where) == [a, out]
     # A JXL is never an original sent (the decoder, the recompressor).
     j1, j2 = tmp_path / "x.jxl", tmp_path / "o" / "x.jxl"
     assert com._drop_sent_originals(g, [j1, j2], lambda s_: j2.with_suffix(".tif")) == [j1, j2]
@@ -1246,7 +1272,7 @@ def test_f2_owner_m1_an_older_original_never_stops_a_run(tmp_path, mode):
         assert _md5(sent[0]) == old                     # never overwritten nor removed
         acts = [e["action"] for e in _summary(text)["not_perfect"]]
         if mode != "7":
-            assert "an older original of" in text
+            assert "an older original" in text
             assert any("an older original is already there" in a for a in acts), acts
         else:
             # Mode 7 takes only its subfolder: the copy is never a source,
@@ -1257,6 +1283,9 @@ def test_f2_owner_m1_an_older_original_never_stops_a_run(tmp_path, mode):
 
 @needs_tools
 def test_f2_owner_m1_another_photo_put_there_by_hand_is_left_out_and_kept(tmp_path):
+    """Fix pass 3 (B1 of its check): option 2 is only for a file this toolkit
+    sent. Another photo of that name put there by hand stops the run as on
+    v2.31.2-dev2 (exit 2, nothing converted, nothing changed)."""
     root = tmp_path / HOSTILE
     sub = root / "_EXPORT" / "TIFF16"
     _tiff(sub / NAME, seed=1)
@@ -1264,6 +1293,187 @@ def test_f2_owner_m1_another_photo_put_there_by_hand_is_left_out_and_kept(tmp_pa
     _tiff(dst / NAME, seed=9)                            # another photo, same name
     h = _md5(dst / NAME)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--summary-json")
-    assert rc == 0 and "Duplicate output destination" not in text, text[-3000:]
-    assert "an older original of" in text and _md5(dst / NAME) == h
-    assert (dst / Path(NAME).with_suffix(".jxl").name).exists()
+    assert rc == 2 and "Duplicate output destination" in text, text[-3000:]
+    assert _md5(dst / NAME) == h and not (dst / Path(NAME).with_suffix(".jxl").name).exists()
+
+
+# ============================================================ fix pass 3
+# B1: option 2 only for a file this toolkit sent (its ledger).
+@needs_tools
+def test_f3_b1_a_same_name_photo_nothing_sent_stops_as_before(tmp_path):
+    """Mode 2 without an output folder: X at the root, another photo X in a
+    subfolder, a deleting `list` run: "Duplicate output destination", exit 2,
+    nothing done -- as v2.31.2-dev2 (dec5c50 converted Y under X's name)."""
+    root = tmp_path / HOSTILE
+    _tiff(root / NAME, seed=1)
+    _tiff(root / "sub" / NAME, seed=2)
+    before = _snapshot(root)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "2", "--delete-source",
+                    "--delete-confirm-off")
+    assert rc == 2 and "Duplicate output destination" in text, text[-3000:]
+    assert _snapshot(root) == before
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["3", "4"])
+def test_f3_b1_modes_3_and_4_never_leave_a_photo_out(tmp_path, mode):
+    """Nothing is ever sent in modes 3 and 4: a TIFF of another photo in the
+    JXL folder is converted as on v2.31.2-dev2, never left out."""
+    root = tmp_path / HOSTILE
+    folder = root / "shoot_TIFF"
+    _tiff(folder / NAME, seed=1)
+    jdir = folder / "JXL_16bits" if mode == "3" else root / "shoot_JXL"
+    _tiff(jdir / NAME, seed=2)                    # another photo of that name
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", mode, "--summary-json")
+    assert "Left out:" not in text, text[-3000:]
+    assert len([p for p in root.rglob("*.jxl")]) == 2, text[-3000:]
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["2", "5", "6"])
+def test_f3_b1_the_owners_case_with_a_delete_never_ends_in_exit_1(tmp_path, mode):
+    """v1 sent (B), v2 and v3 saved again (left out), v4 perfect: converted
+    and its source deleted; later deleting runs leave the old copy out (its
+    ledger line is superseded): exit 0, never refused, never changed."""
+    root = tmp_path / HOSTILE
+    sub = root / "_EXPORT" / "TIFF16" if mode == "6" else root / "shoot" / "TIFF"
+    out_args = [root / "out"] if mode == "2" else []
+    args = [root, *out_args, "--mode", mode, "--on-imperfect", "complete", "--sync",
+            "--summary-json"]
+    _tiff(sub / "a.tif", extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
+    assert rc == 0, text[-3000:]
+    sent = [p for p in root.rglob("a.tif") if p.parent != sub]
+    assert len(sent) == 1, sent
+    old = _md5(sent[0])
+    for seed in (3, 4):
+        time.sleep(1.1)
+        _tiff(sub / "a.tif", extratags=_LAYERS, seed=seed)
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
+        assert rc == 0 and "an older original" in text, text[-3000:]
+    time.sleep(1.1)
+    _tiff(sub / "a.tif", seed=5)                  # v4: no layers, a perfect JXL
+    for _ in range(3):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args, "--delete-source",
+                        "--delete-confirm-off")
+        assert rc == 0 and "REFUSING" not in text, text[-3000:]
+        assert _md5(sent[0]) == old
+    assert not (sub / "a.tif").exists()           # v4 archived and deleted
+    ledger = (sent[0].parent / _LEDGER).read_text(encoding="utf-8").splitlines()
+    assert any(ln.startswith("a.tif | ") and ln.endswith(" | 1") for ln in ledger), ledger
+
+
+@needs_tools
+def test_f3_b1_a_lost_ledger_means_nothing_was_sent(tmp_path):
+    root = tmp_path / HOSTILE
+    sub = root / "_EXPORT" / "TIFF16"
+    _tiff(sub / "layers [1] 50%off.tif", extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--on-imperfect",
+                    "complete")
+    dst = root / "_EXPORT" / "16B_JXL"
+    assert rc == 0 and (dst / "layers [1] 50%off.tif").exists()
+    time.sleep(1.1)
+    _tiff(sub / "layers [1] 50%off.tif", extratags=_LAYERS, seed=3)
+    (dst / _LEDGER).unlink()
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--on-imperfect",
+                    "complete")
+    assert rc == 2 and "Duplicate output destination" in text, text[-3000:]
+
+
+# B2: the transcoder's F2 and C3 keep their classes.
+def _cmyk_jpeg(path):
+    from PIL import Image
+    path.parent.mkdir(parents=True, exist_ok=True)
+    a = np.zeros((32, 48, 4), np.uint8)
+    a[..., 0] = 40
+    a[..., 3] = 90
+    Image.fromarray(a, "CMYK").save(path, quality=90)
+    return path
+
+
+def _arith_jpeg(path, tmp):
+    from PIL import Image
+    plain = tmp / "plain.jpg"
+    Image.new("RGB", (48, 32), (90, 120, 30)).save(plain, quality=90)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["magick", str(plain), "-define", "jpeg:arithmetic-coding=true",
+                        str(path)], capture_output=True)
+    if r.returncode != 0 or not path.exists():
+        pytest.skip("no ImageMagick with arithmetic coding")
+    return path
+
+
+@needs_tools
+@pytest.mark.parametrize("route", [[], ["--force-convert", "--distance", "1"]])
+def test_f3_b2_cmyk_and_arithmetic_jpegs_are_not_supported_and_sent(tmp_path, route):
+    root = tmp_path / HOSTILE
+    src = root / "_EXPORT" / "JPEG"
+    _cmyk_jpeg(src / "cmyk [1] 50%off.jpg")
+    _arith_jpeg(src / "arith [1].jpg", tmp_path)
+    rc, text = _run(tmp_path, "jxl_jpeg_transcoder.py", root, "--mode", "6", *route,
+                    "--on-imperfect", "complete", "--summary-json")
+    s = _summary(text)
+    by = {Path(e["file"]).name: e for e in s["not_perfect"]}
+    for n in ("cmyk [1] 50%off.jpg", "arith [1].jpg"):
+        if n not in by:
+            continue                              # this cjxl reads it: nothing to say
+        assert by[n]["class"] == "unsupported", by[n]
+        assert (root / "_EXPORT" / "JXL_jpeg" / n).exists(), by[n]
+    assert by, s
+
+
+def test_f3_b2_metadata_partial_and_the_jpeg_header_reader():
+    trn = _load("jxl_jpeg_transcoder")
+    com = trn._common
+    trn._reset_not_perfect()
+    e = com._NPFailure(com.NP_UNEXPECTED, "METADATA PARTIAL: the JPEG's EXIF (31 tags) did "
+                                          "not reach the JXL")
+    trn._note_failure_class(Path(HOSTILE) / "damaged unsupported.jpg", e)
+    assert [x["class"] for x in com._np_entries(trn._G)] == [com.NP_UNEXPECTED]
+    trn._reset_not_perfect()
+    # The transcoder raises it with its class (no word reading).
+    import inspect
+    assert "_NPFailure(NP_UNEXPECTED" in inspect.getsource(trn)
+
+
+def test_f3_b2_the_header_reader_on_real_files(tmp_path):
+    trn = _load("jxl_jpeg_transcoder")
+    assert trn._jpeg_unsupported_kind(_cmyk_jpeg(tmp_path / "c.jpg"))
+    from PIL import Image
+    Image.new("RGB", (8, 8)).save(tmp_path / "p.jpg")
+    assert trn._jpeg_unsupported_kind(tmp_path / "p.jpg") is None
+    if shutil.which("magick"):
+        assert "arithmetic" in (trn._jpeg_unsupported_kind(_arith_jpeg(tmp_path / "a.jpg",
+                                                                       tmp_path)) or "")
+
+
+# B3: the metadata gate's class is the verdict's, never its words.
+def test_f3_b3_the_metadata_gate_class_is_never_read_from_the_name(monkeypatch):
+    enc = _load("jxl_tiff_encoder")
+    monkeypatch.setattr(enc, "_metadata_keep_reason", lambda k: None)
+    monkeypatch.setattr(enc, "STRIP_METADATA", False)
+    monkeypatch.setattr(enc, "_metadata_judge",
+                        lambda *a, **k: ("left out", "EXIF source unread"))
+    r = [((str(Path(HOSTILE) / "an unexpected visitor.tif"), 0), "skipped",
+          str(Path(HOSTILE) / "out" / "an unexpected visitor.jxl"))]
+    why = enc._metadata_gate_why(r[0][0][0], r)
+    assert "unexpected" in why and enc._metadata_gate_class(why) == enc.NP_METADATA
+    monkeypatch.setattr(enc, "_metadata_judge", lambda *a, **k: ("unexpected", "x"))
+    why = enc._metadata_gate_why(r[0][0][0], r)
+    assert enc._metadata_gate_class(why) == enc.NP_UNEXPECTED
+    monkeypatch.setattr(enc, "_metadata_keep_reason", lambda k: "the unexpected thing")
+    assert enc._metadata_gate_class(enc._metadata_gate_why(r[0][0][0], r)) == enc.NP_METADATA
+
+
+# m1: a source that cannot be read is the environment, never "damaged".
+def test_f3_m1_a_read_error_is_the_environment(tmp_path):
+    enc = _load("jxl_tiff_encoder")
+    com = enc._common
+    d = tmp_path / HOSTILE / "a folder.tif"
+    d.mkdir(parents=True)                         # opening it for reading fails
+    why = com._tiff_structure_problem(d)
+    assert why.startswith(com.READ_ERROR_PREFIX), why
+    enc._reset_not_perfect()
+    got = com._np_entries(enc._G, unreadable=[(str(d), why)])
+    assert [e["class"] for e in got] == [com.NP_ENVIRONMENT]
+    enc._reset_not_perfect()

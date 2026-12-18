@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1061.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1067.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1060 (18) |
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1066 (24) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
@@ -160,10 +160,17 @@ Pinned by `tests/test_crossfix_r127_send_original.py` (hostile folders, real
 codecs, the owner's fixtures), whose tests that change behaviour fail on
 v2.31.2-dev2. Then the round's check (#1047–#1054), fixed before the
 version ran anywhere; those tests fail on the first build (`6743c3b`). Then
-the check of that fix pass (#1055–#1060), whose tests fail on `d73c049`.
+the check of that fix pass (#1055–#1060), whose tests fail on `d73c049`; and
+the check of fix pass 2 (#1061–#1066), whose tests fail on `dec5c50`.
 
 | # | Bug | Script | Status |
 |---|---|---|---|
+| 1061 | B1 of the fix-pass-2 check: option 2 left out ANY unmarked file of other bytes at a place where an original would be sent, also where nothing was ever sent (modes 3/4, a `list` run, mode 2 into the input root): a real photo of that name was skipped and, after a deleting run, called up to date; and in the owner's own case every later deleting run refused the old copy (exit 1). Every send is now recorded in `jxlphoto_sent_originals.txt` (name, size, MD5, how, the photo it came from; written before the file takes its name); only a recorded file, still the bytes recorded, is left out (the same bytes as its photo: the copy; other bytes and sent from that photo: an older original, listed H and marked superseded so it stays out after its photo is gone). Anything else behaves as v2.31.2-dev2. Never published. | jxl_photo_common.py | Fixed |
+| 1062 | B2 of the fix-pass-2 check: fix pass 2 made the transcoder's CMYK and arithmetic-coded JPEGs (cjxl cannot read them) and its `METADATA PARTIAL` errors "environment: run again", never sent. A sound JPEG cjxl fails on is read for its header (`_jpeg_unsupported_kind`: SOF9-11/13-15, four components, Adobe transform 2) and is F; `METADATA PARTIAL` is raised as C. Never published. | jxl_jpeg_transcoder.py | Fixed |
+| 1063 | B3 of the fix-pass-2 check: the encoder's metadata gate read "unexpected" from a reason that quotes the photo's name ("an unexpected visitor.tif": A became C and was moved). The gate's reason carries the verdict's class (`_ClassedText`). Since v2.31.2-dev2 (the list's class only). | jxl_tiff_encoder.py | Fixed |
+| 1064 | m1 of the fix-pass-2 check: a source this account cannot read (an ACL, a share, EFS) was "damaged" (E) and a deleting run that sends moved it. A read error is `READ_ERROR_PREFIX`, the environment (G), never sent. Never published. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_jpeg_transcoder.py | Fixed |
+| 1065 | m2/m3 of the fix-pass-2 check: the wizard's plan left out any file at a sent place (a decode the toolkit wrote too), so it missed the collision the run then stops on; mode 7 listed an older original as "another file". Both read the ledger now. Never published. | jxl_photo_common.py | Fixed |
+| 1066 | m4 of the fix-pass-2 check: the guide's paragraph on older originals was glued to the one before it and said "each run". Docs only. | docs | Fixed |
 | 1055 | B1 of the fix-pass check: a class word in the photo's OWN name ("damaged", "truncated", "corrupt", "unsupported", "PSNR") still made a safety refusal (H) or an environment failure (G) read as a class that sends, through names built from it (a page output `damaged_page1.jxl`, a staged name, a temp), and a deleting run moved the TIFF. A class that sends now comes only from where the finding is made (`_NPFailure`, `_note_failure_class`, the encoder's unsupported/damaged/pixel/tag-box errors, the transcoder's damage, lossless and content checks, the refusals and the staging moves noted H or G where they are decided); words give only G or H, and a KEEP line's words never add a class that sends. The decoder's and the recompressor's errors not classed where they are raised are listed G or H (they never send). Never published. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_jpeg_transcoder.py, jxl_recompressor.py | Fixed |
 | 1056 | B2 of the fix-pass check: `_same_file` answered "two files" when one spelling had no file id (0), and the "already there" move deleted the source next to itself. A missing file id or volume is "cannot tell": nothing sent, removed or deleted. Never published. | jxl_photo_common.py | Fixed |
 | 1057 | m1 of the fix-pass check: a single-file run sent its original in modes 3 and 4, and a later folder run converted it into a nested folder. A single-file run follows the rule of a run over its folder in the same mode. Never published. | jxl_photo_common.py | Fixed |

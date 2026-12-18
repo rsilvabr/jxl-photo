@@ -4511,12 +4511,10 @@ def _note_skipped_leftout(all_items) -> None:
 
 
 def _metadata_gate_class(why) -> str:
-    """The list's class of a _metadata_gate_why reason (round 126)."""
-    if "unexpected" in str(why):
-        return NP_UNEXPECTED
-    if str(why).startswith("--strip"):
-        return NP_POLICY
-    return NP_METADATA
+    """The list's class of a _metadata_gate_why reason (round 126): the one
+    it was decided with (round 127 fix pass 3, B3 of its check: "unexpected"
+    was read from words that quote the photo's name)."""
+    return getattr(why, "np_class", None) or NP_METADATA
 
 
 def _analyze_tiff_pages(tiff_path: Path):
@@ -5778,6 +5776,8 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             # a reader that is not tifffile (it pads them with zeros).
             _damage = _tiff_damage(tiff_path)
             if _damage:
+                if _damage.startswith(_common.READ_ERROR_PREFIX):
+                    raise _NPValueFailure(NP_ENVIRONMENT, _damage)     # fix pass 3 (m1)
                 raise _NPValueFailure(NP_DAMAGED, f"{_DAMAGED_PREFIX} ({_damage})")
             with tifffile.TiffFile(str(tiff_path)) as tif:
                 if page_idx >= len(tif.pages):
@@ -6607,6 +6607,8 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
     # Deflate strips when the file is really encoded.
     _damage = _tiff_structure_problem(tiff_path, inflate=False)
     if _damage:
+        if _damage.startswith(_common.READ_ERROR_PREFIX):
+            raise UnreadableTiff(_damage)       # fix pass 3 (m1): G, never "damaged"
         raise UnreadableTiff(f"{_DAMAGED_PREFIX} ({_damage})")
 
     # Fast path: in ignore mode we only ever encode page 0, so there's no need
@@ -7705,10 +7707,11 @@ def _metadata_gate_why(tiff_key, tiff_results):
     answer should anything call it so)."""
     why = _metadata_keep_reason(tiff_key)
     if why:
-        return f"its JXL leaves metadata out: {why}"
+        return _common._ClassedText(f"its JXL leaves metadata out: {why}", NP_METADATA)
     if STRIP_METADATA:
-        return ("--strip: its JXL holds none of the TIFF's EXIF, XMP, IPTC or GPS, so "
-                "it is not a copy of the TIFF")
+        return _common._ClassedText(
+            "--strip: its JXL holds none of the TIFF's EXIF, XMP, IPTC or GPS, so it is not "
+            "a copy of the TIFF", NP_POLICY)
     for r in sorted(tiff_results, key=lambda r: r[0][1]):
         if r[1] != "skipped":
             continue
@@ -7716,8 +7719,9 @@ def _metadata_gate_why(tiff_key, tiff_results):
                                   pairs=[(Path(tiff_key), Path(r[2]), r[0][1], 0)],
                                   name=Path(r[2]).name)
         if verdict:
-            return (f"its existing output {Path(r[2]).name}: metadata {verdict[0]}: "
-                    f"{verdict[1]}")
+            return _common._ClassedText(
+                f"its existing output {Path(r[2]).name}: metadata {verdict[0]}: {verdict[1]}",
+                NP_UNEXPECTED if verdict[0] == "unexpected" else NP_METADATA)
     return None
 
 

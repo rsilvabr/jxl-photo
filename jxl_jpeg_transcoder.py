@@ -1630,9 +1630,11 @@ def _verify_exif_kept(src_path: Path, out_path: Path) -> None:
     n_src = _exif_tag_count(src_path)
     n_out = _exif_tag_count(out_path)
     if n_src is None or n_out is None:
-        raise RuntimeError("METADATA PARTIAL: could not check that the EXIF reached the JXL")
+        raise _NPFailure(NP_UNEXPECTED,
+                         "METADATA PARTIAL: could not check that the EXIF reached the JXL")
     if n_src and not n_out:
-        raise RuntimeError(f"METADATA PARTIAL: the JPEG's EXIF ({n_src} tags) did not reach the JXL")
+        raise _NPFailure(NP_UNEXPECTED,
+                         f"METADATA PARTIAL: the JPEG's EXIF ({n_src} tags) did not reach the JXL")
 
 
 def _with_makernote_hint(message: str, paths=()) -> str:
@@ -1805,10 +1807,10 @@ class _ExifPlan:
             try:
                 got = _common._exif_blob_of(_G, str(self.dst), kind)
             except (_common._RawTiffError, OSError) as e:
-                raise RuntimeError(f"METADATA PARTIAL: the output's EXIF could not be read "
+                raise _NPFailure(NP_UNEXPECTED, f"METADATA PARTIAL: the output's EXIF could not be read "
                                    f"back ({e})") from None
             if got != self.expect:
-                raise RuntimeError("METADATA PARTIAL: the EXIF block did not reach the "
+                raise _NPFailure(NP_UNEXPECTED, "METADATA PARTIAL: the EXIF block did not reach the "
                                    "output as written")
         elif self.route == "tags":
             _verify_exif_kept(self.src, self.dst)
@@ -2679,12 +2681,61 @@ def _note_encode_failure(src_path, exc, output) -> None:
                               f"content)", output=output, action="not converted (error)")
             return
         _damage = _image_damage(src_path)
-        if _damage:
+        if _damage and not _damage.startswith(_common.READ_ERROR_PREFIX):
             _note_not_perfect(src_path, NP_DAMAGED, f"{exc} (the image is damaged or cut "
                               f"short: {_damage})", output=output,
                               action="not converted (error)")
+            return
+        # Round 127 fix pass 3 (B2 of its check): a sound JPEG cjxl cannot
+        # read (CMYK or YCCK, arithmetic coding) is not supported (F), read
+        # from the JPEG's own header, never from the words of the error.
+        if head[:2] == b"\xff\xd8" and str(exc).startswith("cjxl"):
+            _kind = _jpeg_unsupported_kind(src_path)
+            if _kind:
+                _note_not_perfect(src_path, NP_UNSUPPORTED, f"{exc} ({_kind}: not supported)",
+                                  output=output, action="not converted (error)")
     except Exception:
         pass
+
+
+def _jpeg_unsupported_kind(path):
+    """What makes a sound JPEG one cjxl cannot read, from its own header: its
+    frame is arithmetic-coded (SOF9-11, SOF13-15) or has four components
+    (CMYK/YCCK, also an Adobe APP14 with transform 2); None otherwise or when
+    it cannot be read -- pure but for the read."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(1 << 20)
+    except OSError:
+        return None
+    if data[:2] != b"\xff\xd8":
+        return None
+    i, n = 2, len(data)
+    adobe_ycck = False
+    while i + 4 <= n:
+        if data[i] != 0xFF:
+            return None
+        m = data[i + 1]
+        if m == 0xFF:
+            i += 1
+            continue
+        if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+            i += 2
+            continue
+        if m in (0xD9, 0xDA):
+            return None
+        ln = int.from_bytes(data[i + 2:i + 4], "big")
+        seg = data[i + 4:i + 2 + ln]
+        if m == 0xEE and seg[:5] == b"Adobe" and len(seg) >= 12 and seg[11] == 2:
+            adobe_ycck = True
+        if m in (0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            return "an arithmetic-coded JPEG"
+        if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+            if len(seg) >= 6 and seg[5] == 4:
+                return "a CMYK or YCCK JPEG" if not adobe_ycck else "a YCCK JPEG"
+            return None
+        i += 2 + ln
+    return None
 def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, **k)
 def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
@@ -4875,6 +4926,8 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                             f"this JPEG: this JXL is damaged or is the archive of "
                             f"another JPEG; --repair-jbrd only fixes markers "
                             f"written by v2.0.0-v2.0.3) | {src_path.name}")
+                        _note_kept(result[0], NP_PIXELS, "djxl --reconstruct_jpeg does "
+                                   "not reproduce this JPEG")       # fix pass 3 (D7)
                         _note_kept_line(result[0], f" KEEP (djxl --reconstruct_jpeg does not reproduce "
                             f"this JPEG: this JXL is damaged or is the archive of "
                             f"another JPEG; --repair-jbrd only fixes markers "
@@ -6198,6 +6251,9 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             if _damage:
                 # A JPEG cjxl's strict reader refuses may be sound (checker
                 # B-4): say "cannot be proven whole", not "damaged".
+                if _damage.startswith(_common.READ_ERROR_PREFIX):
+                    # Fix pass 3 (m1 of its check): not read is not damaged.
+                    raise _NPFailure(NP_ENVIRONMENT, f"{_damage} -- not converted")
                 _lead = ("the image cannot be proven whole"
                          if _damage.startswith(_JPEG_UNPROVEN)
                          else "the image is damaged or cut short")
@@ -10812,6 +10868,8 @@ def _delete_converted_sources(results, pairs, moved_finals):
                         f" KEEP (djxl --reconstruct_jpeg does not reproduce "
                         f"this JPEG; run --repair-jbrd to fix markers written "
                         f"by v2.0.0+) | {src_path.name}")
+                    _note_kept(result[0], NP_PIXELS, "djxl --reconstruct_jpeg does not "
+                               "reproduce this JPEG")               # fix pass 3 (D7)
                     _note_kept_line(result[0], f" KEEP (djxl --reconstruct_jpeg does not reproduce "
                         f"this JPEG; run --repair-jbrd to fix markers written "
                         f"by v2.0.0+) | {src_path.name}")
@@ -10866,7 +10924,15 @@ def _delete_converted_sources(results, pairs, moved_finals):
                     name=final_file.name)
             except Exception as e:
                 _verdict = ("unexpected", f"the check itself failed: {type(e).__name__}: {e}")
+                _verdict_cls = NP_ENVIRONMENT
+            else:
+                _verdict_cls = (NP_UNEXPECTED if _verdict and _verdict[0] == "unexpected"
+                                else NP_METADATA)
             if _verdict:
+                # Round 127 fix pass 3 (C4): the class of the verdict, never
+                # read from the words of a reason that quotes the names.
+                _note_kept(result[0], _verdict_cls, f"the existing {final_file.name}: metadata "
+                           f"{_verdict[0]}: {_verdict[1]}")
                 _delete_stats["kept"] += 1
                 logger.warning(f" KEEP (the existing {final_file.name}: metadata "
                                f"{_verdict[0]}: {_verdict[1]}) | {src_path.name}")
@@ -10894,11 +10960,18 @@ def _delete_converted_sources(results, pairs, moved_finals):
                     f"({_why_keep[len('KEEP ('):-1]}); the source is kept and the JXL "
                     f"left as it is")
             logger.error(f" {_msg} | {src_path.name}")
+            _note_not_perfect(result[0], NP_PIXELS, _msg, output=final_file,
+                              action="not converted (error)")       # fix pass 3
             results[_ri] = (result[0], "error", _msg)
             continue
         if _why_keep:
             _delete_stats["kept"] += 1
             logger.warning(f" {_why_keep} | {src_path.name}")
+            if _why_keep.startswith((_NOT_THE_PICTURE.split("{")[0],
+                                     _CANNOT_COMPARE.split("{")[0])):
+                # Fix pass 3 (D3/D5/D6 of the design): the pixel verdict's own
+                # constant, never its words.
+                _note_kept(result[0], NP_PIXELS, _why_keep[len("KEEP ("):-1])
             _note_kept_line(result[0], f" {_why_keep} | {src_path.name}")
             continue
         if _source_changed_since_read(src_path):
