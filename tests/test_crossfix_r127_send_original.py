@@ -400,15 +400,14 @@ def test_the_finders_leave_out_an_original_sent_earlier_and_only_that(tmp_path):
     out.parent.mkdir()
     out.write_bytes(b"p" * 500)                       # the copy sent earlier
     jxl = out.with_suffix(".jxl")
-    pairs = [(a, jxl), (out, jxl)]
-    assert com._drop_sent_original_pairs(g, pairs) == [(a, jxl)]
+    where = lambda s_: jxl
+    assert com._drop_sent_originals(g, [a, out], where) == [a]
     out.write_bytes(b"q" * 500)                       # same size, other bytes
-    assert com._drop_sent_original_pairs(g, pairs) == pairs                 # the run reads
-    assert com._drop_sent_original_pairs(g, pairs, read=False) == [(a, jxl)]  # the plan: size
+    assert com._drop_sent_originals(g, [a, out], where) == [a, out]          # the run reads
+    assert com._drop_sent_originals(g, [a, out], where, read=False) == [a]   # the plan: size
     # A JXL is never an original sent (the decoder, the recompressor).
     j1, j2 = tmp_path / "x.jxl", tmp_path / "o" / "x.jxl"
-    assert com._drop_sent_original_pairs(g, [(j1, j2.with_suffix(".tif"))]) == \
-        [(j1, j2.with_suffix(".tif"))]
+    assert com._drop_sent_originals(g, [j1, j2], lambda s_: j2.with_suffix(".tif")) == [j1, j2]
 
 
 def test_m1_m2_m3_of_round_126s_last_check(tmp_path):
@@ -781,3 +780,314 @@ def test_the_wizard_summary_counts_the_originals(tmp_path, monkeypatch):
                                                False, False)
     text = "\n".join(t for t, _s in lines)
     assert "Originals sent to the destination: 2 copied, 1 not sent" in text
+
+
+# ============================================================ the fix pass
+# B1: the sent place is the source itself under another name.
+def _junction(link, target):
+    r = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                       capture_output=True)
+    if not link.exists():
+        pytest.skip(f"no junction: {r.stdout!r}{r.stderr!r}")
+    return link
+
+
+def _unlink_junction(link):
+    try:
+        os.rmdir(str(link))           # a junction is removed as a folder, its target kept
+    except OSError:
+        pass
+
+
+def _aliases(tmp_path):
+    """(kind, the folder `in` under another spelling, clean-up) for every
+    alias this PC can make without admin rights."""
+    inp = tmp_path / HOSTILE / "in"
+    inp.mkdir(parents=True, exist_ok=True)
+    out = []
+    j = tmp_path / HOSTILE / "junction"
+    r = subprocess.run(["cmd", "/c", "mklink", "/J", str(j), str(inp)], capture_output=True)
+    if j.exists():
+        out.append(("junction", j, lambda: _unlink_junction(j)))
+    sl = tmp_path / HOSTILE / "symlink"
+    try:
+        os.symlink(str(inp), str(sl), target_is_directory=True)
+        out.append(("symlink", sl, lambda: os.rmdir(str(sl))))
+    except OSError:
+        pass
+    for letter in "QRSTUVWXYZ":
+        if not os.path.exists(f"{letter}:\\"):
+            r = subprocess.run(["subst", f"{letter}:", str(inp)], capture_output=True)
+            if r.returncode == 0 and os.path.exists(f"{letter}:\\"):
+                out.append(("subst", Path(f"{letter}:\\"),
+                            lambda L=letter: subprocess.run(["subst", f"{L}:", "/D"],
+                                                            capture_output=True)))
+            break
+    drive, rest = os.path.splitdrive(str(inp))
+    unc = Path(f"\\\\localhost\\{drive[0]}$" + rest)
+    try:
+        if unc.is_dir():
+            out.append(("unc", unc, lambda: None))
+    except OSError:
+        pass
+    out.append(("case", Path(str(inp).upper()), lambda: None))
+    return inp, out
+
+
+def test_b1_an_alias_of_the_source_is_never_its_copy_never_deleted_never_removed(tmp_path):
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    inp, aliases = _aliases(tmp_path)
+    assert any(k == "junction" for k, _a, _c in aliases)
+    src = inp / NAME
+    try:
+        for kind, alias, _clean in aliases:
+            src.write_bytes(b"the only copy " * 999)
+            dest = alias / NAME
+            assert dest.exists(), kind
+            assert com._same_file(src, dest) is True, kind
+            for move in (False, True):
+                status, words = com._send_original(g, src, dest, move=move)
+                assert status == "in_place" and src.exists(), (kind, move, status, words)
+            st0 = os.stat(src)
+            assert com._send_delete_source(g, src, st0, dest) and src.exists(), kind
+            # The copy that leaves: never the source itself.
+            enc._reset_not_perfect()
+            enc._SEND_STATE["classes"] = com._send_classes("complete")
+            (alias / "a.jxl").write_bytes(b"JXL")
+            enc._note_handled([(src, alias / "a.jxl")])
+            assert com._drop_redundant_copies(g, None) == 0 and src.exists(), kind
+            (inp / "a.jxl").unlink()
+            # The finder rule: not a copy either.
+            assert com._drop_sent_originals(g, [src, dest], lambda s_: alias / "a.jxl") \
+                == [src, dest], kind
+    finally:
+        enc._reset_not_perfect()
+        for _k, _a, clean in aliases:
+            clean()
+
+
+@needs_tools
+@pytest.mark.parametrize("delete", [False, True])
+def test_b1_an_output_folder_that_is_the_input_under_another_name_loses_nothing(tmp_path,
+                                                                             delete):
+    root = tmp_path / HOSTILE
+    inp = root / "in"
+    _tiff(inp / NAME, pages=2)                        # picture left out (ignore)
+    _tiff(inp / "perfect [1].tif", seed=4)            # a perfect JXL: "the copy that leaves"
+    _cmyk(inp / "cmyk [1] 50%off.tif")                # no JXL at all
+    out = _junction(root / "out", inp)
+    try:
+        before = {p.name: _md5(p) for p in inp.iterdir()}
+        args = [inp, out, "--mode", "0", "--on-imperfect", "complete",
+                "--multipage-mode", "ignore"]
+        if delete:
+            args += ["--delete-source", "--delete-confirm-off"]
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
+        for n, h in before.items():
+            if delete and n == "perfect [1].tif":
+                # The delete gate deletes a perfect photo's TIFF: its verified
+                # JXL is there (the run deletes; nothing of round 127).
+                assert (inp / "perfect [1].jxl").exists(), text[-3000:]
+                continue
+            assert (inp / n).exists() and _md5(inp / n) == h, (n, text[-3000:])
+        assert "ORIGINAL MOVED" not in text and "Removed " not in text
+        # The transcoder too.
+        jp = root / "jin"
+        jp.mkdir()
+        shutil.copyfile(FIXTURES / "JPEG_varied" / _COM, jp / "com [1].jpg") \
+            if (FIXTURES / "JPEG_varied").is_dir() else _tiff(jp / "x.tif")
+        jout = _junction(root / "jout", jp)
+        try:
+            jb = {p.name: _md5(p) for p in jp.iterdir()}
+            rc, text = _run(tmp_path, "jxl_jpeg_transcoder.py", jp, jout, "--mode", "0",
+                            "--force-convert", "--distance", "1", "--on-imperfect", "all")
+            for n, h in jb.items():
+                assert (jp / n).exists() and _md5(jp / n) == h, text[-3000:]
+        finally:
+            _unlink_junction(jout)
+    finally:
+        _unlink_junction(out)
+
+
+# B2: --staging: the original goes to the JXL's final folder.
+@needs_tools
+@pytest.mark.parametrize("where", ["same", "other"])
+@pytest.mark.parametrize("delete", [False, True])
+def test_b2_with_staging_the_original_goes_to_the_final_folder(tmp_path, where, delete):
+    if where == "other":
+        if not SECOND.is_dir() or os.path.splitdrive(str(SECOND))[0].lower() == \
+                os.path.splitdrive(str(tmp_path))[0].lower():
+            pytest.skip("needs a folder on another drive")
+        stg = SECOND / f"r127fx_{os.getpid()}_{tmp_path.name}"
+    else:
+        stg = tmp_path / "staging [1] 50%"
+    stg.mkdir(parents=True, exist_ok=True)
+    try:
+        root = tmp_path / HOSTILE
+        src = root / "_EXPORT" / "TIFF16"
+        _tiff(src / "layers [1] 50%off.tif", extratags=_LAYERS, seed=2)
+        _cmyk(src / "cmyk [1] 50%off.tif")
+        dst = root / "_EXPORT" / "16B_JXL"
+        orig = {p.name: _md5(p) for p in src.iterdir()}
+        args = [root, "--mode", "6", "--staging", stg, "--on-imperfect", "complete",
+                "--summary-json"]
+        if delete:
+            args += ["--delete-source", "--delete-confirm-off"]
+        rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args)
+        for n, h in orig.items():
+            assert (dst / n).exists() and _md5(dst / n) == h, (n, out[-3000:])
+            assert (src / n).exists() != delete, (n, out[-3000:])
+        assert not [p for p in stg.rglob("*") if p.is_file()], list(stg.rglob("*"))
+        assert (dst / "jxlphoto_not_perfect.txt").exists()
+        if (FIXTURES / "JPEG_varied").is_dir():
+            j = root / "_EXPORT" / "JPEG"
+            j.mkdir()
+            shutil.copyfile(FIXTURES / "JPEG_varied" / _COM, j / "com [1].jpg")
+            h = _md5(j / "com [1].jpg")
+            targs = [root, "--mode", "6", "--force-convert", "--from-jpeg", "--distance", "1",
+                     "--staging", stg, "--on-imperfect", "all"]
+            if delete:
+                targs += ["--delete-source", "--delete-confirm-off"]
+            rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", *targs)
+            jd = root / "_EXPORT" / "JXL_jpeg"
+            assert (jd / "com [1].jpg").exists() and _md5(jd / "com [1].jpg") == h, out[-3000:]
+            assert (j / "com [1].jpg").exists() != delete
+            assert not [p for p in stg.rglob("*") if p.is_file()], list(stg.rglob("*"))
+    finally:
+        if where == "other":
+            shutil.rmtree(stg, ignore_errors=True)
+
+
+# B3: a word of the path never decides the class.
+_KEYWORDS = ["Damaged negatives", "truncated", "corrupt", "unsupported scans",
+             "round-trip PSNR", "metadata check", "not supported", "pixel check",
+             "interrupted", "refused"]
+
+
+def test_b3_the_class_is_read_without_the_paths(tmp_path):
+    enc = _load("jxl_tiff_encoder")
+    com = enc._common
+    for kw in _KEYWORDS:
+        src = tmp_path / kw / "in" / f"{kw} a.tif"
+        out = tmp_path / kw / "out" / f"{kw} a.jxl"
+        enc._reset_not_perfect()
+        enc._note_handled([(src, out)])
+        reason = (f"refusing to overwrite {out}: its marker names another source "
+                  f"({src}) -- the overwrite guard")
+        e = com._np_entries(enc._G, failures=[(str(src), reason)])
+        assert [x["class"] for x in e] == [com.NP_SAFETY], (kw, e)
+        enc._reset_not_perfect()
+        com._note_kept_line(enc._G, src, f" KEEP (source changed since it was read: {src}) "
+                                         f"| {src.name}", output=out)
+        assert [x["class"] for x in com._np_entries(enc._G)] == [com.NP_ENVIRONMENT], kw
+    enc._reset_not_perfect()
+
+
+@needs_tools
+def test_b3_a_guard_refusal_in_a_damaged_folder_is_never_sent(tmp_path):
+    root = tmp_path / "Damaged negatives [1] 50%"
+    inp = root / "in"
+    _tiff(inp / NAME)
+    out = root / "out truncated"
+    out.mkdir()
+    # Another program's JXL at the output name: the overwrite guard refuses it (H).
+    shutil.copyfile(_foreign_jxl(tmp_path), out / Path(NAME).with_suffix(".jxl").name)
+    h = _md5(inp / NAME)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", inp, out, "--mode", "0",
+                    "--on-imperfect", "complete", "--delete-source", "--delete-confirm-off",
+                    "--summary-json")
+    s = _summary(text)
+    classes = {e["class"] for e in s["not_perfect"]}
+    assert com_classes_ok(classes), s["not_perfect"]
+    assert (inp / NAME).exists() and _md5(inp / NAME) == h
+    assert not (out / NAME).exists()
+
+
+def _foreign_jxl(tmp_path):
+    """A real JXL with no provenance marker (cjxl of a small PNG)."""
+    from PIL import Image
+    png = tmp_path / "foreign.png"
+    Image.new("RGB", (16, 16), (90, 120, 30)).save(png)
+    jxl = tmp_path / "foreign.jxl"
+    subprocess.run(["cjxl", str(png), str(jxl), "-d", "1"], capture_output=True, check=True)
+    return jxl
+
+
+def com_classes_ok(classes):
+    return "damaged" not in classes and classes <= {"safety_gate", "environment"} \
+        and classes
+
+
+# The minors.
+def test_m2_m3_the_wizard_passes_what_the_row_says_and_checks_typed_flags(tmp_path,
+                                                                         monkeypatch):
+    wp, menu = _menu(tmp_path, monkeypatch)
+    opt = [o for o in wp.REGISTRY if o.id == "on_imperfect"][0]
+    for mode, cfg, want in ((3, {}, []), (4, {}, []), (8, {}, []), (0, {}, []),
+                            (0, {"output_dir": "X"}, ["--on-imperfect", "all"]),
+                            (6, {}, ["--on-imperfect", "all"])):
+        wf = _wf(mode=mode, adv={"on_imperfect": "all"})
+        wf["mode_config"] = cfg
+        ctx = wp._CmdCtx("tiff", "jxl", HOSTILE, None, mode, 2, wf, wf["advanced_options"],
+                         False, None)
+        assert wp._emit_opt(opt, ctx) == want, (mode, cfg)
+    for flags in ("--on-failed send", "--on-content-out send", "--on-left-out send",
+                  "--on-imperfect complete"):
+        wf = _wf(adv={"overwrite_guard": False})
+        wf["expert_flags"] = flags
+        assert "overwrite guard" in (wp._registry_rule_problem(wf) or ""), flags
+        wf = _wf(origin="jpeg", conv="convert_lossy")
+        wf["icc_profile"] = "sRGB"                    # the review's Output profile
+        wf["expert_flags"] = flags
+        assert wp._registry_rule_problem(wf), flags
+        wf = _wf(origin="jpeg", conv="convert_lossy")
+        wf["expert_flags"] = flags + " --icc-profile sRGB"   # both typed
+        assert wp._registry_rule_problem(wf), flags
+    wf = _wf()
+    wf["expert_flags"] = "--on-failed list"
+    assert wp._registry_rule_problem(wf) is None
+
+
+def test_m4_m5_a_temp_is_swept_at_the_send_and_a_copy_is_flushed_before_the_delete(
+        tmp_path, monkeypatch):
+    import argparse
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    src = tmp_path / HOSTILE / "in" / NAME
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"z" * 4000)
+    dest_dir = tmp_path / HOSTILE / "out"
+    dest_dir.mkdir()
+    old_temp = dest_dir / f"{'0' * 32}_{Path(NAME).stem}.tmp"
+    old_temp.write_bytes(b"half")
+    enc._SEND_STATE.update(classes=com._send_classes("complete"),
+                           args=argparse.Namespace(input=src.parent, mode=2))
+    monkeypatch.setattr(enc, "_STAGING_MIN_AGE_SECONDS", 0)
+    time.sleep(0.05)
+    group = [{"file": str(src), "class": com.NP_UNSUPPORTED, "action": "not converted"}]
+    status, _w = com._send_decide(g, src, dest_dir / "a.jxl", {com.NP_UNSUPPORTED}, group,
+                                  False)
+    assert status == "copied" and not old_temp.exists()
+    # m5: the "already there" move flushes the copy before the source goes.
+    monkeypatch.setattr(enc, "DELETE_SOURCE", True)
+    monkeypatch.setattr(com, "_flush_to_disk", lambda g_, p: False)
+    status, words = com._send_original(g, src, dest_dir / NAME, move=True)
+    assert status == "there" and "flushed" in words and src.exists()
+
+
+@needs_tools
+def test_m6_a_decode_says_nothing_and_a_single_file_in_mode_2_is_sent(tmp_path):
+    src = tmp_path / HOSTILE / "in"
+    _cmyk(src / "cmyk [1] 50%off.tif")
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", src / "cmyk [1] 50%off.tif", "--mode", "2",
+                   "--on-imperfect", "complete", "--summary-json")
+    s = _summary(out)
+    assert s.get("originals_copied") == 1, s["not_perfect"]
+    assert (src / "converted_jxl" / "cmyk [1] 50%off.tif").exists()
+    j = tmp_path / HOSTILE / "jx"
+    j.mkdir()
+    (j / "x.jxl").write_bytes(b"\xff\x0a" + b"\x00" * 30)
+    rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", j, "--mode", "1", "--decode",
+                   "--on-imperfect", "complete")
+    assert "is COPIED into its JXL's folder" not in out

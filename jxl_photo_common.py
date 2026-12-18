@@ -4059,6 +4059,33 @@ def _keep_class(reason) -> str:
     return NP_SAFETY
 
 
+def _np_reason_words(reason, *paths) -> str:
+    """A reason without the paths and file names it quotes (round 127 fix
+    pass, B3 of its check): a folder named "Damaged negatives" or a file
+    named "truncated.tif" made a guard's refusal (H) read as a damaged
+    source (E), and E is sent. Every given path, each of its parent folders
+    (whole paths: _without_paths) and its file name with its extension (a
+    whole token, never a stem: "a" is a word) are taken out before the class
+    is read -- pure."""
+    text = str(reason or "")
+    whole, names = [], []
+    for p in paths:
+        if not p:
+            continue
+        try:
+            q = Path(os.path.abspath(str(p)))
+        except (OSError, ValueError):
+            continue
+        whole.append(str(p))
+        whole += [str(a) for a in [q] + list(q.parents) if len(str(a)) > 3]
+        names.append(q.name)        # with its extension: never a bare word
+
+    text = _without_paths(text, *whole)
+    for n in sorted({n for n in names if n and "." in n}, key=len, reverse=True):
+        text = re.sub(r"(?<![\w.])" + re.escape(n) + r"(?![\w])", " ", text, flags=re.I)
+    return text
+
+
 def _note_kept_line(g, source, line, output=None) -> None:
     """A delete gate's KEEP line (" KEEP (<reason>) | <name>"), as the line
     the log already says: the reason taken from it and its class read from
@@ -4075,7 +4102,9 @@ def _note_kept_line(g, source, line, output=None) -> None:
             # The decoder's "KEPT <n> source(s) | <name> | <reason>".
             parts = text.split(" | ")
             text = " | ".join(parts[2:]) if len(parts) > 2 else parts[-1]
-        _note_kept(g, source, _keep_class(text), text, output=output)
+        # B3 of the round 127 check: the class from the reason's own words.
+        _note_kept(g, source, _keep_class(_np_reason_words(text, source, output)), text,
+                   output=output)
     except Exception:
         pass
 
@@ -4170,12 +4199,23 @@ def _np_entries(g, failures=(), unreadable=()) -> list:
     for item in (failures or ()):
         name, reason = (item if isinstance(item, (tuple, list)) and len(item) == 2
                         else (item, ""))
-        _add(_failure_class(reason), name, reason, "not converted (error)")
+        # B3 of the round 127 check: never a word of the source's or the
+        # output's path ("Damaged negatives") for the class.
+        words = _np_reason_words(reason, name, handled.get(_np_key(name)))
+        _add(_failure_class(words), name, reason, "not converted (error)")
     order = {c: i for i, c in enumerate(_NP_CLASSES)}
     out = []
     for e in items.values():
+        final = handled.get(_np_key(e["file"]), "")
         if not e["output"] or _np_is_temp(g, e["output"]):
-            e["output"] = handled.get(_np_key(e["file"]), "")
+            e["output"] = final
+        elif final and os.path.normcase(os.path.dirname(os.path.abspath(e["output"]))) != \
+                os.path.normcase(os.path.dirname(os.path.abspath(final))):
+            # Round 127 fix pass (B2 of its check): an entry recorded with
+            # the STAGED write path (a staging folder) names the planned
+            # final output: the original and the list file go to the JXL's
+            # folder, never to the staging folder.
+            e["output"] = final
         e["retry"] = _NP_CLASSES[e["class"]][2]
         out.append(e)
     out.sort(key=lambda e: (order[e["class"]], os.path.normcase(e["file"])))
@@ -4615,7 +4655,9 @@ def _send_place_problem(g, source, output, dest):
         return "where a copy there would go cannot be told"
     try:
         inp = Path(os.path.abspath(str(args.input)))
-        root = inp.parent if inp.is_file() else inp
+        if inp.is_file():
+            return None              # m6 (d): a single-file run never takes another file
+        root = inp
         dest_abs = Path(os.path.abspath(str(dest)))
         if not _is_relative_to(dest_abs, root):
             return None                      # outside the tree: never a source
@@ -4631,8 +4673,27 @@ def _send_place_problem(g, source, output, dest):
     if other is None or _np_key(other) == _np_key(output):
         return None
     return (f"in mode {args.mode} a copy in {dest_abs.parent} would be taken again as a "
-            f"photo and converted into {Path(str(other)).parent} (use mode 2, 5, 6 or 7 to "
+            f"photo and converted into {Path(str(other)).parent} (modes 2, 5, 6 and 7 can "
             f"send originals)")
+
+
+def _same_file(a, b):
+    """True when `a` and `b` are one file under two spellings (a junction, a
+    symlink, a subst drive, a share of a local folder, a short name), False
+    when they are two files, None when it cannot be told (either cannot be
+    looked at, or the file system gives no identity). Round 127 fix pass, B1
+    of its check: a sent place that is the source itself was taken for its
+    copy, and the source was deleted."""
+    try:
+        sa, sb = os.stat(str(a)), os.stat(str(b))
+    except OSError:
+        return None
+    if sa.st_ino and sb.st_ino:
+        return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
+    try:
+        return os.path.samefile(str(a), str(b))
+    except OSError:
+        return None
 
 
 @contextlib.contextmanager
@@ -4679,6 +4740,10 @@ def _send_delete_source(g, source, st0, dest):
     None once it is deleted."""
     if _interrupted(g) or _aborted(g):
         return "the run was stopped"
+    if _same_file(source, dest) is not False:
+        # B1 of the round 127 check: one file under two names, or no way to
+        # tell -- deleting the "source" would delete the only copy.
+        return "the destination may be the source itself under another name"
     if _changed_since(source, st0):
         return "the source changed while it was copied"
     if not _same_file_bytes(source, dest):
@@ -4714,11 +4779,24 @@ def _send_original(g, source, dest, move):
     if state == PATH_UNREADABLE:
         return "not_sent", f"{dest} cannot be looked at (access denied?)"
     if state == PATH_PRESENT:
+        same = _same_file(source, dest)
+        if same is None:
+            return "not_sent", (f"whether {dest} is the source itself cannot be told "
+                                f"(never deleted, never written over)")
+        if same:
+            return "in_place", "the original is already in the destination folder"
         if not _same_file_bytes(source, dest):
             return "not_sent", (f"another file named {dest.name} is already in "
                                 f"{dest.parent} (never overwritten)")
         if not move:
             return "there", f"the original is already in {dest.parent}"
+        # m5 of the round 127 check: a copy found there (another program may
+        # have just written it) goes to the disk before the source goes, as
+        # the gates do (#617); one that cannot be flushed keeps the source.
+        # The copy route below fsyncs its own temp.
+        if not _flush_to_disk(g, dest):
+            return "there", (f"the original is already in {dest.parent}; the source is kept: "
+                             f"the copy could not be flushed to the disk")
         why = _send_delete_source(g, source, st0, dest)
         if why:
             return "there", f"the original is already in {dest.parent}; the source is kept: {why}"
@@ -4808,7 +4886,9 @@ def _send_originals(g, entries, dry_run=False) -> dict:
         if not wanted:
             continue
         source = names.get(key) or group[0]["file"]
-        output = next((e["output"] for e in group if e["output"]), "") or handled.get(key, "")
+        # B2 of the round 127 check: the planned FINAL output first (an
+        # entry may hold a staged write path).
+        output = handled.get(key, "") or next((e["output"] for e in group if e["output"]), "")
         if not _sends_this_kind(source, output):
             continue
         status, words = _send_decide(g, source, output, cls, group, dry_run)
@@ -4857,7 +4937,7 @@ def _send_decide(g, source, output, cls, group, dry_run):
         return "not_sent", (f"original not sent ({_NP_CLASSES[c][0]}: "
                             f"{_NP_CLASSES[c][2]})")
     dest = _sent_place(source, output)
-    if _np_key(dest) == _np_key(source):
+    if _np_key(dest) == _np_key(source) or _same_file(source, dest) is True:
         # In place (mode 8, mode 0 without an output folder, or an original
         # sent and moved earlier): nothing to send, nothing to count.
         return "in_place", "the original is already in the destination folder"
@@ -4869,6 +4949,9 @@ def _send_decide(g, source, output, cls, group, dry_run):
     move = _send_moves(g, group)
     if dry_run:
         return "would", f"would {'move' if move else 'copy'} the original to {dest.parent}"
+    # m4 of the round 127 check: a temp a killed send left at this place goes
+    # once it is old enough, even when no later run plans this output.
+    _sweep_orphan_temps(g, [dest])
     status, words = _send_original(g, source, dest, move)
     if status == "not_sent":
         words = "original not sent: " + words
@@ -4907,6 +4990,8 @@ def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
         if (_path_state(dest) != PATH_PRESENT or _path_state(output) != PATH_PRESENT
                 or _path_state(source) != PATH_PRESENT):
             continue
+        if _same_file(source, dest) is not False:
+            continue                # B1 of the round 127 check: one file, or cannot tell
         if not _same_file_bytes(source, dest):
             continue
         if dry_run:
@@ -4949,6 +5034,8 @@ def _sent_original_copies(g, pairs, read=True) -> dict:
         if place == _np_key(s) or place not in keys or place in found:
             continue
         copy = keys[place]
+        if _same_file(s, copy) is not False:
+            continue                # one file under two spellings: never "a copy"
         try:
             same = (_same_file_bytes(s, copy) if read
                     else os.path.getsize(s) == os.path.getsize(copy))
@@ -4962,21 +5049,6 @@ def _sent_original_copies(g, pairs, read=True) -> dict:
                           f"destination folder earlier (the same bytes), not a photo of "
                           f"its own")
     return found
-
-
-def _drop_sent_original_pairs(g, pairs, read=True) -> list:
-    """`pairs` ((source, output)) without the originals sent earlier
-    (_sent_original_copies). Run before _abort_on_duplicate_outputs: in modes
-    2, 5, 6 and 7 a copy lands on its source's own output."""
-    pairs = list(pairs)
-    names = collections.Counter(os.path.normcase(Path(str(s)).name) for s, _o in pairs)
-    cand = [(s, o) for s, o in pairs if names[os.path.normcase(Path(str(s)).name)] > 1]
-    if not cand:
-        return pairs
-    copies = _sent_original_copies(g, cand, read)
-    if not copies:
-        return pairs
-    return [(s, o) for s, o in pairs if _np_key(s) not in copies]
 
 
 def _drop_sent_originals(g, sources, output_of, read=True) -> list:

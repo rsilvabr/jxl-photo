@@ -25,6 +25,8 @@ The setting `ON_IMPERFECT` at the top of each script does the same for every run
 ## Where the original goes, and what is never done
 
 - **Into the JXL's folder, under its own name and extension:** `_EXPORT\16B_JXL\DSC_0412.tif` next to `DSC_0412.jxl`.
+- **Never the source itself under another name.** When the JXL's folder is the source's folder reached another way (a junction, a symlink, a `subst` drive, a share of a local folder), the original is already there: nothing is sent, deleted or removed. When the file system cannot tell, nothing is either.
+- **With `--staging`**, the original goes to the JXL's final folder, never to the staging folder.
 - **Never over a file.** A file of another content at that name is left as it is and the photo is listed `original not sent: another file named ... is already in ...`. One of the same content is "already there".
 - **Never in place** (mode 8, mode 0 without an output folder): the original is already in the destination.
 - **Never in modes 3 and 4** (nor with the transcoder's `--output-suffix`): a copy in the destination folder would be taken again as a photo and converted into a folder inside it, at every run. The list says so per photo; use mode 2, 5, 6 or 7.
@@ -60,6 +62,6 @@ py jxl_jpeg_transcoder.py "D:\Phone" --mode 6 --force-convert --on-failed send
 
 ## If something goes wrong
 
-- **Ctrl+C or a failure during a copy**: the temp file is removed and the source is untouched. A run killed during a copy can leave one temp file (`<id>_<name>.tmp`) in the destination folder: the next run that writes that output removes it once it is an hour old.
+- **Ctrl+C or a failure during a copy**: the temp file is removed and the source is untouched. A run killed during a copy can leave one temp file (`<id>_<name>.tmp`, at most the photo's size) in the destination folder. A later run that sends that photo, or writes its output, removes it once it is an hour old; when no later run does (the original was moved to a folder outside the input), delete it by hand.
 - **A destination that refuses the file, or a full disk**: the photo stays at the source and is listed `original not sent: ...`.
 - **A run killed during a move across volumes**: the original can be at both places, never at none. The next run leaves the copy out as long as both are the same bytes.

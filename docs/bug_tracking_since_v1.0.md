@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1047.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1055.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1046 (4) |
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1054 (12) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
@@ -158,10 +158,19 @@ there with the same bytes (a feature: no number; default `list`). With it,
 the five minors of round 126's last check (m5 is a note outside the repo).
 Pinned by `tests/test_crossfix_r127_send_original.py` (hostile folders, real
 codecs, the owner's fixtures), whose tests that change behaviour fail on
-v2.31.2-dev2.
+v2.31.2-dev2. Then the round's check (#1047–#1054), fixed before the
+version ran anywhere; those tests fail on the first build (`6743c3b`).
 
 | # | Bug | Script | Status |
 |---|---|---|---|
+| 1047 | B1 of round 127's check: with an output folder that is the input folder under another name (a junction; also a symlink, a `subst` drive, a share of a local folder), a run that sends deleted its sources even without `--delete-source` ("the copy that leaves" removed the source itself), and a deleting run deleted a CMYK TIFF that has no JXL ("already there", then the move's delete). The sent place and the source are compared by file identity (`_same_file`: volume and file id) before anything is taken for a copy, removed or deleted; one file, or no way to tell, = nothing sent, removed or deleted. Never published: the first build of v2.31.2-dev3 only. | jxl_photo_common.py | Fixed |
+| 1048 | B2 of round 127's check: with `--staging`, the original went into the staging folder (an entry kept the staged write path), and a deleting run moved it there (to another volume too). The planned final output decides the place; an entry naming a staged path takes the final one, which also puts `jxlphoto_not_perfect.txt` in the JXL's folder (that part since v2.31.2-dev2). Never published. | jxl_photo_common.py | Fixed |
+| 1049 | B3 of round 127's check: the class of an error or a KEEP line was read from the whole reason, paths included: a folder named `Damaged negatives` turned the overwrite guard's refusal (H, never sent) into "damaged" (E, sent), and a deleting run moved the TIFF. The class is read from the reason without the source's and the output's paths, their folders and names (`_np_reason_words`). The list's misreading since v2.31.2-dev2. | jxl_photo_common.py | Fixed |
+| 1050 | m2 of round 127's check: the wizard's review row said "listed" in place and in modes 3/4, while the job still passed `--on-imperfect` (a per-page check turned on, "not sent" per photo). The option is passed only where the row offers it (`_imperfect_can_send`). Never published. | jxl_photo.py | Fixed |
+| 1051 | m3 of round 127's check: a per-class `send` (or `--on-imperfect complete/all`) typed in the expert flags with the overwrite guard off or the Output profile reached the script, which exits 2 after the HHMM. Refused before it. Never published. | jxl_photo.py | Fixed |
+| 1052 | m4 of round 127's check: a temp a killed send left was swept only by a run that plans that output again, never when the moved original had left the input. A send sweeps the stale temps of its own place, and the guide says when one is left for the user. Never published. | jxl_photo_common.py, docs | Fixed |
+| 1053 | m5 of round 127's check: a deleting run deleted the source next to a same-bytes file already at the place without flushing that file to the disk (the gates do, #617). Flushed first; a file that cannot be flushed keeps the source. Never published. | jxl_photo_common.py | Fixed |
+| 1054 | m6 of round 127's check: a transcoder decode with `--on-imperfect` said "the original is COPIED ..." (nothing is sent there); a single file in mode 2 was "not sent ... (use mode 2, ...)". A decode says nothing, a single-file run sends to its JXL's folder. The unused `_drop_sent_original_pairs` is gone. Never published. | jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
 | 1043 | m1 of round 126's last check: the encoder's dry run listed "picture content left out: the output is written" next to "not converted" for a TIFF it would refuse by its header (a CMYK TIFF with layers). An entry of a class that writes nothing ("not converted") drops the source's A/B entries, like a failure. Never published. | jxl_photo_common.py | Fixed |
 | 1044 | m2 of round 126's last check: the reader of `jxlphoto-leftout:` said "no marks" for a JXL whose box runs past the end of the file, and nothing for a file of zero bytes, a file that is not a JXL or a read error. Each is "cannot read": the up-to-date output is listed `not_verified`; a bare codestream has no box and no mark. v2.31.2-dev2 only. | jxl_photo_common.py | Fixed |
 | 1045 | m3 of round 126's last check: the class `not_verified` said "nobody compared its pixels" on screen while it lists an up-to-date JXL whose marks could not be read, and the reason held Python's error text. Its words now say what it lists ("check the JXL"), and the reason is plain. v2.31.2-dev2 only. | jxl_photo_common.py | Fixed |

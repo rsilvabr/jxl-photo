@@ -4042,6 +4042,19 @@ def _shaping_applies(ctx) -> bool:
     return ctx.direction == "jxl2jxl" or ctx.decode_lossy
 
 
+def _imperfect_can_send(mode, mode_config) -> bool:
+    """Round 127 fix pass (m2 of its check): the review's "Imperfect photos"
+    row and the command line agree -- nothing is sent in place (mode 8, mode
+    0 without an output folder) nor in modes 3 and 4, so --on-imperfect is
+    not passed there (it would turn on the encoder's per-page check and say
+    "not sent" per photo while the review says "listed")."""
+    if mode in (3, 4, 8):
+        return False
+    if mode == 0 and not (mode_config or {}).get('output_dir'):
+        return False
+    return True
+
+
 _D = frozenset
 _TIFF2JXL, _JXL2TIFF, _JXL2JXL = _D({"tiff2jxl"}), _D({"jxl2tiff"}), _D({"jxl2jxl"})
 # Round 127: the choices of --on-imperfect (the scripts' own, common).
@@ -4121,7 +4134,8 @@ REGISTRY: Tuple[Opt, ...] = (
         "metadata is left out. Copied, or MOVED when the run deletes ([D]).",
         choices=_IMPERFECT_CHOICES, legacy_key="advanced.on_imperfect",
         value=lambda c: (c.advanced.get('on_imperfect')
-                         if c.advanced.get('on_imperfect') not in (None, '', 'list') else None),
+                         if c.advanced.get('on_imperfect') not in (None, '', 'list')
+                         and _imperfect_can_send(c.mode, c.mode_config) else None),
         conflicts=("icc_profile",)),
     Opt("delete_skipped", "--delete-skipped", _ALL_DIRECTIONS, "policy", "deletion",
         "advanced", "Also delete skipped sources", "Delete sources whose output "
@@ -4533,6 +4547,14 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
         # the wizard's own option alone neither (A-099).
         flag_on.discard("delete_skipped")
         on.discard("delete_skipped")
+    # Round 127 fix pass (m3 of its check): a per-class "send" (or a choice
+    # that sends) typed in the expert flags sends originals too.
+    if (_flags_ns is not None and ctx.direction in ("tiff2jxl", "jpeg2jxl")
+            and (getattr(_flags_ns, 'on_imperfect', None) in ('complete', 'all')
+                 or 'send' in (getattr(_flags_ns, 'on_left_out', None),
+                               getattr(_flags_ns, 'on_content_out', None),
+                               getattr(_flags_ns, 'on_failed', None)))):
+        flag_on.add("on_imperfect")
     # Round 127: sending originals with the overwrite guard off is refused
     # by the scripts (exit 2): said here first, before the HHMM.
     if "on_imperfect" in on | flag_on and (adv.get('overwrite_guard') is False
@@ -8027,8 +8049,7 @@ class InteractiveMenu:
         ui = self.ui
         adv = workflow.setdefault('advanced_options', {})
         mode = workflow.get('mode')
-        out_dir = (workflow.get('mode_config') or {}).get('output_dir')
-        if mode == 8 or (mode == 0 and not out_dir):
+        if not _imperfect_can_send(mode, workflow.get('mode_config')) and mode not in (3, 4):
             return ("imperfect", "Imperfect photos",
                     "listed (in place: the originals are already in the destination)", None)
         if mode in (3, 4):

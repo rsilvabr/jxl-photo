@@ -2296,7 +2296,6 @@ def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
 def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 def _configure_sending(*a, **k): return _common._configure_sending(_G, *a, **k)
 def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, **k)
-def _drop_sent_original_pairs(*a, **k): return _common._drop_sent_original_pairs(_G, *a, **k)
 def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
