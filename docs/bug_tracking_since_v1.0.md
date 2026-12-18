@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1084.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1089.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1083 (41) |
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1088 (46) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
@@ -162,11 +162,17 @@ v2.31.2-dev2. Then the round's check (#1047–#1054), fixed before the
 version ran anywhere; those tests fail on the first build (`6743c3b`). Then
 the check of that fix pass (#1055–#1060), whose tests fail on `d73c049`;
 the check of fix pass 2 (#1061–#1066), whose tests fail on `dec5c50`;
-the check of fix pass 3 (#1067–#1075), whose tests fail on `e59103d`; and
-the check of fix pass 4 (#1076–#1083), whose tests fail on `11ec30c`.
+the check of fix pass 3 (#1067–#1075), whose tests fail on `e59103d`;
+the check of fix pass 4 (#1076–#1083), whose tests fail on `11ec30c`; and
+the check of fix pass 5 (#1084–#1088), whose tests fail on `7e415c2`.
 
 | # | Bug | Script | Status |
 |---|---|---|---|
+| 1084 | B1 of the fix-pass-5 check: the WARNING for a copy edited after its photo was deleted said "move this file out of the JXL folder and convert it from there"; moved back to the photo's own path, the next plain run converted it over the JXL that held the only copy of another version of the photo. It now says to give the file another name (or convert it from a folder whose JXL is not that one) and never to put it back at the photo's path while that JXL holds another version; the guide and `upgrading.md` say the same. Never published. | jxl_photo_common.py, docs | Fixed |
+| 1085 | B2 of the fix-pass-5 check: a copy edited where it is while its photo is there (a viewer's rotate, keywords written into it) was a photo of the run, and every run of the tree stopped with "Duplicate output destination" (exit 2), modes 2, 5, 6, 7 and the transcoder. It is left out with a WARNING (the copy of X, changed since; X is still there and is what the run converts; give it another name or move it out of the JXL folder), never converted, overwritten nor removed; the photo converts as usual. The wizard's plan sees a change of size only. Never published. | jxl_photo_common.py | Fixed |
+| 1086 | m1 of the fix-pass-5 check: an older original was "move or delete it when it is no longer wanted"; after a restore that gave an earlier version today's date it is the only copy of its version. It is never overwritten nor removed, may be the only copy of that version: check it before you delete it. Never published. | jxl_photo_common.py | Fixed |
+| 1087 | m2 of the fix-pass-5 check: the decoder with `--overwrite` (with or without `--no-overwrite-guard`), and the transcoder's decode with `--overwrite --force-convert` or on one file, wrote over an original the encoder had copied beside its JXL; once its photo is gone that copy may be the only one of its version. Neither ever writes over a file the folder's record of sent originals names, and the run says so; a file no record names is judged as before. Never published. | jxl_tiff_decoder.py, jxl_jpeg_transcoder.py | Fixed |
+| 1088 | m3 of the fix-pass-5 check: a deleting run without `--delete-skipped` kept every up-to-date photo with a safety-rule entry, which blocked the copy of its original ("ORIGINAL NOT SENT" at every run, also for an original already there; an archive made with `list` was never completed) and said "not all pages succeeded" for a layered TIFF. The copy is looked at first ("already there"); a photo kept only because the run does not delete up-to-date sources gets no safety-rule entry when its JXL leaves something out, so its original is copied; its KEEP line says `up to date`. What the gate deletes does not change. Never published. | jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
 | 1076 | After the fix-pass-4 check, the owner's decision of 2026-12-19: almost every failure the checks found came from the state a MOVE leaves (the JXL folder holding the only copy of a photo). This version only copies: a deleting run copies the original of an imperfect photo like a run that deletes nothing, and the source stays (the delete gate never deletes the source of an imperfect JXL); a "moved" line the fix-pass builds wrote in the record is read as "nothing was sent here". A move gets a round of its own. Never published. | jxl_photo_common.py, jxl_photo.py, jxl_tiff_encoder.py, jxl_jpeg_transcoder.py | Fixed |
 | 1077 | B1 of the fix-pass-4 check: the record skipped every line starting with `#`, and the file name is its first column: a photo named `#7 [1] 50%.tif` was never recorded, and every later run in modes 2, 5 and 6 stopped with "Duplicate output destination" (exit 2). A name holding U+0085, U+2028 or U+2029 was cut in two by `splitlines()` the same way. Only the header and the exact column line are skipped, and the file is split on `\n` alone. Never published. | jxl_photo_common.py | Fixed |
 | 1078 | m4 of the fix-pass-4 check: after a tree was moved (or reached through a junction or a `subst` drive), an older copy whose photo was gone was refused by every deleting run (exit 1, also with `--provenance content`): its JXL names the photo's place of before. The record keeps the photo's place as its JXL writes it, and the JXL is compared with that too. Never published. | jxl_photo_common.py | Fixed |

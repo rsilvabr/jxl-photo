@@ -148,6 +148,7 @@ def _source_changed_since_read(*a, **k): return _common._source_changed_since_re
 # Round 122 (U-31): what is at a path a write or a delete decides on --
 # absent, present or unreadable (never "absent" for a path it cannot see).
 _path_state = _common._path_state
+_sent_original_words = _common._sent_original_words
 _PATH_ABSENT, _PATH_PRESENT = _common.PATH_ABSENT, _common.PATH_PRESENT
 _PATH_UNREADABLE = _common.PATH_UNREADABLE
 
@@ -3657,6 +3658,18 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             n, total = next_count()
             logger.info(f"[{n}/{total}] SKIP (exists) | {main_jxl.name}")
             return str(main_jxl), "skipped", str(final_path)
+        # Round 127 fix pass 6 (m2 of fix-check 5): an original this toolkit
+        # sent beside its JXL (--on-imperfect) is never written over, with
+        # --overwrite and --no-overwrite-guard too: once its photo is gone it
+        # may be the only copy of that version.
+        _sent_why = _sent_original_words(final_path)
+        if _sent_why:
+            n, total = next_count()
+            logger.warning(f"[{n}/{total}] KEEP (refusing to overwrite "
+                           f"{final_path.name}: {_sent_why}) | {main_jxl.name}")
+            _note_kept_line(main_jxl, f"[{n}/{total}] KEEP (refusing to overwrite "
+                            f"{final_path.name}: {_sent_why}) | {main_jxl.name}")
+            return str(main_jxl), "refused", str(final_path)
         elif OVERWRITE == "smart":
             # Use the newest JXL mtime in the group for sync decision
             try:
@@ -7160,6 +7173,18 @@ def main():
         # admits only ok/overwrite, and a refusal is neither).
         _would_refuse = []
         _would_refuse_edited = []
+        _would_refuse_sent = set()
+        if OVERWRITE is not False:
+            # Round 127 fix pass 6 (m2 of fix-check 5): a sent original is
+            # never written over (convert_multipage_jxl_group).
+            for task in tasks:
+                _sw = _sent_original_words(task["final_tiff"])
+                if _sw:
+                    _would_refuse.append(task["final_tiff"])
+                    _would_refuse_sent.add(os.path.normcase(str(task["final_tiff"])))
+                    logger.warning(f"  would REFUSE | {task['final_tiff']} ({_sw})")
+                    _note_kept(task["main_jxl"], NP_SAFETY,
+                               f"refusing to overwrite {_sw}", output=task["final_tiff"])
         if OVERWRITE == "smart":
             _prov_refused = {_p for _p, _ in provenance_failures}
             for task in tasks:
@@ -7168,6 +7193,8 @@ def main():
                     continue
                 if str(task["main_jxl"]) in _prov_refused:
                     continue    # already previewed by the provenance check
+                if os.path.normcase(str(_ft)) in _would_refuse_sent:
+                    continue    # said above
                 # Both mtime directions refuse a marker-less TIFF: up to date
                 # or not, an original master is never overwritten and never
                 # reported as a skip. The old `continue` before this check

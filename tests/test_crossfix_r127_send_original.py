@@ -228,8 +228,12 @@ def test_f5_a_deleting_run_copies_and_never_touches_the_source(tmp_path, monkeyp
         assert src.read_bytes() == b"x" * 5000 and os.stat(src).st_ino == ino
         assert (dest_dir / NAME).read_bytes() == b"x" * 5000
         assert os.stat(dest_dir / NAME).st_ino != ino
+    # Fix pass 6 (m3 of fix-check 5): the copy is looked at first.
     assert com._send_decide(g, src, dest_dir / "a.jxl", {com.NP_PICTURE}, group,
-                            True) == ("would", f"would copy the original to {dest_dir}")
+                            True) == ("there", f"the original is already in {dest_dir}")
+    dest2 = tmp_path / HOSTILE / "out2"
+    assert com._send_decide(g, src, dest2 / "a.jxl", {com.NP_PICTURE}, group,
+                            True) == ("would", f"would copy the original to {dest2}")
     assert "moved" not in com._SEND_STATUSES
 
 
@@ -413,7 +417,9 @@ def test_the_finders_leave_out_an_original_sent_earlier_and_only_that(tmp_path):
     _record(com, out, a)                              # the copy sent earlier
     assert com._drop_sent_originals(g, [a, out], where) == [a]
     out.write_bytes(b"q" * 500)                       # changed after the record
-    assert com._drop_sent_originals(g, [a, out], where) == [a, out]          # the run reads
+    # Fix pass 6 (B2 of fix-check 5): the copy edited where it is, its photo
+    # there: left out (was a photo of the run, and the run stopped).
+    assert com._drop_sent_originals(g, [a, out], where) == [a]               # the run reads
     assert com._drop_sent_originals(g, [a, out], where, read=False) == [a]   # the plan: size
     _record(com, out, a)                              # an older original of `a`
     assert com._drop_sent_originals(g, [a, out], where) == [a]
@@ -2138,13 +2144,16 @@ def test_f5_an_edited_copy_whose_photo_is_gone_never_replaces_its_jxl(tmp_path, 
         assert rc == 0 and "REFUSING" not in text, (extra, text[-3000:])
         assert _md5(copy) == h and _md5(jxl) == hj, extra
         warn = [ln for ln in text.splitlines() if "WARNING" in ln and "Left out:" in ln]
-        assert warn and "changed since" in warn[0] and "move this file out" in warn[0], warn
+        assert warn and "changed since" in warn[0], warn
         assert "--restamp-moved" not in text and "--provenance content" not in text.replace(
             "--sync --provenance content", "")
         if case == "owner":
+            # Fix pass 6 (B1 of fix-check 5): never "move it out" alone.
             assert "keep that JXL" in warn[0] and "remove the old JXL" not in warn[0], warn
+            assert "another name" in warn[0] and "never put it back" in warn[0], warn
+            assert "move this file out" not in warn[0], warn
         else:
-            assert "remove the old JXL" in warn[0], warn
+            assert "remove the old JXL" in warn[0] and "move this file out" in warn[0], warn
 
 
 # Item 1: a "moved" line of an earlier build is doubt, never proof.
@@ -2193,3 +2202,266 @@ def test_f5_no_text_says_the_original_is_moved(tmp_path, monkeypatch):
     wp, menu = _menu(tmp_path, monkeypatch)
     opt = [o for o in wp.REGISTRY if o.id == "on_imperfect"][0]
     assert "MOVED" not in opt.help and "COPIED" in opt.help
+
+
+# ---------------------------------------------------------------------------
+# Fix pass 6 (fix-check 5 of round 127): B1, B2, m1, m2, m3.
+
+def _jxls(root):
+    return {str(p.relative_to(root)): _md5(p) for p in Path(root).rglob("*.jxl")}
+
+
+def _copy_of(root, sub, name=NAME):
+    found = [p for p in Path(root).rglob("*") if p.is_file() and p.name == name
+             and p.parent != sub]
+    assert len(found) == 1, found
+    return found[0]
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["2", "5", "6"])
+def test_f6_b1_the_advice_for_an_edited_copy_followed_never_loses_the_jxl(tmp_path, mode):
+    """Fix-check 5's B1, the owner's case: v1 (layers) copied, v2 archived by a
+    deleting run (its JXL the only copy of v2), then the copy of v1 edited.
+    The WARNING never says "move it out and convert it" alone: it says to
+    give the file another name, and never to put it back at the photo's
+    path. Followed literally (renamed, converted), then a plain and a --sync
+    run: the JXL of v2 never changes."""
+    root = tmp_path / HOSTILE
+    sub, base = _layout7(root, mode)
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert rc == 0, text[-3000:]
+    copy = _copy_of(root, sub)
+    jxl = copy.with_suffix(".jxl")
+    time.sleep(1.1)
+    _tiff(sub / NAME, seed=5)                                    # v2: perfect
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *_DEL)
+    assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
+    time.sleep(1.1)
+    _tiff(copy, extratags=_LAYERS, seed=9)                       # the user's edit
+    hj = _md5(jxl)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base)
+    warn = [ln for ln in text.splitlines() if "WARNING" in ln and "Left out:" in ln]
+    assert rc == 0 and warn, text[-3000:]
+    assert "another name" in warn[0] and "never put it back" in warn[0], warn
+    assert "move this file out" not in warn[0], warn
+    # The advice, literally: another name, then convert it under that name.
+    renamed = copy.with_name("a [1] 50%off v1 edit.tif")
+    os.rename(copy, renamed)
+    edit = _md5(renamed)
+    for extra in ([], ["--sync"], []):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        assert rc == 0, (extra, text[-3000:])
+        assert _md5(jxl) == hj, (extra, text[-3000:])
+        assert renamed.exists() and _md5(renamed) == edit
+    assert renamed.with_suffix(".jxl").exists()                  # the edit converted
+
+
+def _others(sub, n=5, seed0=20):
+    names = [f"o{i} [{i}] 50%.tif" for i in range(n)]
+    for i, nm in enumerate(names):
+        _tiff(sub / nm, seed=seed0 + i)
+    return names
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["2", "5", "6", "7", "7 plain"])
+def test_f6_b2_a_copy_edited_while_its_photo_is_there_never_stops_a_run(tmp_path, mode):
+    """Fix-check 5's B2: v1 (layers) copied; the user saves the copy again
+    where it is (a viewer's rotate) while the photo is there, and saves five
+    other photos again. Every run ends in 0 (it stopped with "Duplicate output
+    destination" at every run); the others are converted; the edited copy
+    and its JXL are never touched, and the WARNING says what it is."""
+    root = tmp_path / HOSTILE
+    if mode == "7 plain":
+        # Mode 7 without a subfolder (the checker's): the JXL folder holding
+        # the copy is a folder of the run.
+        sub, base = root / "shoot" / "_EXPORT", [root, "--mode", "7", "--summary-json"]
+    else:
+        sub, base = _layout7(root, mode)
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    others = _others(sub)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert rc == 0, text[-3000:]
+    copy = _copy_of(root, sub)
+    jxl = copy.with_suffix(".jxl")
+    time.sleep(1.1)
+    _tiff(copy, extratags=_LAYERS, seed=9)                       # the copy edited there
+    _others(sub, seed0=40)                                       # five photos saved again
+    h, hj, hp = _md5(copy), _md5(jxl), _md5(sub / NAME)
+    before = _jxls(root)
+    for i, extra in enumerate((["--on-imperfect", "complete"], ["--sync"],
+                               ["--on-imperfect", "complete", "--sync", *_DEL])):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        assert rc == 0 and "Duplicate output destination" not in text, (extra, text[-3000:])
+        assert _md5(copy) == h and _md5(jxl) == hj and _md5(sub / NAME) == hp, extra
+        warn = [ln for ln in text.splitlines() if "WARNING" in ln and "Left out:" in ln
+                and str(copy) in ln]
+        if mode != "7":         # with --export-subfolder the copy is no source
+            assert warn and "changed since" in warn[0] and "still there" in warn[0], warn
+            assert "another name" in warn[0] and "out of the JXL folder" in warn[0], warn
+        if i == 0:
+            after = _jxls(root)
+            changed = [k for k in after if Path(k).stem.startswith("o")
+                       and after[k] != before.get(k)]
+            assert len(changed) == len(others), (changed, text[-3000:])
+    assert copy.exists() and _md5(copy) == h
+
+
+def _with_com(path, text=b"edited by a viewer"):
+    data = Path(path).read_bytes()
+    assert data[:2] == b"\xff\xd8"
+    seg = b"\xff\xfe" + (len(text) + 2).to_bytes(2, "big") + text
+    Path(path).write_bytes(data[:2] + seg + data[2:])
+
+
+def _plain_jpeg(path, seed):
+    from PIL import Image
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[0:64, 0:96]
+    img = np.clip(np.stack([x * 2, y * 3, x + y], -1) + rng.normal(0, 6, (64, 96, 3)),
+                  0, 255).astype(np.uint8)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(img).save(path, quality=90)
+
+
+@needs_tools
+@needs_fixtures
+def test_f6_b2_the_transcoder_s_edited_copy_never_stops_a_run(tmp_path):
+    """B2 in the transcoder, mode 6: the gain-map JPEG's copy given a COM
+    segment (a viewer's tag edit) while its photo is there."""
+    root = tmp_path / HOSTILE
+    src = root / "_EXPORT" / "JPEG"
+    src.mkdir(parents=True)
+    gm = "gm [1] 50%off.jpg"
+    shutil.copyfile(FIXTURES / "JPEG_varied" / _GAIN, src / gm)
+    others = [f"p{i} [{i}] 50%.jpg" for i in range(3)]
+    for i, nm in enumerate(others):
+        _plain_jpeg(src / nm, 60 + i)
+    base = [root, "--mode", "6", "--force-convert", "--distance", "1", "--workers", "2",
+            "--summary-json"]
+    rc, text = _run(tmp_path, "jxl_jpeg_transcoder.py", *base, "--on-imperfect", "complete")
+    assert rc == 0, text[-3000:]
+    copy = _copy_of(root, src, gm)
+    jxl = copy.with_suffix(".jxl")
+    time.sleep(1.1)
+    _with_com(copy)
+    for i, nm in enumerate(others):
+        _plain_jpeg(src / nm, 80 + i)
+    h, hj, hp = _md5(copy), _md5(jxl), _md5(src / gm)
+    before = _jxls(root)
+    for i, extra in enumerate((["--sync"], [],
+                               ["--on-imperfect", "complete", "--sync", *_DEL])):
+        rc, text = _run(tmp_path, "jxl_jpeg_transcoder.py", *base, *extra)
+        assert rc == 0 and "Duplicate output destination" not in text, (extra, text[-3000:])
+        assert _md5(copy) == h and _md5(jxl) == hj and _md5(src / gm) == hp, extra
+        assert "changed since" in text and "still there" in text, text[-3000:]
+        if i == 0:
+            after = _jxls(root)
+            changed = [k for k in after if Path(k).stem.startswith("p")
+                       and after[k] != before.get(k)]
+            assert len(changed) == len(others), (changed, text[-3000:])
+
+
+def test_f6_m1_an_older_original_is_never_called_one_to_delete(tmp_path, monkeypatch):
+    """Fix-check 5's m1: after a restore with a new date the "older" file may
+    be the only copy of its version: the words never invite a delete."""
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    enc._reset_not_perfect()
+    lines = []
+    monkeypatch.setattr(enc.logger, "warning", lambda m, *a, **k: lines.append(m))
+    com._note_older_original(g, tmp_path / "copy.tif", tmp_path / "photo.tif", "older",
+                             tmp_path / "photo.jxl")
+    assert lines and "move or delete" not in lines[0], lines
+    assert "only copy of that version" in lines[0] and "check it before" in lines[0], lines
+    entry = [e for (k, c), e in g._NOT_PERFECT.items()]
+    assert entry and "move or delete" not in entry[0]["reason"], entry
+    enc._reset_not_perfect()
+
+
+@needs_tools
+def test_f6_m2_the_decoder_never_writes_over_a_sent_original(tmp_path):
+    """Fix-check 5's m2: the photo deleted by hand, the decoder in place over
+    the JXL folder with --overwrite (and the guard off): the sent copy is
+    never written over, and the run says why. A TIFF no ledger names keeps
+    dev2's behaviour (--overwrite replaces a marker-less TIFF)."""
+    root = tmp_path / HOSTILE
+    sub, base = _layout7(root, "6")
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert rc == 0, text[-3000:]
+    copy = _copy_of(root, sub)
+    (sub / NAME).unlink()
+    h = _md5(copy)
+    for args in ([copy.parent, "--mode", "8", "--overwrite"],
+                 [copy.parent, "--mode", "8", "--overwrite", "--no-overwrite-guard"],
+                 [copy.with_suffix(".jxl"), "--mode", "0", "--overwrite"]):
+        rc, text = _run(tmp_path, "jxl_tiff_decoder.py", *args)
+        assert copy.exists() and _md5(copy) == h, (args, text[-3000:])
+        assert "never written over" in text and "Re-run with --overwrite" not in text, \
+            (args, text[-3000:])
+    # The control: an original beside its mode-8 JXL, no ledger.
+    other = tmp_path / "plain [1] 50%" / "x [1].tif"
+    _tiff(other, seed=7)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", other.parent, "--mode", "8")
+    assert rc == 0 and other.with_suffix(".jxl").exists(), text[-3000:]
+    ho = _md5(other)
+    rc, text = _run(tmp_path, "jxl_tiff_decoder.py", other.parent, "--mode", "8", "--overwrite")
+    assert _md5(other) != ho, text[-3000:]
+
+
+@needs_tools
+@needs_fixtures
+def test_f6_m2_the_transcoder_s_decode_never_writes_over_a_sent_original(tmp_path):
+    root = tmp_path / HOSTILE
+    src = root / "_EXPORT" / "JPEG"
+    src.mkdir(parents=True)
+    gm = "gm [1] 50%off.jpg"
+    shutil.copyfile(FIXTURES / "JPEG_varied" / _GAIN, src / gm)
+    rc, text = _run(tmp_path, "jxl_jpeg_transcoder.py", root, "--mode", "6", "--force-convert",
+                    "--from-jpeg", "--distance", "1", "--on-imperfect", "complete")
+    assert rc == 0, text[-3000:]
+    copy = _copy_of(root, src, gm)
+    (src / gm).unlink()
+    h = _md5(copy)
+    for args in ([copy.parent, "--mode", "8", "--decode", "--overwrite", "--force-convert"],
+                 [copy.with_suffix(".jxl"), "--mode", "0", "--decode", "--overwrite"],
+                 [copy.with_suffix(".jxl"), "--mode", "0", "--decode", "--overwrite",
+                  "--force-convert"]):
+        rc, text = _run(tmp_path, "jxl_jpeg_transcoder.py", *args)
+        assert copy.exists() and _md5(copy) == h, (args, text[-3000:])
+        assert "never written over" in text, (args, text[-3000:])
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["2", "6"])
+def test_f6_m3_an_archive_made_with_list_gets_its_originals_copied(tmp_path, mode):
+    """Fix-check 5's m3: an archive made before with `list` (a layered TIFF,
+    its JXL up to date), then the scheduled `complete --sync --delete-source`
+    run: the original is copied (was "ORIGINAL NOT SENT" at every run); the
+    next run says "already there"; never "ORIGINAL NOT SENT", never a
+    safety_gate entry for it, never "not all pages succeeded"."""
+    root = tmp_path / HOSTILE
+    sub, base = _layout7(root, mode)
+    lay = "layers [1] 50%off.tif"
+    _tiff(sub / lay, extratags=_LAYERS, seed=2)
+    _tiff(sub / NAME, seed=1)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "list")
+    assert rc == 0, text[-3000:]
+    h = _md5(sub / lay)
+    for i in range(2):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete",
+                        "--sync", *_DEL)
+        assert rc == 0, text[-3000:]
+        assert "ORIGINAL NOT SENT" not in text, text[-3000:]
+        assert ("ORIGINAL COPIED" if i == 0 else "ORIGINAL ALREADY THERE") in text, \
+            text[-3000:]
+        keep = [ln for ln in text.splitlines() if "KEEP source" in ln and lay in ln]
+        assert keep and "not all pages succeeded" not in keep[0], keep
+        assert "--delete-skipped too" in keep[0], keep
+        ents = _entries_of(_summary(text), sub / lay)
+        assert ents and all(e["class"] != "safety_gate" for e in ents), ents
+        assert _md5(sub / lay) == h
+        assert _md5(_copy_of(root, sub, lay)) == h

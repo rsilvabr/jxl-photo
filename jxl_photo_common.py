@@ -4009,6 +4009,13 @@ def _np_is_temp(g, path) -> bool:
     return bool(rx is not None and path and rx.match(Path(str(path)).name))
 
 
+def _np_has_class(g, source, classes) -> bool:
+    """Has `source` an entry of one of `classes` on the run's list?"""
+    key = _np_key(source)
+    with _NOT_PERFECT_LOCK:
+        return any(k == key and c in classes for (k, c) in g._NOT_PERFECT)
+
+
 def _note_kept(g, source, cls, reason, output=None) -> None:
     """A delete gate's KEEP: the source's entry of class `cls` with action
     "source kept". `cls` None: the source already has its entries (a
@@ -5102,6 +5109,36 @@ def _ledger_entry_of(path, read=True):
     return e
 
 
+def _sent_original_words(path, cache=None):
+    """Round 127 fix pass 6 (m2 of fix-check 5): why a decode must never write
+    over the file at `path` -- its folder's ledger names it, as an original
+    this toolkit sent there (any line: a copy edited since, or a "moved" line
+    of an earlier build, may be the only copy of its version) -- else None.
+    Read by the decoder and the transcoder's decode before they write over an
+    existing output, with --overwrite, --no-overwrite-guard and
+    --force-convert too. `cache` (a dict) keeps each folder's ledger for a
+    run's many outputs."""
+    p = Path(str(path))
+    folder = os.path.normcase(str(p.parent))
+    if cache is not None and folder in cache:
+        ledger = cache[folder]
+    else:
+        ledger = (_ledger_read(p.parent)
+                  if _path_state(p.parent / SENT_LEDGER_FILE) != PATH_ABSENT else {})
+        if cache is not None:
+            cache[folder] = ledger
+    if not ledger or ledger.get(os.path.normcase(p.name)) is None:
+        return None
+    try:
+        if not p.is_file():
+            return None
+    except OSError:
+        return None
+    return (f"{p.name} is an original this toolkit sent there ({SENT_LEDGER_FILE} records "
+            f"it): it is never written over, also with --overwrite; decode into another "
+            f"folder")
+
+
 def _other_version_words(copy, source) -> str:
     """How the toolkit names a recorded copy of other bytes than its photo
     (m6 of the round 127 fix-pass-3 check: "older" only when it is): "an
@@ -5307,16 +5344,30 @@ def _send_originals(g, entries, dry_run=False) -> dict:
 def _send_decide(g, source, output, cls, group, dry_run):
     """(status, words) for one source of _send_originals; (None, None) when
     nothing is to be said."""
-    never = cls & _NEVER_SEND
-    if never:
-        c = sorted(never, key=list(_NP_CLASSES).index)[0]
-        return "not_sent", (f"original not sent ({_NP_CLASSES[c][0]}: "
-                            f"{_NP_CLASSES[c][2]})")
     dest = _sent_place(source, output)
     if _np_key(dest) == _np_key(source) or _same_file(source, dest) is True:
         # In place (mode 8, mode 0 without an output folder): nothing to
         # send, nothing to count.
         return "in_place", "the original is already in the destination folder"
+    # Fix pass 6 (m3 of fix-check 5): the copy is looked at first. One
+    # already there with the source's bytes is "already there" (INFO),
+    # whatever else keeps the source: every later deleting run said "ORIGINAL
+    # NOT SENT" for an original that was there. Copying deletes nothing.
+    # A place no copy may go (modes 3 and 4) is said as before.
+    if (_path_state(dest) == PATH_PRESENT and _same_file(source, dest) is False
+            and _same_file_bytes(source, dest)
+            and not _send_place_problem(g, source, output, dest)):
+        if dry_run:
+            return "there", f"the original is already in {dest.parent}"
+        status, words = _send_original(g, source, dest)
+        if status == "not_sent":
+            words = "original not sent: " + words
+        return status, words
+    never = cls & _NEVER_SEND
+    if never:
+        c = sorted(never, key=list(_NP_CLASSES).index)[0]
+        return "not_sent", (f"original not sent ({_NP_CLASSES[c][0]}: "
+                            f"{_NP_CLASSES[c][2]})")
     why = _send_place_problem(g, source, output, dest)
     if why:
         return "not_sent", f"original not sent: {why}"
@@ -5412,6 +5463,10 @@ def _recorded_original_verdict(g, r, e, keys, where, read=True):
     - its photo is there with OTHER bytes: "older" (the photo's file is newer)
       or "other" -- left out, never overwritten nor removed (the owner's m1,
       option 2);
+    - its photo is there and this file is no longer the recorded bytes (other
+      size, or with `read` another MD5): "edited_here", the copy edited where
+      it is (fix pass 6, B2 of fix-check 5) -- left out with a WARNING, never
+      converted, overwritten nor removed; the photo converts as usual;
     - its photo is gone (deleted by hand, or a deleting run archived a newer
       version) and a JXL OF THAT PHOTO is at its own output (its
       jxlphoto-src names the photo's place, as the ledger recorded it at the
@@ -5429,8 +5484,7 @@ def _recorded_original_verdict(g, r, e, keys, where, read=True):
       the run (converted, or listed with its own class), as on
       v2.31.2-dev2.
     Every doubt -- a line of another kind than "copied" (an older build's
-    "moved"), a size or MD5 not the recorded one while the photo is there, a
-    path that cannot be looked at, one file under two names, marks that
+    "moved"), a path that cannot be looked at, one file under two names, marks that
     cannot be read or that name another place -- is None. `read` False (the
     wizard's plan, #652: no whole file, no box): the sizes, and for a photo
     that is gone whether a JXL is at the output; a same-size replacement of
@@ -5462,8 +5516,6 @@ def _recorded_original_verdict(g, r, e, keys, where, read=True):
 
     state = _path_state(src)
     if state == PATH_PRESENT:
-        if not size_ok:
-            return None
         if _same_file(r, src) is not False:
             return None                 # the file itself, or cannot tell
         s = keys.get(_np_key(src))
@@ -5474,13 +5526,20 @@ def _recorded_original_verdict(g, r, e, keys, where, read=True):
             same_size = os.path.getsize(src) == e["size"]
         except OSError:
             return None
-        if same_size and not paired:
+        if size_ok and same_size and not paired:
             # The same bytes would be "a photo of the run" anyway: only
             # other bytes need the reads.
             if not read:
                 return None
         if not _is_recorded():
-            return None
+            # Fix pass 6 (B2 of fix-check 5): the copy edited where it is
+            # while its photo is there (a viewer's rotate, keywords written
+            # into it) -- left out with a WARNING, never converted,
+            # overwritten nor removed; the photo converts as usual. Was "a
+            # photo of the run", and every run of the tree stopped with
+            # "Duplicate output destination". `read` False: a size change
+            # only.
+            return "edited_here", src, (o_s or o_r)
         if same_size:
             if not read:
                 return ("copy", s, o_s) if paired else None
@@ -5600,18 +5659,38 @@ def _note_older_original(g, copy, original, kind, output=None) -> None:
         why = (f"an original of {original} (no longer there) sent here earlier; the JXL "
                f"holds another version of it: never overwritten nor removed, it may be the "
                f"only copy of that version")
+    elif kind == "edited_here":
+        # Fix pass 6 (B2 of fix-check 5): the copy edited where it is while
+        # its photo is there.
+        g.logger.warning(
+            f"Left out: {copy} -- the copy of {original} that this toolkit sent there, "
+            f"changed since. {name} is still there and is the photo: the run converts "
+            f"{name}, never this file. This file is never converted, overwritten nor "
+            f"removed; to convert your change, give it another name or move it out of the "
+            f"JXL folder")
+        why = (f"the copy of {original} sent here earlier, changed since ({name} is still "
+               f"there and is what the run converts): never converted, overwritten nor "
+               f"removed; to convert your change, give it another name or move it out of "
+               f"the JXL folder")
     elif kind.startswith("edited"):
         made = {"edited_old": "from this file's bytes as they were sent (before your change)",
                 "edited_other": (f"from another version of {name}, which it may be the "
                                  f"only copy of"),
                 }.get(kind, "from other bytes than this file's")
+        # Fix pass 6 (B1 of fix-check 5): never "move it out and convert it"
+        # alone -- put back at the photo's own path, the next plain run
+        # converted it over a JXL that held the only copy of another version.
+        never = (f"never put it back as {original} while that JXL holds another version: "
+                 f"a run would convert it over that JXL")
         todo = {"edited_old": ("to convert your change, move this file out of the JXL "
                                "folder and convert it from there, or remove the old JXL "
                                "(it holds only the earlier bytes)"),
-                "edited_other": ("to convert your change, move this file out of the JXL "
-                                 "folder and convert it from there; keep that JXL"),
-                }.get(kind, ("to convert your change, move this file out of the JXL folder "
-                             "and convert it from there"))
+                "edited_other": (f"keep that JXL; to convert your change, give this file "
+                                 f"another name and convert it under that name, or convert "
+                                 f"it from a folder whose JXL is not {output}; {never}"),
+                }.get(kind, (f"keep that JXL; to convert your change, give this file "
+                             f"another name and convert it under that name, or convert it "
+                             f"from a folder whose JXL is not {output}; {never}"))
         g.logger.warning(
             f"Left out: {copy} -- the copy of {original} that this toolkit sent there; "
             f"{name} is no longer there and this file was changed since. {output} was made "
@@ -5619,12 +5698,16 @@ def _note_older_original(g, copy, original, kind, output=None) -> None:
         why = (f"the copy of {original} sent here earlier, changed since ({name} is no "
                f"longer there); the JXL was made {made}: {todo}")
     elif kind == "older":
+        # Fix pass 6 (m1 of fix-check 5): never an invitation to delete --
+        # after a restore with a new date this file may be the only copy of
+        # the version it holds.
         g.logger.warning(
             f"Left out: {copy} -- an older original of {original} that this toolkit sent "
             f"there (the photo was saved again since). It is never overwritten nor removed; "
-            f"move or delete it when it is no longer wanted")
-        why = (f"an older original of {original} sent here earlier: move or delete it when "
-               f"it is no longer wanted")
+            f"it may be the only copy of that version: check it before you delete it")
+        why = (f"an older original of {original} sent here earlier: never overwritten nor "
+               f"removed; it may be the only copy of that version: check it before you "
+               f"delete it")
     else:
         g.logger.warning(
             f"Left out: {copy} -- another version of {original} that this toolkit sent "

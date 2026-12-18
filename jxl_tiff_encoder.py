@@ -7792,13 +7792,36 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
         if not all_ok:
             _blocked_by_skip = (not DELETE_SKIPPED
                                 and any(r[1] == "skipped" for r in tiff_results))
-            _hint = (" | its output already exists; pass --delete-skipped to "
-                     "delete sources that are already archived"
-                     if _blocked_by_skip else "")
+            # Round 127 fix pass 6 (m3 of fix-check 5): a source kept ONLY
+            # because this run does not delete up-to-date sources (every
+            # other page written) says so, and when its JXL leaves something
+            # out (A or B, already on the list) gets no safety-rule entry:
+            # that entry blocked the copy of its original at every deleting
+            # run (copying deletes nothing). "not all pages succeeded", and
+            # "pass --delete-skipped", were untrue for a layered TIFF.
+            _only_skips = _blocked_by_skip and all(
+                r[1] == "skipped" or (r[1] in ("ok", "overwrite") and r[3] is not None)
+                for r in tiff_results)
+            _imperfect = _only_skips and _common._np_has_class(
+                _G, tiff_key, (NP_PICTURE, NP_METADATA))
             _delete_stats["kept"] += 1
-            logger.warning(
-                f"  KEEP source (not all pages succeeded) | {Path(tiff_key).name}{_hint}")
-            if _blocked_by_skip:
+            if _only_skips:
+                logger.warning(
+                    f"  KEEP source (up to date: this run does not delete sources whose "
+                    f"output already exists) | {Path(tiff_key).name}"
+                    + (" | its JXL leaves something out (listed): the source stays with "
+                       "--delete-skipped too" if _imperfect else
+                       " | pass --delete-skipped to delete sources that are already "
+                       "archived"))
+            else:
+                _hint = (" | its output already exists; pass --delete-skipped to "
+                         "delete sources that are already archived"
+                         if _blocked_by_skip else "")
+                logger.warning(
+                    f"  KEEP source (not all pages succeeded) | {Path(tiff_key).name}{_hint}")
+            if _imperfect:
+                pass                # its A/B entries already say "source kept"
+            elif _blocked_by_skip:
                 _note_kept(tiff_key, NP_SAFETY, "its output already exists; pass "
                            "--delete-skipped to delete sources that are already archived")
             elif not any(r[1] == "error" for r in tiff_results):

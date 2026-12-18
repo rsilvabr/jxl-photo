@@ -361,6 +361,7 @@ def _source_changed_since_read(*a, **k): return _common._source_changed_since_re
 # Round 122 (U-31): what is at a path a write or a delete decides on --
 # absent, present or unreadable (never "absent" for a path it cannot see).
 _path_state = _common._path_state
+_sent_original_words = _common._sent_original_words
 _PATH_ABSENT, _PATH_PRESENT = _common.PATH_ABSENT, _common.PATH_PRESENT
 _PATH_UNREADABLE = _common.PATH_UNREADABLE
 
@@ -5342,7 +5343,44 @@ def _provenance_filter(pairs, mode, decode_lossless=False,
     came from this source — that is a stronger proof than any marker.
 
     Returns (kept_pairs, refused) — refused is [(src, out, why)].
+
+    Round 127 fix pass 6 (m2 of fix-check 5): first of all, an output this
+    run would write over that its folder's ledger records as an original
+    this toolkit sent there is refused, with --overwrite and --force-convert
+    too (_sent_original_refusals).
     """
+    pairs, sent_refused = _sent_original_refusals(pairs, would_write)
+    kept, refused = _provenance_filter_inner(
+        pairs, mode, decode_lossless, output_arg, source_root, would_write, dry_run,
+        explicit_overwrite, lossless_route)
+    return kept, sent_refused + refused
+
+
+def _sent_original_refusals(pairs, would_write):
+    """(pairs left, refused): the pairs whose existing output is an original
+    this toolkit sent there (_sent_original_words) and that this run would
+    write over (would_write; a question that fails counts as yes) are
+    refused, each said at WARNING. Never written over: once its photo is
+    gone it may be the only copy of that version."""
+    kept, refused, ledgers = [], [], {}
+    for src, out in pairs:
+        why = _sent_original_words(out, ledgers)
+        if why:
+            try:
+                writes = would_write is None or would_write(src, out)
+            except OSError:
+                writes = True
+            if writes:
+                logger.warning(f"  REFUSED | {src.name} -> {out} | {why}")
+                refused.append((src, out, why))
+                continue
+        kept.append((src, out))
+    return kept, refused
+
+
+def _provenance_filter_inner(pairs, mode, decode_lossless, output_arg, source_root,
+                             would_write, dry_run, explicit_overwrite, lossless_route):
+    """_provenance_filter's checks of provenance (its docstring)."""
     if not (DELETE_SOURCE and _run_collapses_structure(mode, output_arg, source_root)):
         return _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run,
                                          explicit_overwrite, lossless_route)

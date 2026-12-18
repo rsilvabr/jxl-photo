@@ -28,15 +28,29 @@ Per-release notes: [version_history.md](version_history.md) and the
   with an INFO line instead of stopping with "Duplicate output destination"
   (modes 2, 5, 6, 7). Only a recorded copy counts: a copy you made yourself
   still stops the run, as before.
-- **WARNINGs of later runs** about such a copy, which is never overwritten
-  nor removed: `an older original` (the photo was saved again since; the new
-  version is converted), `another version` (the photo's file is not newer:
-  an earlier version put back), and, when the photo is gone, `no longer
-  there` (the JXL there holds that copy's bytes, or another version of the
-  photo: then the copy may be the only one of its version) or `changed
-  since` (you deleted the photo and edited its copy: the copy is never
-  converted over that JXL; the line says how to convert your edit). Each is
-  also listed in that folder's `jxlphoto_not_perfect.txt`.
+- **WARNINGs of later runs** about such a copy, which is never converted,
+  overwritten nor removed: `an older original` (the photo was saved again
+  since; the new version is converted; the copy may be the only one of its
+  version, so check it before you delete it), `another version` (the
+  photo's file is not newer: an earlier version put back), `changed since`
+  while the photo is there (you edited the copy where it is: the photo is
+  what the run converts; give the copy another name, or move it out of the
+  JXL folder, to convert your change), and, when the photo is gone, `no
+  longer there` (the JXL there holds that copy's bytes, or another version
+  of the photo: then the copy may be the only one of its version) or
+  `changed since` (you deleted the photo and edited its copy: the copy is
+  never converted over that JXL; to convert your edit, give it another
+  name, and never put it back at the photo's path while that JXL holds
+  another version: a run would convert it over that JXL). Each is also
+  listed in that folder's `jxlphoto_not_perfect.txt`.
+- **The decoder and the transcoder's decode never write over a recorded
+  original**, with `--overwrite`, `--no-overwrite-guard` and
+  `--force-convert` too: the file is kept and the run says so. A file no
+  record names is judged as before.
+- **A deleting run without `--delete-skipped`** copies the original of an
+  up-to-date photo whose JXL leaves something out (copying deletes
+  nothing), and says `ORIGINAL ALREADY THERE` for one already copied; its
+  KEEP line for such a photo says `up to date`.
 - **`not_verified`** now also lists an up-to-date JXL whose box runs past
   the end of the file, an empty file or one that is not a JXL.
 
