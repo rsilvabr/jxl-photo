@@ -11,6 +11,36 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v2.31.2-dev4 (a development version, not published): what an existing command line does differently
+
+- **A file `jxlphoto_sent_originals.txt` names is never a photo of a run
+  while its photo is there**, in every job and layout of the tree (another
+  JXL folder name, mode 2 into one folder, modes 3, 5 and 8, a run over the
+  JXL folder alone, the photo's folder excluded), whatever its bytes. Such
+  runs stopped with "Duplicate output destination" (exit 2), refused with
+  `--overwrite` or a delete (exit 1), or converted the copy into a folder
+  inside the JXL folder; now they leave it out and end in 0. Once its photo
+  is gone, it is left out while a file is at the output the run plans for
+  it, and is the photo when nothing is there (converted; the next run then
+  leaves it out beside its new JXL).
+- **Decided from the file system alone**: no copy or photo is read whole to
+  decide, at any run (a `complete` run read each copied TIFF four times and
+  its photo three). An untouched copy (the size recorded, its photo's date,
+  2 s apart at most) gets an INFO line; any other a WARNING that says its
+  size or date differ from the record, and one advice: **give it another
+  name** to have it treated as a photo. No line says which bytes a JXL was
+  made from, nor to delete, move out or keep anything.
+- **A known limit:** a copy whose photo was deleted is not converted again
+  by `--overwrite`; give it another name to convert it again.
+- **The one change for a run that does not ask for `--on-imperfect`:** a
+  file no record names, in the folder of its own JXL, byte for byte the
+  same as the one other source of the run that maps to that JXL (a TIFF put
+  by hand beside its JXL, or a copy whose record was lost), is left out
+  with an INFO line, where v2.31.2-dev2 stopped with "Duplicate output
+  destination". Every other shape stops as before. The wizard's plan
+  compares sizes there: a same-size file of other bytes is left out by the
+  plan and stops the run.
+
 ## v2.31.2-dev3 (a development version, not published): what an existing command line does differently
 
 - **Nothing, unless you ask for it.** The new `--on-imperfect complete|all`
@@ -29,20 +59,9 @@ Per-release notes: [version_history.md](version_history.md) and the
   (modes 2, 5, 6, 7). Only a recorded copy counts: a copy you made yourself
   still stops the run, as before.
 - **WARNINGs of later runs** about such a copy, which is never converted,
-  overwritten nor removed: `an older original` (the photo was saved again
-  since; the new version is converted; the copy may be the only one of its
-  version, so check it before you delete it), `another version` (the
-  photo's file is not newer: an earlier version put back), `changed since`
-  while the photo is there (you edited the copy where it is: the photo is
-  what the run converts; give the copy another name, or move it out of the
-  JXL folder, to convert your change), and, when the photo is gone, `no
-  longer there` (the JXL there holds that copy's bytes, or another version
-  of the photo: then the copy may be the only one of its version) or
-  `changed since` (you deleted the photo and edited its copy: the copy is
-  never converted over that JXL; to convert your edit, give it another
-  name, and never put it back at the photo's path while that JXL holds
-  another version: a run would convert it over that JXL). Each is also
-  listed in that folder's `jxlphoto_not_perfect.txt`.
+  overwritten nor removed, each also listed in that folder's
+  `jxlphoto_not_perfect.txt`: their words and their advice were replaced in
+  v2.31.2-dev4 (above).
 - **The decoder and the transcoder's decode never write over a recorded
   original**, with `--overwrite`, `--no-overwrite-guard` and
   `--force-convert` too: the file is kept and the run says so. A file no

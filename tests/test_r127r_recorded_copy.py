@@ -524,12 +524,16 @@ def test_the_words_give_one_advice_and_never_a_forbidden_one(tmp_path, monkeypat
     enc._reset_not_perfect()
 
 
-def test_no_forbidden_advice_in_the_code():
+def test_no_forbidden_advice_in_the_code_nor_the_docs():
     """The re-plan's words test: the advice phrases the checks found unsafe
-    are nowhere in the scripts' messages."""
+    are nowhere in the scripts' messages, the guide of the complete
+    destination nor upgrading.md (the bug tracker quotes them as records)."""
     texts = {p.name: p.read_text(encoding="utf-8") for p in
              [SCRIPTS / "jxl_photo_common.py", SCRIPTS / "jxl_tiff_encoder.py",
               SCRIPTS / "jxl_jpeg_transcoder.py"]}
+    if SCRIPTS == REPO:
+        for doc in ("guide_complete_destination.md", "upgrading.md"):
+            texts[doc] = (REPO / "docs" / doc).read_text(encoding="utf-8")
     for name, t in texts.items():
         body = t.replace('nor "keep the one you want"', "")   # the rule's own comment
         for bad in ("keep the one you want", "move it out of the JXL folder",

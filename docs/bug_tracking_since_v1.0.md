@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1089.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1095.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1088 (46) |
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3, v2.31.2-dev4 (not published) | #1043–#1094 (52) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
@@ -163,11 +163,22 @@ version ran anywhere; those tests fail on the first build (`6743c3b`). Then
 the check of that fix pass (#1055–#1060), whose tests fail on `d73c049`;
 the check of fix pass 2 (#1061–#1066), whose tests fail on `dec5c50`;
 the check of fix pass 3 (#1067–#1075), whose tests fail on `e59103d`;
-the check of fix pass 4 (#1076–#1083), whose tests fail on `11ec30c`; and
-the check of fix pass 5 (#1084–#1088), whose tests fail on `7e415c2`.
+the check of fix pass 4 (#1076–#1083), whose tests fail on `11ec30c`;
+the check of fix pass 5 (#1084–#1088), whose tests fail on `7e415c2`; and,
+after the check of fix pass 6, the re-plan of 2026-12-19, "a recorded copy
+is never a photo" (round 127R, v2.31.2-dev4, #1089–#1094): two rules decided
+from the file system alone replace the byte verdicts, pinned by
+`tests/test_r127r_recorded_copy.py` (the re-plan's table as a test), whose
+cells that change fail on `347b37a`.
 
 | # | Bug | Script | Status |
 |---|---|---|---|
+| 1089 | B1 of the fix-pass-6 check: a copy nobody touched stopped every job of another layout over the same tree with "Duplicate output destination" (exit 2, at every run): mode 6 with another JXL folder name, mode 2 into one folder (inside or outside the tree), mode 5, and the transcoder's mode 2 after its mode 6. A file the record of sent originals names is never a photo of a run while its photo is there (R1), in every job and layout, whatever its bytes; the decision reads no byte and no JXL mark. Never published. | jxl_photo_common.py | Fixed |
+| 1090 | The re-plan's table: the same untouched copy was converted into a folder inside the JXL folder in mode 3 (and 4), at every run, and taken as a source in mode 8; and when its photo was no source of the run (its folder excluded, mode 0 over the JXL folder, the copy alone, mode 8) a run with `--overwrite` or a delete refused it ("REFUSING ... belongs to a DIFFERENT file", exit 1, at every run; an independent review). Closed by R1, which asks whether the photo is on the disk, not whether it is a source of the run. Never published. | jxl_photo_common.py | Fixed |
+| 1091 | The wizard's plan compared sizes and the run read the bytes, so an edit of a copy that kept its size was counted by one of them only. Both call the same rule, decided from `stat` alone: the plan takes the run's sources in every state. Never published. | jxl_photo_common.py | Fixed |
+| 1092 | Every run read each copied original and its photo whole to decide what the copy was: once each in a plain run, the copy four times and the photo three in a `complete` run (1.4 GB per 200 MB TIFF per run, by the re-plan's count). The finders read no byte, and "already there" is decided by the record, the size and the date (2 s apart at most); any difference compares the bytes as before. The whole reads stay where they protect: a new copy's check, and before a copy is removed. Never published. | jxl_photo_common.py | Fixed |
+| 1093 | m1–m3 of the fix-pass-6 check, and the words of a copy whose photo and JXL were deleted: "give it another name or move it out of the JXL folder", followed into another folder of the tree, made every later run fail; "another version ... keep the one you want" invited the delete of the only copy of a version; a file put at a copy's name was called "the copy ... changed since", and the guide said any other file there stopped the run; "made from another version" was said of a JXL made from the copy itself. The words say only what `stat` shows (the size or date differ from the record; the photo there or not) and one advice, "give it another name"; the guide's "The next runs" is rewritten around the two rules. Never published. | jxl_photo_common.py, docs | Fixed |
+| 1094 | A record of sent originals deleted by hand, or a restore that does not bring it back, made every run of the layout that sent stop with "Duplicate output destination" (exit 2). A file no record names, in the folder of its own JXL, byte for byte the same as the one other source of that JXL, is left out (R6, the design's own rule, as a fallback); every other shape stops as before. The only change for a run that does not send: such a file put there by hand. Never published. | jxl_photo_common.py | Fixed |
 | 1084 | B1 of the fix-pass-5 check: the WARNING for a copy edited after its photo was deleted said "move this file out of the JXL folder and convert it from there"; moved back to the photo's own path, the next plain run converted it over the JXL that held the only copy of another version of the photo. It now says to give the file another name (or convert it from a folder whose JXL is not that one) and never to put it back at the photo's path while that JXL holds another version; the guide and `upgrading.md` say the same. Never published. | jxl_photo_common.py, docs | Fixed |
 | 1085 | B2 of the fix-pass-5 check: a copy edited where it is while its photo is there (a viewer's rotate, keywords written into it) was a photo of the run, and every run of the tree stopped with "Duplicate output destination" (exit 2), modes 2, 5, 6, 7 and the transcoder. It is left out with a WARNING (the copy of X, changed since; X is still there and is what the run converts; give it another name or move it out of the JXL folder), never converted, overwritten nor removed; the photo converts as usual. The wizard's plan sees a change of size only. Never published. | jxl_photo_common.py | Fixed |
 | 1086 | m1 of the fix-pass-5 check: an older original was "move or delete it when it is no longer wanted"; after a restore that gave an earlier version today's date it is the only copy of its version. It is never overwritten nor removed, may be the only copy of that version: check it before you delete it. Never published. | jxl_photo_common.py | Fixed |

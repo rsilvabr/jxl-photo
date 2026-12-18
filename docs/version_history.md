@@ -16,7 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| [v2.31.2-dev4](#v2312-dev4) | 2026-12-19 | Development version, not published (tag only). A file the record of sent originals names is never a photo of a run while its photo is there, in every job and layout; once its photo is gone it is left out while a file is at its output. Decided from the file system alone: no copy or photo is read whole to decide (#1089–#1093) |
+| [v2.31.2-dev4](#v2312-dev4) | 2026-12-19 | Development version, not published (tag only). A file the record of sent originals names is never a photo of a run while its photo is there, in every job and layout; once its photo is gone it is left out while a file is at its output. Decided from the file system alone: no copy or photo is read whole to decide (#1089–#1094) |
 | [v2.31.2-dev3](#v2312-dev3) | 2026-12-18 | Development version, not published (tag only). `--on-imperfect complete|all` copies the original of a photo that did not become a perfect JXL into the JXL's folder (never a move, its source stays, also in a run that deletes); a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1088) |
 | [v2.31.2-dev2](#v2312-dev2) | 2026-12-18 | Development version, not published (tag only). Every photo that did not become a perfect JXL is named, with its class and reason: at the end of the run, in `--summary-json`, in the wizard's summary, in `jxlphoto_not_perfect.txt` and, for what a JXL leaves out, in the JXL; the transcoder checks the pixels of every lossy JXL it writes; the distance floor is known only for the libjxl versions measured (#1022–#1042) |
 | [v2.31.2-dev1](#v2312-dev1) | 2026-12-18 | Development version, not published (tag only). `--strip` with `--delete-source` is refused; a TIFF with two things a JXL cannot hold converts again; the encode record names the distance cjxl really encoded at; a derivative run names the option that writes each skipped file |
@@ -201,15 +201,29 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 
 **Not published: a development version** (2026-12-19), tagged in git with
 no GitHub release and no exe. Every file it writes records `2.31.2-dev4` in
-its `xmpMM:History`. Round 127R, "a recorded copy is never a photo"
-(#1089–#1093):
+its `xmpMM:History`. Round 127R, "a recorded copy is never a photo", the
+re-plan after the check of fix pass 6 (#1089–#1094):
 
 - A file that `jxlphoto_sent_originals.txt` names is left out of every run,
-  in every job and layout, while its photo is there (another output folder,
-  mode 2 into one folder, mode 5, mode 3, mode 8, a run over the JXL folder
-  alone stopped or converted it); once its photo is gone it is left out
-  while a file is at the output the run plans for it, and is the photo
-  itself when nothing is there. Decided from the file system alone.
+  in every job and layout, while its photo is there: another output folder,
+  mode 2 into one folder and mode 5 stopped with "Duplicate output
+  destination", mode 3 converted it into a folder inside the JXL folder,
+  mode 8 took it as a source, and a run that did not take its photo
+  refused it with `--overwrite` or a delete (#1089, #1090). Once its photo
+  is gone it is left out while a file is at the output the run plans for
+  it, and is the photo itself when nothing is there.
+- Decided from the file system alone, for the encoder, the transcoder and
+  the wizard's plan alike (#1091): no run reads a copy or its photo whole
+  to decide, and "already there" comes from the record, the size and the
+  date (#1092). The whole reads stay before a copy is made or removed.
+- The words: an INFO line for an untouched copy, a WARNING that says the
+  size or date differ from the record for any other, and one advice, "give
+  it another name" (#1093). A copy whose photo was deleted is not
+  converted again by `--overwrite` (a known limit).
+- A record lost (deleted by hand, a restore without it) no longer stops
+  every run: a file no record names, in the folder of its own JXL, byte for
+  byte the same as the one other source of that JXL, is left out (#1094).
+  It is the one change for a run that does not send.
 
 ## v2.31.2-dev3
 
