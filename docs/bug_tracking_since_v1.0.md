@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1067.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1076.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1066 (24) |
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1075 (33) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
@@ -160,11 +160,21 @@ Pinned by `tests/test_crossfix_r127_send_original.py` (hostile folders, real
 codecs, the owner's fixtures), whose tests that change behaviour fail on
 v2.31.2-dev2. Then the round's check (#1047–#1054), fixed before the
 version ran anywhere; those tests fail on the first build (`6743c3b`). Then
-the check of that fix pass (#1055–#1060), whose tests fail on `d73c049`; and
-the check of fix pass 2 (#1061–#1066), whose tests fail on `dec5c50`.
+the check of that fix pass (#1055–#1060), whose tests fail on `d73c049`;
+the check of fix pass 2 (#1061–#1066), whose tests fail on `dec5c50`; and
+the check of fix pass 3 (#1067–#1075), whose tests fail on `e59103d`.
 
 | # | Bug | Script | Status |
 |---|---|---|---|
+| 1067 | B1 of the fix-pass-3 check: an older original's "superseded" mark was written at the very end of the run; a deleting run killed after its gate had deleted the new version never wrote it, and every later deleting run refused the old copy (exit 1) while `--sync` called it up to date. The record keeps no verdict any more: every run decides from the line and the files as they are (its photo there with other bytes: older; gone, with a JXL of that photo at its place: left out with a WARNING; gone with no JXL: a photo of the run). The same rule closes a case the check did not name: an original a deleting run MOVED beside its JXL was refused by every later deleting run (its JXL names the old place: exit 1); it is left out with a WARNING now. Never published. | jxl_photo_common.py | Fixed |
+| 1068 | B2 of the fix-pass-3 check: the transcoder read a JPEG's frame header in its first MiB only, so a CMYK JPEG with its print profile (1.8 or 2.7 MB of APP2), an arithmetic JPEG behind a large XMP and a 4:1:1 JPEG were "environment: run again", never sent. The markers are walked to the frame header segment by segment, bounded by the file; a chroma sampling libjxl cannot rebuild (a factor not 1 or 2 times the largest) is "not supported" too. Never published. | jxl_jpeg_transcoder.py | Fixed |
+| 1069 | B3 of the fix-pass-3 check: the "superseded" mark was never taken back: a photo given the copy's bytes again was deleted next to it by a deleting run, and from then on the only copy was left out of every run as "an older original ... move or delete it". Gone with #1067: the copy is the copy again while the photo has its bytes, and once the photo is gone it is never called older nor "delete it". Never published. | jxl_photo_common.py | Fixed |
+| 1070 | m1 of the fix-pass-3 check: an older original was never in its folder's `jxlphoto_not_perfect.txt` (its entry had no output). It carries its photo's output now. Never published. | jxl_photo_common.py | Fixed |
+| 1071 | m2 of the fix-pass-3 check: the wizard's plan left out a recorded file of the recorded size also when it was recorded from another photo, and missed the collision the run then stops on. The plan needs the photo the record names, as the run does; a same-size replacement of a copy is still seen by the run only. Never published. | jxl_photo_common.py | Fixed |
+| 1072 | m3 of the fix-pass-3 check: the record kept the photo's absolute path, so a tree moved or copied elsewhere stopped with "Duplicate output destination" once the photo was saved again. The photo is recorded relative to the record's folder (absolute only across drives). Never published. | jxl_photo_common.py | Fixed |
+| 1073 | m4 of the fix-pass-3 check: a file of another program named `jxlphoto_sent_originals.txt` was written over or removed. It is left as it is, and nothing is sent into its folder. Never published. | jxl_photo_common.py | Fixed |
+| 1074 | m5 of the fix-pass-3 check: two runs at once into one folder could lose a line of the record (a thread lock only), or refuse a send. A lock file beside it, held by an open handle (a killed run's is free), serializes them across processes. Never published. | jxl_photo_common.py | Fixed |
+| 1075 | m6 of the fix-pass-3 check: "older" was decided by "other bytes" only, so a moved newer version was called "an older original ... move or delete it" after an earlier one was put back. "An older original" only while the photo's file is newer, else "another version". Never published. | jxl_photo_common.py | Fixed |
 | 1061 | B1 of the fix-pass-2 check: option 2 left out ANY unmarked file of other bytes at a place where an original would be sent, also where nothing was ever sent (modes 3/4, a `list` run, mode 2 into the input root): a real photo of that name was skipped and, after a deleting run, called up to date; and in the owner's own case every later deleting run refused the old copy (exit 1). Every send is now recorded in `jxlphoto_sent_originals.txt` (name, size, MD5, how, the photo it came from; written before the file takes its name); only a recorded file, still the bytes recorded, is left out (the same bytes as its photo: the copy; other bytes and sent from that photo: an older original, listed H and marked superseded so it stays out after its photo is gone). Anything else behaves as v2.31.2-dev2. Never published. | jxl_photo_common.py | Fixed |
 | 1062 | B2 of the fix-pass-2 check: fix pass 2 made the transcoder's CMYK and arithmetic-coded JPEGs (cjxl cannot read them) and its `METADATA PARTIAL` errors "environment: run again", never sent. A sound JPEG cjxl fails on is read for its header (`_jpeg_unsupported_kind`: SOF9-11/13-15, four components, Adobe transform 2) and is F; `METADATA PARTIAL` is raised as C. Never published. | jxl_jpeg_transcoder.py | Fixed |
 | 1063 | B3 of the fix-pass-2 check: the encoder's metadata gate read "unexpected" from a reason that quotes the photo's name ("an unexpected visitor.tif": A became C and was moved). The gate's reason carries the verdict's class (`_ClassedText`). Since v2.31.2-dev2 (the list's class only). | jxl_tiff_encoder.py | Fixed |

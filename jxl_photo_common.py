@@ -4466,8 +4466,6 @@ def _finish_not_perfect(g, failures=(), unreadable=(), dry_run=False, summary=Fa
     except Exception as e:      # never stop the end of a run
         g.logger.warning(f"The originals could not be sent ({e})")
         sent = {}
-    if _script_get(g, "_SERVE_LOG") is None:
-        _ledger_flush(g, dry_run)           # round 127 fix pass 3 (B1)
     with _NOT_PERFECT_LOCK:
         g._NOT_PERFECT_LAST.clear()
         g._NOT_PERFECT_LAST.extend(entries)
@@ -4533,6 +4531,18 @@ def _xmp_leftout_marks_walk(path):
     few reads); [] when there are none, None when the box is compressed
     (cannot tell: nothing is listed). A file whose boxes cannot be read
     raises _MarksUnreadable (round 127, m2)."""
+    data = _jxl_plain_xmp(path)
+    if data is None:
+        return None
+    return sorted(set(m.decode("utf-8", "replace") for m in re.findall(
+        rb"jxlphoto-leftout:[a-z]+:[a-z0-9-]*", data)))
+
+
+def _jxl_plain_xmp(path):
+    """The bytes of a JXL's first plain XMP box, read in Python; b"" when it
+    has none (a bare codestream too), None when that box is compressed or
+    over 16 MB (cannot tell). A file whose boxes cannot be read raises
+    _MarksUnreadable."""
     try:
         with open(path, "rb") as f:
             total = os.fstat(f.fileno()).st_size
@@ -4540,14 +4550,14 @@ def _xmp_leftout_marks_walk(path):
             if not head:
                 raise _MarksUnreadable("the file is empty")
             if head[:2] == b"\xff\x0a":
-                return []                   # a bare codestream: no box holds a mark
+                return b""                  # a bare codestream: no box holds a mark
             if head[:4] != b"\x00\x00\x00\x0c" or head[4:8] != b"JXL ":
                 raise _MarksUnreadable("the file is not a JXL (no JXL signature)")
             f.seek(0)
             while True:
                 at = f.tell()
                 if at == total:
-                    return []
+                    return b""
                 hdr = f.read(8)
                 if len(hdr) < 8:
                     raise _MarksUnreadable("a box of the file is cut short")
@@ -4573,8 +4583,7 @@ def _xmp_leftout_marks_walk(path):
                         return None
                     if size and len(data) < size - hlen:
                         raise _MarksUnreadable("a box of the file is cut short")
-                    return sorted(set(m.decode("utf-8", "replace") for m in re.findall(
-                        rb"jxlphoto-leftout:[a-z]+:[a-z0-9-]*", data)))
+                    return data
                 if typ == b"brob":
                     inner = f.read(4)
                     if len(inner) < 4:
@@ -4582,11 +4591,11 @@ def _xmp_leftout_marks_walk(path):
                     if inner == b"xml ":
                         return None
                     if size == 0:
-                        return []               # the last box (m2: it looped for ever)
+                        return b""              # the last box (m2: it looped for ever)
                     f.seek(size - hlen - 4, 1)
                     continue
                 if size == 0:
-                    return []                   # the last box, to the end of the file
+                    return b""                  # the last box, to the end of the file
                 f.seek(size - hlen, 1)
     except OSError as e:
         raise _MarksUnreadable(f"the file cannot be read ({e.strerror or e})")
@@ -4849,55 +4858,99 @@ def _send_delete_source(g, source, st0, dest):
 # out of the run) applies ONLY to a file recorded here with its size and MD5:
 # any other file at such a place behaves as before (the duplicate stop, the
 # conversion, --sync). One line per sent file:
-#   name | size | md5 | copied|moved | source | 0|1 (superseded)
-# written through a temp and os.replace, BEFORE the sent file takes its name
-# (a kill leaves a line without a file, never a file without its line). A
-# ledger that is missing, unreadable or not this toolkit's means "nothing
-# was sent here".
+#   name | size | md5 | copied|moved | source
+# the source as a path RELATIVE to the ledger's folder where one exists (fix
+# pass 4, m3 of its check: a tree moved or copied elsewhere keeps its
+# records), else absolute. Written through a temp and os.replace, BEFORE the
+# sent file takes its name (a kill leaves a line without a file, never a file
+# without its line), under a lock file beside it (m5: two runs at once into
+# one folder). A ledger that is missing, unreadable or not this toolkit's
+# means "nothing was sent here" -- and one that is not this toolkit's is
+# never written over: nothing is sent into its folder (m4).
+# Fix pass 4 (B1, B3 of its check): the ledger holds no state of its own any
+# more (fix pass 3's "superseded" mark is gone, a sixth column of an older
+# ledger is ignored): what a recorded file is, is decided at every run from
+# its line and the files as they are then (_recorded_original_verdict).
 SENT_LEDGER_FILE = "jxlphoto_sent_originals.txt"
 _SENT_LEDGER_HEADER = "# jxl-photo: originals this toolkit sent into this folder"
 _SENT_LEDGER_LOCK = threading.Lock()
+# How long a writer waits for another run's lock on a folder's ledger before
+# it sends nothing there (fail closed). Internal, not a setting.
+_SENT_LEDGER_LOCK_TIMEOUT_S = 30.0
+
+
+def _ledger_source_text(folder, source) -> str:
+    """The recorded form of a source: relative to the ledger's folder, or
+    absolute when no relative path exists (another drive)."""
+    a = os.path.abspath(str(source))
+    try:
+        return os.path.relpath(a, os.path.abspath(str(folder)))
+    except ValueError:
+        return a
+
+
+def _ledger_source_path(folder, text):
+    """The absolute path a recorded source names ("" or None: none)."""
+    if not text:
+        return None
+    p = text if os.path.isabs(text) else os.path.join(os.path.abspath(str(folder)), text)
+    return os.path.normpath(p)
+
+
+def _ledger_load(folder):
+    """(entries, ours): {normcase(name): entry} of a folder's ledger, and
+    whether a writer may write it -- True when there is no ledger or it is
+    this toolkit's, False when a file of that name cannot be read or is not
+    this toolkit's (another program's file is never written over, m4). Each
+    entry's "source" is an absolute path."""
+    path = os.path.join(str(folder), SENT_LEDGER_FILE)
+    state = _path_state(path)
+    if state == PATH_ABSENT:
+        return {}, True
+    if state != PATH_PRESENT:
+        return {}, False
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return {}, False
+    if not lines or lines[0] != _SENT_LEDGER_HEADER:
+        return {}, False
+    out = {}
+    for ln in lines[1:]:
+        parts = ln.split(" | ")
+        if len(parts) not in (5, 6) or ln.startswith("#"):
+            continue                    # 6: fix pass 3's column, ignored
+        try:
+            size = int(parts[1])
+        except ValueError:
+            continue
+        out[os.path.normcase(parts[0])] = {
+            "name": parts[0], "size": size, "md5": parts[2], "how": parts[3],
+            "source": _ledger_source_path(folder, parts[4])}
+    return out, True
 
 
 def _ledger_read(folder) -> dict:
     """{normcase(name): entry} of a folder's ledger; {} when there is none,
     it cannot be read, or it is not this toolkit's -- pure but for the read."""
-    path = os.path.join(str(folder), SENT_LEDGER_FILE)
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except (OSError, UnicodeDecodeError):
-        return {}
-    if not lines or lines[0] != _SENT_LEDGER_HEADER:
-        return {}
-    out = {}
-    for ln in lines[1:]:
-        parts = ln.split(" | ")
-        if len(parts) != 6 or ln.startswith("#"):
-            continue
-        try:
-            size = int(parts[1])
-        except ValueError:
-            continue
-        out[os.path.normcase(parts[0])] = {"name": parts[0], "size": size, "md5": parts[2],
-                                           "how": parts[3], "source": parts[4],
-                                           "superseded": parts[5] == "1"}
-    return out
+    return _ledger_load(folder)[0]
 
 
 def _ledger_write(folder, entries) -> None:
     """Write a folder's ledger (raises OSError): only lines whose file is
     still there, or one being written now (`entries` holds it); none left
-    removes the ledger."""
+    removes the ledger. The caller holds _ledger_locked and has read it as
+    this toolkit's."""
     path = os.path.join(str(folder), SENT_LEDGER_FILE)
-    lines = [" | ".join((e["name"], str(e["size"]), e["md5"], e["how"], str(e["source"]),
-                         "1" if e.get("superseded") else "0"))
+    lines = [" | ".join((e["name"], str(e["size"]), e["md5"], e["how"],
+                         _ledger_source_text(folder, e["source"])))
              for _k, e in sorted(entries.items())]
     if not lines:
         if os.path.exists(path):
             os.unlink(path)
         return
-    text = "\n".join([_SENT_LEDGER_HEADER, "# name | size | md5 | how | source | superseded",
+    text = "\n".join([_SENT_LEDGER_HEADER, "# name | size | md5 | how | source",
                       *lines]) + "\n"
     try:
         with open(path, encoding="utf-8") as f:
@@ -4920,18 +4973,84 @@ def _ledger_write(folder, entries) -> None:
         raise
 
 
-def _ledger_update(folder, name, entry=None, drop=False, superseded=None) -> None:
-    """Read, change one line, prune lines whose file is gone, write (raises
-    OSError)."""
+def _ledger_lock_taken(fd) -> bool:
+    """Take the lock of the open lock file `fd` without waiting: a byte-range
+    lock on Windows (it belongs to this handle and ends with it, however its
+    process ends), flock elsewhere. False when another handle holds it."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def _ledger_locked(folder):
+    """Hold a folder's ledger for one read-change-write, across threads and
+    PROCESSES (m5 of the round 127 fix-pass-3 check: two runs at once into
+    one folder each wrote the ledger they had read, and one line was lost --
+    a sent copy without its line stops every later run). The lock is
+    `<ledger>.lock` beside it, held by an open handle; one a killed run left
+    is free and taken. Raises OSError when another run holds it for
+    _SENT_LEDGER_LOCK_TIMEOUT_S: the send that asked sends nothing."""
+    lock = os.path.join(str(folder), SENT_LEDGER_FILE + ".lock")
     with _SENT_LEDGER_LOCK:
-        entries = _ledger_read(folder)
+        deadline = time.monotonic() + _SENT_LEDGER_LOCK_TIMEOUT_S
+        fd = None
+        while True:
+            try:
+                fd = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0))
+            except PermissionError:
+                fd = None               # a lock being deleted ("delete pending"): wait
+            if fd is not None:
+                if _ledger_lock_taken(fd):
+                    break
+                os.close(fd)
+                fd = None
+            if time.monotonic() >= deadline:
+                raise OSError(f"{SENT_LEDGER_FILE} in {folder} is held by another run "
+                              f"(waited {_SENT_LEDGER_LOCK_TIMEOUT_S:.0f} s)")
+            time.sleep(0.02)
+        try:
+            yield
+        finally:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            os.close(fd)
+            if os.name == "nt":
+                # Windows refuses the delete while another run holds it open
+                # (it is waiting for it): that run takes it, and removes it.
+                try:
+                    os.unlink(lock)
+                except OSError:
+                    pass
+
+
+def _ledger_update(folder, name, entry=None, drop=False) -> None:
+    """Read, change one line, prune lines whose file is gone, write (raises
+    OSError) -- never over another program's file of that name (m4)."""
+    with _ledger_locked(folder):
+        entries, ours = _ledger_load(folder)
+        if not ours:
+            raise OSError(f"{os.path.join(str(folder), SENT_LEDGER_FILE)} is not this "
+                          f"toolkit's record of sent originals, or cannot be read (left as "
+                          f"it is)")
         key = os.path.normcase(str(name))
         if drop:
             entries.pop(key, None)
         elif entry is not None:
             entries[key] = entry
-        elif superseded is not None and key in entries:
-            entries[key]["superseded"] = bool(superseded)
         entries = {k: e for k, e in entries.items()
                    if k == key and not drop or os.path.exists(os.path.join(str(folder),
                                                                            e["name"]))}
@@ -4954,6 +5073,19 @@ def _ledger_entry_of(path, read=True):
     except OSError:
         return None
     return e
+
+
+def _other_version_words(copy, source) -> str:
+    """How the toolkit names a recorded copy of other bytes than its photo
+    (m6 of the round 127 fix-pass-3 check: "older" only when it is): "an
+    older original" while the photo's file is newer than the copy (a copy
+    keeps the date of the file it was sent from), else "another version"."""
+    try:
+        if os.stat(str(source)).st_mtime_ns > os.stat(str(copy)).st_mtime_ns:
+            return "an older original"
+    except OSError:
+        pass
+    return "another version"
 
 
 def _send_original(g, source, dest, move):
@@ -4987,11 +5119,14 @@ def _send_original(g, source, dest, move):
         if same:
             return "in_place", "the original is already in the destination folder"
         if not _same_file_bytes(source, dest):
-            if _ledger_entry_of(dest) is not None:
+            rec = _ledger_entry_of(dest)
+            if rec is not None and rec.get("source") and \
+                    _np_key(rec["source"]) == _np_key(source):
                 # The owner's m1 decision (round 127), a file this toolkit
-                # sent there (fix pass 3: the ledger proves it).
-                return "not_sent", (f"an older original is already there ({dest}; never "
-                                    f"overwritten nor removed)")
+                # sent there from this photo (fix pass 3: the ledger proves
+                # it; fix pass 4, m6: "older" only when it is).
+                return "not_sent", (f"{_other_version_words(dest, source)} is already there "
+                                    f"({dest}; never overwritten nor removed)")
             return "not_sent", (f"another file named {dest.name} is already in "
                                 f"{dest.parent} (never overwritten)")
         if _ledger_entry_of(dest) is None:
@@ -5000,8 +5135,7 @@ def _send_original(g, source, dest, move):
             try:
                 _ledger_update(dest.parent, dest.name, entry={
                     "name": dest.name, "size": os.path.getsize(dest),
-                    "md5": md5_of_file(dest), "how": "copied", "source": str(source),
-                    "superseded": False})
+                    "md5": md5_of_file(dest), "how": "copied", "source": str(source)})
             except OSError as e:
                 g.logger.warning(f"{SENT_LEDGER_FILE}: {dest.parent} could not be written "
                                  f"({e})")
@@ -5033,7 +5167,7 @@ def _send_original(g, source, dest, move):
         # name; a ledger that cannot be written sends nothing.
         _ledger_update(dest.parent, dest.name, entry={
             "name": dest.name, "size": st0.st_size, "md5": src_md5, "how": how,
-            "source": str(source), "superseded": False})
+            "source": str(source)})
 
     def _unrecord():
         try:
@@ -5269,142 +5403,211 @@ def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
     return removed
 
 
-def _sent_original_copies(g, pairs, read=True) -> dict:
-    """{key of a source: (that source, the source it is a copy of)} for every
-    source of `pairs` ((source, output)) that is an original THIS TOOLKIT
-    SENT (round 127 fix pass 3, B1 of its check: its folder's ledger,
-    SENT_LEDGER_FILE, names it with its size and MD5) and sits where another
-    source's original is sent (_sent_place):
-    - the same bytes as that source: the copy sent earlier (an INFO line);
-    - other bytes and that source is the one the ledger says it was sent
-      from: an OLDER original -- the photo was saved again since (the
-      owner's m1 decision, option 2): a WARNING naming both files, the file
-      listed H ("an older original ... move or delete it"), the ledger line
-      marked superseded at the end of the run (_ledger_flush), never
-      overwritten nor removed.
-    Any other file at such a place -- nothing recorded, a ledger missing or
-    unreadable, another source's -- is not left out: the run behaves as
-    before (the duplicate stop). `read` False (the wizard's plan, which reads
-    no whole file, #652): the ledger's name and size only."""
-    keys = {}
-    for s, _o in pairs:
-        keys.setdefault(_np_key(s), s)
-    found, older = {}, {}
-    for s, o in pairs:
-        if o is None or not _sends_this_kind(s, o):
-            continue
-        place = _np_key(_sent_place(s, o))
-        if place == _np_key(s) or place not in keys or place in found:
-            continue
-        copy = keys[place]
-        if _same_file(s, copy) is not False:
-            continue                # one file under two spellings: never "a copy"
-        entry = _ledger_entry_of(copy, read=read)
-        if entry is None:
-            continue                # nothing this toolkit sent: as before
+_SRC_TOKEN_RE = re.compile(rb"jxlphoto-src:([0-9a-f]{16})")
+_SRCSUM_TOKEN_RE = re.compile(rb"jxlphoto-srcsum:([0-9a-f]{16})")
+
+
+def _recorded_original_verdict(g, r, e, keys, where, read=True):
+    """What a source `r` its folder's ledger records (entry `e`) is, decided
+    from that line and the files as they are NOW (round 127 fix pass 4, B1
+    and B3 of its check: no state is kept between runs). None = a photo of
+    the run like any other (v2.31.2-dev2's behaviour: the duplicate stop, the
+    conversion, --sync); else (kind, the photo it was sent from, the output
+    to list it with):
+    - its photo is there with the SAME bytes and is a source of this run whose
+      original goes exactly here: "copy", the copy sent earlier;
+    - its photo is there with OTHER bytes: "older" (the photo's file is newer)
+      or "other" -- left out, never overwritten nor removed (the owner's m1,
+      option 2);
+    - its photo is gone and a JXL OF THAT PHOTO is at its own output (its
+      jxlphoto-src names the photo's place): "sent" when that JXL was made
+      from these very bytes (jxlphoto-srcsum: an original moved or copied
+      there, whose photo was then deleted), "gone" when from other bytes (the
+      new version was archived and deleted, this is an earlier one) -- left
+      out with a WARNING, never overwritten nor removed (a deleting run's
+      overwrite guard would refuse it at every run: exit 1); with no JXL
+      there it is the only copy and stays a photo of the run (converted, or
+      listed with its own class), as on v2.31.2-dev2.
+    Every doubt -- a size or MD5 not the recorded one, a path that cannot be
+    looked at, one file under two names, marks that cannot be read or that
+    name another place -- is None. `read` False (the wizard's plan, #652: no
+    whole file, no box): the sizes, and for a photo that is gone whether a
+    JXL is at the output; a same-size replacement of the copy, and a JXL
+    there of another photo, are seen by the run only."""
+    o_r = where(r)
+    if o_r is None or not _sends_this_kind(r, o_r):
+        return None
+    src = e.get("source")
+    if not src:
+        return None
+    try:
+        if os.path.getsize(r) != e["size"]:
+            return None
+    except OSError:
+        return None
+
+    def _is_recorded():
+        # The MD5 is read only where a verdict waits on it (one read of a
+        # file that may be a 200 MB TIFF, at every run).
         if not read:
-            found[place] = (copy, s)
-            continue
-        if _same_file_bytes(s, copy):
-            found[place] = (copy, s)
-        elif _np_key(entry["source"]) == _np_key(s):
-            found[place] = (copy, s)
-            older[place] = (copy, s)
+            return True
+        try:
+            return md5_of_file(Path(str(r))) == e["md5"]
+        except OSError:
+            return False
+
+    state = _path_state(src)
+    if state == PATH_PRESENT:
+        if _same_file(r, src) is not False:
+            return None                 # the file itself, or cannot tell
+        s = keys.get(_np_key(src))
+        o_s = where(s) if s is not None else None
+        paired = (o_s is not None and _sends_this_kind(s, o_s)
+                  and _np_key(_sent_place(s, o_s)) == _np_key(r))
+        try:
+            same_size = os.path.getsize(src) == e["size"]
+        except OSError:
+            return None
+        if same_size and not paired:
+            # The same bytes would be "a photo of the run" anyway: only
+            # other bytes need the reads.
+            if not read:
+                return None
+        if not _is_recorded():
+            return None
+        if same_size:
+            if not read:
+                return ("copy", s, o_s) if paired else None
+            try:
+                same = md5_of_file(Path(str(src))) == e["md5"]
+            except OSError:
+                return None
+            if same:
+                return ("copy", s, o_s) if paired else None
+        kind = "older" if _other_version_words(r, src) == "an older original" else "other"
+        return kind, src, (o_s or o_r)
+    if state != PATH_ABSENT:
+        return None
+    if _path_state(o_r) != PATH_PRESENT:
+        return None                     # no JXL of it: the only copy, a photo
+    if not read:
+        return "sent", src, o_r
+    try:
+        xmp = _jxl_plain_xmp(o_r)
+    except _MarksUnreadable:
+        return None
+    if not xmp:
+        return None
+    if set(_SRC_TOKEN_RE.findall(xmp)) != {_source_path_id(src).encode("ascii")}:
+        return None
+    sums = set(_SRCSUM_TOKEN_RE.findall(xmp))
+    if len(sums) != 1 or not _is_recorded():
+        return None
+    try:
+        mine = _file_content_id(g, r).encode("ascii")
+    except (OSError, AttributeError):
+        return None
+    return ("sent" if mine in sums else "gone"), src, o_r
+
+
+def _sent_original_verdicts(g, sources, output_of, read=True) -> dict:
+    """{key of a source: (that source, kind, its photo, output)} for every
+    source of the run that an original's ledger (SENT_LEDGER_FILE) records
+    and _recorded_original_verdict leaves out. One ledger read per folder;
+    only the recorded files and their photos are placed by `output_of` (the
+    script's own resolver; an error = not placed), never every file of a
+    large tree (#665). With `read`, each one is said (the copy: INFO; any
+    other: _note_older_original's WARNING and the list)."""
+    keys = {}
+    for s in sources:
+        keys.setdefault(_np_key(s), s)
+    ledgers, recorded = {}, []
+    for s in sources:
+        folder = os.path.dirname(os.path.abspath(str(s)))
+        fk = os.path.normcase(folder)
+        if fk not in ledgers:
+            ledgers[fk] = (_ledger_read(folder)
+                           if os.path.isfile(os.path.join(folder, SENT_LEDGER_FILE)) else {})
+        e = ledgers[fk].get(os.path.normcase(Path(str(s)).name))
+        if e is not None:
+            recorded.append((s, e))
+    if not recorded:
+        return {}
+    outs = {}
+
+    def where(s):
+        k = _np_key(s)
+        if k not in outs:
+            try:
+                outs[k] = output_of(s)
+            except Exception:
+                outs[k] = None
+        return outs[k]
+
+    found = {}
+    for r, e in recorded:
+        v = _recorded_original_verdict(g, r, e, keys, where, read)
+        if v is not None:
+            found[_np_key(r)] = (r,) + tuple(v)
     if read:
-        for place, (copy, original) in found.items():
-            if place in older:
-                _note_older_original(g, copy, original)
-            else:
-                g.logger.info(f"Left out: {copy} -- the original of {original} sent to its "
+        for _k, (r, kind, original, output) in sorted(found.items()):
+            if kind == "copy":
+                g.logger.info(f"Left out: {r} -- the original of {original} sent to its "
                               f"destination folder earlier (the same bytes), not a photo of "
                               f"its own")
+            else:
+                _note_older_original(g, r, original, kind, output)
     return found
 
 
-def _note_older_original(g, copy, original=None, flag=True) -> None:
-    """An older original left out of the run: a WARNING naming both files,
-    the file on the list (H: nothing to do but move or delete it, never
-    sent), its ledger line to be marked superseded (_ledger_flush)."""
-    of = f" of {original}" if original else ""
-    g.logger.warning(
-        f"Left out: {copy} -- an older original{of} that this toolkit sent there (the "
-        f"photo was saved again since). It is never overwritten nor removed; move or "
-        f"delete it when it is no longer wanted")
-    _note_not_perfect(g, copy, NP_SAFETY,
-                      f"an older original{of} sent here earlier: move or delete it when it "
-                      f"is no longer wanted", action="left out of the run")
-    st = _script_get(g, "_SEND_STATE")
-    if flag and st is not None:
-        st.setdefault("supersede", set()).add(str(copy))
-
-
-def _ledger_flush(g, dry_run=False) -> None:
-    """Mark superseded, in their ledgers, the older originals this run left
-    out: the next runs leave them out even when the photo they were sent
-    from is gone (a deleting run converted and deleted its new version), so
-    no run ever refuses them. Never in a dry run; a failure is a WARNING."""
-    st = _script_get(g, "_SEND_STATE")
-    if dry_run or not st or not st.get("supersede"):
-        return
-    for path in sorted(st.pop("supersede")):
-        p = Path(path)
-        try:
-            _ledger_update(p.parent, p.name, superseded=True)
-        except OSError as e:
-            g.logger.warning(f"{SENT_LEDGER_FILE}: {p.parent} could not be written ({e})")
-
-
-def _superseded_originals(g, sources, read=True) -> set:
-    """Keys of the sources that are an older original their ledger marks
-    superseded (and that are still the file recorded): left out of every
-    run, whether or not the photo they were sent from is still there. One
-    look per folder that holds a ledger."""
-    out = set()
-    ledgers = {}
-    for s in sources:
-        folder = os.path.normcase(os.path.dirname(os.path.abspath(str(s))))
-        if folder not in ledgers:
-            ledgers[folder] = (_ledger_read(os.path.dirname(os.path.abspath(str(s))))
-                               if os.path.exists(os.path.join(os.path.dirname(
-                                   os.path.abspath(str(s))), SENT_LEDGER_FILE)) else {})
-        e = ledgers[folder].get(os.path.normcase(Path(str(s)).name))
-        if not e or not e.get("superseded"):
-            continue
-        if _ledger_entry_of(s, read=read) is None:
-            continue
-        out.add(_np_key(s))
-        if read:
-            _note_older_original(g, s, e.get("source"), flag=False)
-    return out
+def _note_older_original(g, copy, original, kind, output=None) -> None:
+    """A recorded original of other bytes than its photo, left out of the
+    run: a WARNING naming both files, the file on the list (H: nothing to
+    do, never sent) with its photo's output, so the list file of that
+    folder names it too (m1 of the round 127 fix-pass-3 check). Never
+    "delete it" for one whose photo is gone: it may be the only copy of
+    that version."""
+    if kind == "sent":
+        g.logger.warning(
+            f"Left out: {copy} -- the original of {original} (no longer there) that this "
+            f"toolkit sent there; {output} was made from it. It is never overwritten nor "
+            f"removed")
+        why = (f"the original of {original} (no longer there) sent here earlier; the JXL "
+               f"was made from it: never overwritten nor removed")
+    elif kind == "gone":
+        g.logger.warning(
+            f"Left out: {copy} -- an original of {original} (no longer there) that this "
+            f"toolkit sent there; {output} was made from another version of it. It is never "
+            f"overwritten nor removed: it may be the only copy of that version")
+        why = (f"an original of {original} (no longer there) sent here earlier; the JXL "
+               f"holds another version of it: never overwritten nor removed, it may be the "
+               f"only copy of that version")
+    elif kind == "older":
+        g.logger.warning(
+            f"Left out: {copy} -- an older original of {original} that this toolkit sent "
+            f"there (the photo was saved again since). It is never overwritten nor removed; "
+            f"move or delete it when it is no longer wanted")
+        why = (f"an older original of {original} sent here earlier: move or delete it when "
+               f"it is no longer wanted")
+    else:
+        g.logger.warning(
+            f"Left out: {copy} -- another version of {original} that this toolkit sent "
+            f"there ({original} is not newer: an earlier version may have been put back). "
+            f"It is never overwritten nor removed; keep the one you want")
+        why = (f"another version of {original} sent here earlier ({Path(str(original)).name} "
+               f"is not newer): never overwritten nor removed, keep the one you want")
+    _note_not_perfect(g, copy, NP_SAFETY, why, output=output, action="left out of the run")
 
 
 def _drop_sent_originals(g, sources, output_of, read=True) -> list:
     """The list of sources without the originals this toolkit sent earlier
-    (_sent_original_copies) and the older ones its ledgers mark superseded
-    (_superseded_originals). Each source whose name another source shares is
-    placed by `output_of` (the script's own resolver; an error = not placed)
-    -- one resolution per such file only, never per file of a large tree
-    (#665)."""
+    that _sent_original_verdicts leaves out (the copy of a photo of the run,
+    another version of a photo)."""
     sources = list(sources)
-    gone = _superseded_originals(g, sources, read=read)
-    if gone:
-        sources = [s for s in sources if _np_key(s) not in gone]
-    names = collections.Counter(os.path.normcase(Path(str(s)).name) for s in sources)
-    cand = []
-    for s in sources:
-        if names[os.path.normcase(Path(str(s)).name)] < 2:
-            continue
-        try:
-            o = output_of(s)
-        except Exception:
-            o = None
-        cand.append((s, o))
-    if not cand:
+    found = _sent_original_verdicts(g, sources, output_of, read)
+    if not found:
         return sources
-    copies = _sent_original_copies(g, cand, read)
-    if not copies:
-        return sources
-    return [s for s in sources if _np_key(s) not in copies]
+    return [s for s in sources if _np_key(s) not in found]
 
 
 def _serve_send_refusal(ns, g):

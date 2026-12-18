@@ -360,12 +360,12 @@ def test_a_kill_during_a_copy_or_a_move_leaves_one_temp_at_most_and_never_zero_c
         assert [q.name for q in left] == [NAME] and dest.read_bytes() == data
 
 
-def _record(com, copy, source, superseded=False):
+def _record(com, copy, source):
     """A ledger line for `copy`, as _send_original writes it."""
     com._ledger_update(Path(copy).parent, Path(copy).name, entry={
         "name": Path(copy).name, "size": Path(copy).stat().st_size,
         "md5": hashlib.md5(Path(copy).read_bytes()).hexdigest(), "how": "copied",
-        "source": str(source), "superseded": superseded})
+        "source": str(source)})
 
 
 def test_a_copy_leaves_only_while_its_source_is_there_with_the_same_bytes(tmp_path):
@@ -1333,8 +1333,9 @@ def test_f3_b1_modes_3_and_4_never_leave_a_photo_out(tmp_path, mode):
 @pytest.mark.parametrize("mode", ["2", "5", "6"])
 def test_f3_b1_the_owners_case_with_a_delete_never_ends_in_exit_1(tmp_path, mode):
     """v1 sent (B), v2 and v3 saved again (left out), v4 perfect: converted
-    and its source deleted; later deleting runs leave the old copy out (its
-    ledger line is superseded): exit 0, never refused, never changed."""
+    and its source deleted; later deleting runs leave the old copy out (fix
+    pass 4: decided at each run -- its photo is gone and the JXL holds
+    another version of it): exit 0, never refused, never changed."""
     root = tmp_path / HOSTILE
     sub = root / "_EXPORT" / "TIFF16" if mode == "6" else root / "shoot" / "TIFF"
     out_args = [root / "out"] if mode == "2" else []
@@ -1353,14 +1354,20 @@ def test_f3_b1_the_owners_case_with_a_delete_never_ends_in_exit_1(tmp_path, mode
         assert rc == 0 and "an older original" in text, text[-3000:]
     time.sleep(1.1)
     _tiff(sub / "a.tif", seed=5)                  # v4: no layers, a perfect JXL
-    for _ in range(3):
+    for i in range(3):
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args, "--delete-source",
                         "--delete-confirm-off")
         assert rc == 0 and "REFUSING" not in text, text[-3000:]
         assert _md5(sent[0]) == old
+        if i:                                     # v4 was archived and deleted
+            assert "no longer there" in text, text[-3000:]
     assert not (sub / "a.tif").exists()           # v4 archived and deleted
+    # Fix pass 4: the ledger keeps no state (no "superseded" column) and
+    # names the photo relative to its own folder (m3).
     ledger = (sent[0].parent / _LEDGER).read_text(encoding="utf-8").splitlines()
-    assert any(ln.startswith("a.tif | ") and ln.endswith(" | 1") for ln in ledger), ledger
+    line = [ln for ln in ledger if ln.startswith("a.tif | ")]
+    assert len(line) == 1 and len(line[0].split(" | ")) == 5, ledger
+    assert not os.path.isabs(line[0].split(" | ")[4]), ledger
 
 
 @needs_tools
@@ -1477,3 +1484,460 @@ def test_f3_m1_a_read_error_is_the_environment(tmp_path):
     got = com._np_entries(enc._G, unreadable=[(str(d), why)])
     assert [e["class"] for e in got] == [com.NP_ENVIRONMENT]
     enc._reset_not_perfect()
+
+
+# ============================================================ fix pass 4
+# B1, B3: option 2 keeps no state; each run decides from the ledger's line
+# and the files as they are then.
+_DEL = ["--delete-source", "--delete-confirm-off"]
+
+
+def _ledger_as_a_kill_left_it(folder):
+    """What fix pass 3 left when a deleting run died after its gate (before
+    its end-of-run flush): the older original's line NOT marked superseded
+    (its sixth column 0). A ledger of fix pass 4 has no such column: this
+    changes nothing there."""
+    p = Path(folder) / _LEDGER
+    out = []
+    for ln in p.read_text(encoding="utf-8").splitlines():
+        parts = ln.split(" | ")
+        if not ln.startswith("#") and len(parts) == 6:
+            parts[5] = "0"
+        out.append(" | ".join(parts))
+    p.write_bytes(("\r\n".join(out) + "\r\n").encode("utf-8"))
+
+
+def _entries_of(summary, path):
+    return [e for e in summary["not_perfect"]
+            if os.path.normcase(os.path.abspath(e["file"])) == os.path.normcase(str(path))]
+
+
+def _layout(root, mode):
+    sub = root / "_EXPORT" / "TIFF16" if mode == "6" else root / "shoot" / "TIFF"
+    out_args = [root / "JXL"] if mode == "2" else []
+    return sub, [root, *out_args, "--mode", mode, "--summary-json"]
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["2", "5", "6"])
+def test_f4_b1_a_deleting_run_killed_after_its_gate_never_leaves_exit_1(tmp_path, mode):
+    """B1 of the fix-pass-3 check: v1 (layers) sent; v2 (perfect) saved; a
+    deleting run archives and deletes v2 and dies before its end (the
+    ledger as such a kill left it on fix pass 3). Every later run, deleting
+    or not: exit 0, nothing refused, the old copy left out (listed H, also
+    in its folder's list file: m1) and never changed."""
+    root = tmp_path / HOSTILE
+    sub, base = _layout(root, mode)
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert rc == 0, text[-3000:]
+    sent = [p for p in root.rglob("*.tif") if p.name == NAME and p.parent != sub]
+    assert len(sent) == 1, sent
+    old = _md5(sent[0])
+    time.sleep(1.1)
+    _tiff(sub / NAME, seed=5)                         # v2: a perfect JXL
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete",
+                    *_DEL)
+    assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
+    _ledger_as_a_kill_left_it(sent[0].parent)
+    for extra in (["--on-imperfect", "complete", "--sync", *_DEL],
+                  ["--on-imperfect", "complete", "--sync", *_DEL], ["--sync"]):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        assert rc == 0 and "REFUSING" not in text, text[-3000:]
+        assert _md5(sent[0]) == old
+        mine = _entries_of(_summary(text), sent[0])
+        assert mine and {e["class"] for e in mine} == {"safety_gate"}, mine
+        assert "no longer there" in mine[0]["reason"] and "delete it" not in mine[0]["reason"]
+        assert "SKIP (sync" not in "\n".join(ln for ln in text.splitlines()
+                                              if sent[0].name in ln)
+        lst = (sent[0].parent / "jxlphoto_not_perfect.txt").read_text(encoding="utf-8")
+        assert any(ln.startswith("safety_gate | ") and sent[0].name in ln
+                   for ln in lst.splitlines()), lst
+
+
+@needs_tools
+def test_f4_b1_a_real_kill_after_the_gate_deleted_the_new_version(tmp_path):
+    """The same with a real taskkill /F the moment the gate has deleted v2's
+    TIFF (40 other photos after it keep the gate busy)."""
+    root = tmp_path / HOSTILE
+    sub, base = _layout(root, "6")
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert rc == 0, text[-3000:]
+    sent = root / "_EXPORT" / "16B_JXL" / NAME
+    old = _md5(sent)
+    for i in range(40):
+        _tiff(sub / f"zz_other_{i:02d}.tif", seed=100 + i)
+    time.sleep(1.1)
+    _tiff(sub / NAME, seed=5)
+    p = subprocess.Popen([sys.executable, str(SCRIPTS / "jxl_tiff_encoder.py"),
+                          *[str(a) for a in base], "--on-imperfect", "complete", *_DEL],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL, env=_env(tmp_path))
+    killed = False
+    deadline = time.monotonic() + 900
+    while p.poll() is None and time.monotonic() < deadline:
+        if not (sub / NAME).exists():
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            killed = True
+            break
+        time.sleep(0.005)
+    p.wait(60)
+    assert killed and not (sub / NAME).exists()
+    for _ in range(2):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete",
+                        "--sync", *_DEL)
+        assert rc == 0 and "REFUSING" not in text, text[-3000:]
+        assert _md5(sent) == old
+
+
+def _cmyk_v(path, v):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    y, x = np.mgrid[0:32, 0:48]
+    img = (np.stack([x * 3, y * 4, x + y, x * 0 + 10 * v], -1) % 256).astype(np.uint8)
+    tifffile.imwrite(path, img, photometric="separated", metadata=None)
+
+
+@needs_tools
+@pytest.mark.parametrize("kind", ["B", "F"])
+def test_f4_b3_a_photo_put_back_makes_the_copy_its_copy_again(tmp_path, kind):
+    """B3 of the fix-pass-3 check: v1 sent, v2 saved (v1 left out), the
+    source put back to v1's bytes, a deleting run (the source moves onto its
+    copy), then more runs. The copy is never called an older original once
+    the photo has its bytes again, and when it is the only copy it is a
+    photo of the run with its own class -- never left out."""
+    root = tmp_path / HOSTILE
+    src = root / "_EXPORT" / "TIFF16" / NAME
+    dest = root / "_EXPORT" / "16B_JXL" / NAME
+    base = [root, "--mode", "6", "--summary-json"]
+
+    def write(v):
+        if kind == "B":
+            _tiff(src, extratags=_LAYERS, seed=v)
+        else:
+            _cmyk_v(src, v)
+
+    write(1)
+    v1 = _md5(src)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert dest.exists() and _md5(dest) == v1, text[-3000:]
+    time.sleep(1.1)
+    write(2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert "an older original" in text, text[-3000:]
+    time.sleep(1.1)
+    shutil.copyfile(dest, src)                        # put back (a restore)
+    steps = [["--on-imperfect", "complete", *_DEL], ["--sync"],
+             ["--on-imperfect", "complete", "--sync", *_DEL]]
+    for i, extra in enumerate(steps):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        for words in ("an older original", "another version", "REFUSING"):
+            assert words not in text, (i, text[-3000:])
+        assert [p for p in root.rglob("*.tif") if _md5(p) == v1], i
+        if i == 0:
+            continue
+        assert not src.exists() and dest.exists() and _md5(dest) == v1
+        mine = _entries_of(_summary(text), dest)
+        if kind == "F":
+            # The only copy, no JXL: a photo of the run, its own class.
+            assert [e["class"] for e in mine] == ["unsupported"], (i, mine)
+        else:
+            # Its JXL was made from it: left out, never "delete it".
+            assert [e["class"] for e in mine] == ["safety_gate"], (i, mine)
+            assert "was made from it" in mine[0]["reason"], mine
+            assert "delete" not in mine[0]["reason"], mine
+
+
+@needs_tools
+def test_f4_b1_a_recorded_copy_whose_photo_is_gone_is_never_skipped_silently(tmp_path):
+    """The photo deleted by hand after its original was sent: with no JXL
+    (a CMYK TIFF) the copy is the only one and a photo of the run, tried
+    again every run; with a JXL made from it (a layered TIFF) it is left
+    out with a WARNING that names it and its JXL -- a deleting run never
+    refuses it (fix pass 3: exit 1 at every deleting run). Never changed,
+    never deleted, never "delete it"."""
+    root = tmp_path / HOSTILE
+    sub = root / "_EXPORT" / "TIFF16"
+    dst = root / "_EXPORT" / "16B_JXL"
+    _cmyk_v(sub / "cmyk [1].tif", 3)
+    _tiff(sub / "layers [1].tif", extratags=_LAYERS, seed=4)
+    base = [root, "--mode", "6", "--summary-json"]
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert (dst / "cmyk [1].tif").exists() and (dst / "layers [1].tif").exists(), text[-3000:]
+    (sub / "cmyk [1].tif").unlink()
+    (sub / "layers [1].tif").unlink()
+    h = {n: _md5(dst / n) for n in ("cmyk [1].tif", "layers [1].tif")}
+    for extra in (["--on-imperfect", "complete", "--sync", *_DEL], ["--sync"], []):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
+        assert "REFUSING" not in text, text[-3000:]
+        s = _summary(text)
+        assert {e["class"] for e in _entries_of(s, dst / "cmyk [1].tif")} == {"unsupported"}
+        lay = _entries_of(s, dst / "layers [1].tif")
+        assert [e["class"] for e in lay] == ["safety_gate"], lay
+        assert "was made from it" in lay[0]["reason"] and "delete" not in lay[0]["reason"]
+        assert {n: _md5(dst / n) for n in h} == h
+
+
+@needs_tools
+def test_f4_m6_a_restored_earlier_version_is_never_called_the_older_one(tmp_path):
+    """m6 of the fix-pass-3 check: a deleting run MOVED v2 into the JXL's
+    folder; the user restores v1 (older date) at the source. The moved v2
+    is "another version", never "an older original ... delete it"."""
+    root = tmp_path / HOSTILE
+    src = root / "_EXPORT" / "TIFF16" / NAME
+    dest = root / "_EXPORT" / "16B_JXL" / NAME
+    base = [root, "--mode", "6", "--summary-json"]
+    _tiff(src, extratags=_LAYERS, seed=1)
+    v1 = src.read_bytes()
+    old = time.time() - 7200
+    _tiff(src, extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete", *_DEL)
+    assert not src.exists() and dest.exists(), text[-3000:]
+    v2 = _md5(dest)
+    src.write_bytes(v1)
+    os.utime(src, (old, old))
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
+    assert "another version" in text and "an older original" not in text, text[-3000:]
+    assert _md5(dest) == v2 and src.read_bytes() == v1
+
+
+def test_f4_m2_the_plan_needs_the_recorded_photo(tmp_path):
+    """m2 of the fix-pass-3 check: the wizard's plan (no reads) leaves out a
+    recorded file only for the photo the ledger names, as the run does; a
+    file recorded from another photo stays (the run stops on it too)."""
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    a = tmp_path / HOSTILE / "TIFF16" / NAME
+    a.parent.mkdir(parents=True)
+    a.write_bytes(b"p" * 500)
+    out = tmp_path / HOSTILE / "16B_JXL" / NAME
+    out.parent.mkdir()
+    out.write_bytes(b"p" * 500)
+    where = lambda s_: out.with_suffix(".jxl")
+    _record(com, out, tmp_path / "another photo.tif")
+    assert com._drop_sent_originals(g, [a, out], where, read=False) == [a, out]
+    assert com._drop_sent_originals(g, [a, out], where) == [a, out]
+    _record(com, out, a)
+    assert com._drop_sent_originals(g, [a, out], where, read=False) == [a]
+    assert com._drop_sent_originals(g, [a, out], where) == [a]
+
+
+def test_f4_any_doubt_is_a_photo_of_the_run(tmp_path, monkeypatch):
+    """A recorded file whose photo cannot be looked at, whose JXL's marks
+    cannot be read, or that is the photo under another name: never left
+    out (v2.31.2-dev2's behaviour)."""
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, _g(enc)
+    a = tmp_path / HOSTILE / "TIFF16" / NAME
+    a.parent.mkdir(parents=True)
+    a.write_bytes(b"new" * 200)
+    out = tmp_path / HOSTILE / "16B_JXL" / NAME
+    out.parent.mkdir()
+    out.write_bytes(b"old" * 200)
+    jxl = out.with_suffix(".jxl")
+    where = lambda s_: jxl
+    _record(com, out, a)
+    assert com._drop_sent_originals(g, [a, out], where) == [a]          # other bytes
+    real = com._path_state
+    monkeypatch.setattr(com, "_path_state",
+                        lambda p: com.PATH_UNREADABLE if Path(str(p)) == a else real(p))
+    assert com._drop_sent_originals(g, [a, out], where) == [a, out]
+    monkeypatch.setattr(com, "_path_state", real)
+    a.unlink()                                       # the photo gone
+    assert com._drop_sent_originals(g, [out], where) == [out]           # no JXL
+    jxl.write_bytes(b"\x00\x00\x00\x0cJXL \r\n\x87\n" + b"\x00\x00\x00\x05xml ")  # cut box
+    assert com._drop_sent_originals(g, [out], where) == [out]           # marks unread
+
+
+def test_f4_m3_m4_the_ledger_is_relative_and_never_another_programs(tmp_path):
+    enc = _load("jxl_tiff_encoder")
+    com = enc._common
+    a = tmp_path / HOSTILE / "TIFF16" / NAME
+    a.parent.mkdir(parents=True)
+    a.write_bytes(b"x" * 10)
+    d = tmp_path / HOSTILE / "16B_JXL"
+    d.mkdir()
+    (d / NAME).write_bytes(b"x" * 10)
+    _record(com, d / NAME, a)
+    line = (d / _LEDGER).read_text(encoding="utf-8").splitlines()[2]
+    assert line.split(" | ")[4] == os.path.join("..", "TIFF16", NAME), line
+    moved = tmp_path / "moved [2] 50%" / HOSTILE
+    shutil.copytree(tmp_path / HOSTILE, moved)
+    assert com._ledger_entry_of(moved / "16B_JXL" / NAME)["source"] == \
+        os.path.normpath(str(moved / "TIFF16" / NAME))
+    # m4: another program's file of that name is never written over.
+    f = tmp_path / "other" / _LEDGER
+    f.parent.mkdir()
+    f.write_text("my own notes\n", encoding="utf-8")
+    (f.parent / "x.tif").write_bytes(b"x")
+    with pytest.raises(OSError):
+        _record(com, f.parent / "x.tif", a)
+    assert f.read_text(encoding="utf-8") == "my own notes\n"
+
+
+@needs_tools
+def test_f4_m3_a_copied_tree_keeps_its_records(tmp_path):
+    """m3: the whole tree copied to another folder, then the photo saved
+    again there: its old copy is an older original (no duplicate stop)."""
+    root = tmp_path / HOSTILE
+    sub = root / "_EXPORT" / "TIFF16"
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--on-imperfect",
+                    "complete")
+    assert rc == 0, text[-3000:]
+    other = tmp_path / "archive drive [2]" / HOSTILE
+    shutil.copytree(root, other)
+    time.sleep(1.1)
+    _tiff(other / "_EXPORT" / "TIFF16" / NAME, extratags=_LAYERS, seed=3)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", other, "--mode", "6", "--on-imperfect",
+                    "complete")
+    # The copied JXL names the first tree's path: the overwrite guard then
+    # refuses the new version as for any copied tree (v2.31.2-dev2, exit
+    # 1); never the duplicate stop on the old copy (exit 2).
+    assert rc != 2 and "Duplicate output destination" not in text, text[-3000:]
+    assert "an older original" in text
+
+
+@needs_tools
+def test_f4_m4_a_foreign_ledger_sends_nothing_into_its_folder(tmp_path):
+    root = tmp_path / HOSTILE
+    sub = root / "_EXPORT" / "TIFF16"
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    dst = root / "_EXPORT" / "16B_JXL"
+    dst.mkdir(parents=True)
+    (dst / _LEDGER).write_text("my own notes\n", encoding="utf-8")
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--on-imperfect",
+                    "complete", "--summary-json")
+    assert (dst / _LEDGER).read_text(encoding="utf-8") == "my own notes\n"
+    assert not (dst / NAME).exists() and (sub / NAME).exists(), text[-3000:]
+    assert _summary(text)["originals_not_sent"] == 1
+
+
+def test_f4_m5_two_runs_at_once_never_lose_a_line(tmp_path):
+    """m5: two processes record 60 originals each into one folder at the
+    same time: every line is there and no write failed."""
+    d = tmp_path / HOSTILE / "16B_JXL"
+    d.mkdir(parents=True)
+    for i in range(120):
+        (d / f"p{i:03d} [1].tif").write_bytes(b"x")
+    code = (
+        "import sys, os\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import jxl_photo_common as c\n"
+        "d, first = sys.argv[2], int(sys.argv[3])\n"
+        "bad = 0\n"
+        "for i in range(first, first + 60):\n"
+        "    n = f'p{i:03d} [1].tif'\n"
+        "    try:\n"
+        "        c._ledger_update(d, n, entry={'name': n, 'size': 1, 'md5': 'x' * 32,\n"
+        "                         'how': 'copied', 'source': os.path.join(d, '..', n)})\n"
+        "    except OSError as e:\n"
+        "        bad += 1\n"
+        "print(bad)\n")
+    script = tmp_path / "w.py"
+    script.write_text(code, encoding="utf-8")
+    ps = [subprocess.Popen([sys.executable, str(script), str(SCRIPTS), str(d), str(k)],
+                           stdout=subprocess.PIPE, text=True, env=_env(tmp_path))
+          for k in (0, 60)]
+    outs = [p.communicate(timeout=300)[0].strip() for p in ps]
+    assert outs == ["0", "0"], outs
+    names = {ln.split(" | ")[0] for ln in
+             (d / _LEDGER).read_text(encoding="utf-8").splitlines()[2:]}
+    assert len(names) == 120
+    assert not (d / (_LEDGER + ".lock")).exists()
+
+
+# B2: the JPEG's frame header wherever it is, and 4:1:1.
+def _big_app2_cmyk(path, size):
+    """A CMYK JPEG with `size` bytes of APP2 before its frame header (as a
+    print profile puts them: ISOcoated_v2_eci is 1.8 MB)."""
+    from PIL import Image
+    path.parent.mkdir(parents=True, exist_ok=True)
+    a = np.random.default_rng(1).integers(0, 255, (32, 48, 4)).astype("uint8")
+    Image.fromarray(a, "CMYK").save(path, quality=90)
+    data = path.read_bytes()
+    pad = b""
+    while len(pad) < size:
+        pad += b"\xff\xe2" + (65000).to_bytes(2, "big") + b"PADDING\x00" + b"\x00" * 64990
+    path.write_bytes(data[:2] + pad + data[2:])
+    return path
+
+
+def test_f4_b2_the_frame_header_past_the_first_mib(tmp_path):
+    trn = _load("jxl_jpeg_transcoder")
+    assert "CMYK" in (trn._jpeg_unsupported_kind(_big_app2_cmyk(tmp_path / "c.jpg",
+                                                                3 << 20)) or "")
+    from PIL import Image
+    Image.fromarray(np.random.default_rng(2).integers(0, 255, (32, 48, 3)).astype("uint8"),
+                    "RGB").save(tmp_path / "p.jpg", quality=90)
+    data = (tmp_path / "p.jpg").read_bytes()
+    pad = b"\xff\xe1" + (65000).to_bytes(2, "big") + b"\x00" * 64998
+    (tmp_path / "big.jpg").write_bytes(data[:2] + pad * 30 + data[2:])
+    assert trn._jpeg_unsupported_kind(tmp_path / "big.jpg") is None
+    (tmp_path / "cut.jpg").write_bytes(data[:2] + pad * 30)       # no frame
+    assert trn._jpeg_unsupported_kind(tmp_path / "cut.jpg") is None
+    if shutil.which("magick"):
+        for sf, bad in (("4x1", True), ("3x1", True), ("2x2", False), ("2x1", False),
+                        ("1x2", False), ("1x1", False)):
+            p = tmp_path / f"s{sf}.jpg"
+            subprocess.run(["magick", str(tmp_path / "p.jpg"), "-sampling-factor", sf,
+                            str(p)], check=True, capture_output=True)
+            kind = trn._jpeg_unsupported_kind(p)
+            assert bool(kind) == bad and (not bad or "sampling" in kind), (sf, kind)
+
+
+@needs_tools
+def test_f4_b2_a_print_profile_big_xmp_and_4_1_1_are_not_supported_and_sent(tmp_path):
+    """The transcoder's default route, --on-imperfect complete: a CMYK JPEG
+    with 2.5 MB before its frame header (a real print profile when this PC
+    has one), an arithmetic JPEG behind 1.3 MB of XMP, a 4:1:1 JPEG: each
+    "unsupported" and sent."""
+    from PIL import Image
+    root = tmp_path / HOSTILE
+    src = root / "_EXPORT" / "JPEG"
+    src.mkdir(parents=True)
+    a = np.random.default_rng(1).integers(0, 255, (32, 48, 4)).astype("uint8")
+    prof = Path(r"C:\Windows\System32\spool\drivers\color\ISOcoated_v2_eci.icc")
+    names = ["cmyk big [1].jpg"]
+    if prof.is_file():
+        Image.fromarray(a, "CMYK").save(src / "cmyk big [1].jpg", quality=90,
+                                         icc_profile=prof.read_bytes())
+    else:
+        _big_app2_cmyk(src / "cmyk big [1].jpg", 5 << 19)
+    if shutil.which("magick"):
+        arith = _arith_jpeg(tmp_path / "arith.jpg", tmp_path)
+        data = arith.read_bytes()
+        pad = b"".join(b"\xff\xe1" + (65000).to_bytes(2, "big")
+                       + b"http://ns.adobe.com/xmp/extension/\x00" + b" " * (65000 - 37)
+                       for _ in range(20))
+        (src / "arith xmp 50%.jpg").write_bytes(data[:2] + pad + data[2:])
+        Image.fromarray(a[..., :3], "RGB").save(tmp_path / "plain.jpg", quality=90)
+        subprocess.run(["magick", str(tmp_path / "plain.jpg"), "-sampling-factor", "4x1",
+                        str(src / "s411 [1].jpg")], check=True, capture_output=True)
+        names += ["arith xmp 50%.jpg", "s411 [1].jpg"]
+    rc, text = _run(tmp_path, "jxl_jpeg_transcoder.py", root, "--mode", "6",
+                    "--on-imperfect", "complete", "--summary-json")
+    by = {Path(e["file"]).name: e for e in _summary(text)["not_perfect"]}
+    for n in names:
+        assert by[n]["class"] == "unsupported", (n, by.get(n), text[-3000:])
+        assert (root / "_EXPORT" / "JXL_jpeg" / n).exists(), n
+
+
+@needs_tools
+def test_f4_a_moved_original_never_ends_a_later_deleting_run_in_exit_1(tmp_path):
+    """Found in fix pass 4: a deleting `complete` run MOVES a layered TIFF
+    beside its JXL; every later deleting run then refused it (the overwrite
+    guard: its JXL names the old place) and ended in exit 1. It is left out
+    with a WARNING that names its JXL, and never changed."""
+    root = tmp_path / HOSTILE
+    sub = root / "_EXPORT" / "TIFF16"
+    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    h = _md5(sub / NAME)
+    base = [root, "--mode", "6", "--on-imperfect", "complete", *_DEL, "--summary-json"]
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base)
+    moved = root / "_EXPORT" / "16B_JXL" / NAME
+    assert rc == 0 and moved.exists() and not (sub / NAME).exists(), text[-3000:]
+    for _ in range(2):
+        rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--sync")
+        assert rc == 0 and "REFUSING" not in text, text[-3000:]
+        assert "was made from it" in text and _md5(moved) == h

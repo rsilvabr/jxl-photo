@@ -2700,41 +2700,81 @@ def _note_encode_failure(src_path, exc, output) -> None:
 
 def _jpeg_unsupported_kind(path):
     """What makes a sound JPEG one cjxl cannot read, from its own header: its
-    frame is arithmetic-coded (SOF9-11, SOF13-15) or has four components
-    (CMYK/YCCK, also an Adobe APP14 with transform 2); None otherwise or when
-    it cannot be read -- pure but for the read."""
+    frame is arithmetic-coded (SOF9-11, SOF13-15), has four components
+    (CMYK/YCCK, also an Adobe APP14 with transform 2), or a chroma sampling
+    libjxl cannot rebuild (each component's factors must divide the largest
+    by 1 or 2: 4:1:1 cannot); None otherwise or when it cannot be read --
+    pure but for the read.
+
+    Round 127 fix pass 4 (B2 of its check): the markers are walked segment
+    by segment to the frame header, each skipped by its length, bounded only
+    by the file (a CMYK JPEG holds its print profile, 1.8 or 2.7 MB of APP2,
+    and a Photoshop XMP can pass 1 MiB, before its frame header: reading the
+    first MiB only called them "the environment")."""
     try:
         with open(path, "rb") as f:
-            data = f.read(1 << 20)
+            total = os.fstat(f.fileno()).st_size
+            if f.read(2) != b"\xff\xd8":
+                return None
+            adobe_ycck = False
+            while f.tell() + 4 <= total:
+                head = f.read(2)
+                if len(head) < 2 or head[0] != 0xFF:
+                    return None
+                m = head[1]
+                if m == 0xFF:
+                    f.seek(-1, 1)               # a fill byte
+                    continue
+                if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+                    continue                    # no length
+                if m in (0xD9, 0xDA):
+                    return None                 # EOI or a scan before any frame
+                raw = f.read(2)
+                if len(raw) < 2:
+                    return None
+                ln = int.from_bytes(raw, "big")
+                if ln < 2 or f.tell() + ln - 2 > total:
+                    return None
+                if m == 0xEE:
+                    seg = f.read(min(ln - 2, 16))
+                    if seg[:5] == b"Adobe" and len(seg) >= 12 and seg[11] == 2:
+                        adobe_ycck = True
+                    f.seek(ln - 2 - len(seg), 1)
+                    continue
+                if m in (0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    return "an arithmetic-coded JPEG"
+                if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                    seg = f.read(ln - 2)
+                    if len(seg) < 6:
+                        return None
+                    n = seg[5]
+                    if n == 4:
+                        return "a CMYK or YCCK JPEG" if not adobe_ycck else "a YCCK JPEG"
+                    return _jpeg_sampling_unsupported(seg, n)
+                f.seek(ln - 2, 1)
     except OSError:
         return None
-    if data[:2] != b"\xff\xd8":
+    return None
+
+
+def _jpeg_sampling_unsupported(seg, n):
+    """A frame header's (SOFn payload) chroma sampling libjxl cannot rebuild,
+    as words, or None. libjxl takes a colour JPEG only when the largest
+    horizontal and vertical factors are each 1 or 2 times every component's
+    (4:4:4, 4:2:2, 4:2:0, 4:4:0); 4:1:1 (4x1 against 1x1) and the like it
+    refuses (cjxl 0.13: "JxlEncoderProcessOutput failed"). A grey JPEG has
+    no chroma to subsample."""
+    if n < 2 or len(seg) < 6 + 3 * n:
         return None
-    i, n = 2, len(data)
-    adobe_ycck = False
-    while i + 4 <= n:
-        if data[i] != 0xFF:
-            return None
-        m = data[i + 1]
-        if m == 0xFF:
-            i += 1
-            continue
-        if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
-            i += 2
-            continue
-        if m in (0xD9, 0xDA):
-            return None
-        ln = int.from_bytes(data[i + 2:i + 4], "big")
-        seg = data[i + 4:i + 2 + ln]
-        if m == 0xEE and seg[:5] == b"Adobe" and len(seg) >= 12 and seg[11] == 2:
-            adobe_ycck = True
-        if m in (0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
-            return "an arithmetic-coded JPEG"
-        if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
-            if len(seg) >= 6 and seg[5] == 4:
-                return "a CMYK or YCCK JPEG" if not adobe_ycck else "a YCCK JPEG"
-            return None
-        i += 2 + ln
+    hs = [seg[6 + 3 * i + 1] >> 4 for i in range(n)]
+    vs = [seg[6 + 3 * i + 1] & 15 for i in range(n)]
+    if not all(hs) or not all(vs):
+        return None
+    for fs in (hs, vs):
+        top = max(fs)
+        if any(top % f or top // f not in (1, 2) for f in fs):
+            return (f"a JPEG with {':'.join(f'{h}x{v}' for h, v in zip(hs, vs))} "
+                    f"chroma sampling")
     return None
 def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, **k)
 def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)

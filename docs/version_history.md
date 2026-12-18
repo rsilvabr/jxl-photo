@@ -247,6 +247,22 @@ its `xmpMM:History`. Round 127 (#1043–#1046):
   and where it is raised; the encoder's metadata gate gives its class with
   its verdict; a source that cannot be read is the environment, never
   "damaged".
+- After the check of fix pass 3 (#1067–#1075): the record of sent originals
+  keeps no verdict -- what a recorded file is, is decided at every run from
+  its line and the files as they are then, so no later run ends in exit 1
+  after a deleting run was killed past its gate, and a photo given the
+  copy's bytes back makes the copy its copy again; a recorded original whose photo
+  is gone is left out with a WARNING while a JXL of that photo is there
+  (never "delete it"; an original a deleting run moved beside its JXL no
+  longer ends every later deleting run in exit 1), and is a photo of the
+  run when there is none; a CMYK,
+  arithmetic-coded or 4:1:1 JPEG is "not supported" wherever its frame
+  header lies (a print profile of 2 MB before it); an older original is in
+  its folder's list file; the wizard's plan needs the recorded photo; the
+  record names its photo relative to its folder, is never written over
+  another program's file of that name, and two runs at once into one folder
+  take turns; a version put back from a backup is "another version", never
+  "an older original".
 
 ## v2.31.2-dev2
 
