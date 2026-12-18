@@ -45,7 +45,7 @@ What goes into the file: distance, effort, bit depth. A master's distance is cho
 
 | Setting | Flag | Scripts | Default | What it does | Where | More |
 |---|---|---|---|---|---|---|
-| `CJXL_DISTANCE` | `--distance` | E | `0.1` | Quality of a master: 0 is lossless, 0.1 near-lossless, higher is smaller and lossier | overlay | [which distance](guide_archive_tiffs.md#which-distance) |
+| `CJXL_DISTANCE` | `--distance` | E | `0.1` | Quality of a master: 0 is lossless, 0.1 near-lossless, higher is smaller and lossier. A lossy distance below the cjxl's floor encodes as the floor (libjxl 0.12 and 0.13: 0.05; 0.11: 0.01; another version: not tested, judged as 0.05) | overlay | [which distance](guide_archive_tiffs.md#which-distance) |
 | `CJXL_DISTANCE` | `--distance` | R | `1.0` | Distance of the recompressed copy (0 to 25): the recompressor exists to make smaller copies | overlay | [recompress an archive smaller](guide_copies.md#recompress-an-archive-smaller) |
 | — | `--distance` | T | `1.0` | Distance of a lossy JPEG or PNG to JXL encode (0 is lossless) | flag | [lossy instead](guide_jpeg_archive.md#lossy-instead) |
 | `CJXL_EFFORT` | `--effort` | E T R | `7` | Compression effort, 1 to 10: file size and time, not quality | overlay · speed | [effort 7 or 9](file_sizes.md#effort-7-or-9) |

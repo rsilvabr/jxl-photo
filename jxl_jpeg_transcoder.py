@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev1"
+TOOLKIT_VERSION = "2.31.2-dev2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -925,6 +925,14 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # counted for the summary line. Run state, cleared per run.
 _METADATA_LEFT_OUT = {}
 _METADATA_LEFT_OUT_FILES = set()
+# Round 126: the list of every source that did not become a perfect output
+# (_note_not_perfect, common): its entries, the (source -> output) pairs this
+# run planned, and the entries of the run that ended (a serve answer). Run
+# state, in _SERVE_FILE_CACHES.
+_NOT_PERFECT = {}
+_NOT_PERFECT_HANDLED = {}
+_NOT_PERFECT_LAST = []
+_NOT_PERFECT_WHAT = "output"
 _METADATA_UNEXPECTED_FILES = set()
 # Round 124 (round 121's N-3): the outputs whose XMP ExifTool copied BY NAME
 # (the block refused, unreadable back, too large, or not editable): their
@@ -937,7 +945,9 @@ _XMP_BY_NAME = set()
 # NoMandatory): said per file, the source kept ("if_exif_by_tag").
 _EXIF_BY_TAG = set()
 _SERVE_LOG = None
-_SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
+_SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
+                      "_PIXEL_VERDICTS",                       # round 126: per run
+                      "_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
                       "_planned_outputs", "_JXLINFO_NOTES",     # notes once per JOB (#711)
                       "_ORIGIN_UNREAD", "_EDITED_REPLACED", "_AUTO_OUTPUT_OVERRIDE",
                       "_planned_source_ids",                    # A-017: per run
@@ -1388,6 +1398,9 @@ def _copied_token_cleanup(skind: str, dst_path: Path) -> list:
         # Round 123 (U-16): a PNG's chunks go back as chunks
         # (_restore_png_chunks), never as tokens into an export.
         _drop += _PNG_CHUNK_TOKEN_PREFIXES
+        # Round 126: what the master left out of ITS source describes the
+        # master; an export is not that source's archive.
+        _drop += (LEFTOUT_PREFIX,)
     strip = ["-XMP-dc:Relation-=" + _argfile_safe(t)
              for t in dict.fromkeys(_toks)
              if t.startswith(_drop)]
@@ -1494,7 +1507,8 @@ def _write_converted_metadata(src_path: Path, write_path: Path,
                                         effort)[0])   # round 125: as cjxl encodes it
     tokens = (["-XMP-dc:Relation+=" + codesum] + _iptc_token_lines(src_path, skind)
               + _icc_token_lines(src_path, skind, write_path)
-              + _png_chunk_token_lines(src_path, skind))               # U-16
+              + _png_chunk_token_lines(src_path, skind)                # U-16
+              + _leftout_token_lines(src_path))                       # round 126
     _copy_metadata(
         src_path, write_path,
         before_final=lambda: _iptc_fill_into_xmp(src_path, write_path),     # A-035
@@ -2170,6 +2184,9 @@ def emit_summary_json(enabled):
     _log_edited_replaced("exports")
     _log_codesum_none()
     _log_metadata_summary()
+    # Round 126: the list of every source that is not a perfect output.
+    _np = _finish_not_perfect(_run_summary["failures"], dry_run=_run_summary["dry_run"],
+                              summary=enabled)
     if not enabled:
         _log_failure_recap(_run_summary["failures"])
         return
@@ -2177,6 +2194,7 @@ def emit_summary_json(enabled):
     payload = dict(_run_summary)
     payload["script"] = Path(__file__).stem
     payload.update(_metadata_summary_keys())
+    payload.update(_np)
     payload["failures"] = [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]]
     payload["failures_truncated"] = len(failures) > SUMMARY_MAX_FAILURES
     try:
@@ -2593,6 +2611,23 @@ def _metadata_judge(*a, **k): return _common._metadata_judge(_G, *a, **k)
 def _metadata_keep_reason(*a, **k): return _common._metadata_keep_reason(_G, *a, **k)
 def _log_metadata_summary(*a, **k): return _common._log_metadata_summary(_G, *a, **k)
 def _metadata_summary_keys(*a, **k): return _common._metadata_summary_keys(_G, *a, **k)
+# Round 126: the list of imperfect outputs (one copy each, common).
+NP_PICTURE, NP_METADATA, NP_UNEXPECTED = (_common.NP_PICTURE, _common.NP_METADATA,
+                                          _common.NP_UNEXPECTED)
+NP_PIXELS, NP_DAMAGED, NP_UNSUPPORTED = (_common.NP_PIXELS, _common.NP_DAMAGED,
+                                         _common.NP_UNSUPPORTED)
+NP_ENVIRONMENT, NP_SAFETY, NP_POLICY = (_common.NP_ENVIRONMENT, _common.NP_SAFETY,
+                                        _common.NP_POLICY)
+LEFTOUT_PREFIX = _common.LEFTOUT_PREFIX
+NOT_PERFECT_FILE = _common.NOT_PERFECT_FILE
+_leftout_token = _common._leftout_token
+def _note_not_perfect(*a, **k): return _common._note_not_perfect(_G, *a, **k)
+def _note_handled(*a, **k): return _common._note_handled(_G, *a, **k)
+def _note_kept(*a, **k): return _common._note_kept(_G, *a, **k)
+def _note_kept_line(*a, **k): return _common._note_kept_line(_G, *a, **k)
+def _set_failed_output_aside(*a, **k): return _common._set_failed_output_aside(_G, *a, **k)
+def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
+def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
@@ -3217,6 +3252,7 @@ def _existing_output_or_error(src_path: Path, final_path: Path):
 
 def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path, 
                          reconvert_val: bool, effort: int, smart: bool) -> tuple:
+    _note_handled([(src_path, final_path)])         # round 126: the list's folder
     # The pool submits every task up front, so a run that has given up cannot
     # stop scheduling — it stops HERE instead. Queued files return untouched
     # and are reported as "not attempted", never as errors.
@@ -3231,6 +3267,7 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
             logger.info(f"[{n}/{total}] SKIP (up to date) | {src_path.name}")
         else:
             logger.info(f"[{n}/{total}] SKIP (exists) | {src_path.name}")
+        _note_existing_leftout(src_path, final_path)        # round 126
         return (str(src_path), "skipped", str(final_path), None)
     
     overwritten, _unreadable = _existing_output_or_error(src_path, final_path)
@@ -3384,6 +3421,7 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
 
 def decode_one_transcode(jxl_path: Path, write_path: Path, final_path: Path,
                          verify: bool, reconvert_val: bool, smart: bool) -> tuple:
+    _note_handled([(jxl_path, final_path)])         # round 126: the list's folder
     # The pool submits every task up front, so a run that has given up cannot
     # stop scheduling — it stops HERE instead. Queued files return untouched
     # and are reported as "not attempted", never as errors.
@@ -4602,6 +4640,7 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
             # #702 (review S2): no source is deleted after a Ctrl+C.
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (interrupted with Ctrl+C) | {Path(result[0]).name}")
+            _note_kept_line(result[0], f" KEEP (interrupted with Ctrl+C) | {Path(result[0]).name}")
             continue
         src_path, final_file = src_map.get(result[0], (None, None))
         if src_path is None or _path_state(final_file) != _PATH_PRESENT:
@@ -4612,12 +4651,15 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
             logger.warning(
                 f" KEEP (final output missing) | "
                 f"{src_path.name if src_path is not None else result[0]}")
+            _note_kept_line(result[0], f" KEEP (final output missing) | "
+                f"{src_path.name if src_path is not None else result[0]}")
             continue
         _src_state = _path_state(src_path)
         if _src_state == _PATH_UNREADABLE:
             # Round 122 (U-31): a source that cannot be looked at is not gone.
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (the source cannot be looked at) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (the source cannot be looked at) | {src_path.name}")
             continue
         if _src_state == _PATH_ABSENT:
             # #619: nothing left to delete. Said as such — it used to
@@ -4636,6 +4678,7 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                 and os.path.normcase(str(final_file)) not in moved_finals):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (output never left staging) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (output never left staging) | {src_path.name}")
             continue
         if was_skipped:
             # This run wrote nothing, so there is no src_md5 from it — but
@@ -4667,6 +4710,8 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                     logger.warning(
                         f" KEEP (already archived, but no checksum to prove it came "
                         f"from this file) | {src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (already archived, but no checksum to prove it came "
+                        f"from this file) | {src_path.name}")
                     continue
                 if decode:
                     # #581, then T1 (rc7): without its checksum line nothing
@@ -4677,6 +4722,8 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                     _delete_stats["kept"] += 1
                     logger.warning(
                         f" KEEP (already recovered, but no checksums.md5 line proves "
+                        f"the JPEG here is the original) | {src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (already recovered, but no checksums.md5 line proves "
                         f"the JPEG here is the original) | {src_path.name}")
                     continue
                 else:
@@ -4693,11 +4740,15 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                     logger.warning(
                         f" KEEP (checksum could not be verified: {e}) | "
                         f"{src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (checksum could not be verified: {e}) | "
+                        f"{src_path.name}")
                     continue
                 if actual != stored:
                     _delete_stats["kept"] += 1
                     logger.warning(
                         f" KEEP (already-archived output does NOT match this source: "
+                        f"checksum mismatch) | {src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (already-archived output does NOT match this source: "
                         f"checksum mismatch) | {src_path.name}")
                     continue
                 if decode and not _jxl_binds_to_archived_jpeg(src_path, final_file, stored):
@@ -4711,12 +4762,16 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                         f" KEEP (archived JPEG matches, but this JXL is NOT the "
                         f"file it was recovered from — swapped or replaced "
                         f"same-named JXL) | {src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (archived JPEG matches, but this JXL is NOT the "
+                        f"file it was recovered from — swapped or replaced "
+                        f"same-named JXL) | {src_path.name}")
                     continue
                 logger.debug(f" provenance OK (MD5) | {src_path.name}")
         elif STORE_MD5 and DELETE_SOURCE_REQUIRE_MD5 and not decode:
             if src_md5 is None or read_md5_db(final_file) is None:
                 _delete_stats["kept"] += 1
                 logger.warning(f" KEEP (MD5 not confirmed) | {src_path.name}")
+                _note_kept_line(result[0], f" KEEP (MD5 not confirmed) | {src_path.name}")
                 continue
         if not decode:
             # Encode direction: structural validity is not enough — the
@@ -4731,10 +4786,14 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                     logger.warning(f" KEEP (the output could not be read to check its "
                                    f"jbrd box: cannot tell whether the JPEG is "
                                    f"recoverable) | {src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (the output could not be read to check its "
+                                   f"jbrd box: cannot tell whether the JPEG is "
+                                   f"recoverable) | {src_path.name}")
                     continue
                 if not _jb:
                     _delete_stats["kept"] += 1
                     logger.warning(f" KEEP (output has no jbrd box; JPEG not recoverable) | {src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (output has no jbrd box; JPEG not recoverable) | {src_path.name}")
                     continue
                 # THE real gate: a jbrd JXL can pass every check above and
                 # still fail djxl --reconstruct_jpeg — e.g. v2.0.0-v2.0.3
@@ -4751,10 +4810,15 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                             f"this JPEG: this JXL is damaged or is the archive of "
                             f"another JPEG; --repair-jbrd only fixes markers "
                             f"written by v2.0.0-v2.0.3) | {src_path.name}")
+                        _note_kept_line(result[0], f" KEEP (djxl --reconstruct_jpeg does not reproduce "
+                            f"this JPEG: this JXL is damaged or is the archive of "
+                            f"another JPEG; --repair-jbrd only fixes markers "
+                            f"written by v2.0.0-v2.0.3) | {src_path.name}")
                         continue
                 else:
                     _delete_stats["kept"] += 1
                     logger.warning(f" KEEP (djxl<0.12: bit-exact recovery cannot be verified) | {src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (djxl<0.12: bit-exact recovery cannot be verified) | {src_path.name}")
                     continue
         if decode and not was_skipped and str(src_path) in _auto_repaired:
             # The JPEG came from a repaired COPY, not from this JXL: the
@@ -4764,6 +4828,8 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
             # Fail closed.
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (decoded from an auto-repaired copy; heal the "
+                           f"archive with --repair-jbrd before --delete-source) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (decoded from an auto-repaired copy; heal the "
                            f"archive with --repair-jbrd before --delete-source) | {src_path.name}")
             continue
         if decode and not was_skipped and not result[3]:
@@ -4785,23 +4851,28 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
                              "original — djxl 0.11/0.12 can rebuild another JPEG with "
                              "exit 0; delete the JXL by hand once you have checked it")
             logger.warning(f" KEEP ({_why_kept}) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP ({_why_kept}) | {src_path.name}")
             continue
         if not _verify_file_integrity(final_file):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (output failed integrity check) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (output failed integrity check) | {src_path.name}")
             continue
         if not _flush_to_disk(final_file):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (output could not be flushed to disk) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (output could not be flushed to disk) | {src_path.name}")
             continue
         if _source_changed_since_read(src_path):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (source changed since this run read it (edited or re-exported during the run?) — the version on disk now may not be the one archived; the next run judges it) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (source changed since this run read it (edited or re-exported during the run?) — the version on disk now may not be the one archived; the next run judges it) | {src_path.name}")
             continue
         if _interrupted():
             # Read again right before the delete (#702, review N1).
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (interrupted with Ctrl+C) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (interrupted with Ctrl+C) | {src_path.name}")
             continue
         try:
             src_path.unlink()
@@ -4819,6 +4890,7 @@ def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode
             # open viewer) — warn and continue instead of killing the batch.
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (could not delete source) | {src_path.name}: {e}")
+            _note_kept_line(result[0], f" KEEP (could not delete source) | {src_path.name}: {e}")
     if deleted:
         _sk = f" ({deleted_skipped} already archived)" if deleted_skipped else ""
         logger.info(f" -> Deleted {deleted} source file(s){_sk}")
@@ -5968,6 +6040,7 @@ def resolve_output_convert(src_path: Path, mode: int, output_name: str, suffix: 
 def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path, 
                   effort: int, distance: float, reconvert_val: bool, smart: bool) -> tuple:
     """Convert any image (JPEG/PNG) to JXL."""
+    _note_handled([(src_path, final_path)])         # round 126: the list's folder
     # The pool submits every task up front, so a run that has given up cannot
     # stop scheduling — it stops HERE instead. Queued files return untouched
     # and are reported as "not attempted", never as errors.
@@ -5982,6 +6055,7 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             logger.info(f"[{n}/{total}] SKIP (up to date) | {src_path.name}")
         else:
             logger.info(f"[{n}/{total}] SKIP (exists) | {src_path.name}")
+        _note_existing_leftout(src_path, final_path)        # round 126
         return (str(src_path), "skipped", str(final_path), None)
     
     overwritten, _unreadable = _existing_output_or_error(src_path, final_path)
@@ -6145,6 +6219,31 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             _metadata_check(src_path, write_path,
                             "jpeg->jxl" if is_jpeg_input else "png->jxl",
                             name=final_path.name)
+            # Round 126 (the owner's decisions 5 and 6): the pixels of a
+            # pixel encode are compared with its source in EVERY run, not
+            # only inside the delete gate (N-15: a JXL below the PSNR floor
+            # was written with "OK"). One that is not the picture never
+            # takes its final name: it is set aside as
+            # <name>_jxlphoto-error.jxl, the file's error, and the next run
+            # converts the source again -- the encoder's #701. One that
+            # cannot be compared (a lossy ICC profile, a CMYK JPEG, no
+            # numpy) is said and listed, never an error. The verdict is
+            # remembered for this run's delete gate (_pixel_verdict).
+            _px_why = _converted_pixels_keep_reason(src_path, write_path, any_name=True)
+            if _px_why and _px_why.startswith(_NOT_THE_PICTURE.split("{")[0]):
+                _where = _set_failed_output_aside(write_path, final=final_path)
+                output_dirty = False
+                _note_not_perfect(src_path, NP_PIXELS, _px_why[len("KEEP ("):-1],
+                                  output=final_path, action=f"source kept; {_where}")
+                raise RuntimeError(
+                    f"the pixel check failed ({_px_why[len('KEEP ('):-1]}): the source is "
+                    f"kept, {_where}, and the next run converts it again")
+            _remember_pixel_verdict(src_path, write_path, final_path, _px_why)
+            if _px_why:
+                _px_said = _px_why[len("KEEP ("):-1] if _px_why.startswith("KEEP (") else _px_why
+                logger.warning(f"  >Pixels not compared | {final_path.name} | {_px_said}")
+                _note_not_perfect(src_path, NP_PIXELS, _px_said, output=final_path,
+                                  action="output written; its pixels were not compared")
         jbrd_lines = bool(STORE_MD5 and src_md5 and _jb_final)
         if jbrd_lines:
             # Hashed AFTER reorder_jxl_boxes + the integrity check, so it is
@@ -6171,9 +6270,9 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         if _pixel_reencode:
             # Round 116 (checker N-2): ONE line per JPEG, whatever it holds
             # (gain map, data after the picture, header segments).
-            _note_jpeg_left_out(src_path)
+            _note_jpeg_left_out(src_path, final_path)
         elif not _jb_written:
-            _note_png_chunks_left_out(src_path)     # round 116 (U-16)
+            _note_png_chunks_left_out(src_path, final_path)     # round 116 (U-16)
         # result[4] carries the JXL self-hash so process_group_convert can
         # file it next to the source hash at the destination (staging runs).
         return (str(src_path), "reconvert" if overwritten else "ok", str(final_path),
@@ -8036,7 +8135,98 @@ def _png_chunks_keep_reason(src_path: Path, final_file: Path):
     return None
 
 
-def _note_png_chunks_left_out(src_path: Path) -> None:
+def _leftout_slug(item) -> str:
+    """The short words of a left-out item for its jxlphoto-leftout mark: the
+    text before its first '(' or ':' ("COM comment (36 bytes)" -> com-comment)."""
+    return re.split(r"[(:;,]", str(item), maxsplit=1)[0].strip() or "content"
+
+
+def _converted_leftout(src_path: Path) -> list:
+    """Round 126: [(kind, what)] of what a pixel encode of this JPEG or PNG
+    does not carry into its JXL -- kind "picture" (an HDR gain map, the data
+    after the picture: a Motion Photo's video, more images) or "metadata"
+    (header segments, PNG chunks) -- for the jxlphoto-leftout mark and the
+    run's list. The same readers as _note_jpeg_left_out and
+    _note_png_chunks_left_out; a read that fails gives nothing here (the
+    notes say it, and the gates keep such a source)."""
+    out = []
+    try:
+        is_jpeg = _is_jpeg_file(src_path)
+    except OSError:
+        return out
+    if is_jpeg:
+        try:
+            gm = _jpeg_gain_map(src_path)
+        except OSError:
+            gm = None
+        if gm:
+            out.append(("picture", f"HDR gain map ({gm})"))
+        try:
+            tail = _jpeg_trailer_reason(src_path)
+        except OSError:
+            tail = None
+        if tail:
+            out.append(("picture", tail))
+        try:
+            segs = _jpeg_left_out(src_path)
+        except (OSError, RuntimeError, struct.error, IndexError):
+            segs = []
+        if tail:
+            segs = [x for x in segs if not x.startswith("APP2 MPF index")]
+        out += [("metadata", x) for x in segs]
+        return out
+    try:
+        with open(src_path, "rb") as f:
+            if f.read(8) != _PNG_SIGNATURE:
+                return out
+        out += [("metadata", x) for x in (_png_left_out(src_path) or [])]
+    except (OSError, RuntimeError, struct.error):
+        pass
+    return out
+
+
+def _leftout_token_lines(src_path: Path) -> list:
+    """The jxlphoto-leftout tokens of a lossy JPEG/PNG -> JXL (round 126),
+    as -XMP-dc:Relation+= lines of _write_converted_metadata's last command:
+    "picture" for a gain map or what follows the picture, "metadata" for a
+    segment or chunk. Never into a jbrd archive (the caller's rule)."""
+    toks = []
+    for kind, what in _converted_leftout(src_path):
+        if kind == "picture":
+            slug = ("gain-map" if what.startswith("HDR gain map")
+                    else "motion-photo" if "motion photo" in what.lower()
+                    else "data-after-picture")
+        else:
+            slug = _leftout_slug(what)
+        tok = _leftout_token(kind, slug)
+        if tok not in toks:
+            toks.append(tok)
+    return ["-XMP-dc:Relation+=" + t for t in toks]
+
+
+def _note_existing_leftout(src_path: Path, output: Path) -> None:
+    """Round 126: an output this run skips (up to date, or there already)
+    whose jxlphoto-leftout marks say it did not carry everything stays on
+    the run's list (the --sync that forgot, measured on v2.31.1). Read in
+    Python from its plain XMP box (_xmp_leftout_marks: one open, no
+    ExifTool); a JXL that cannot be read, or whose XMP is compressed, is
+    not listed (cannot tell)."""
+    if Path(output).suffix.lower() not in JXL_EXTS:
+        return
+    for cls, what in _common._leftout_entries(_common._xmp_leftout_marks(output) or ()):
+        _note_not_perfect(src_path, cls, f"{what} (its existing JXL carries the mark)",
+                          output=output, action="up to date; source kept")
+
+
+def _note_converted_leftout(src_path: Path, output) -> None:
+    """Round 126: the run's list entries (class B or A) of what this JPEG or
+    PNG's JXL does not carry (_converted_leftout)."""
+    for kind, what in _converted_leftout(src_path):
+        _note_not_perfect(src_path, NP_PICTURE if kind == "picture" else NP_METADATA,
+                          what, output=output, action="source kept")
+
+
+def _note_png_chunks_left_out(src_path: Path, output=None) -> None:
     """One warning per PNG encoded to a JXL whose chunks did not all reach it
     (round 116, U-16), with or without a delete."""
     try:
@@ -8047,15 +8237,18 @@ def _note_png_chunks_left_out(src_path: Path) -> None:
     except (OSError, RuntimeError, struct.error) as e:
         logger.warning(f"  >Not carried | {src_path.name} | its chunks could not be read "
                        f"({e}): this PNG is never deleted by its conversion")
+        _note_not_perfect(src_path, NP_METADATA, f"its chunks could not be read ({e})",
+                          output=output, action="source kept")
         return
     if what:
+        _note_converted_leftout(src_path, output)
         logger.warning(f"  >Not carried | {src_path.name} | {'; '.join(what)}: the JXL holds "
                        f"the picture, its EXIF, XMP, colour and up to "
                        f"{_PNG_TOKEN_BUDGET:,} bytes of its other chunks only. This PNG is "
                        f"never deleted by its conversion")
 
 
-def _note_jpeg_left_out(src_path: Path) -> None:
+def _note_jpeg_left_out(src_path: Path, output=None) -> None:
     """ONE warning per JPEG converted by its pixels that holds what the JXL
     does not (round 116, checker N-2): its HDR gain map (#641, said with the
     words "HDR gain map not carried"), the data after its picture (rc8, L3)
@@ -8083,6 +8276,13 @@ def _note_jpeg_left_out(src_path: Path) -> None:
     items += segs
     if not kind and not items:
         return
+    # Round 126: on the run's list (B for the picture, A for the segments; a
+    # check that could not read the file is listed as picture: kept).
+    _note_converted_leftout(src_path, output)
+    for _it in items:
+        if "could not be" in _it:
+            _note_not_perfect(src_path, NP_PICTURE, _it, output=output,
+                              action="source kept")
     if kind:
         head = f"HDR gain map not carried | {src_path.name} | {kind}"
         rest = f"; also {'; '.join(items)}" if items else ""
@@ -8377,7 +8577,7 @@ def _significant_bits_reason(a, b, sbit, src_dtype):
         f"{min(bits)} significant bits the PNG's sBIT gives (off by {worst})")
 
 
-def _converted_pixels_keep_reason(src_path: Path, final_file: Path):
+def _converted_pixels_keep_reason(src_path: Path, final_file: Path, any_name: bool = False):
     """Round 114 (U-07): why a JPEG or PNG whose JXL is a PIXEL encode (no
     jbrd box) must not be deleted, or None. The JXL is decoded (djxl, in the
     source's own colours) and compared with the source decoded by another
@@ -8388,8 +8588,10 @@ def _converted_pixels_keep_reason(src_path: Path, final_file: Path):
     it). Before, the gate read the JXL's boxes only: a JXL of a grey half of
     the picture deleted its JPEG. Anything that prevents the comparison
     keeps the source (no numpy/imagecodecs: the owner's decision D-14; a
-    CMYK JPEG; a JXL djxl decodes to other colours, a lossy ICC blob)."""
-    if final_file is None or final_file.suffix.lower() != ".jxl":
+    CMYK JPEG; a JXL djxl decodes to other colours, a lossy ICC blob).
+    `any_name` (round 126): the JXL is the run's temp of a .jxl output
+    (encode_to_jxl's check before the swap), whatever its own name."""
+    if final_file is None or (final_file.suffix.lower() != ".jxl" and not any_name):
         return None
     if src_path.suffix.lower() in JXL_EXTS:
         return None
@@ -8472,6 +8674,44 @@ def _converted_pixels_keep_reason(src_path: Path, final_file: Path):
     if psnr < VERIFY_LOSSY_MIN_PSNR:
         return _NOT_THE_PICTURE.format(f"{detail} -- " + _BELOW_THE_FLOOR.format(VERIFY_LOSSY_MIN_PSNR))
     return None
+
+
+# Round 126: the pixel verdicts encode_to_jxl reached this run, for the
+# delete gate (_pixel_verdict): (normcase(output), its size and date, the
+# source's path, size and date) -> the reason or None. Run state.
+_PIXEL_VERDICTS = {}
+_PIXEL_VERDICTS_LOCK = threading.Lock()
+
+
+def _pixel_identity(src_path, jxl_path, name=None):
+    """The key of a pixel verdict, or None when a file cannot be stat'ed."""
+    try:
+        a, b = os.stat(jxl_path), os.stat(src_path)
+    except OSError:
+        return None
+    return (os.path.normcase(os.path.abspath(str(name or jxl_path))), a.st_size,
+            a.st_mtime_ns, os.path.normcase(os.path.abspath(str(src_path))), b.st_size,
+            b.st_mtime_ns)
+
+
+def _remember_pixel_verdict(src_path, write_path, final_path, why) -> None:
+    """Remember the check of `write_path` under the name it takes
+    (os.replace keeps its size and date)."""
+    key = _pixel_identity(src_path, write_path, name=final_path)
+    if key is not None:
+        with _PIXEL_VERDICTS_LOCK:
+            _PIXEL_VERDICTS[key] = why
+
+
+def _pixel_verdict(src_path: Path, final_file: Path):
+    """_converted_pixels_keep_reason for the delete gate: the verdict
+    encode_to_jxl reached for these very files this run, else the check."""
+    key = _pixel_identity(src_path, final_file)
+    if key is not None:
+        with _PIXEL_VERDICTS_LOCK:
+            if key in _PIXEL_VERDICTS:
+                return _PIXEL_VERDICTS[key]
+    return _converted_pixels_keep_reason(src_path, final_file)
 
 
 def _exported_png_keep_reason(src_path: Path, final_file: Path):
@@ -9194,7 +9434,7 @@ def _derivative_metadata_args(jxl_path: Path, label: str, size) -> list:
     # codestream; a JPEG/PNG carries none.
     drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, ICC_PROFILE_PREFIX,
             ORIENTATION_PREFIX, TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX, PIXSUM_PREFIX,
-            CODESUM_PREFIX, _common.TAGBOX_PREFIX) + _PNG_CHUNK_TOKEN_PREFIXES
+            CODESUM_PREFIX, _common.TAGBOX_PREFIX, LEFTOUT_PREFIX) + _PNG_CHUNK_TOKEN_PREFIXES
     if _extrasamples_not_alpha(tokens):
         # D3 (rc6): _output_magick_args left that channel (a scanner's IR) out.
         drop = drop + (_common._EXTRASAMPLES_TOKEN,)
@@ -9354,6 +9594,7 @@ def decode_to_image(jxl_path: Path, write_path: Path, final_path: Path,
                     quality: int, fmt: str, bit_depth: int,
                     output_icc: str, use_ram: bool, reconvert_val: bool, smart: bool) -> tuple:
     """Convert JXL to JPEG or PNG."""
+    _note_handled([(jxl_path, final_path)])         # round 126: the list's folder
     # The pool submits every task up front, so a run that has given up cannot
     # stop scheduling — it stops HERE instead. Queued files return untouched
     # and are reported as "not attempted", never as errors.
@@ -10030,7 +10271,7 @@ def cmd_convert(args, from_jxl: bool = True):
     # Real runs warn exactly as before.
     if not args.dry_run:
         _warn_distance_clamp(args.distance, _min_effective_distance("cjxl"),
-                             known=_known_distance_floor("cjxl") is not None)
+                             known=_common._floor_known("cjxl"))
 
     # Determine direction and set defaults
     if from_jxl:
@@ -10339,6 +10580,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
             # #702 (review S2): no source is deleted after a Ctrl+C.
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (interrupted with Ctrl+C) | {Path(result[0]).name}")
+            _note_kept_line(result[0], f" KEEP (interrupted with Ctrl+C) | {Path(result[0]).name}")
             continue
         src_path, final_file = src_map.get(result[0], (None, None))
         if src_path is None:
@@ -10347,12 +10589,14 @@ def _delete_converted_sources(results, pairs, moved_finals):
             # result vanish from the report.
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (final output missing) | {result[0]}")
+            _note_kept_line(result[0], f" KEEP (final output missing) | {result[0]}")
             continue
         _src_state = _path_state(src_path)
         if _src_state == _PATH_UNREADABLE:
             # Round 122 (U-31): a source that cannot be looked at is not gone.
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (the source cannot be looked at) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (the source cannot be looked at) | {src_path.name}")
             continue
         if _src_state == _PATH_ABSENT:
             logger.warning(f" {_SOURCE_GONE} | {src_path.name}")      # #619
@@ -10362,6 +10606,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
             # that is not there or cannot be looked at.
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (final output missing) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (final output missing) | {src_path.name}")
             continue
         # Fail closed on a failed staging move: the file at the final
         # path would be a stale pre-existing one, not this run's output.
@@ -10369,6 +10614,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
                 and os.path.normcase(str(final_file)) not in moved_finals):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (output never left staging) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (output never left staging) | {src_path.name}")
             continue
         try:
             _why_keep = (_lossy_decode_keep_reason(src_path, final_file)
@@ -10396,6 +10642,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
         if _why_keep:
             _delete_stats["kept"] += 1
             logger.warning(f" {_why_keep} | {src_path.name}")
+            _note_kept_line(result[0], f" {_why_keep} | {src_path.name}")
             continue
         # THE real recovery gate, ported from the transcode path (process_
         # group_transcode): structural integrity is not enough when the
@@ -10420,6 +10667,8 @@ def _delete_converted_sources(results, pairs, moved_finals):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (the output could not be read to tell whether it is "
                            f"a lossless JPEG archive) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (the output could not be read to tell whether it is "
+                           f"a lossless JPEG archive) | {src_path.name}")
             continue
         if _jb_out:
             if _tool_at_least("djxl", 0, 12):
@@ -10429,18 +10678,24 @@ def _delete_converted_sources(results, pairs, moved_finals):
                         f" KEEP (djxl --reconstruct_jpeg does not reproduce "
                         f"this JPEG; run --repair-jbrd to fix markers written "
                         f"by v2.0.0+) | {src_path.name}")
+                    _note_kept_line(result[0], f" KEEP (djxl --reconstruct_jpeg does not reproduce "
+                        f"this JPEG; run --repair-jbrd to fix markers written "
+                        f"by v2.0.0+) | {src_path.name}")
                     continue
             else:
                 _delete_stats["kept"] += 1
                 logger.warning(f" KEEP (djxl<0.12: bit-exact recovery cannot be verified) | {src_path.name}")
+                _note_kept_line(result[0], f" KEEP (djxl<0.12: bit-exact recovery cannot be verified) | {src_path.name}")
                 continue
         if final_file is None or not _verify_file_integrity(final_file):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (output failed integrity check) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (output failed integrity check) | {src_path.name}")
             continue
         if not _flush_to_disk(final_file):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (output could not be flushed to disk) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (output could not be flushed to disk) | {src_path.name}")
             continue
         if was_skipped and src_path.suffix.lower() in JXL_EXTS:
             # rc8 (Fable's L2): an export of a JXL that was already there is
@@ -10453,10 +10708,14 @@ def _delete_converted_sources(results, pairs, moved_finals):
             logger.warning(f" KEEP (the existing {final_file.name} was not written by this "
                            f"run: an export may have been edited since — only an export this "
                            f"run writes deletes its master) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (the existing {final_file.name} was not written by this "
+                           f"run: an export may have been edited since — only an export this "
+                           f"run writes deletes its master) | {src_path.name}")
             continue
         if was_skipped and _lossy_skip_unproven(src_path, final_file, _skip_marks):
             _delete_stats["kept"] += 1
             logger.warning(f" {_LOSSY_SKIP_KEEP} | {src_path.name}")
+            _note_kept_line(result[0], f" {_LOSSY_SKIP_KEEP} | {src_path.name}")
             continue
         if was_skipped and not _jb_out:
             # Round 124 (D-5): what the existing JXL carries of its JPEG/PNG,
@@ -10477,6 +10736,8 @@ def _delete_converted_sources(results, pairs, moved_finals):
                 _delete_stats["kept"] += 1
                 logger.warning(f" KEEP (the existing {final_file.name}: metadata "
                                f"{_verdict[0]}: {_verdict[1]}) | {src_path.name}")
+                _note_kept_line(result[0], f" KEEP (the existing {final_file.name}: metadata "
+                               f"{_verdict[0]}: {_verdict[1]}) | {src_path.name}")
                 continue
         # Round 114: the pixels, after every cheaper reason above (a decode of
         # each side costs about a second for 24 MP). A JPEG/PNG's pixel JXL is
@@ -10484,7 +10745,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
         # against its record and its JXL (U-06). Part of the gate's chain of
         # keep reasons: a check that raises keeps its own source.
         try:
-            _why_keep = (_converted_pixels_keep_reason(src_path, final_file)
+            _why_keep = (_pixel_verdict(src_path, final_file)
                          or _exported_png_keep_reason(src_path, final_file))
         except Exception as e:
             _why_keep = f"KEEP (the check itself failed: {type(e).__name__}: {e})"
@@ -10504,15 +10765,18 @@ def _delete_converted_sources(results, pairs, moved_finals):
         if _why_keep:
             _delete_stats["kept"] += 1
             logger.warning(f" {_why_keep} | {src_path.name}")
+            _note_kept_line(result[0], f" {_why_keep} | {src_path.name}")
             continue
         if _source_changed_since_read(src_path):
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (source changed since this run read it (edited or re-exported during the run?) — the version on disk now may not be the one archived; the next run judges it) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (source changed since this run read it (edited or re-exported during the run?) — the version on disk now may not be the one archived; the next run judges it) | {src_path.name}")
             continue
         if _interrupted():
             # Read again right before the delete (#702, review N1).
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (interrupted with Ctrl+C) | {src_path.name}")
+            _note_kept_line(result[0], f" KEEP (interrupted with Ctrl+C) | {src_path.name}")
             continue
         try:
             src_path.unlink()
@@ -10526,6 +10790,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
         except OSError as e:
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP (could not delete source) | {src_path.name}: {e}")
+            _note_kept_line(result[0], f" KEEP (could not delete source) | {src_path.name}: {e}")
     if deleted:
         logger.info(f" -> Deleted {deleted} source file(s)")
 
@@ -10655,7 +10920,7 @@ def cmd_auto(args):
     # probed only on a real run.
     if not args.dry_run:
         _warn_distance_clamp(args.distance, _min_effective_distance("cjxl"),
-                             known=_known_distance_floor("cjxl") is not None)
+                             known=_common._floor_known("cjxl"))
 
     # A stale staging checksums.md5 from a crashed previous run would leak
     # wrong entries into this run's destination folders — start clean. Skipped
@@ -12035,6 +12300,8 @@ def main():
     _RECOVERED_TWIN_PROOFS.clear()      # per run (A-058's proof, R8c)
     _CODESUM_NONE.clear()               # per run (round 115)
     _METADATA_LEFT_OUT.clear()
+    _reset_not_perfect()
+    _PIXEL_VERDICTS.clear()
     _METADATA_LEFT_OUT_FILES.clear()
     _METADATA_UNEXPECTED_FILES.clear()
     _XMP_BY_NAME.clear()

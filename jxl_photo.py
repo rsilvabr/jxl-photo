@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev1"
+TOOLKIT_VERSION = "2.31.2-dev2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -3444,6 +3444,61 @@ def _child_distance_floor() -> Optional[float]:
         return None
 
 
+def _not_perfect_items(entry_reports) -> list:
+    """[(entry index, entry)] of every child's `not_perfect` list (round 126),
+    in the class order of the toolkit's list (_common._NP_CLASSES)."""
+    order = {c: i for i, c in enumerate(_common._NP_CLASSES)}
+    out = []
+    for rep in entry_reports:
+        s = rep.get("summary") or {}
+        for e in s.get("not_perfect") or ():
+            out.append((rep["index"], e))
+    out.sort(key=lambda t: (order.get(t[1].get("class"), len(order)), str(t[0]),
+                            os.path.normcase(t[1].get("file", ""))))
+    return out
+
+
+def _not_perfect_section(lines, rule, entry_reports, cap) -> None:
+    """The summary's NOT A PERFECT OUTPUT section (round 126): per class its
+    title and meaning, and the first `cap` files with their reasons; the
+    combined log holds the whole list."""
+    items = _not_perfect_items(entry_reports)
+    if not items:
+        return
+    truncated = any((r.get("summary") or {}).get("not_perfect_truncated")
+                    for r in entry_reports)
+    lines.append((rule, "dim"))
+    lines.append((f"  NOT A PERFECT OUTPUT ({len(items)}):", "bold yellow"))
+    by_class = {}
+    for idx, e in items:
+        by_class.setdefault(e.get("class"), []).append((idx, e))
+    for cls, group in by_class.items():
+        title, meaning, _retry = _common._NP_CLASSES.get(cls, (cls, "", ""))
+        lines.append((f"  {title} ({len(group)}): {meaning}", "yellow"))
+        for idx, e in group[:cap]:
+            lines.append((f"    [{idx}] {e.get('file')}", "yellow"))
+            if e.get("reason"):
+                lines.append((f"        -> {e.get('reason')}"
+                              + (f" ({e['action']})" if e.get("action") else ""), "yellow"))
+        if len(group) > cap:
+            lines.append((f"    ... and {len(group) - cap} more (full list in the combined log)",
+                          "yellow"))
+    if truncated:
+        lines.append(("    Note: a child capped its list at 200; its log and the "
+                      f"{_common.NOT_PERFECT_FILE} files hold the rest.", "yellow"))
+
+
+def _child_floor_known():
+    """True when the encoder knows the installed cjxl's floor (its version
+    read and measured, round 126), else False; False when the encoder cannot
+    be imported."""
+    try:
+        mod = importlib.import_module('jxl_tiff_encoder')
+        return mod._common._floor_known(mod._get_cjxl_cmd() or "cjxl") is True
+    except Exception:
+        return False
+
+
 def _master_limit_note(workflow) -> Optional[str]:
     """The note printed before the HHMM token of a TIFF → JXL deleting run:
     which classes of TIFF this run encodes above the encoder's
@@ -3489,9 +3544,19 @@ def _master_limit_note(workflow) -> Optional[str]:
             if judged(v) > limit]
     if not over:
         return None
-    below_floor = (f" This cjxl encodes every lossy distance below {floor:g} as {floor:g}: "
-                   f"only distance 0 (lossless) is at or under {limit:g}, or raise "
-                   f"MASTER_MAX_DISTANCE to {floor:g}."
+    # Round 126 (m1, m3 of round 125's fix-pass check): advice that is true
+    # for these classes (one above the floor needs the limit raised AND an
+    # encode at the floor), and a floor that is not known said as such.
+    _above = any(judged(v) > floor for _l, v in (("", d), ("", scan), ("", eight))
+                 if judged(v) > limit) if floor is not None else False
+    _raise = (f"raise MASTER_MAX_DISTANCE to {floor:g} and encode at distance {floor:g}"
+              if _above else f"raise MASTER_MAX_DISTANCE to {floor:g}")
+    _lead = (f"This cjxl encodes every lossy distance below {floor:g} as {floor:g}"
+             if _child_floor_known() is True else
+             f"A lossy distance below {floor:g} is judged as {floor:g} (the floor of this "
+             f"cjxl is not known)")
+    below_floor = (f" {_lead}: only distance 0 (lossless) is at or under {limit:g}, or "
+                   f"{_raise}."
                    if floor is not None and 0 < limit < floor else "")
     return (f"Note: a TIFF encoded above distance {limit:g} is not deleted "
             f"(MASTER_MAX_DISTANCE in jxl_tiff_encoder.py): {', '.join(over)}. "
@@ -10956,8 +11021,10 @@ class InteractiveMenu:
                 _txt += f"  ({_del_arch} already archived)"
             lines.append((_txt, "bold red" if _del else "bold"))
             if _kept:
+                # Round 126: each kept source is named below, with its reason
+                # (NOT A PERFECT OUTPUT), no longer "see the child logs".
                 lines.append((f"  Sources KEPT by a delete gate: {_kept} "
-                              f"(see the child logs for why)", "yellow"))
+                              f"(each one named below)", "yellow"))
             if _refused:
                 lines.append((f"  Refused, output belongs to another source: {_refused}",
                               "yellow"))
@@ -10988,6 +11055,7 @@ class InteractiveMenu:
             if hidden > 0:
                 lines.append((f"    ... and {hidden} more (full list in the combined log)", style))
 
+        _not_perfect_section(lines, rule, entry_reports, self.SUMMARY_SCREEN_FAILURES)
         _file_section("FAILURES", failures, "red")
         if truncated:
             lines.append(("    Note: a child capped its failure list; see its own log for the rest.", "yellow"))
@@ -11035,6 +11103,14 @@ class InteractiveMenu:
                         fh.write(f"\n{title}\n")
                         for entry_idx, p, reason in items:
                             fh.write(f"  [{entry_idx}] {p}\n      -> {reason}\n")
+                # Round 126: the whole list of imperfect outputs, by class.
+                _np_all = _not_perfect_items(entry_reports)
+                if _np_all:
+                    fh.write("\nFULL LIST: NOT A PERFECT OUTPUT\n")
+                    for entry_idx, e in _np_all:
+                        fh.write(f"  [{entry_idx}] {e['class']} | {e['file']}\n"
+                                 f"      -> {e['reason']}"
+                                 + (f" ({e['action']})" if e['action'] else "") + "\n")
             return path
         except OSError as e:
             # A log we could not write must not fail a run whose real work is
@@ -12001,7 +12077,16 @@ class InteractiveMenu:
             "failures": [],
             "unreadable_files": [],
             "failures_truncated": bool(payload.get("failures_truncated")),
+            # Round 126: every source that is not a perfect output, by class.
+            "not_perfect": [],
+            "not_perfect_truncated": bool(payload.get("not_perfect_truncated")),
         }
+        raw_np = payload.get("not_perfect")
+        if isinstance(raw_np, list):
+            clean["not_perfect"] = [
+                {k: str(e.get(k) or "") for k in ("file", "class", "reason", "output",
+                                                    "action")}
+                for e in raw_np if isinstance(e, dict)]
         extras = payload.get("extras")
         if isinstance(extras, dict):
             clean["extras"] = {str(k): int(v) for k, v in extras.items()

@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev1"
+TOOLKIT_VERSION = "2.31.2-dev2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -246,6 +246,14 @@ _UNOPENABLE_NAMES_SAID = set()
 # counted for the summary line. Run state, cleared per run.
 _METADATA_LEFT_OUT = {}
 _METADATA_LEFT_OUT_FILES = set()
+# Round 126: the list of every source that did not become a perfect output
+# (_note_not_perfect, common): its entries, the (source -> output) pairs this
+# run planned, and the entries of the run that ended (a serve answer). Run
+# state, in _SERVE_FILE_CACHES.
+_NOT_PERFECT = {}
+_NOT_PERFECT_HANDLED = {}
+_NOT_PERFECT_LAST = []
+_NOT_PERFECT_WHAT = "JXL"
 _METADATA_UNEXPECTED_FILES = set()
 _CODESUM_NONE = set()
 
@@ -1608,6 +1616,11 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
     """
     _log_codesum_none()
     _log_metadata_summary()
+    # Round 126: the list of every source that is not a perfect output
+    # (the block at the end without --summary-json, the files in the
+    # destination folders, the `not_perfect` key).
+    _np = _finish_not_perfect(failures or (), unreadable or (), dry_run=dry_run,
+                              summary=enabled)
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1626,6 +1639,7 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
         "failures": [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]],
         "failures_truncated": len(failures) > SUMMARY_MAX_FAILURES,
         "unreadable_files": [{"file": f, "reason": r} for f, r in unreadable[:SUMMARY_MAX_FAILURES]],
+        **_np,
         "log": str(log_file),
     }
     try:
@@ -3108,6 +3122,22 @@ def _metadata_judge(*a, **k): return _common._metadata_judge(_G, *a, **k)
 def _metadata_keep_reason(*a, **k): return _common._metadata_keep_reason(_G, *a, **k)
 def _log_metadata_summary(*a, **k): return _common._log_metadata_summary(_G, *a, **k)
 def _metadata_summary_keys(*a, **k): return _common._metadata_summary_keys(_G, *a, **k)
+# Round 126: the list of imperfect outputs (one copy each, common).
+NP_PICTURE, NP_METADATA, NP_UNEXPECTED = (_common.NP_PICTURE, _common.NP_METADATA,
+                                          _common.NP_UNEXPECTED)
+NP_PIXELS, NP_DAMAGED, NP_UNSUPPORTED = (_common.NP_PIXELS, _common.NP_DAMAGED,
+                                         _common.NP_UNSUPPORTED)
+NP_ENVIRONMENT, NP_SAFETY, NP_POLICY = (_common.NP_ENVIRONMENT, _common.NP_SAFETY,
+                                        _common.NP_POLICY)
+LEFTOUT_PREFIX = _common.LEFTOUT_PREFIX
+NOT_PERFECT_FILE = _common.NOT_PERFECT_FILE
+_leftout_token = _common._leftout_token
+def _note_not_perfect(*a, **k): return _common._note_not_perfect(_G, *a, **k)
+def _note_handled(*a, **k): return _common._note_handled(_G, *a, **k)
+def _note_kept(*a, **k): return _common._note_kept(_G, *a, **k)
+def _note_kept_line(*a, **k): return _common._note_kept_line(_G, *a, **k)
+def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
+def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
@@ -4745,6 +4775,8 @@ def process_group(items, workers: int):
             _error_details[src_str] = _CHANGED_IN_PLACE
             logger.error(f"  REPLACE REFUSED, source kept | {final_path.name} | "
                          f"{_CHANGED_IN_PLACE}")
+            _note_not_perfect(final_path, NP_SAFETY, f"  REPLACE REFUSED, source kept | {final_path.name} | "
+                         f"{_CHANGED_IN_PLACE}", action="original kept")
             return
         if _origin_unread_of(it["src"]):
             # rc8 (W3 in place, the review of rc8's fixes): replacing the
@@ -4755,6 +4787,8 @@ def process_group(items, workers: int):
             _error_details[src_str] = _ORIGIN_UNREAD_IN_PLACE
             logger.error(f"  REPLACE REFUSED, source kept | {final_path.name} | "
                          f"{_ORIGIN_UNREAD_IN_PLACE}")
+            _note_not_perfect(final_path, NP_SAFETY, f"  REPLACE REFUSED, source kept | {final_path.name} | "
+                         f"{_ORIGIN_UNREAD_IN_PLACE}", action="original kept")
             return
         # Round 124 (D-5): replacing the source is deleting it -- a re-encode
         # that left out what jxl->jxl cannot carry never takes its place (a
@@ -4765,6 +4799,8 @@ def process_group(items, workers: int):
             results[src_str] = ("skipped", str(final_path))
             logger.warning(f"  REPLACE HELD, source kept | {final_path.name} | the "
                            f"re-encode leaves metadata out: {_meta_why}")
+            _note_not_perfect(final_path, NP_SAFETY, f"  REPLACE HELD, source kept | {final_path.name} | the "
+                           f"re-encode leaves metadata out: {_meta_why}", action="original kept")
             return
         # Round 115: what replaces the only copy names its own codestream.
         _cs_own = _own_codesum_problem(it["write"])
@@ -4778,6 +4814,7 @@ def process_group(items, workers: int):
             results[src_str] = ("error", str(final_path))
             _error_details[src_str] = _cs_own
             logger.error(f"  REPLACE REFUSED, source kept | {final_path.name} | {_cs_own}")
+            _note_not_perfect(final_path, NP_SAFETY, f"  REPLACE REFUSED, source kept | {final_path.name} | {_cs_own}", action="original kept")
             return
         if staging_used:
             # Same .tmp rule as the in-place write temps: if the promotion
@@ -4818,6 +4855,9 @@ def process_group(items, workers: int):
                     logger.error(f"  REPLACE REFUSED, original kept | {final_path.name} | "
                                  f"the copy out of staging is not the verified "
                                  f"re-encode (size/MD5/integrity)")
+                    _note_not_perfect(final_path, NP_SAFETY, f"  REPLACE REFUSED, original kept | {final_path.name} | "
+                                 f"the copy out of staging is not the verified "
+                                 f"re-encode (size/MD5/integrity)", action="original kept")
                     try:
                         dest_tmp.unlink()
                     except OSError:
@@ -4902,6 +4942,7 @@ def process_group(items, workers: int):
                     pass
                 results[str(it["src"])] = ("skipped", str(it["final"]))
                 logger.warning(f" GROUP HELD IN PLACE | {it['src'].name} | {_reason}")
+                _note_not_perfect(it['src'], NP_SAFETY, f" GROUP HELD IN PLACE | {it['src'].name} | {_reason}", action="original kept")
             return
         # Round 124 (D-5): a page whose re-encode left metadata out holds the
         # whole group (all or nothing, as a page that did not convert).
@@ -4916,6 +4957,9 @@ def process_group(items, workers: int):
                     f" GROUP HELD IN PLACE | {it['src'].name} | the re-encode of "
                     f"{_first['src'].name} leaves metadata out ({_why}) — no page of "
                     f"the group was replaced")
+                _note_not_perfect(it['src'], NP_SAFETY, f" GROUP HELD IN PLACE | {it['src'].name} | the re-encode of "
+                    f"{_first['src'].name} leaves metadata out ({_why}) — no page of "
+                    f"the group was replaced", action="original kept")
             return
         # Every page must still be the file this run read BEFORE the first
         # one is replaced: _replace_in_place would refuse only the changed
@@ -4931,12 +4975,17 @@ def process_group(items, workers: int):
                     _error_details[src_str] = _CHANGED_IN_PLACE
                     logger.error(f"  REPLACE REFUSED, source kept | "
                                  f"{it['src'].name} | {_CHANGED_IN_PLACE}")
+                    _note_not_perfect(it['src'], NP_SAFETY, f"  REPLACE REFUSED, source kept | "
+                                 f"{it['src'].name} | {_CHANGED_IN_PLACE}", action="original kept")
                 else:
                     results[src_str] = ("skipped", str(it["final"]))
                     logger.warning(
                         f" GROUP HELD IN PLACE | {it['src'].name} | a sibling page "
                         f"of the same multi-page document changed during the run "
                         f"— no page of the group was replaced")
+                    _note_not_perfect(it['src'], NP_SAFETY, f" GROUP HELD IN PLACE | {it['src'].name} | a sibling page "
+                        f"of the same multi-page document changed during the run "
+                        f"— no page of the group was replaced", action="original kept")
             return
         try:
             _swap_group_in_place(ready)
@@ -4995,6 +5044,10 @@ def process_group(items, workers: int):
                                    f"page of the same multi-page document could not be "
                                    f"replaced ({why_all}) — no page of the group was "
                                    f"replaced")
+                    _note_not_perfect(it2['src'], NP_SAFETY, f" GROUP HELD IN PLACE | {it2['src'].name} | a sibling "
+                                   f"page of the same multi-page document could not be "
+                                   f"replaced ({why_all}) — no page of the group was "
+                                   f"replaced", action="original kept")
 
         # 1) Every re-encode in its destination folder, verified.
         for it in ready:
@@ -5186,6 +5239,7 @@ def process_group(items, workers: int):
                         except RuntimeError as e:
                             # #615: the final path is not what this run planned.
                             logger.error(f"  REPLACE REFUSED | {final_path.name} | {e}")
+                            _note_not_perfect(final_path, NP_SAFETY, f"  REPLACE REFUSED | {final_path.name} | {e}", action="original kept")
                             _error_details[src_str] = str(e)
                             try:
                                 it["write"].unlink()
@@ -5631,6 +5685,9 @@ def _hold_incomplete_in_place_groups(items):
                 f" GROUP HELD IN PLACE | {m['src'].name} | a sibling page of the "
                 f"same multi-page document is not being recompressed — leaving "
                 f"the whole group untouched")
+            _note_not_perfect(m['src'], NP_SAFETY, f" GROUP HELD IN PLACE | {m['src'].name} | a sibling page of the "
+                f"same multi-page document is not being recompressed — leaving "
+                f"the whole group untouched", action="original kept")
 
 
 def _gate_cheap_checks(it, status, final_path, processed_this_run, prov):
@@ -5795,6 +5852,9 @@ def _delete_gate(items, results, promoted, workers=1):
         # marker read failed was treated as a lone group and deleted while the
         # siblings that complete its document could be kept (or vice versa).
         _delete_stats["kept"] += len(deletables)
+        for _it in deletables:
+            _note_kept(_it["src"], NP_ENVIRONMENT, "the group markers of the run could not "
+                       "be read: nothing was deleted")
         logger.error(f"Group markers could not be read for: {_named_unanswered()} — "
                      f"NOTHING will be deleted (fail closed). Fix the exiftool "
                      f"failure and re-run; the outputs are already written.")
@@ -6007,6 +6067,7 @@ def _delete_gate(items, results, promoted, workers=1):
         if not ok:
             _delete_stats["kept"] += 1
             logger.warning(f" KEEP ({reason}) | {src.name}")
+            _note_kept_line(src, f" KEEP ({reason}) | {src.name}")
             return
         try:
             src.unlink()
@@ -6018,6 +6079,7 @@ def _delete_gate(items, results, promoted, workers=1):
         except OSError as e:
             logger.error(f" DELETE FAILED | {src.name} | {e}")
             _delete_stats["kept"] += 1
+            _note_kept(src, NP_ENVIRONMENT, f"could not delete source: {e}")
 
     done = set()
     for _d in decisions:
@@ -6794,7 +6856,7 @@ def _configure_run(parser, args):
     _counter["done"] = 0
     _floor = _min_effective_distance(_get_cjxl_cmd() or "cjxl")
     _warn_distance_clamp(CJXL_DISTANCE, _floor,
-                         known=_known_distance_floor(_get_cjxl_cmd() or "cjxl") is not None)
+                         known=_common._floor_known(_get_cjxl_cmd() or "cjxl"))
 
     if DERIVATIVE:
         # The buffering cjxl actually receives: below 0.12 the flag is dropped.
@@ -7028,6 +7090,7 @@ def main():
     _UNOPENABLE_NAMES_SAID.clear()      # per run (A-098)
     _CODESUM_NONE.clear()               # per run (round 115)
     _METADATA_LEFT_OUT.clear()
+    _reset_not_perfect()
     _METADATA_LEFT_OUT_FILES.clear()
     _METADATA_UNEXPECTED_FILES.clear()
 
@@ -7387,6 +7450,7 @@ def main():
     # a collision whether or not this run happens to write it.
     _planned_outputs.clear()        # run-scoped (#615)
     _promoted_identity.clear()      # run-scoped (#618)
+    _note_handled((it["src"], it["final"]) for it in items)    # round 126
     _abort_on_output_over_a_source(items, _own_unproven)
     _abort_on_duplicate_outputs(
         [(it["src"], it["final"]) for it in items
@@ -7685,6 +7749,11 @@ def main():
             n_policy_skip += 1
             policy_skipped.append(it)
             logger.info(f" SKIP (policy) | {it['src'].name} | {it['reason']}")
+            # Round 126: a destination without its file is on the list; a
+            # source that is its own destination (in place) stays as it is.
+            if os.path.normcase(str(it.get("final"))) != os.path.normcase(str(it["src"])):
+                _note_not_perfect(it["src"], NP_POLICY, it["reason"],
+                                  output=it.get("final"), action="no output (policy)")
             continue
         if it["in_place"]:
             # In-place temps wear a .tmp suffix, never a real .jxl name (the

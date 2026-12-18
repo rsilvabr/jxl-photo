@@ -348,7 +348,9 @@ _DECIDERS = {
     # Round 123 (the checker's N-2/N-3): the shared deciders too.
     "jxl_photo_common.py": ("_capture_output_identity", "_delete_partial_if_written",
                             "_promote_from_staging", "_tagbox_state",
-                            "_tagbox_mark_problem", "_tagbox_carry_problem"),
+                            "_tagbox_mark_problem", "_tagbox_carry_problem",
+                            # Round 126: moved here from the encoder.
+                            "_set_failed_output_aside", "_write_not_perfect_file"),
 }
 
 

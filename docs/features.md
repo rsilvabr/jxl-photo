@@ -76,6 +76,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 - **An interrupted archive is finished** by `--delete-skipped`, which makes every existing output prove itself first. [Finishing an interrupted archive](guide_delete_safely.md#finishing-an-interrupted-archive)
 - **A JXL above distance 0.1 is not an archive:** it is written, and the TIFF is kept. [Above distance 0.1](behavior_and_limitations.md#above-distance-01---delete-source-keeps-the-tiff)
 - **A master that fails its check** is set aside as `<name>_jxlphoto-error.jxl`; the TIFF stays, and the next run encodes it again. [If a check fails](guide_delete_safely.md#if-a-check-fails)
+- **Every photo that did not become a perfect JXL is named**, with its class and reason: at the end of the run, in `--summary-json`, in the wizard's summary, in `jxlphoto_not_perfect.txt` of its folder, and in the JXL itself when part of the source is left out (`jxlphoto-leftout:`). [The list](guide_delete_safely.md#the-list-of-imperfect-outputs)
 
 ## Large libraries
 

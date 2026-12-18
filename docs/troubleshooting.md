@@ -84,7 +84,7 @@ The two are refused together by design. Delete in a run with the guard on.
 
 ## A file was kept
 
-A source that is kept is not an error: the delete gate did not have the proof it needs. The line says `KEEP` or `KEPT` and the reason.
+A source that is kept is not an error: the delete gate did not have the proof it needs. The line says `KEEP` or `KEPT` and the reason. Every kept source is also named again at the end of the run, in the block `Not a perfect JXL (N):` (by class, with its reason), in the file `jxlphoto_not_perfect.txt` of its destination folder, and in the wizard's summary of a folder list. [The list of imperfect outputs](guide_delete_safely.md#the-list-of-imperfect-outputs).
 
 **A TIFF was not deleted after `--delete-source`.**
 The usual reasons: its JXL is above `MASTER_MAX_DISTANCE` (0.1), a page was dropped, the TIFF has layers or a private tag too large to carry, the round-trip check failed, or the TIFF changed during the run. [What each conversion proves, and what is never deleted](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes).
@@ -95,8 +95,8 @@ A JPEG with an HDR gain map, a Motion Photo or data after the picture is kept af
 **A source was kept because its output "leaves metadata out".**
 The metadata check found something the output cannot hold (the line names it; see the next section). The output is written and usable; the source stays so that nothing is lost. Delete it yourself if you do not need what is named.
 
-**"the JXL this run wrote is too far from the picture to replace it".**
-A lossy JXL the transcoder just wrote decodes below its PSNR floor (`VERIFY_LOSSY_MIN_PSNR`, 25 dB): it is not a copy of that picture. The file is an `ERROR` (exit 1), its JPEG or PNG stays, and the JXL is left as it is for a look. A lower `--distance` gives a closer JXL.
+**"the pixel check failed" (transcoder).**
+Every JXL the transcoder encodes from the pixels of a JPEG or PNG is decoded and compared with its source in every run, with or without a delete. One below its PSNR floor (`VERIFY_LOSSY_MIN_PSNR`, 25 dB) or of another brightness is not a copy of that picture: the file is an `ERROR` (exit 1), its JPEG or PNG stays, and the JXL is kept for a look as `<name>_jxlphoto-error.jxl`, never under its final name, so the next run converts the source again. A lower `--distance` gives a closer JXL. A picture that cannot be compared (a CMYK JPEG, a lossy ICC profile) is a warning, `Pixels not compared`, and is listed; its JXL is written.
 
 **A JXL was not deleted after a decode.**
 A JPEG or 8-bit PNG made from a JXL never deletes it; neither does a float, animated or deeper-than-16-bit JXL, a reduced decode (`--depth 8`, `--matrix`, a later page whose maker note could not come back: `jxlphoto-reduced:exif`), or one page of a multi-page TIFF decoded to PNG. [Deleting](behavior_and_limitations.md#deleting).

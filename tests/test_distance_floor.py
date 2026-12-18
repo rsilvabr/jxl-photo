@@ -32,7 +32,9 @@ SCRIPTS = [enc, rec, tr]
     ((0, 13, 1), 0.05),
     ((1, 0, 0), 0.05),
     ((0, 11, 2), 0.01),
-    ((0, 10, 5), 0.01),
+    # Round 126 (the owner's call): only the versions measured have a known
+    # floor; an older or newer one is "not tested", judged at the cautious 0.05.
+    ((0, 10, 5), 0.05),
     (None, 0.05),            # unknown -> current behaviour
 ])
 def test_floor_follows_the_cjxl_version(monkeypatch, mod, version, floor):

@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev1"
+TOOLKIT_VERSION = "2.31.2-dev2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -1422,6 +1422,9 @@ _discarded_real_page_sources = set()
 # flattened image, so --delete-source must keep the TIFF.
 # normcase(str(tiff_path)) -> what it holds.
 _unarchived_content_sources = {}
+# Round 126: normcase(tiff) -> the jxlphoto-leftout tokens its JXL carries
+# (_note_leftout). Run state, cleared with the dict above.
+_LEFTOUT_TOKENS = {}
 # The same TIFFs -> the (group, key) pairs of the metadata check that name
 # what was said not carried ("*" = the whole group): only those losses are
 # the verifier's "reported" for such a TIFF (round 124's check N-5).
@@ -1651,6 +1654,11 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
     """
     _log_codesum_none()
     _log_metadata_summary()
+    # Round 126: the list of every source that is not a perfect output
+    # (the block at the end without --summary-json, the files in the
+    # destination folders, the `not_perfect` key).
+    _np = _finish_not_perfect(failures or (), unreadable or (), dry_run=dry_run,
+                              summary=enabled)
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1669,6 +1677,7 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
         "failures": [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]],
         "failures_truncated": len(failures) > SUMMARY_MAX_FAILURES,
         "unreadable_files": [{"file": f, "reason": r} for f, r in unreadable[:SUMMARY_MAX_FAILURES]],
+        **_np,
         "log": str(log_file),
     }
     try:
@@ -1869,9 +1878,18 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # counted for the summary line. Run state, cleared per run.
 _METADATA_LEFT_OUT = {}
 _METADATA_LEFT_OUT_FILES = set()
+# Round 126: the list of every source that did not become a perfect output
+# (_note_not_perfect, common): its entries, the (source -> output) pairs this
+# run planned, and the entries of the run that ended (a serve answer). Run
+# state, in _SERVE_FILE_CACHES.
+_NOT_PERFECT = {}
+_NOT_PERFECT_HANDLED = {}
+_NOT_PERFECT_LAST = []
+_NOT_PERFECT_WHAT = "JXL"
 _METADATA_UNEXPECTED_FILES = set()
 _SERVE_LOG = None
-_SERVE_FILE_CACHES = ("_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
+_SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
+                      "_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
                       "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES",
                       "_UNOPENABLE_NAMES_SAID",             # A-098: per run
                       "_TIFF_DAMAGE",                       # round 113
@@ -2245,6 +2263,22 @@ def _metadata_judge(*a, **k): return _common._metadata_judge(_G, *a, **k)
 def _metadata_keep_reason(*a, **k): return _common._metadata_keep_reason(_G, *a, **k)
 def _log_metadata_summary(*a, **k): return _common._log_metadata_summary(_G, *a, **k)
 def _metadata_summary_keys(*a, **k): return _common._metadata_summary_keys(_G, *a, **k)
+# Round 126: the list of imperfect outputs (one copy each, common).
+NP_PICTURE, NP_METADATA, NP_UNEXPECTED = (_common.NP_PICTURE, _common.NP_METADATA,
+                                          _common.NP_UNEXPECTED)
+NP_PIXELS, NP_DAMAGED, NP_UNSUPPORTED = (_common.NP_PIXELS, _common.NP_DAMAGED,
+                                         _common.NP_UNSUPPORTED)
+NP_ENVIRONMENT, NP_SAFETY, NP_POLICY = (_common.NP_ENVIRONMENT, _common.NP_SAFETY,
+                                        _common.NP_POLICY)
+LEFTOUT_PREFIX = _common.LEFTOUT_PREFIX
+NOT_PERFECT_FILE = _common.NOT_PERFECT_FILE
+_leftout_token = _common._leftout_token
+def _note_not_perfect(*a, **k): return _common._note_not_perfect(_G, *a, **k)
+def _note_handled(*a, **k): return _common._note_handled(_G, *a, **k)
+def _note_kept(*a, **k): return _common._note_kept(_G, *a, **k)
+def _note_kept_line(*a, **k): return _common._note_kept_line(_G, *a, **k)
+def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
+def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 def _read_creator_and_relation(*a, **k): return _common._read_creator_and_relation(_G, *a, **k)
@@ -3156,6 +3190,9 @@ _INTERNAL_RELATION_PREFIXES = (
     # The decoder's "this TIFF is a reduced decode" (A-003): it describes THAT
     # TIFF, never a master encoded from it.
     "jxlphoto-reduced:",
+    # Round 126: what a JXL left out of its source is found again on every
+    # encode (_note_leftout); a copied one would name another file's loss.
+    _common.LEFTOUT_PREFIX,
     # Round 115: a master's integrity record names ITS codestream; this
     # encode writes the new master's own (build_metadata_injection_args).
     _common.CODESUM_PREFIX,
@@ -3409,10 +3446,12 @@ def _note_exif_left_out(tiff_path, left_out) -> None:
     if not left_out:
         return
     _tags = ", ".join(f"{d} {c}" for d, c, _w in left_out[:6])
-    _record_unarchived(tiff_path, f"EXIF tag(s) the JXL's EXIF cannot hold ({_tags}: "
-                                  f"{left_out[0][2]})",
+    _what = f"EXIF tag(s) the JXL's EXIF cannot hold ({_tags}: {left_out[0][2]})"
+    _record_unarchived(tiff_path, _what,
                        keys=[(d, str(c)) for d, c, _w in left_out]
-                       + [("MakerNotes", "*") for d, c, _w in left_out if c == 37500])
+                       + [("MakerNotes", "*") for d, c, _w in left_out if c == 37500],
+                       items=[("metadata", _what, "exif-" + "-".join(
+                           str(c) for _d, c, _w in left_out[:6]))])
 
 
 def build_metadata_injection_args(tiff_path, write_path, tmp_dir, exif_bin, icc_bytes, xmp_original, original_depth=16, strip_metadata=False, src_path_id=None, src_content_id=None, xmp_preloaded=False, distance=None, page_idx=0, exif_layout=None, codesum=None, exif_block=False):
@@ -3918,37 +3957,79 @@ def _limit_judged(d) -> float:
     """A RECORDED distance as MASTER_MAX_DISTANCE compares it (round 125's
     check, B1): through the installed cjxl's floor, like a page this run
     writes -- an old `d=0.01` record and a new `d=0.05` one of the same
-    encode give the same answer."""
-    return _judged_distance(_get_cjxl_cmd() or "cjxl", d)
+    encode give the same answer. Round 126 (m2): and never below what the
+    cjxl that WROTE it encodes at (_RecordedDistance.by_writer: a record
+    whose writer is unknown is judged at the cautious 0.05)."""
+    j = _judged_distance(_get_cjxl_cmd() or "cjxl", d)
+    by_writer = getattr(d, "by_writer", None)
+    return max(j, by_writer) if by_writer is not None else j
 
 
-def _limit_fix(limit: float, again: bool = False, purpose: str = "to delete it") -> str:
+def _limit_fix(limit: float, again: bool = False, purpose: str = "to delete it",
+               judged="any") -> str:
     """What deletes a TIFF MASTER_MAX_DISTANCE keeps (round 125's check, B1):
     "encode at distance <limit> or lower", or, when no lossy distance of the
-    installed cjxl reaches the limit (0 < limit < its floor; an unknown
-    version is taken as 0.12+, the cautious floor), the two ways that work.
-    `again` = for a JXL already there (--overwrite); `purpose` = what it is
-    for ("to delete it", "" for none)."""
+    installed cjxl reaches the limit (0 < limit < its floor; an unknown or
+    untested version is taken as the cautious floor), the ways that work FOR
+    THIS FILE (round 126, m1 of round 125's fix-pass check): `judged` is the
+    distance the file is judged at -- at or under the floor: "--distance 0,
+    or raise MASTER_MAX_DISTANCE to the floor"; above it: "--distance 0, or
+    raise MASTER_MAX_DISTANCE to the floor and encode at the floor"; False (a
+    record that cannot be read): "--distance 0" only; None (no record):
+    re-encode, at 0 or at the floor with the limit raised; "any" (a run's
+    start warning or summary, several files): the general words. `again` =
+    for a JXL already there (--overwrite); `purpose` = what it is for ("to
+    delete it", "" for none)."""
     exe = _get_cjxl_cmd() or "cjxl"
     floor = _min_effective_distance(exe)
     enc = "encode it again with --overwrite" if again else "encode"
     purpose = f" {purpose}" if purpose else ""
     if 0 < limit < floor:
-        unknown = (", its version could not be read: taken as libjxl 0.12 or newer"
-                   if _known_distance_floor(exe) is None else "")
+        known = _common._floor_known(exe)
+        unknown = ("" if known is True else
+                   ", its version could not be read: taken as libjxl 0.12 or newer"
+                   if known is False else f", its floor was not tested ({known}): taken "
+                   f"as {floor:g}")
         tail = f",{purpose}" if purpose else ""
+        why = (f" — no lossy distance of this cjxl is at or under {limit:g} (it encodes "
+               f"every distance below {floor:g} as {floor:g}{unknown})")
+        if judged is False:
+            return f"{enc} at --distance 0 (lossless){tail}{why}"
+        if judged == "any" or judged is None or judged > floor:
+            return (f"{enc} at --distance 0 (lossless), or raise MASTER_MAX_DISTANCE to "
+                    f"{floor:g} and {'encode it again' if again else 'encode'} at "
+                    f"distance {floor:g}{tail}{why}")
         return (f"{enc} at --distance 0 (lossless), or raise MASTER_MAX_DISTANCE to "
-                f"{floor:g}{tail} — no lossy distance of this cjxl is at or under "
-                f"{limit:g} (it encodes every distance below {floor:g} as {floor:g}{unknown})")
+                f"{floor:g}{tail}{why}")
     return f"{enc} at distance {limit:g} or lower{purpose}"
 
 
 def _recorded_text(d: float) -> str:
-    """'distance 0.05', or 'distance 0.01 (which this cjxl encodes as 0.05)'
-    when the record names a distance below the floor it is judged by."""
+    """'distance 0.05', or, when the record names a distance below the one
+    it is judged at: 'distance 0.01 (which this cjxl encodes as 0.05)' when
+    the installed cjxl's floor is known and the record is judged by it, else
+    'distance 0.01 (judged as 0.05: ...)' with why (round 126, m3 of round
+    125's fix-pass check: a guess is never said as a fact)."""
     j = _limit_judged(d)
-    return (f"distance {d:g}" if j == d
-            else f"distance {d:g} (which this cjxl encodes as {j:g})")
+    if j == d:
+        return f"distance {d:g}"
+    exe = _get_cjxl_cmd() or "cjxl"
+    known = _common._floor_known(exe)
+    by_writer = getattr(d, "by_writer", None)
+    if by_writer is not None and by_writer > _judged_distance(exe, d):
+        if getattr(d, "writer_unknown", False):
+            return (f"distance {d:g} (judged as {j:g}: the cjxl that wrote it is not known, "
+                    f"or its floor was not tested)")
+        return f"distance {d:g} (which the cjxl that wrote it encodes as {j:g})"
+    if known is True:
+        return f"distance {d:g} (which this cjxl encodes as {j:g})"
+    return f"distance {d:g} (judged as {j:g}: {_floor_unknown_words(known)})"
+
+
+def _floor_unknown_words(known) -> str:
+    """Why the installed cjxl's floor is not known, in words (round 126)."""
+    return ("this cjxl's version could not be read" if known is False
+            else f"the floor of this cjxl was not tested, {known}")
 
 
 def _scan_distance_hint(tiff_path) -> str:
@@ -4123,6 +4204,12 @@ def _note_subifd_images(tif, tiff_path) -> None:
         return
     with _multipage_ignored_lock:      # _capped_discard_warning needs it held
         _discarded_real_page_sources.add(os.path.normcase(str(tiff_path)))
+    _note_leftout(tiff_path, "picture",
+                  ("its pages could not be read to tell whether it keeps image data in "
+                   f"SubIFDs ({unread})") if unread else
+                  "image data in SubIFDs (TIFF/EP or DNG layout) is not encoded",
+                  "subifd-unchecked" if unread else "subifd-images")
+    with _multipage_ignored_lock:
         if unread:
             _capped_discard_warning(
                 f"SubIFD check failed | {Path(tiff_path).name} | its pages could not be "
@@ -4155,53 +4242,72 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
     # line names (_unarchived_content_keys), and a second loss it did not
     # name was the file's error (no JXL; v2.31.0 converted it).
     found = []                      # (what, keys), each once, in page order
+    # Round 126: each finding's class and mark (picture or metadata) --
+    # layers are picture, the rest metadata; bits other than 8/16 are not
+    # supported (convert_one refuses the page: its error, no mark).
+    kinds = {}
 
-    def _add(what, keys=()):
+    def _add(what, keys=(), kind="metadata", slug=None):
         if all(w != what for w, _k in found):
             found.append((what, tuple(keys)))
+            kinds[what] = (kind, slug or what)
 
     try:
         for page in tif.pages:
             if page.tags.get(_LAYERS_TAG) is not None:
                 _add("Photoshop layers (TIFF tag 37724)",
-                     (("IFD0", str(_LAYERS_TAG)), ("tifftag", str(_LAYERS_TAG))))
+                     (("IFD0", str(_LAYERS_TAG)), ("tifftag", str(_LAYERS_TAG))),
+                     kind="picture", slug="photoshop-layers")
             _tags, _why = _private_tiff_tags(tif, page)
             if _why:
-                _add(f"a private TIFF tag too large to carry ({_why})", (("tifftag", "*"),))
+                _m = re.search(r"\btag (\d+)", str(_why))
+                _add(f"a private TIFF tag too large to carry ({_why})", (("tifftag", "*"),),
+                     slug=f"tifftag-{_m.group(1)}" if _m else "private-tiff-tag")
             _ps = page.tags.get(_PHOTOSHOP_TAG)
             if _ps is not None and int(_ps.dtype) not in _PRIVATE_TAG_TYPES:
                 # Round 116, checker N-1: a block stored in a type that is not
                 # bytes is never carried (_private_tiff_tags takes the byte
                 # types only), whatever its size.
                 _add(f"Photoshop image resources in a type the JXL does not carry "
-                     f"(tag 34377, TIFF type {int(_ps.dtype)})", _PHOTOSHOP_KEYS)
+                     f"(tag 34377, TIFF type {int(_ps.dtype)})", _PHOTOSHOP_KEYS,
+                     slug="photoshop-resources")
             elif (_ps is not None
                     and int(_ps.valuebytecount) > PRIVATE_TAG_BOX_MAX_BYTES):
                 _add(f"Photoshop image resources too large to carry (tag 34377, "
                      f"{int(_ps.valuebytecount):,} bytes, limit "
-                     f"{PRIVATE_TAG_BOX_MAX_BYTES:,})", _PHOTOSHOP_KEYS)
+                     f"{PRIVATE_TAG_BOX_MAX_BYTES:,})", _PHOTOSHOP_KEYS,
+                     slug="photoshop-resources")
             if page.tags.get(_DNG_PRIVATE_TAG) is not None:
                 _add("DNG private data (TIFF tag 50740)",
-                     (("IFD0", str(_DNG_PRIVATE_TAG)), ("tifftag", str(_DNG_PRIVATE_TAG))))
+                     (("IFD0", str(_DNG_PRIVATE_TAG)), ("tifftag", str(_DNG_PRIVATE_TAG))),
+                     slug="dng-private-data")
             _bps = page.bitspersample
             _bps = tuple(_bps) if isinstance(_bps, (tuple, list)) else (_bps,)
             if any(int(b) not in (8, 16) for b in _bps):
-                _add(f"{'/'.join(str(int(b)) for b in _bps)}-bit samples")
+                _add(f"{'/'.join(str(int(b)) for b in _bps)}-bit samples",
+                     kind="unsupported")
     except Exception as e:
-        _add(f"content that could not be checked ({type(e).__name__}: {e})")
+        _add(f"content that could not be checked ({type(e).__name__}: {e})",
+             slug="unchecked-content")
     if not found:
         return
     _record_unarchived(tiff_path, " and ".join(w for w, _k in found),
-                       keys=tuple(k for _w, ks in found for k in ks))
+                       keys=tuple(k for _w, ks in found for k in ks),
+                       items=[(kinds[w][0], w, kinds[w][1]) for w, _k in found])
 
 
-def _record_unarchived(tiff_path, what, keys=()) -> None:
+def _record_unarchived(tiff_path, what, keys=(), items=None) -> None:
     """Hold a TIFF whose JXL does not keep `what` as it is: said once per
     file (WARNING), and no delete gate removes the TIFF. `keys`: the
     (group, key) pairs of the metadata check that `what` names ("*" = the
     whole group) -- the losses the check reports for this TIFF instead of
-    calling them unexpected (_unarchived_content_keys)."""
+    calling them unexpected (_unarchived_content_keys). `items` (round 126):
+    [(kind, what, slug)] of each finding, kind "picture" or "metadata" (the
+    list's class B or A, and the jxlphoto-leftout mark its JXL carries) or
+    "unsupported" (on the list only); None = one metadata finding, `what`."""
     name = Path(tiff_path).name
+    for kind, item, slug in (items if items is not None else [("metadata", what, what)]):
+        _note_leftout(tiff_path, kind, item, slug)
     with _multipage_ignored_lock:
         key = os.path.normcase(str(tiff_path))
         said = key in _unarchived_content_sources
@@ -4215,6 +4321,38 @@ def _record_unarchived(tiff_path, what, keys=()) -> None:
     else:
         logger.warning(f"  >Not carried | {name} | this TIFF holds {what}, which its JXL "
                        f"does not keep as it is (a delete would keep this TIFF)")
+
+
+def _note_leftout(tiff_path, kind, what, slug=None) -> None:
+    """Round 126: a finding of `tiff_path` its JXL does not keep, on the
+    run's list (class B for "picture", A for "metadata", F for
+    "unsupported") and, for picture and metadata, as a jxlphoto-leftout
+    token every page's JXL carries (_leftout_tokens_for)."""
+    cls = {"picture": NP_PICTURE, "metadata": NP_METADATA,
+           "unsupported": NP_UNSUPPORTED}.get(kind, NP_METADATA)
+    _note_not_perfect(tiff_path, cls, what,
+                      action="source kept" if cls != NP_UNSUPPORTED else "not converted")
+    if kind in ("picture", "metadata"):
+        tok = _leftout_token(kind, slug or what)
+        with _multipage_ignored_lock:
+            _LEFTOUT_TOKENS.setdefault(os.path.normcase(str(tiff_path)), [])
+            if tok not in _LEFTOUT_TOKENS[os.path.normcase(str(tiff_path))]:
+                _LEFTOUT_TOKENS[os.path.normcase(str(tiff_path))].append(tok)
+
+
+def _leftout_tokens_for(tiff_path) -> list:
+    """The jxlphoto-leftout tokens of `tiff_path`'s JXL (_note_leftout)."""
+    with _multipage_ignored_lock:
+        return list(_LEFTOUT_TOKENS.get(os.path.normcase(str(tiff_path)), ()))
+
+
+def _metadata_gate_class(why) -> str:
+    """The list's class of a _metadata_gate_why reason (round 126)."""
+    if "unexpected" in str(why):
+        return NP_UNEXPECTED
+    if str(why).startswith("--strip"):
+        return NP_POLICY
+    return NP_METADATA
 
 
 def _analyze_tiff_pages(tiff_path: Path):
@@ -5236,35 +5374,7 @@ def _verify_roundtrip_page(tiff_path: Path, page_idx: int, jxl_path: Path,
     return True, detail
 
 
-def _set_failed_output_aside(bad: Path) -> str:
-    """#701: a JXL this run wrote that failed its pixel check never keeps its
-    final name — the next --sync would take it as up to date. Renamed
-    <stem>_jxlphoto-error.jxl; when that fails (the previous error file open
-    in a viewer: the targeted review's O4), <stem> (2)_jxlphoto-error.jxl and
-    on, never over another file; when no rename works, the failed JXL is
-    deleted (this run wrote it, and its source is kept). Returns the words for
-    the ERROR line."""
-    first = None
-    names = [bad.with_name(bad.stem + ERROR_SUFFIX + bad.suffix)]
-    names += [bad.with_name(f"{bad.stem} ({n}){ERROR_SUFFIX}{bad.suffix}") for n in range(2, 10)]
-    for i, target in enumerate(names):
-        # Round 122 (U-31): a name that cannot be looked at is not free.
-        if i and _path_state(target) != _PATH_ABSENT:
-            continue
-        try:
-            os.replace(bad, target)
-            return f"its JXL was renamed {target.name}"
-        except OSError as e:
-            first = first or e
-            if _path_state(bad) == _PATH_ABSENT:
-                return f"its JXL is gone ({e})"
-    try:
-        bad.unlink()
-        return (f"its JXL could not be renamed ({first}), so it was deleted (it failed, "
-                f"and this run wrote it)")
-    except OSError as e:
-        return (f"its JXL could not be renamed ({first}) or deleted ({e}): delete "
-                f"{bad.name} by hand, or the next run takes it as up to date")
+def _set_failed_output_aside(*a, **k): return _common._set_failed_output_aside(_G, *a, **k)
 
 
 _CAPTURE_IDENTITY_TAGS = ("DateTimeOriginal", "SubSecTimeOriginal", "ImageUniqueID")
@@ -5961,6 +6071,11 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 for _d in _dropped_pages_for(tiff_path, page_idx):
                     page_flags.append(f"-XMP-dc:Relation+={DROPPEDPAGE_XMP_PREFIX}"
                                       + ":".join(str(v) for v in _d))
+            # Round 126: what this TIFF's JXL does not keep (class A and B of
+            # the run's list), on every page's JXL: --sync and photo-backup read
+            # it without the run's log.
+            for _tok in _leftout_tokens_for(tiff_path):
+                page_flags.append(f"-XMP-dc:Relation+={_tok}")
             if page_flags and not STRIP_METADATA:
                 writes.append((["-overwrite_original"] + page_flags + [str(write_path)],
                                "exiftool page marker write failed: ", 200))
@@ -6445,6 +6560,9 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
                     f"DISCARDING {extra_pages} extra page(s) | {tiff_path.name} | "
                     f"--multipage-mode ignore encodes page 0 only "
                     f"(use split / split_all to keep them)")
+            _note_leftout(tiff_path, "picture",
+                          f"{extra_pages} page(s) after the first (--multipage-mode ignore "
+                          f"encodes page 0 only; split / split_all keep them)", "pages")
         return [(tiff_path, final_jxl, 0, False, subfiletype, samples)]
 
     real_pages, thumb_pages, page_info = _analyze_tiff_pages(tiff_path)
@@ -6463,6 +6581,10 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
             raise UnreadableTiff("no readable pages (corrupt or truncated TIFF)")
         if len(real_pages) > 1:
             logger.warning(f"SKIP multi-page TIFF ({len(real_pages)} real pages) | {tiff_path.name}")
+            _note_not_perfect(tiff_path, NP_POLICY,
+                              f"a multi-page TIFF ({len(real_pages)} real pages) and "
+                              f"--multipage-mode skip", output=output_dir / f"{stem}.jxl",
+                              action="not converted")
             return []
         # Single real page (or only thumbnails) -> encode the correct page
         if len(real_pages) == 1:
@@ -6533,6 +6655,7 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
             # mode 8 must not delete this source.
             with _multipage_ignored_lock:
                 _discarded_real_page_sources.add(os.path.normcase(str(tiff_path)))
+            _note_leftout(tiff_path, "picture", "the pages after the first", "pages")
 
     # Resolve final output path for each page
     results = []
@@ -7141,8 +7264,12 @@ def _master_limit():
     return float(MASTER_MAX_DISTANCE)
 
 
-_ENCODE_DISTANCE_HEAD = ("-j", "-s", "-s", "-s", "-XMP-dc:Description", "-Software",
-                         "-XMP-xmpMM:HistoryParameters",
+# Round 126 (m2 of round 125's fix-pass check): the History as structures
+# (-struct): each entry's Parameters WITH its own SoftwareAgent, which names
+# the libjxl that wrote it (two flat lists do not pair up: another program's
+# entries have no Parameters).
+_ENCODE_DISTANCE_HEAD = ("-j", "-s", "-s", "-s", "-struct", "-XMP-dc:Description", "-Software",
+                         "-XMP-xmpMM:History",
                          "-charset", "FileName=UTF8", "-charset", "UTF8")
 
 
@@ -7187,6 +7314,53 @@ def _chain_max_distance(texts):
     return max(found) if found else None
 
 
+class _RecordedDistance(float):
+    """A recorded distance (_read_encode_distance_batch) that also knows the
+    distance it is judged at by the cjxl that WROTE each entry (round 126,
+    m2 of round 125's fix-pass check): `by_writer` = the highest of each
+    lossy entry's distance raised to its writer's floor -- the floor of the
+    libjxl its History entry names (_TESTED_DISTANCE_FLOORS), the cautious
+    0.05 for an entry that names none (written while the version could not
+    be read, before v2.30.0, a visible copy) or an untested one. A float
+    for everything else."""
+    by_writer = None
+    writer_unknown = False
+
+
+_WRITER_LIBJXL_RE = re.compile(r"with libjxl (\d+)\.(\d+)\.(\d+)")
+
+
+def _writer_floor(agent):
+    """(floor, known): the lossy floor of the libjxl a History entry's
+    SoftwareAgent names, or the cautious 0.05 (known False) when it names
+    none or an untested one."""
+    m = _WRITER_LIBJXL_RE.search(str(agent or ""))
+    if m:
+        f = _common._TESTED_DISTANCE_FLOORS.get((int(m.group(1)), int(m.group(2))))
+        if f is not None:
+            return f, True
+    return _common._MIN_EFFECTIVE_DISTANCE, False
+
+
+def _recorded_distance(entries):
+    """_chain_max_distance of [(text, SoftwareAgent or None)], as a
+    _RecordedDistance carrying `by_writer` (None, False unchanged)."""
+    d = _chain_max_distance([t for t, _a in entries])
+    if not isinstance(d, float) or d is False:
+        return d
+    judged = []                         # (judged distance, raised by an unknown writer)
+    for text, agent in entries:
+        one = _chain_max_distance([text])
+        if isinstance(one, float) and one > 0:
+            floor, known = _writer_floor(agent)
+            judged.append((max(one, floor), floor > one and not known))
+    out = _RecordedDistance(d)
+    if judged:
+        out.by_writer = max(j for j, _u in judged)
+        out.writer_unknown = any(u for j, u in judged if j == out.by_writer)
+    return out
+
+
 def _read_encode_distance_batch(paths: list) -> dict:
     """{str(path): value} — the distance each JXL's encode record names, in
     as few exiftool calls as possible (the planning engine, _exiftool_batch).
@@ -7210,11 +7384,20 @@ def _read_encode_distance_batch(paths: list) -> dict:
             key = os.path.normcase(str(Path(src)))
             if key not in index:
                 continue
-            hist = entry.get("HistoryParameters")
-            texts = ([str(v) for v in hist] if isinstance(hist, list)
-                     else ([] if hist is None else [str(hist)]))
-            texts += [str(entry.get("Description") or ""), str(entry.get("Software") or "")]
-            out[index[key]] = _chain_max_distance(texts)
+            entries = []
+            hist = entry.get("History")
+            if isinstance(hist, dict):
+                hist = [hist]
+            if isinstance(hist, list):
+                for h in hist:
+                    if isinstance(h, dict) and h.get("Parameters") is not None:
+                        entries.append((str(h.get("Parameters")), h.get("SoftwareAgent")))
+            flat = entry.get("HistoryParameters")       # a reading without -struct
+            entries += [(str(v), None) for v in (flat if isinstance(flat, list)
+                                                 else ([] if flat is None else [flat]))]
+            entries += [(str(entry.get("Description") or ""), None),
+                        (str(entry.get("Software") or ""), None)]
+            out[index[key]] = _recorded_distance(entries)
 
     def on_no_output(chunk, r):
         logger.warning(f"Encode distances: could not read a batch of {len(chunk)} file(s) "
@@ -7259,10 +7442,17 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
         if any(r[1] in ("ok", "overwrite") for r in trs):
             d = _encoded_distance_for(tiff_key)
             if d > limit:
+                # Round 126 (m3): a distance judged at a floor that is not
+                # known is said as a judgement, never as the encode's fact.
+                _asked = _distance_for(tiff_key)
+                _known = _common._floor_known(_get_cjxl_cmd() or "cjxl")
+                _enc = (f"encoded at distance {d:g}" if d == _asked or _known is True
+                        else f"encoded at distance {_asked:g}, judged at {d:g} "
+                             f"({_floor_unknown_words(_known)})")
                 reasons[key] = (
-                    f"encoded at distance {d:g}, above MASTER_MAX_DISTANCE {limit:g}: its "
+                    f"{_enc}, above MASTER_MAX_DISTANCE {limit:g}: its "
                     f"JXL is written, but it is not an archive of this TIFF — "
-                    f"{_limit_fix(limit)}")
+                    f"{_limit_fix(limit, judged=d)}")
                 continue
         for r in trs:
             if r[1] != "skipped" or str(r[2]) not in recorded:
@@ -7274,7 +7464,7 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
                     f"the encode record of its existing output {name} could not be read, "
                     f"or an entry of it does not parse, so its distance cannot be told "
                     f"(MASTER_MAX_DISTANCE {limit:g}) — run again once ExifTool reads the "
-                    f"folder, or {_limit_fix(limit, again=True)}")
+                    f"folder, or {_limit_fix(limit, again=True, judged=False)}")
                 break
             if d is None:
                 if _jxl_is_lossless(Path(r[2])) is True:
@@ -7282,13 +7472,13 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
                 reasons[key] = (
                     f"its existing output {name} carries no encode record and is not "
                     f"lossless, so its distance cannot be told (MASTER_MAX_DISTANCE "
-                    f"{limit:g}) — {_limit_fix(limit, again=True)}")
+                    f"{limit:g}) — {_limit_fix(limit, again=True, judged=None)}")
                 break
             if _limit_judged(d) > limit:
                 reasons[key] = (
                     f"its existing output {name} was encoded at {_recorded_text(d)}, above "
                     f"MASTER_MAX_DISTANCE {limit:g}: it is not an archive of this TIFF — "
-                    f"{_limit_fix(limit, again=True)}")
+                    f"{_limit_fix(limit, again=True, judged=_limit_judged(d))}")
                 break
     return reasons
 
@@ -7316,7 +7506,7 @@ def _log_master_limit_plan(all_items) -> None:
         f"MASTER_MAX_DISTANCE {limit:g}: {len(over)} of {total} TIFF(s) will be encoded above "
         f"it (distance {ds}). Their JXL is written, but --delete-source keeps those TIFFs: above "
         f"that distance a JXL is not an archive of its TIFF. To delete them, "
-        f"{_limit_fix(limit, purpose='')}."
+        f"{_limit_fix(limit, purpose='', judged=max(over.values()))}."
         + (" --verify-roundtrip checks their pages before they take their final name, as "
            "without --delete-source." if _VERIFY_ABOVE_LIMIT else ""))
 
@@ -7453,6 +7643,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             # was asked to stop, so every source it has not deleted yet stays.
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP source (interrupted with Ctrl+C) | {Path(tiff_key).name}")
+            _note_kept(tiff_key, NP_ENVIRONMENT, "interrupted with Ctrl+C")
             continue
         # Every page must have freshly succeeded — or, with DELETE_SKIPPED,
         # have been skipped because its output was already there. A skip
@@ -7469,6 +7660,13 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _delete_stats["kept"] += 1
             logger.warning(
                 f"  KEEP source (not all pages succeeded) | {Path(tiff_key).name}{_hint}")
+            if _blocked_by_skip:
+                _note_kept(tiff_key, NP_SAFETY, "its output already exists; pass "
+                           "--delete-skipped to delete sources that are already archived")
+            elif not any(r[1] == "error" for r in tiff_results):
+                # A page that failed is the run's error (its own entry); one
+                # that was refused or skipped is said here.
+                _note_kept(tiff_key, NP_SAFETY, "not all its pages succeeded")
             continue
 
         # Which of this TIFF's outputs were skipped rather than written.
@@ -7487,6 +7685,8 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 f"  KEEP source (pages were discarded, deleting would lose them) | "
                 f"{Path(tiff_key).name} | re-run with --multipage-mode split to encode "
                 f"every page, then delete")
+            _note_kept(tiff_key, NP_PICTURE, "pages were discarded (re-run with "
+                       "--multipage-mode split to encode every page)")
             continue
         _held = _unarchived_content_sources.get(os.path.normcase(tiff_key))
         if _held:
@@ -7494,6 +7694,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             logger.warning(
                 f"  KEEP source ({_held}, which its JXL does not keep as they "
                 f"are — deleting would lose them) | {Path(tiff_key).name}")
+            _note_kept(tiff_key, None, _held)       # its entries: _record_unarchived
             continue
         if _origin_unread_of(tiff_key):
             # rc8 (Fable's W3): the master got no jxlphoto-origin, and only
@@ -7502,6 +7703,8 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             logger.warning(
                 f"  KEEP source (its marks could not be read: its JXL carries no "
                 f"jxlphoto-origin, which only this TIFF can give it) | {Path(tiff_key).name}")
+            _note_kept(tiff_key, NP_ENVIRONMENT, "its marks could not be read: its JXL "
+                       "carries no jxlphoto-origin, which only this TIFF can give it")
             continue
         # All final JXLs must exist and pass integrity check
         can_delete = True
@@ -7574,8 +7777,10 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 logger.warning(
                     f"  KEEP source (provenance check failed) | "
                     f"{Path(tiff_key).name} | {_prov_reject}")
+                _note_kept(tiff_key, NP_SAFETY, f"provenance check failed: {_prov_reject}")
             else:
                 logger.warning(f"  KEEP source (JXL integrity check failed) | {Path(tiff_key).name}")
+                _note_kept(tiff_key, NP_ENVIRONMENT, "JXL integrity check failed")
             continue
 
         # Round 123's tag box (and dev23's R-2: the mark of EVERY page's JXL),
@@ -7585,6 +7790,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
         if _box_why:
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP source ({_box_why}) | {Path(tiff_key).name}")
+            _note_kept(tiff_key, NP_METADATA, _box_why)
             continue
 
         # Round 124 (D-5): what the masters carry of the TIFF's metadata --
@@ -7594,6 +7800,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
         if _meta_why:
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP source ({_meta_why}) | {Path(tiff_key).name}")
+            _note_kept(tiff_key, _metadata_gate_class(_meta_why), _meta_why)
             continue
 
         # MASTER_MAX_DISTANCE: above it a JXL is a smaller copy, not an archive
@@ -7611,6 +7818,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _delete_stats["kept"] += 1
             _master_limit_kept["count"] += 1
             logger.warning(f"  KEEP source ({_limit_why}) | {Path(tiff_key).name}")
+            _note_kept(tiff_key, NP_SAFETY, _limit_why)
             continue
 
         # Last gate, and the only one that looks at PIXELS. Everything above
@@ -7655,6 +7863,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 logger.warning(f"  KEEP source (source changed since this run read it "
                                f"(re-exported or rewritten during the run?) — its current "
                                f"version was never archived) | {Path(tiff_key).name}")
+                _note_kept(tiff_key, NP_ENVIRONMENT, "source changed since this run read it")
                 continue
             _bad_pages = [f for f in failed_pages
                           if f[0][1] != "skipped" and _is_verdict(f[2])]
@@ -7672,6 +7881,8 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                             f"again")
                     logger.error(f"  ERROR | {Path(tiff_key).name} | {_why}")
                     verify_errors[_r[0]] = _why
+                    _note_not_perfect(tiff_key, NP_PIXELS, _why, output=_r[2],
+                                      action=f"source kept, {_where}")
                 continue
             if verify_failed is not None:
                 _r, _page, detail = verify_failed
@@ -7689,6 +7900,8 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 logger.warning(
                     f"  KEEP source (round-trip verification FAILED on page {_page}: "
                     f"{detail}) | {Path(tiff_key).name}{_pre}")
+                _note_kept(tiff_key, NP_PIXELS, f"round-trip verification FAILED on "
+                           f"page {_page}: {detail}{_pre}")
                 continue
 
         if _limit_after_check:
@@ -7696,12 +7909,14 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _delete_stats["kept"] += 1
             _master_limit_kept["count"] += 1
             logger.warning(f"  KEEP source ({_limit_why}) | {Path(tiff_key).name}")
+            _note_kept(tiff_key, NP_SAFETY, _limit_why)
             continue
 
         src_tiff = Path(tiff_key)
         if _source_changed_since_read(src_tiff):
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP source (source changed since this run read it (re-exported or rewritten during the run?) — its current version was never archived) | {src_tiff.name}")
+            _note_kept(tiff_key, NP_ENVIRONMENT, "source changed since this run read it")
             continue
         # #617: every page's JXL on the disk, not only in the OS cache,
         # before the irreversible delete.
@@ -7709,12 +7924,14 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP source (output could not be flushed to disk) | "
                            f"{src_tiff.name}")
+            _note_kept(tiff_key, NP_ENVIRONMENT, "output could not be flushed to disk")
             continue
         if _interrupted():
             # A Ctrl+C during this source's own checks (#702, the second
             # review of rc5, N1): read again right before the delete.
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP source (interrupted with Ctrl+C) | {src_tiff.name}")
+            _note_kept(tiff_key, NP_ENVIRONMENT, "interrupted with Ctrl+C")
             continue
         try:
             src_tiff.unlink()
@@ -7743,6 +7960,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
         except OSError as e:
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP (could not delete source) | {src_tiff.name}: {e}")
+            _note_kept(tiff_key, NP_ENVIRONMENT, f"could not delete source: {e}")
     if deleted:
         _sk = (f" ({deleted_skipped} already archived)" if deleted_skipped else "")
         logger.info(f"  -> Deleted {deleted} source TIFF(s){_sk}")
@@ -8461,10 +8679,12 @@ def _configure_run(parser, args):
         _discarded_real_page_sources.clear()
         _unarchived_content_sources.clear()
         _unarchived_content_keys.clear()
+        _LEFTOUT_TOKENS.clear()
         _ORIGIN_UNREAD.clear()
         _UNOPENABLE_NAMES_SAID.clear()
         _CODESUM_NONE.clear()
         _METADATA_LEFT_OUT.clear()
+        _reset_not_perfect()
         _METADATA_LEFT_OUT_FILES.clear()
         _METADATA_UNEXPECTED_FILES.clear()
         _CODESUM_PROOF_WHY.clear()
@@ -8509,7 +8729,7 @@ def _configure_run(parser, args):
     # module-level logger these have no handler at all, so INFO lines vanish
     # and warnings go to raw stderr instead of the log file.
     _floor = _min_effective_distance(_get_cjxl_cmd() or "cjxl")
-    _known = _known_distance_floor(_get_cjxl_cmd() or "cjxl") is not None
+    _known = _common._floor_known(_get_cjxl_cmd() or "cjxl")
     if args.distance is not None and 0 < args.distance < _floor:
         logger.warning(
             _distance_clamp_text(f"--distance {args.distance}", args.distance, _floor, _known)
@@ -9118,6 +9338,8 @@ def main():
 
         if main_jxl is None:
             return ("skipped_by_mode", None)  # e.g. outside _EXPORT
+        # Round 126: the folder of this TIFF's list line, whatever happens.
+        _note_handled([(t, main_jxl)])
 
         try:
             items = convert_multipage(t, main_jxl.parent, args.mode)

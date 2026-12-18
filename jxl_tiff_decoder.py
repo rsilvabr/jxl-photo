@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev1"
+TOOLKIT_VERSION = "2.31.2-dev2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -410,9 +410,18 @@ _EXIFTOOL_POOL = _common._ExiftoolPool()
 # counted for the summary line. Run state, cleared per run.
 _METADATA_LEFT_OUT = {}
 _METADATA_LEFT_OUT_FILES = set()
+# Round 126: the list of every source that did not become a perfect output
+# (_note_not_perfect, common): its entries, the (source -> output) pairs this
+# run planned, and the entries of the run that ended (a serve answer). Run
+# state, in _SERVE_FILE_CACHES.
+_NOT_PERFECT = {}
+_NOT_PERFECT_HANDLED = {}
+_NOT_PERFECT_LAST = []
+_NOT_PERFECT_WHAT = "TIFF"
 _METADATA_UNEXPECTED_FILES = set()
 _SERVE_LOG = None
-_SERVE_FILE_CACHES = ("_content_id_cache", "_JXLINFO_CACHE",
+_SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
+                      "_content_id_cache", "_JXLINFO_CACHE",
                       "_JXLINFO_NOTES",     # its notes once per JOB, as a call (#711)
                       "_written_outputs",   # A-015: per run
                       "_written_pixsums",   # round 113: per run
@@ -1220,6 +1229,8 @@ def emit_summary_json(enabled, *, ok, overwritten, skipped, errors, log_file,
     _log_edited_replaced("TIFFs")
     _log_codesum_none()
     _log_metadata_summary()
+    # Round 126: the list of every source that is not a perfect output.
+    _np = _finish_not_perfect(failures or (), dry_run=dry_run, summary=enabled)
     if not enabled:
         _log_failure_recap(failures)
         return
@@ -1235,6 +1246,7 @@ def emit_summary_json(enabled, *, ok, overwritten, skipped, errors, log_file,
         "extras": {k: v for k, v in (extras or {}).items() if v},
         "failures": [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]],
         "failures_truncated": len(failures) > SUMMARY_MAX_FAILURES,
+        **_np,
         "log": str(log_file),
     }
     try:
@@ -1553,6 +1565,22 @@ def _metadata_judge(*a, **k): return _common._metadata_judge(_G, *a, **k)
 def _metadata_keep_reason(*a, **k): return _common._metadata_keep_reason(_G, *a, **k)
 def _log_metadata_summary(*a, **k): return _common._log_metadata_summary(_G, *a, **k)
 def _metadata_summary_keys(*a, **k): return _common._metadata_summary_keys(_G, *a, **k)
+# Round 126: the list of imperfect outputs (one copy each, common).
+NP_PICTURE, NP_METADATA, NP_UNEXPECTED = (_common.NP_PICTURE, _common.NP_METADATA,
+                                          _common.NP_UNEXPECTED)
+NP_PIXELS, NP_DAMAGED, NP_UNSUPPORTED = (_common.NP_PIXELS, _common.NP_DAMAGED,
+                                         _common.NP_UNSUPPORTED)
+NP_ENVIRONMENT, NP_SAFETY, NP_POLICY = (_common.NP_ENVIRONMENT, _common.NP_SAFETY,
+                                        _common.NP_POLICY)
+LEFTOUT_PREFIX = _common.LEFTOUT_PREFIX
+NOT_PERFECT_FILE = _common.NOT_PERFECT_FILE
+_leftout_token = _common._leftout_token
+def _note_not_perfect(*a, **k): return _common._note_not_perfect(_G, *a, **k)
+def _note_handled(*a, **k): return _common._note_handled(_G, *a, **k)
+def _note_kept(*a, **k): return _common._note_kept(_G, *a, **k)
+def _note_kept_line(*a, **k): return _common._note_kept_line(_G, *a, **k)
+def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
+def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
@@ -2389,6 +2417,9 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                                 and t.startswith(ICC_PROFILE_PREFIX))
                             or t == ICC_INHERITED_FLAG
                             or t == _common.EXIF_INHERITED_FLAG
+                            # Round 126: what the JXL left out of ITS source;
+                            # the TIFF is a decode of the JXL, not that source.
+                            or t.startswith(_common.LEFTOUT_PREFIX)
                             or t == GRAYSCALE_FLAG
                             or t == THUMB_FLAG
                         )
@@ -3659,6 +3690,9 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     logger.warning(f"[{n}/{total}] KEEP (refusing to treat "
                                    f"{final_path.name} as up to date: this TIFF "
                                    f"{_not_ours_why(final_path)}) | {main_jxl.name}")
+                    _note_kept_line(main_jxl, f"[{n}/{total}] KEEP (refusing to treat "
+                                   f"{final_path.name} as up to date: this TIFF "
+                                   f"{_not_ours_why(final_path)}) | {main_jxl.name}")
                     return str(main_jxl), "refused", str(final_path)
                 n, total = next_count()
                 logger.info(f"[{n}/{total}] SKIP (sync: TIFF up to date) | {main_jxl.name}")
@@ -3681,6 +3715,9 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 logger.warning(f"[{n}/{total}] KEEP (refusing to overwrite "
                                f"{final_path.name}: this TIFF "
                                f"{_not_ours_why(final_path)}) | {main_jxl.name}")
+                _note_kept_line(main_jxl, f"[{n}/{total}] KEEP (refusing to overwrite "
+                               f"{final_path.name}: this TIFF "
+                               f"{_not_ours_why(final_path)}) | {main_jxl.name}")
                 return str(main_jxl), "refused", str(final_path)
             # Ours by the marker — but the marker survives a retouch, so the
             # pixels decide (D5 of the 2026-10-08 audit): decoding over an
@@ -3690,6 +3727,10 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             if _edited:
                 n, total = next_count()
                 logger.warning(f"[{n}/{total}] KEEP (refusing to overwrite "
+                               f"{final_path.name}: this TIFF {_edited}. Re-run "
+                               f"with --overwrite to replace it anyway) | "
+                               f"{main_jxl.name}")
+                _note_kept_line(main_jxl, f"[{n}/{total}] KEEP (refusing to overwrite "
                                f"{final_path.name}: this TIFF {_edited}. Re-run "
                                f"with --overwrite to replace it anyway) | "
                                f"{main_jxl.name}")
@@ -3711,6 +3752,11 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             # "skipped" (a skip admits the source to --delete-skipped).
             n, total = next_count()
             logger.warning(f"[{n}/{total}] KEEP (refusing to overwrite "
+                           f"{final_path.name}: this TIFF carries no jxlphoto-src marker "
+                           f"of its own, so it looks like the original master — a run "
+                           f"that deletes never replaces it, even with --overwrite) | "
+                           f"{main_jxl.name}")
+            _note_kept_line(main_jxl, f"[{n}/{total}] KEEP (refusing to overwrite "
                            f"{final_path.name}: this TIFF carries no jxlphoto-src marker "
                            f"of its own, so it looks like the original master — a run "
                            f"that deletes never replaces it, even with --overwrite) | "
@@ -4145,6 +4191,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     n, total = next_count()
                     logger.warning(f"[{n}/{total}] KEEP ({_CHANGED_WHILE_DECODING}) | "
                                    f"{main_jxl.name}")
+                    _note_kept_line(main_jxl, f"[{n}/{total}] KEEP ({_CHANGED_WHILE_DECODING}) | "
+                                   f"{main_jxl.name}")
                     return str(main_jxl), "refused", str(final_path)
                 # Atomic same-folder swap (see the _promote_local note above):
                 # a partial never carries the final name. A failure raises
@@ -4515,6 +4563,7 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (interrupted with Ctrl+C) | {task['main_jxl'].name}")
+            _note_kept_line(task["main_jxl"], f" KEEP (interrupted with Ctrl+C) | {task['main_jxl'].name}")
             continue
         # A skip is admitted only with DELETE_SKIPPED, and only so the
         # checks below can judge it on the FILE — never on the timestamp
@@ -4530,6 +4579,7 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (final output missing) | {task['main_jxl'].name}")
+            _note_kept_line(task["main_jxl"], f" KEEP (final output missing) | {task['main_jxl'].name}")
             continue
         # A staged output whose move FAILED leaves a stale pre-existing
         # TIFF at the final path: it passes exists()+integrity below, but
@@ -4546,6 +4596,7 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (output never left staging) | {task['main_jxl'].name}")
+            _note_kept_line(task["main_jxl"], f" KEEP (output never left staging) | {task['main_jxl'].name}")
             continue
         # Round 113 (U-05): a TIFF this run wrote vouches for the deletion only
         # when it holds, read back now, the very pixels the worker wrote there
@@ -4559,11 +4610,14 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (TIFF failed integrity check) | "
                            f"{task['main_jxl'].name} | {_gate_problem}")
+            _note_kept_line(task["main_jxl"], f" KEEP (TIFF failed integrity check) | "
+                           f"{task['main_jxl'].name} | {_gate_problem}")
             continue
         if was_skipped and not _verify_tiff_integrity(final_tiff):
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (TIFF failed integrity check) | {task['main_jxl'].name}")
+            _note_kept_line(task["main_jxl"], f" KEEP (TIFF failed integrity check) | {task['main_jxl'].name}")
             continue
         # #617: the TIFF on the disk, not only in the OS cache, before the
         # irreversible delete.
@@ -4571,6 +4625,8 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (TIFF could not be flushed to disk) | "
+                           f"{task['main_jxl'].name}")
+            _note_kept_line(task["main_jxl"], f" KEEP (TIFF could not be flushed to disk) | "
                            f"{task['main_jxl'].name}")
             continue
         # A SKIPPED source is judged on the FILE — and the MATCH, not the
@@ -4600,12 +4656,26 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                     f"EARLIER version of these sources (their bytes no "
                     f"longer match its jxlphoto-srcsum) — it cannot prove "
                     f"the sources are archived; re-decode with --overwrite")
+                _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | "
+                    f"{task['main_jxl'].name} | "
+                    f"the existing {final_tiff.name} was decoded from an "
+                    f"EARLIER version of these sources (their bytes no "
+                    f"longer match its jxlphoto-srcsum) — it cannot prove "
+                    f"the sources are archived; re-decode with --overwrite")
                 continue
             if not _provenance_ok(_skip_info, _skip_srcs, PROVENANCE_CHECK):
                 _delete_stats["kept"] += (len(task["entries"])
                                           + len(task.get("ignored_thumbs", [])))
                 logger.warning(
                     f" KEPT {len(task['entries'])} source(s) | "
+                    f"{task['main_jxl'].name} | "
+                    f"the existing {final_tiff.name} carries no jxlphoto-src "
+                    f"marker MATCHING these sources, so it is not their "
+                    f"decode — it cannot prove the sources are archived"
+                    + ("" if PROVENANCE_CHECK == "content" else
+                       "; if these sources MOVED, re-run with "
+                       "--provenance content"))
+                _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | "
                     f"{task['main_jxl'].name} | "
                     f"the existing {final_tiff.name} carries no jxlphoto-src "
                     f"marker MATCHING these sources, so it is not their "
@@ -4626,6 +4696,10 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                     f"{task['main_jxl'].name} | the existing "
                     f"{final_tiff.name} {_edited}, so it cannot prove the "
                     f"sources are archived")
+                _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | "
+                    f"{task['main_jxl'].name} | the existing "
+                    f"{final_tiff.name} {_edited}, so it cannot prove the "
+                    f"sources are archived")
                 continue
             # A-003: a reduced decode an EARLIER run wrote (--depth 8,
             # --matrix, --basic, an A2B approximation) is ours by its marker
@@ -4636,6 +4710,10 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                                           + len(task.get("ignored_thumbs", [])))
                 logger.warning(
                     f" KEPT {len(task['entries'])} source(s) | "
+                    f"{task['main_jxl'].name} | the existing "
+                    f"{final_tiff.name} {_reduced}, so it cannot prove the "
+                    f"sources are archived")
+                _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | "
                     f"{task['main_jxl'].name} | the existing "
                     f"{final_tiff.name} {_reduced}, so it cannot prove the "
                     f"sources are archived")
@@ -4658,6 +4736,8 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                      "for good")
             logger.warning(
                 f" KEEP (incomplete multi-page group) | {task['main_jxl'].name} | "
+                f"{_tail}")
+            _note_kept_line(task["main_jxl"], f" KEEP (incomplete multi-page group) | {task['main_jxl'].name} | "
                 f"{_tail}")
             continue
         # A multipage-marker read that FAILED this run (exiftool timeout,
@@ -4682,6 +4762,11 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                 f"{', '.join(p.name for p in _unread)} could not be read this "
                 f"run, so this group cannot be proven complete — nothing is "
                 f"deleted; fix the exiftool failure and re-run")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"the multipage markers of "
+                f"{', '.join(p.name for p in _unread)} could not be read this "
+                f"run, so this group cannot be proven complete — nothing is "
+                f"deleted; fix the exiftool failure and re-run")
             continue
         # Delete only the sources whose pixels actually made it into the
         # TIFF. Thumbnails excluded by --thumbnail-handling ignore are NOT
@@ -4701,6 +4786,9 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 f"--matrix decodes through PPM and cannot prove alpha was not "
                 f"dropped; use roundtrip/basic mode to delete them")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"--matrix decodes through PPM and cannot prove alpha was not "
+                f"dropped; use roundtrip/basic mode to delete them")
             continue
         # #622: a float, deeper-than-16-bit or animated JXL is not fully in
         # the TIFF (16-bit integers, first frame). jxlinfo and the header
@@ -4717,6 +4805,11 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                + (f"{_red[0].name}: {_red[1]}, so the JXL stays the archive"
+                   if _red[1] == _INTEGER_DECODE_UNKNOWN else
+                   f"{_red[0].name} holds {_red[1]}: the TIFF is not a full copy of "
+                   f"it, so the JXL stays the archive"))
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 + (f"{_red[0].name}: {_red[1]}, so the JXL stays the archive"
                    if _red[1] == _INTEGER_DECODE_UNKNOWN else
                    f"{_red[0].name} holds {_red[1]}: the TIFF is not a full copy of "
@@ -4746,6 +4839,8 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                     logger.warning(
                         f" KEPT {len(task['entries'])} source(s) | "
                         f"{task['main_jxl'].name} | {_e[0].name}: {_cs_why}")
+                    _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | "
+                        f"{task['main_jxl'].name} | {_e[0].name}: {_cs_why}")
                     _arch = (_e[0], None)
                     break
             if _arch:
@@ -4755,6 +4850,10 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"{_arch[0].name} is {_arch[1]}: a TIFF of its pixels leaves out the "
+                f"original JPEG's bytes — only the transcoder's bit-exact recovery "
+                f"(--force-transcode --decode) deletes it")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 f"{_arch[0].name} is {_arch[1]}: a TIFF of its pixels leaves out the "
                 f"original JPEG's bytes — only the transcoder's bit-exact recovery "
                 f"(--force-transcode --decode) deletes it")
@@ -4779,6 +4878,8 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"{_box[0].name}: {_box[1]}, so the JXL stays the archive")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 f"{_box[0].name}: {_box[1]}, so the JXL stays the archive")
             continue
         # Round 124 (D-5): what the TIFF carries of its JXLs' metadata. A
@@ -4808,6 +4909,8 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 f"the TIFF leaves metadata out: {_meta_why}, so the JXL stays the archive")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"the TIFF leaves metadata out: {_meta_why}, so the JXL stays the archive")
             continue
         # D2 (2026-10-08 audit): a decode the user degraded on purpose
         # (--depth 8 from 16 bits, --basic dropping the XMP profile) is a
@@ -4820,6 +4923,9 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"the TIFF is a degraded copy ({_degr[0][1]}), not the master — "
+                f"decode without that option to delete the JXL")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 f"the TIFF is a degraded copy ({_degr[0][1]}), not the master — "
                 f"decode without that option to delete the JXL")
             continue
@@ -4835,12 +4941,20 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
                 f"{', '.join(p.name for p in _approx)} store(s) a scanner "
                 f"profile (no B2A table) as a lossy ICC blob: the TIFF's colours "
                 f"are an approximation, so the JXL stays the archive")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"{', '.join(p.name for p in _approx)} store(s) a scanner "
+                f"profile (no B2A table) as a lossy ICC blob: the TIFF's colours "
+                f"are an approximation, so the JXL stays the archive")
             continue
         _orphan_thumbs = list(task.get("ignored_thumbs", []))
         if _orphan_thumbs:
             _delete_stats["kept"] += len(_orphan_thumbs)
             logger.warning(
                 f" KEPT {len(_orphan_thumbs)} ignored thumbnail source(s) | "
+                f"{task['main_jxl'].name} | their pixels are NOT in the TIFF "
+                f"(--thumbnail-handling ignore); delete them yourself if you "
+                f"do not want them")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(_orphan_thumbs)} ignored thumbnail source(s) | "
                 f"{task['main_jxl'].name} | their pixels are NOT in the TIFF "
                 f"(--thumbnail-handling ignore); delete them yourself if you "
                 f"do not want them")
@@ -4852,6 +4966,8 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             logger.warning(
                 f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
                 f"{', '.join(p.name for p in _changed)}: source changed since this run read it (re-exported or rewritten during the run?) — its current version was never archived")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | {task['main_jxl'].name} | "
+                f"{', '.join(p.name for p in _changed)}: source changed since this run read it (re-exported or rewritten during the run?) — its current version was never archived")
             continue
         # A-015: the TIFF this run wrote must still be that file, right
         # before the delete (a crop saved over it, another run's output).
@@ -4862,6 +4978,9 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             logger.warning(f" KEPT {len(task['entries'])} source(s) | "
                            f"{task['main_jxl'].name} | {_tiff_changed}, so it cannot "
                            f"prove the sources are archived")
+            _note_kept_line(task["main_jxl"], f" KEPT {len(task['entries'])} source(s) | "
+                           f"{task['main_jxl'].name} | {_tiff_changed}, so it cannot "
+                           f"prove the sources are archived")
             continue
         _tag = " (already archived)" if was_skipped else ""
         if _interrupted():
@@ -4869,6 +4988,7 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             _delete_stats["kept"] += (len(task["entries"])
                                       + len(task.get("ignored_thumbs", [])))
             logger.warning(f" KEEP (interrupted with Ctrl+C) | {task['main_jxl'].name}")
+            _note_kept_line(task["main_jxl"], f" KEEP (interrupted with Ctrl+C) | {task['main_jxl'].name}")
             continue
         _done = []
 
@@ -4886,6 +5006,7 @@ def _delete_decoded_sources(results, tasks, moved_finals, use_staging):
             except Exception as e:
                 _delete_stats["kept"] += 1
                 logger.warning(f" KEEP (could not delete) | {jxl_path.name}: {e}")
+                _note_kept_line(task["main_jxl"], f" KEEP (could not delete) | {jxl_path.name}: {e}")
         try:
             _unlink_group_whole(task["entries"], _unlink_one)
         finally:
@@ -5718,6 +5839,8 @@ def _note_exif_left_out(jxl_path, plan) -> None:
     logger.warning(f"  >Not carried into the TIFF: {what}"
                    + (f" and {more} more" if more > 0 else "")
                    + f" | {Path(jxl_path).name}")
+    _note_not_perfect(jxl_path, NP_METADATA, f"EXIF tags not carried into the TIFF: {what}"
+                      + (f" and {more} more" if more > 0 else ""), action="JXL kept")
 
 
 def _restored_tag_names(jxl_path, tiff_path) -> list:
@@ -5954,6 +6077,7 @@ def collect_multipage_groups(jxls: list) -> dict:
     _codesum_tokens_by_jxl.clear()
     _CODESUM_NONE.clear()
     _METADATA_LEFT_OUT.clear()
+    _reset_not_perfect()
     _METADATA_LEFT_OUT_FILES.clear()
     _METADATA_UNEXPECTED_FILES.clear()
     _tagbox_tokens_by_jxl.clear()
@@ -6857,6 +6981,7 @@ def main():
         tiff = _planned_output(_group_naming_path(main_jxl, entries, group_size > 1), args)
         if tiff is None:
             continue
+        _note_handled([(main_jxl, tiff)])           # round 126: the list's folder
         tasks.append({
             "type": "multi",
             "main_jxl": main_jxl,

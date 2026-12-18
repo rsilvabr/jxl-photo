@@ -102,6 +102,32 @@ The existing output is never trusted for its date. It must prove itself as a fre
 
 Such a delete is logged `DELETED source (already archived)`. `--delete-skipped` alone does nothing, with a warning. An archive made before the toolkit wrote its marks proves nothing and keeps its sources; the encoder's `--provenance adopt` checks each unmarked JXL against its TIFF and stamps it, so the next run can finish the job, provided the JXL also holds the TIFF's metadata: an existing output is read back and compared with its TIFF like a new one, so a master that never carried the TIFF's EXIF (a plain `cjxl` file adopted this way) keeps its TIFF (`KEEP source (its existing output ...: metadata left out` or `unexpected`) ([the encoder's options](README_jxl_tiff_encoder.md#existing-outputs-and-re-runs)).
 
+## The list of imperfect outputs
+
+Every photo that did not become a perfect output is named, whether the run deletes or not: its class, the reason (the words the log already says), its output and what was done. A photo is perfect when its pixels and its metadata were checked and nothing of it was left out. The classes:
+
+| Class | What it means | Run again? |
+|---|---|---|
+| `picture_left_out` | the output is written, but part of the picture is not in it (layers, pages, SubIFD images, an HDR gain map, a Motion Photo's video); the source is kept | no: this route cannot carry it |
+| `metadata_left_out` | the output is written and its picture is whole; a piece of metadata is not in it; the source is kept | no: this route cannot carry it |
+| `metadata_unexpected` | no output: the metadata check found a difference no rule expects (please report it) | report it |
+| `pixels` | the pixel check failed, or could not be made; the source is kept | yes |
+| `damaged` | not converted: the source is damaged or cut short | not with this version |
+| `unsupported` | not converted: this kind of file is not supported | not with this version |
+| `environment` | a tool, the disk or the system failed, the run was stopped, or the source could not be deleted | yes |
+| `safety_gate` | the photo is fine; a safety rule kept it or refused to write (the reason says what to do) | with another option |
+| `policy` | a rule chosen for this run (the recompressor's policies), or no gain | with another option |
+
+The thumbnail page of a Capture One export that the encoder leaves out by design is not on the list (it stays a count). The list shows in five places:
+
+- **At the end of the run**, on screen and in the log: `Not a perfect JXL (N):`, then each class with the first ten names and their reasons (WARNING lines).
+- **In `--summary-json`** and in a serve answer: the key `not_perfect` ([Summary for programs](automation.md#summary-for-programs)).
+- **In the wizard's summary** of a folder list: `NOT A PERFECT OUTPUT (N):`, by class; the combined log holds all of them.
+- **In the destination folder**: `jxlphoto_not_perfect.txt`, one line per photo of that folder (`class | source | output | what was done | reason`). Each run rewrites the lines of the photos it handled; a line goes when its photo becomes a perfect output or no longer exists, and the file goes when no line is left. A file of that name another program wrote is never touched. Never in a dry run, never in a serve job (its answer holds the list).
+- **In the JXL itself**, for the two classes whose output is written: the mark `jxlphoto-leftout:picture:<what>` or `jxlphoto-leftout:metadata:<what>` ([the mark](metadata_written.md#markers-in-xmp-dcrelation)). A later `--sync` run that finds the JXL up to date lists it again from the mark.
+
+The exit codes do not change: a photo kept by a gate still ends the run with `0`.
+
 ## The confirmation
 
 Before a run that deletes, or a recompression in place, the script asks once, and only when its plan can actually delete something (a re-run with nothing left to delete does not ask):

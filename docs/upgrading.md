@@ -11,6 +11,21 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v2.31.2-dev2 (a development version, not published): what an existing command line does differently
+
+- **A lossy JPEG or PNG → JXL with the transcoder** checks the JXL's pixels
+  in every run, not only with `--delete-source`: a JXL below its PSNR floor
+  is now an `ERROR` (exit 1) without a delete too, kept as
+  `<name>_jxlphoto-error.jxl` and converted again by the next run. A
+  conversion at a very high `--distance` (15 and up) may meet this.
+- **New lines at the end of a run** (`Not a perfect JXL (N):`, WARNING), a
+  new key `not_perfect` in `--summary-json` and in a serve answer, and a new
+  file `jxlphoto_not_perfect.txt` in a destination folder that has imperfect
+  outputs. The old keys and counts are unchanged.
+- **A `MASTER_MAX_DISTANCE` set below 0.05 with a libjxl other than 0.11,
+  0.12 or 0.13**: the record keeps the distance asked and the TIFF is kept as
+  at 0.05. The default (0.1) is not concerned.
+
 ## v2.31.2-dev1 (a development version, not published): what an existing command line does differently
 
 - **`--strip` with `--delete-source` is refused** (exit 2, nothing touched),

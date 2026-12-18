@@ -204,6 +204,7 @@ The line starts with `##JXLSUM## ` and the rest is JSON, one line, UTF-8. The wi
 | `failures` | `{"file", "reason"}` of the failed files, 200 at most; `failures_truncated` is `true` when there were more |
 | `metadata_left_out`, `metadata_unexpected` | All four scripts, since v2.31.1: how many outputs the metadata check reported as leaving something out (their sources were kept, and the run still ends `0` for them) and how many had an unexpected difference. An unexpected difference in an output this run wrote is also one of `errors` (exit `1`); in an existing output judged by `--delete-skipped` it only keeps the source |
 | `unreadable`, `unreadable_files` | Encoder and recompressor only: the files that could not be read, apart from the failures |
+| `not_perfect` | Since 2.31.2-dev2, all four scripts: every source that did not become a perfect output, the errors and the unreadable files included, 200 at most (`not_perfect_truncated` is `true` when there were more). Each entry is `{"file", "class", "reason", "output", "action", "retry"}`; `class` is one of `picture_left_out`, `metadata_left_out`, `metadata_unexpected`, `pixels`, `damaged`, `unsupported`, `environment`, `safety_gate`, `policy`. [The list](guide_delete_safely.md#the-list-of-imperfect-outputs) |
 | `log` | The path of the run's log |
 
 A run that stops before its work (a refused command line, a declined confirmation) may print no summary: read the exit code, and treat a missing line as "no result". The exit code is the verdict; the summary is the detail. [Exit codes](#exit-codes).
@@ -224,7 +225,7 @@ py jxl_tiff_encoder.py --serve --mode 0 --distance 0.1 --workers 1 --verify-roun
   {"id": "1", "exit": 0, "outputs": ["DSC_0001.jxl"], "error": ""}
   ```
 
-  `exit` is the code a single call would have ended with ([exit codes](#exit-codes)). `outputs` is the names that were not in the output folder before the job, at its top level: a file rewritten in place (`--overwrite`, a sync) is not listed, and two serve processes sharing a folder see each other's files. `error` is empty on success; on a failure it holds the first two ERROR lines the job logged, joined by ` | `, 1000 characters at most; else what it printed that starts with `ERROR`, else the last line it wrote on standard error, else `see the log: <path>`.
+  `exit` is the code a single call would have ended with ([exit codes](#exit-codes)). Since 2.31.2-dev2 the answer also holds `not_perfect`, the job's list of imperfect outputs as in `--summary-json`; a caller that reads only `id`, `exit` and `error` is not affected. `outputs` is the names that were not in the output folder before the job, at its top level: a file rewritten in place (`--overwrite`, a sync) is not listed, and two serve processes sharing a folder see each other's files. `error` is empty on success; on a failure it holds the first two ERROR lines the job logged, joined by ` | `, 1000 characters at most; else what it printed that starts with `ERROR`, else the last line it wrote on standard error, else `see the log: <path>`.
 - **A session** with the decoder: the process prints the second line, you send the third, it answers with the fourth (a job whose input does not exist is refused, and the process goes on):
 
   ```

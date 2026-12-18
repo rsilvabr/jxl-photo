@@ -404,4 +404,5 @@ def test_9_a_ctrl_c_between_the_checks_and_the_deletes_keeps_every_source(
     assert seen["n"] == len(NAMES), seen
     assert len(list(masters.glob("*.jxl"))) == len(NAMES), "a source was deleted after Ctrl+C"
     text = " ".join(r.getMessage() for r in caplog.records)
-    assert text.count("interrupted with Ctrl+C") == len(NAMES), text[-3000:]
+    # Round 126: the KEEP lines; the list at the end of the run names them again.
+    assert text.count("KEEP (interrupted with Ctrl+C)") == len(NAMES), text[-3000:]

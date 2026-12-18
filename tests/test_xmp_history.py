@@ -98,17 +98,24 @@ def _rgb_tiff(path: Path, dtype):
 
 def _jpeg_with_xmp(path: Path):
     from PIL import Image
-    arr = (np.random.default_rng(1).random((96, 128, 3)) * 255).astype("uint8")
+    arr = _photo_like((96, 128, 3), 255, 1).astype("uint8")
     Image.fromarray(arr).save(path, quality=90)
     subprocess.run(["exiftool", "-q", "-overwrite_original",
                     "-XMP-dc:Description=caption", "-XMP-xmp:Rating=4",
                     "-Make=NIKON", str(path)], check=True, capture_output=True)
 
 
+# Round 126: photo-like (a gradient plus grain), not pure noise: every lossy
+# JPEG/PNG -> JXL of the transcoder is checked against its PSNR floor (25 dB)
+# since 2.31.2-dev2, and noise at d=1 decodes at about 21 dB.
+def _photo_like(shape, top, seed):
+    grad = np.linspace(0.1, 0.9, shape[1])[None, :, None] * np.ones(shape)
+    return (grad + np.random.default_rng(seed).random(shape) * 0.1) * top
+
+
 def _random_png(path: Path, seed: int):
     from PIL import Image
-    Image.fromarray((np.random.default_rng(seed).random((64, 64, 3)) * 255)
-                    .astype("uint8")).save(path)
+    Image.fromarray(_photo_like((64, 64, 3), 255, seed).astype("uint8")).save(path)
 
 
 def _set_meta(path: Path, *args):

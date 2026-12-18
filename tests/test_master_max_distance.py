@@ -502,7 +502,10 @@ def test_r3_the_reader_takes_every_history_entry_and_a_malformed_one_is_cannot_t
 
     monkeypatch.setattr(enc, "_exiftool_batch", fake)
     got = enc._read_encode_distance_batch([jxl])[jxl]
-    assert got == expected and type(got) is type(expected), (value, got)
+    # Round 126: a distance comes back as a float subclass that also knows how
+    # the cjxl that wrote each entry judges it (_RecordedDistance).
+    assert got == expected and (type(got) is type(expected) or (
+        type(expected) is float and isinstance(got, float))), (value, got)
 
 
 def test_r3_a_lossless_recompression_without_a_record_does_not_hide_the_d1_master(tmp_path):

@@ -223,6 +223,7 @@ which has the details.
 | `jxlphoto-derived:<recipe>` | this file is a **derivative**, and how it was made ⁹ | recompressor, transcoder (derivatives only) | decoder |
 | `jxlphoto-reduced:<what>` | the decoder's TIFF is **not a full copy** of its JXL ¹⁰ | decoder (on the TIFF) | the next decode; the encoder |
 | `jxlphoto-codesum:<32 hex>` | the JXL's **integrity record**: a hash of its picture data (its codestream), checked before the JXL is decoded, replaced or used as proof ¹¹ | encoder, recompressor, transcoder (a JXL encoded from pixels; never a JPEG archive) | the decoder and the transcoder's exports; each re-encode writes its own |
+| `jxlphoto-leftout:<picture\|metadata>:<what>` | what this JXL **does not hold** of its source: `picture` (layers, pages, SubIFD images, an HDR gain map, a Motion Photo's video) or `metadata` only (a tag, a segment, a chunk) ¹⁴ | encoder, transcoder (a JPEG/PNG → JXL by its pixels); carried by a recompressor re-encode and its derivatives | the transcoder's `--sync` (an up-to-date JXL stays on the run's list); photo-backup (to come); the decoder and every JPEG/PNG export drop it |
 | `jxlphoto-tagbox:<64 hex>` | the SHA-256 of the records of the JXL's **tag box**: the box and its mark must agree ¹³ | encoder (a master with a tag box); kept by a recompressor re-encode | the decoder, the transcoder's exports, a recompressor derivative; never carried into a derivative, a JPEG, a PNG or the decoded TIFF |
 | `jxlphoto-pngchunk:<type>:<base64>` | a chunk of the **PNG** this JXL was made from that a JXL has no place for (resolution, date, significant bits, background, text) or its colour chunk, byte for byte ¹² | transcoder (PNG → JXL) | the transcoder's PNG export (written back as the chunk), every other export, the decoder |
 | `jxlphoto-pngchunks:d<bits>c<type>:<types>` | the **PNG**'s bit depth, colour type and chunk types in their order ¹² | transcoder (PNG → JXL) | same as `pngchunk` |
@@ -409,6 +410,22 @@ which has the details.
     gate keep the TIFF of such a master; keep the TIFF yourself before you
     strip a master this way. Versions before 2.31.1 read neither the box nor the mark (see
     [known issues](known_issues.md)).
+14. **`jxlphoto-leftout`.** One token per thing the conversion knew, before
+    it wrote the JXL, that the JXL does not hold: `picture:` for part of
+    the picture (`photoshop-layers`, `pages`, `subifd-images`,
+    `subifd-unchecked`, `gain-map`, `motion-photo`, `data-after-picture`),
+    `metadata:` for the rest (`tifftag-51169`, `photoshop-resources`,
+    `dng-private-data`, `com-comment`, an APP segment, a PNG chunk). The
+    source of such a JXL is never deleted by its conversion, and the JXL is
+    on the run's list of imperfect outputs
+    ([the list](guide_delete_safely.md#the-list-of-imperfect-outputs)); the
+    mark keeps it on that list in a later run that finds the JXL up to date.
+    What the metadata check reports only after the last write (an XMP field
+    copied by name, an EXIF tag ExifTool rewrote) is on the list but not in
+    the mark. Never in a JPEG archive (`jbrd`), which holds the whole JPEG.
+    The decoder and the transcoder's JPEG/PNG exports drop it: a decode is
+    not that source's archive. Written since 2.31.2-dev2; reveals only what
+    the source held.
 
 The decoder removes the tokens that describe the JXL (page structure, depth,
 the derivative recipe, the private tags it writes back, its integrity

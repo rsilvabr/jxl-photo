@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1022.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1029.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1028 (7) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
 | [Round-122/123 — counters, fail-open leftovers and a PNG's chunks](#round-122123--counters-fail-open-leftovers-and-a-pngs-chunks-2026-12-09) | 2026-12-09 | v2.31.1-dev23 (not published), v2.31.1 | #978–#994 (17) |
@@ -142,6 +143,32 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-126 — the list of every photo that did not become a perfect JXL (2026-12-18)
+
+Round 1 of the owner's decision of 2026-12-18
+(`AI_tools/jxl-photo/261218_imperfect_jxl_decision.md`, section 9): every
+source that did not become a perfect output is named, with a class, its
+reason, its output and what was done, at the end of the run, in
+`--summary-json` and a serve answer (`not_perfect`), in the wizard's summary,
+in `jxlphoto_not_perfect.txt` of the destination folder, and, when its JXL is
+written, as `jxlphoto-leftout:` in the JXL (a feature: no number). With it,
+the bugs below; then the distance floor only for the libjxl versions measured
+(the owner's call) and the three minors of round 125's fix-pass check.
+Nothing deletes more than before; exit codes do not change. Pinned by
+`tests/test_crossfix_r126_not_perfect.py` (hostile folders, real codecs and
+the owner's fixtures), whose tests that change behaviour fail on
+v2.31.2-dev1.
+
+| # | Bug | Script | Status |
+|---|---|---|---|
+| 1022 | N-15 of the whole-series review: the transcoder compared a lossy JXL's pixels with its JPEG or PNG only inside its delete gate, so a run without `--delete-source` wrote a JXL below the PSNR floor (20 dB at `--distance 15`, measured) with `OK`. The comparison now runs in every run, right after the metadata check and before the JXL takes its final name; a picture that cannot be compared (a lossy ICC profile, a CMYK JPEG) is a warning, `Pixels not compared`, never an error, and the delete gate reuses the verdict. Present since the check exists (v2.31.1). | jxl_jpeg_transcoder.py | Fixed |
+| 1023 | The transcoder left a JXL that failed its pixel check under its final name (the encoder renames it, #701): the next `--sync` took it as up to date and never tried again. It is set aside as `<name>_jxlphoto-error.jxl` (`_set_failed_output_aside`, now common), the file's error, and the next run converts the source again. v2.31.1 only. | jxl_jpeg_transcoder.py, jxl_photo_common.py | Fixed |
+| 1024 | What a conversion left out was said only by the run that wrote the JXL: a later `--sync` run read `SKIP (up to date)` and `metadata_left_out: 0` for the same JXL (measured on the transcoder). The JXL now carries `jxlphoto-leftout:` for what it does not hold, and an up-to-date JXL with the mark is on the run's list again. Every released version. | jxl_tiff_encoder.py, jxl_jpeg_transcoder.py | Fixed |
+| 1025 | Round 125 took every libjxl from 0.12 on as encoding a lossy distance below 0.05 as 0.05, so a future cjxl that really encodes below it would get a record saying `d=0.05`. The floor is now known only for the versions measured (0.11: 0.01; 0.12 and 0.13: 0.05, measured again on the three builds); any other version is "not tested": the record keeps the distance asked, every judgement that can delete a TIFF takes the cautious 0.05, and the clamp warning says the floor was not tested. v2.31.2-dev1 only. | jxl_photo_common.py, jxl_tiff_encoder.py, jxl_recompressor.py, jxl_jpeg_transcoder.py | Fixed |
+| 1026 | m1 of round 125's fix-pass check: with `MASTER_MAX_DISTANCE` below the floor, every KEEP line, the start warning, the summary and the wizard's note advised "or raise MASTER_MAX_DISTANCE to 0.05, to delete it", which deletes nothing for a JXL encoded above the floor (at `--distance 1`) or with no record. The advice is now the one that works for that file: raise the limit AND encode at the floor, or `--distance 0` only for a record that cannot be read. Fail-safe (one wasted run). v2.31.2-dev1 only. | jxl_tiff_encoder.py, jxl_photo.py | Fixed |
+| 1027 | m2 of round 125's fix-pass check: a record written while cjxl's version could not be read said the distance asked (`d=0.01`) for what may be a 0.05 encode, and a later run with cjxl 0.11 under a 0.03 limit deleted that TIFF but kept the identical encode recorded with its version known. The version is now also read from the banner cjxl prints at every encode, and a recorded distance is judged at the floor of the libjxl its History entry names (the cautious 0.05 when it names none or an untested one), never below the installed cjxl's. Every version that writes the record (not a regression of round 125). | jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
+| 1028 | m3 of round 125's fix-pass check: with the cjxl's version unknown, the KEEP text said "which this cjxl encodes as 0.05" and "encoded at distance 0.05" as facts. It now says "judged as 0.05" and why (the version could not be read, or its floor was not tested); the wizard's note the same. v2.31.2-dev1 only. | jxl_tiff_encoder.py, jxl_photo.py | Fixed |
 
 ## Round-125 — the review of rounds 113–124 (2026-12-18)
 

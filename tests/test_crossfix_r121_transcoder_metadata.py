@@ -140,10 +140,17 @@ def _diff(src, dst, route):
 _EXIF_GROUPS = ("IFD0", "ExifIFD", "GPS", "Interop", "MakerNotes", "EXIF")
 
 
+def _photo_like(shape, top, seed):
+    """Round 126: a gradient plus grain, not pure noise: every lossy JPEG/PNG
+    -> JXL of the transcoder is checked against its 25 dB PSNR floor since
+    2.31.2-dev2, and noise at d=1 decodes at about 21 dB."""
+    grad = np.linspace(0.1, 0.9, shape[1])[None, :, None] * np.ones(shape)
+    return (grad + np.random.default_rng(seed).random(shape) * 0.1) * top
+
+
 def _plain_jpeg(path, seed=1, w=160, h=120, icc=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    rng = np.random.default_rng(seed)
-    img = Image.fromarray((rng.random((h, w, 3)) * 255).astype(np.uint8))
+    img = Image.fromarray(_photo_like((h, w, 3), 255, seed).astype(np.uint8))
     img.save(path, quality=90, **({"icc_profile": icc} if icc else {}))
     return path
 
@@ -216,7 +223,7 @@ def built(tmp_path_factory):
     # 5. a 16-bit PNG with an eXIf of its own: an Interop IFD, no
     #    YCbCrPositioning (written with NoMandatory)
     m = _tr()
-    arr = (np.random.default_rng(5).random((48, 64, 3)) * 65535).astype(np.uint16)
+    arr = _photo_like((48, 64, 3), 65535, 5).astype(np.uint16)
     p16 = pngs / "png16 [del].png"
     p16.write_bytes(m._common.make_png_bytes(arr))
     _exiftool("-overwrite_original", "-api", "NoMandatory=1", "-IFD0:Make=R121PNG",
@@ -500,8 +507,7 @@ def test_a_png_block_too_large_for_a_jpeg_is_copied_tag_by_tag(tmp_path):
     folder = tmp_path / HOSTILE / "big"
     folder.mkdir(parents=True)
     png = folder / "big exif.png"
-    Image.fromarray((np.random.default_rng(9).random((40, 50, 3)) * 255)
-                    .astype(np.uint8)).save(png)
+    Image.fromarray(_photo_like((40, 50, 3), 255, 9).astype(np.uint8)).save(png)
     (folder / "comment.txt").write_text("x" * 70000, encoding="ascii")
     _exiftool("-overwrite_original", "-IFD0:Make=R121BIG", "-ExifIFD:UserComment<=comment.txt",
               png.name, cwd=folder)
@@ -572,7 +578,7 @@ def test_delete_source_deletes_only_behind_a_jxl_holding_the_block(tmp_path):
     folder = tmp_path / HOSTILE / "del"
     folder.mkdir(parents=True)
     m = _tr()
-    arr = (np.random.default_rng(6).random((40, 50, 3)) * 65535).astype(np.uint16)
+    arr = _photo_like((40, 50, 3), 65535, 6).astype(np.uint16)
     png = folder / "png16 del.png"
     png.write_bytes(m._common.make_png_bytes(arr))
     _exiftool("-overwrite_original", "-api", "NoMandatory=1", "-IFD0:Make=R121DEL",

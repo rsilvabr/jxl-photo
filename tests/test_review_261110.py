@@ -180,7 +180,11 @@ def test_615_staged_move_refuses_and_the_source_is_kept(tmp_path, monkeypatch):
 def _png(path, seed):
     path.parent.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
-    Image.fromarray((rng.random((120, 160, 3)) * 255).astype(np.uint8)).save(path)
+    # Round 126: photo-like, not pure noise: every lossy PNG -> JXL of the
+    # transcoder is checked against its PSNR floor (25 dB) since 2.31.2-dev2.
+    grad = np.linspace(0.1, 0.9, 160)[None, :, None] * np.ones((120, 160, 3))
+    Image.fromarray(((grad + rng.random((120, 160, 3)) * 0.1) * 255).astype(np.uint8)
+                    ).save(path)
     return path
 
 

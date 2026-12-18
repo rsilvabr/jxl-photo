@@ -348,6 +348,11 @@ def test_N_2_below_the_floor_is_an_error_and_the_source_stays(tmp_path, dist, be
                    "--distance", dist, "--workers", "1", "--delete-source",
                    "--delete-confirm-off")
     j = d / "converted_jxl" / "noise [n].jxl"
+    if below:
+        # Round 126 (#1023): the JXL below the floor never takes its final
+        # name; it is kept for a look as <name>_jxlphoto-error.jxl.
+        assert not j.exists(), log
+        j = d / "converted_jxl" / "noise [n]_jxlphoto-error.jxl"
     assert j.is_file(), log
     dec = tmp_path / "dec.png"
     import subprocess
@@ -358,7 +363,9 @@ def test_N_2_below_the_floor_is_an_error_and_the_source_stays(tmp_path, dist, be
     if below:
         assert rc == 1, log
         assert s.is_file(), log
-        assert any(l.split("|")[1].strip() == "ERROR" and "too far from the picture" in l
+        # Round 126 (#1022): caught by the check every run makes, before the
+        # delete gate.
+        assert any(l.split("|")[1].strip() == "ERROR" and "the pixel check failed" in l
                    and "below the 25.0 dB floor" in l
                    for l in log.splitlines() if l.count("|") >= 2), log
     else:

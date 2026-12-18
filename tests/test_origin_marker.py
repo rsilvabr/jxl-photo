@@ -48,16 +48,28 @@ def _run(script, *args):
     return r
 
 
+def _smooth(shape, top, seed):
+    """A gradient with a little noise: a lossy JXL of it stays above the
+    transcoder's PSNR floor, which every lossy encode is checked against
+    since round 126 (pure noise at d=1 decodes at about 21 dB)."""
+    rng = np.random.default_rng(seed)
+    h, w = shape[:2]
+    y, x = np.mgrid[0:h, 0:w]
+    base = np.stack([x / max(w - 1, 1), y / max(h - 1, 1),
+                     (x + y) / max(w + h - 2, 1)], -1)[..., :shape[2]]
+    return np.clip((base * 0.9 + rng.random(shape) * 0.06) * top, 0, top)
+
+
 def _rgb_tiff(path: Path, dtype):
     import tifffile
     top = 255 if dtype == np.uint8 else 65535
-    data = (np.random.default_rng(4).random((40, 60, 3)) * top).astype(dtype)
+    data = _smooth((40, 60, 3), top, 4).astype(dtype)
     tifffile.imwrite(str(path), data, photometric="rgb")
 
 
 def _jpeg_with_xmp(path: Path):
     from PIL import Image
-    arr = (np.random.default_rng(1).random((96, 128, 3)) * 255).astype("uint8")
+    arr = _smooth((96, 128, 3), 255, 1).astype("uint8")
     Image.fromarray(arr).save(path, quality=90)
     subprocess.run(["exiftool", "-q", "-overwrite_original",
                     "-XMP-dc:Description=caption", "-XMP-xmp:Rating=4",
@@ -66,8 +78,7 @@ def _jpeg_with_xmp(path: Path):
 
 def _random_png(path: Path, seed: int):
     from PIL import Image
-    Image.fromarray((np.random.default_rng(seed).random((64, 64, 3)) * 255)
-                    .astype("uint8")).save(path)
+    Image.fromarray(_smooth((64, 64, 3), 255, seed).astype("uint8")).save(path)
 
 
 def _set_meta(path: Path, *args):
@@ -364,8 +375,7 @@ def test_r7c_png16_pixel_reencode_gets_png16(tmp_path):
     import tifffile
     tif = tmp_path / "a16.tif"
     tifffile.imwrite(str(tif),
-                     (np.random.default_rng(9).random((32, 32, 3)) * 65535)
-                     .astype("uint16"), photometric="rgb")
+                     _smooth((32, 32, 3), 65535, 9).astype("uint16"), photometric="rgb")
     png = tmp_path / "a16.png"
     subprocess.run(["magick", str(tif), "-depth", "16", str(png)],
                    check=True, capture_output=True)

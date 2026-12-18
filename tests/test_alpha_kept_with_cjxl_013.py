@@ -118,7 +118,10 @@ def test_the_transcoders_lossy_convert_keeps_the_alpha(tmp_path):
     d = tmp_path / HOSTILE
     d.mkdir()
     png = d / "screen 0003 (rgba).png"
-    rgb = (np.random.default_rng(2).random((96, 128, 3)) * 255).astype(np.uint8)
+    # Round 126: photo-like, not pure noise (the transcoder checks every lossy
+    # encode against its 25 dB PSNR floor since 2.31.2-dev2).
+    grad = np.linspace(0.1, 0.9, 128)[None, :, None] * np.ones((96, 128, 3))
+    rgb = ((grad + np.random.default_rng(2).random((96, 128, 3)) * 0.1) * 255).astype(np.uint8)
     Image.fromarray(np.dstack([rgb, np.full((96, 128), 255, np.uint8)]), "RGBA").save(png)
     _run("jxl_jpeg_transcoder.py", png, "--force-convert", "--distance", "1", tmp=tmp_path)
     ok, info = _has_alpha(png.with_suffix(".jxl"))

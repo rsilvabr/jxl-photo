@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.2-dev1"
+TOOLKIT_VERSION = "2.31.2-dev2"
 
 
 class Script:
@@ -3871,6 +3871,513 @@ def _log_failure_recap(g, failures) -> None:
         g.logger.warning(f"  ... and {len(failures) - _RECAP_MAX} more (each one above)")
 
 
+# === The list of every photo that did not become a perfect output (round 126) ===
+#
+# The owner's decision of 2026-12-18 (AI_tools 261218_imperfect_jxl_decision,
+# section 9, "Rodada 1"): every source whose output is not a perfect copy --
+# picture or metadata left out, an error, a source a gate kept -- is named,
+# with a class, a reason, its output and what was done, in five places: a
+# block at the end of the run (WARNING, never ERROR: photo-backup reads the
+# lines that start with ERROR), the `not_perfect` key of --summary-json and
+# of a serve answer, the wizard's summary, a file in the destination folder
+# (NOT_PERFECT_FILE) and, for classes A and B, a mark in the JXL itself
+# (jxlphoto-leftout:, LEFTOUT_PREFIX). Nothing here deletes, keeps or
+# refuses anything: it only says what the run already did. Exit codes do not
+# change. Run state in each script: _NOT_PERFECT (filled by
+# _note_not_perfect), _NOT_PERFECT_HANDLED (the sources this run planned, by
+# _note_handled) and _NOT_PERFECT_LAST (the entries of the run that ended,
+# for a serve answer), all three in _SERVE_FILE_CACHES and reset per run
+# (_reset_not_perfect).
+
+# The classes: fixed English names in the JSON, in this order on screen.
+NP_PICTURE = "picture_left_out"         # B: layers, pages, SubIFD, gain map
+NP_METADATA = "metadata_left_out"       # A: only metadata, the picture whole
+NP_UNEXPECTED = "metadata_unexpected"   # C: the metadata check's error
+NP_PIXELS = "pixels"                    # D: round trip, PSNR, not comparable
+NP_DAMAGED = "damaged"                  # E: a damaged or cut source
+NP_UNSUPPORTED = "unsupported"          # F: a kind of file not supported
+NP_ENVIRONMENT = "environment"          # G: a tool, the disk, Ctrl+C
+NP_SAFETY = "safety_gate"               # H: a safety rule kept or refused it
+NP_POLICY = "policy"                    # I: a rule chosen, or no gain
+NP_UNVERIFIED = "not_verified"          # J: nobody compared the pixels
+# class -> (title on screen, what it means, retry?)
+_NP_CLASSES = {
+    NP_PICTURE: ("picture content left out",
+                 "the output is written, but part of the picture is not in it; the "
+                 "source is kept", "no: this route cannot carry it"),
+    NP_METADATA: ("only metadata left out",
+                  "the output is written and its picture is whole; a piece of metadata "
+                  "is not in it; the source is kept", "no: this route cannot carry it"),
+    NP_UNEXPECTED: ("unexpected metadata difference",
+                    "no output: the metadata check found a difference no rule expects "
+                    "(a bug of the toolkit: please report it)", "report it"),
+    NP_PIXELS: ("pixels",
+                "the pixel check failed, or could not be made; the source is kept",
+                "yes: the next run tries again"),
+    NP_DAMAGED: ("damaged or cut source", "not converted: the source is damaged or cut "
+                 "short", "not with this version"),
+    NP_UNSUPPORTED: ("not supported", "not converted: this kind of file is not supported",
+                     "not with this version"),
+    NP_ENVIRONMENT: ("environment", "a tool, the disk or the system failed, or the run "
+                     "was stopped", "yes: run again"),
+    NP_SAFETY: ("kept or refused by a safety rule", "the photo is fine; a safety rule "
+                "kept it or refused to write (the reason says what to do)",
+                "with another option"),
+    NP_POLICY: ("policy or no gain", "a rule chosen for this run, or no gain",
+                "with another option"),
+    NP_UNVERIFIED: ("not verified", "the output was written; nobody compared its pixels",
+                    "verify it"),
+}
+# The mark in a JXL of class A or B: jxlphoto-leftout:<picture|metadata>:<what>
+# (<what>: short words joined by '-', no spaces). photo-backup will keep the
+# TIFF too for "picture" (round 3 of the plan, JP-25), not for "metadata".
+LEFTOUT_PREFIX = "jxlphoto-leftout:"
+LEFTOUT_KINDS = {"picture": NP_PICTURE, "metadata": NP_METADATA}
+# The file in a destination folder that names its imperfect photos. Never a
+# source of any finder (no image extension), never a temp (_ORPHAN_TEMP_RE).
+NOT_PERFECT_FILE = "jxlphoto_not_perfect.txt"
+_NOT_PERFECT_HEADER = "# jxl-photo: photos of this folder that did not become a perfect copy"
+# The metadata check's groups that are picture, not metadata (a reported
+# difference of these is class B on the list).
+_NP_PICTURE_GROUPS = frozenset({"pages"})
+# How many names of each class the block at the end of a run shows.
+_NP_BLOCK_MAX = 10
+# How many entries --summary-json and a serve answer carry.
+_NP_JSON_MAX = 200
+_NOT_PERFECT_LOCK = threading.Lock()
+
+
+def _np_key(path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _reset_not_perfect(g) -> None:
+    """Empty the run's list (each script's main() calls it with its other
+    run-state resets)."""
+    with _NOT_PERFECT_LOCK:
+        g._NOT_PERFECT.clear()
+        g._NOT_PERFECT_HANDLED.clear()
+        g._NOT_PERFECT_LAST.clear()
+
+
+def _note_not_perfect(g, source, cls, reason, output=None, action=None) -> None:
+    """Record that `source` did not become a perfect output: its class
+    (NP_*), the reason (the text the log already says), its output (written
+    or planned; None when there is none) and what was done ("JXL written,
+    source kept", "not converted", ...). One entry per (source, class): the
+    first reason stays, a later call fills in the output and the action.
+    Thread-safe; never raises (a list must never stop a run)."""
+    try:
+        if cls not in _NP_CLASSES or source is None:
+            return
+        key = (_np_key(source), cls)
+        reason = " ".join(str(reason or "").split())
+        with _NOT_PERFECT_LOCK:
+            e = g._NOT_PERFECT.get(key)
+            if e is None:
+                g._NOT_PERFECT[key] = {"file": str(source), "class": cls,
+                                       "reason": reason,
+                                       "output": "" if output is None else str(output),
+                                       "action": action or ""}
+                return
+            if output is not None and (not e["output"] or _np_is_temp(g, e["output"])):
+                e["output"] = str(output)
+            if action:
+                e["action"] = action
+    except Exception:
+        pass
+
+
+def _np_is_temp(g, path) -> bool:
+    """A run's own temp (`<uuid>_<name>.tmp`, _ORPHAN_TEMP_RE): never the
+    output an entry names (the metadata check reads the temp before the
+    swap)."""
+    rx = _script_get(g, "_ORPHAN_TEMP_RE")
+    return bool(rx is not None and path and rx.match(Path(str(path)).name))
+
+
+def _note_kept(g, source, cls, reason, output=None) -> None:
+    """A delete gate's KEEP: the source's entry of class `cls` with action
+    "source kept". `cls` None: the source already has its entries (a
+    finding said before, _record_unarchived): their action becomes "source
+    kept" -- every gate names the photo it kept."""
+    if cls is not None:
+        _note_not_perfect(g, source, cls, reason, output=output, action="source kept")
+        return
+    try:
+        key = _np_key(source)
+        with _NOT_PERFECT_LOCK:
+            found = [e for (k, _c), e in g._NOT_PERFECT.items() if k == key]
+            for e in found:
+                e["action"] = "source kept"
+        if not found:
+            _note_not_perfect(g, source, NP_METADATA, reason, output=output,
+                              action="source kept")
+    except Exception:
+        pass
+
+
+# What a delete gate's KEEP line says about the class (_keep_class): the first
+# pattern that matches, else "safety_gate" (a gate kept a sound photo).
+_NP_KEEP_RULES = (
+    (NP_ENVIRONMENT, re.compile(r"interrupted|could not delete|flushed|cannot be looked at"
+                                r"|never left staging|final output missing|integrity check|"
+                                r"source changed|could not be read|check itself failed|"
+                                r"marks could not be read", re.I)),
+    (NP_UNEXPECTED, re.compile(r"metadata unexpected|unexpected difference", re.I)),
+    (NP_PICTURE, re.compile(r"gain map|Motion Photo|after its picture|pages? (?:were|was) "
+                            r"discarded|layers|SubIFD|picture content", re.I)),
+    (NP_PIXELS, re.compile(r"not this picture|could not be compared|PSNR|round-trip|"
+                           r"reconstruct_jpeg does not reproduce|bit-exact recovery|"
+                           r"not the picture", re.I)),
+    (NP_UNSUPPORTED, re.compile(r"floating-point|float samples|animation|\d+-bit samples|"
+                                r"extra channels", re.I)),
+    (NP_METADATA, re.compile(r"metadata|holds |chunk|segment|Not carried|does not hold|"
+                             r"leaves .* out", re.I)),
+)
+
+
+def _keep_class(reason) -> str:
+    """The class of a delete gate's KEEP reason -- pure."""
+    text = str(reason or "")
+    for cls, rx in _NP_KEEP_RULES:
+        if rx.search(text):
+            return cls
+    return NP_SAFETY
+
+
+def _note_kept_line(g, source, line, output=None) -> None:
+    """A delete gate's KEEP line (" KEEP (<reason>) | <name>"), as the line
+    the log already says: the reason taken from it and its class read from
+    it (_keep_class). Every KEEP of the transcoder, the recompressor and the
+    decoder calls it right after its line; never raises."""
+    try:
+        text = " ".join(str(line).split())
+        i = text.find("KEEP (")
+        if i >= 0:
+            inner = text[i + len("KEEP ("):]
+            cut = inner.rfind(") |")
+            text = inner[:cut] if cut >= 0 else inner.rstrip(")")
+        elif "KEPT" in text:
+            # The decoder's "KEPT <n> source(s) | <name> | <reason>".
+            parts = text.split(" | ")
+            text = " | ".join(parts[2:]) if len(parts) > 2 else parts[-1]
+        _note_kept(g, source, _keep_class(text), text, output=output)
+    except Exception:
+        pass
+
+
+def _note_handled(g, pairs) -> None:
+    """The (source, output) pairs this run planned: the output folder an
+    entry without an output goes to (an error's planned output), and the
+    sources whose old lines in a NOT_PERFECT_FILE this run replaces."""
+    try:
+        with _NOT_PERFECT_LOCK:
+            for src, out in pairs:
+                if src is not None and out is not None:
+                    g._NOT_PERFECT_HANDLED[_np_key(src)] = str(out)
+    except Exception:
+        pass
+
+
+# What an error's reason says about its class (_failure_class): the first
+# pattern that matches, else "environment" (a tool, the disk: run again).
+_NP_FAILURE_RULES = (
+    (NP_PIXELS, re.compile(r"round-trip|too far from the picture|\bPSNR\b|pixel check|"
+                           r"pixels (?:differ|do not match)|not this picture", re.I)),
+    (NP_UNEXPECTED, re.compile(r"metadata check|METADATA PARTIAL|METADATA COPY FAILED|"
+                               r"unexpected (?:metadata )?difference", re.I)),
+    (NP_DAMAGED, re.compile(r"damaged|cut short|truncated|corrupt|unreadable|no readable "
+                            r"pages|integrity record|outside the file|not converted\)",
+                            re.I)),
+    (NP_UNSUPPORTED, re.compile(r"not supported|unsupported|did not transcode it "
+                                r"losslessly|Getting pixel data failed|not a (?:JPEG|PNG|TIFF)"
+                                r"|samples? (?:format|bits)", re.I)),
+    (NP_SAFETY, re.compile(r"refus|belongs to another|another source|provenance|"
+                           r"MASTER_MAX_DISTANCE|overwrite guard", re.I)),
+)
+
+
+def _failure_class(reason) -> str:
+    """The class of an error (a failure the run already counted), from its
+    reason -- pure."""
+    text = str(reason or "")
+    for cls, rx in _NP_FAILURE_RULES:
+        if rx.search(text):
+            return cls
+    return NP_ENVIRONMENT
+
+
+def _np_entries(g, failures=(), unreadable=()) -> list:
+    """Every entry of the run, the errors and the unreadable files included
+    (each failure that has no entry of its own class), sorted by class then
+    file -- the same list however the run was started (threads finish in any
+    order)."""
+    with _NOT_PERFECT_LOCK:
+        items = {k: dict(v) for k, v in g._NOT_PERFECT.items()}
+        handled = dict(g._NOT_PERFECT_HANDLED)
+
+    def _add(cls, name, reason, action):
+        key = (_np_key(name), cls)
+        if key in items:
+            return
+        items[key] = {"file": str(name), "class": cls,
+                      "reason": " ".join(str(reason or "").split()),
+                      "output": "", "action": action}
+
+    for name, reason in (unreadable or ()):
+        _add(NP_DAMAGED, name, reason, "not converted")
+    for item in (failures or ()):
+        name, reason = (item if isinstance(item, (tuple, list)) and len(item) == 2
+                        else (item, ""))
+        _add(_failure_class(reason), name, reason, "not converted (error)")
+    order = {c: i for i, c in enumerate(_NP_CLASSES)}
+    out = []
+    for e in items.values():
+        if not e["output"] or _np_is_temp(g, e["output"]):
+            e["output"] = handled.get(_np_key(e["file"]), "")
+        e["retry"] = _NP_CLASSES[e["class"]][2]
+        out.append(e)
+    out.sort(key=lambda e: (order[e["class"]], os.path.normcase(e["file"])))
+    return out
+
+
+def _log_not_perfect(g, entries) -> None:
+    """The block at the end of a run: per class, its title, what it means,
+    and the first _NP_BLOCK_MAX names with their reasons. WARNING, never
+    ERROR (photo-backup counts the lines that start with ERROR)."""
+    if not entries:
+        return
+    what = _script_get(g, "_NOT_PERFECT_WHAT", "copy")
+    g.logger.warning(f"Not a perfect {what} ({len(entries)}):")
+    by_class = {}
+    for e in entries:
+        by_class.setdefault(e["class"], []).append(e)
+    for cls, (title, meaning, _retry) in _NP_CLASSES.items():
+        group = by_class.get(cls)
+        if not group:
+            continue
+        g.logger.warning(f"  {title} ({len(group)}): {meaning}")
+        for e in group[:_NP_BLOCK_MAX]:
+            g.logger.warning(f"    -> {e['file']}: {_cut_middle(e['reason'], 300)}")
+        if len(group) > _NP_BLOCK_MAX:
+            g.logger.warning(f"    ... and {len(group) - _NP_BLOCK_MAX} more (each one above)")
+
+
+def _np_file_line(e) -> str:
+    out = Path(e["output"]).name if e["output"] else "-"
+    return " | ".join((e["class"], e["file"], out, e["action"] or "-", e["reason"]))
+
+
+def _np_parse_line(line):
+    """An entry of a NOT_PERFECT_FILE line, or None (a comment, another
+    format). A path never holds '|' on Windows."""
+    parts = line.rstrip("\r\n").split(" | ", 4)
+    if len(parts) != 5 or parts[0] not in _NP_CLASSES:
+        return None
+    return {"class": parts[0], "file": parts[1], "output": parts[2], "action": parts[3],
+            "reason": parts[4], "line": line.rstrip("\r\n")}
+
+
+def _write_not_perfect_files(g, entries) -> None:
+    """One NOT_PERFECT_FILE per destination folder of this run: this run's
+    entries for that folder, plus the old lines of the file that still hold
+    (_np_old_line_holds). A folder left with nothing removes the file --
+    only a file that starts with this toolkit's header (another program's
+    file of that name is never touched). Written through a temp and
+    os.replace, like every output, and only when its text changes (a re-run
+    that changes nothing leaves the folder as it was). Never in a dry run
+    nor a serve job (its answer carries the list). A failure is a WARNING,
+    never the run's error."""
+    try:
+        with _NOT_PERFECT_LOCK:
+            handled = dict(g._NOT_PERFECT_HANDLED)
+        folders = {}
+        for e in entries:
+            if e["output"]:
+                folders.setdefault(os.path.normcase(os.path.dirname(
+                    os.path.abspath(e["output"]))), [os.path.dirname(
+                        os.path.abspath(e["output"])), []])[1].append(e)
+        for out in handled.values():
+            d = os.path.dirname(os.path.abspath(out))
+            folders.setdefault(os.path.normcase(d), [d, []])
+        for _key, (folder, new) in sorted(folders.items()):
+            _write_not_perfect_file(g, folder, new, handled)
+    except Exception as e:
+        g.logger.warning(f"{NOT_PERFECT_FILE}: could not be written ({e})")
+
+
+def _np_old_line_holds(ent, folder, new_sources, handled, listed_at) -> bool:
+    """Does an old line of a NOT_PERFECT_FILE still hold? Not when this run
+    listed that source again (its new lines replace it) or the source is
+    gone. For a source this run planned but did not list: only while its
+    output is there and unchanged since the file was written (a run that
+    found it up to date judged nothing; one that wrote it again, or a
+    source whose output is missing, is no longer on the list)."""
+    k = _np_key(ent["file"])
+    if k in new_sources:
+        return False
+    if _path_state(ent["file"]) == PATH_ABSENT:
+        return False                        # the photo is gone: so is its line
+    if k not in handled:
+        return True                         # this run did not look at it
+    out = handled.get(k) or (os.path.join(folder, ent["output"])
+                             if ent["output"] not in ("", "-") else "")
+    if not out or listed_at is None:
+        return False
+    try:
+        return os.stat(out).st_mtime_ns <= listed_at
+    except OSError:
+        return False
+
+
+def _write_not_perfect_file(g, folder, new, handled) -> None:
+    path = os.path.join(folder, NOT_PERFECT_FILE)
+    state = _path_state(path)
+    kept_lines = []
+    if state == PATH_UNREADABLE:
+        g.logger.warning(f"{NOT_PERFECT_FILE}: {path} cannot be looked at; left as it is")
+        return
+    if state == PATH_PRESENT:
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = f.read().splitlines()
+        except (OSError, UnicodeDecodeError) as e:
+            g.logger.warning(f"{NOT_PERFECT_FILE}: {path} cannot be read ({e}); left as it is")
+            return
+        if not old or old[0] != _NOT_PERFECT_HEADER:
+            g.logger.warning(f"{NOT_PERFECT_FILE}: {path} was not written by this toolkit; "
+                             f"left as it is")
+            return
+        new_sources = {_np_key(e["file"]) for e in new}
+        try:
+            listed_at = os.stat(path).st_mtime_ns
+        except OSError:
+            listed_at = None
+        for line in old[1:]:
+            ent = _np_parse_line(line)
+            if ent is None:
+                continue
+            if _np_old_line_holds(ent, folder, new_sources, handled, listed_at):
+                kept_lines.append(ent["line"])
+    lines = kept_lines + [_np_file_line(e) for e in new]
+    if not lines:
+        if state == PATH_PRESENT:
+            try:
+                os.unlink(path)
+            except OSError as e:
+                g.logger.warning(f"{NOT_PERFECT_FILE}: {path} could not be removed ({e})")
+        return
+    if state == PATH_ABSENT and not os.path.isdir(folder):
+        # Never a folder of its own: a run that wrote nothing there (an
+        # error, a refusal) leaves the destination as it was; the list is in
+        # the log and the summary.
+        return
+    text = "\n".join([_NOT_PERFECT_HEADER,
+                      "# One line per photo: class | source | output | what was done | "
+                      "reason",
+                      *lines]) + "\n"
+    if state == PATH_PRESENT and "\n".join(old) + "\n" == text:
+        return                              # nothing changed: the file stays as it is
+    tmp = os.path.join(folder, f"{uuid.uuid4().hex}_{NOT_PERFECT_FILE}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError as e:
+        g.logger.warning(f"{NOT_PERFECT_FILE}: {path} could not be written ({e})")
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _finish_not_perfect(g, failures=(), unreadable=(), dry_run=False, summary=False) -> dict:
+    """The end of a run's list (each emit_summary_json calls it first): the
+    entries, the block on screen and in the log (without --summary-json,
+    like _log_failure_recap: the wizard prints its own), the destination
+    files (not in a dry run, not in a serve job), and the two keys for
+    --summary-json: `not_perfect` (at most _NP_JSON_MAX entries) and
+    `not_perfect_truncated`."""
+    try:
+        entries = _np_entries(g, failures, unreadable)
+    except Exception as e:
+        g.logger.warning(f"The list of imperfect outputs could not be made ({e})")
+        entries = []
+    with _NOT_PERFECT_LOCK:
+        g._NOT_PERFECT_LAST.clear()
+        g._NOT_PERFECT_LAST.extend(entries)
+    if not summary:
+        _log_not_perfect(g, entries)
+    if not dry_run and _script_get(g, "_SERVE_LOG") is None:
+        _write_not_perfect_files(g, entries)
+    return {"not_perfect": entries[:_NP_JSON_MAX],
+            "not_perfect_truncated": len(entries) > _NP_JSON_MAX}
+
+
+def _leftout_token(kind, what) -> str:
+    """jxlphoto-leftout:<kind>:<what> -- `what` in short words joined by '-'
+    (lower case, letters, digits and '-' only) -- pure."""
+    slug = re.sub(r"[^a-z0-9]+", "-", str(what).lower()).strip("-") or "content"
+    return f"{LEFTOUT_PREFIX}{kind}:{slug[:60]}"
+
+
+def _leftout_entries(tokens):
+    """[(class, what)] of the jxlphoto-leftout tokens in `tokens` -- pure."""
+    out = []
+    for t in tokens or ():
+        t = str(t)
+        if not t.startswith(LEFTOUT_PREFIX):
+            continue
+        kind, _sep, what = t[len(LEFTOUT_PREFIX):].partition(":")
+        if kind in LEFTOUT_KINDS:
+            out.append((LEFTOUT_KINDS[kind], what.replace("-", " ") or "content"))
+    return out
+
+
+def _xmp_leftout_marks(path):
+    """The jxlphoto-leftout tokens of a JXL's plain XMP box, read in Python
+    (no ExifTool: an up-to-date file of a --sync run costs one open and a
+    few reads); [] when there are none, None when the box is compressed or
+    the file cannot be read (cannot tell: nothing is listed)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+            if head[:4] != b"\x00\x00\x00\x0c" or head[4:8] != b"JXL ":
+                return None
+            f.seek(0)
+            while True:
+                hdr = f.read(8)
+                if len(hdr) < 8:
+                    return []
+                size, typ = struct.unpack(">I", hdr[:4])[0], hdr[4:8]
+                hlen = 8
+                if size == 1:
+                    size = struct.unpack(">Q", f.read(8))[0]
+                    hlen = 16
+                if size and size < hlen + (4 if typ == b"brob" else 0):
+                    return None                 # a box that cannot be: cannot tell
+                if typ == b"xml ":
+                    if size == 0 or size - hlen > 16 * 1024 * 1024:
+                        return None
+                    data = f.read(size - hlen)
+                    return sorted(set(m.decode("utf-8", "replace") for m in re.findall(
+                        rb"jxlphoto-leftout:[a-z]+:[a-z0-9-]*", data)))
+                if typ == b"brob":
+                    inner = f.read(4)
+                    if inner == b"xml ":
+                        return None
+                    f.seek(size - hlen - 4, 1)
+                    continue
+                if size == 0:
+                    return []                   # the last box, to the end of the file
+                f.seek(size - hlen, 1)
+    except OSError:
+        return None
+
+
 def _log_edited_replaced(g, what: str) -> None:
     """The edited outputs an --overwrite run replaced (the script's
     _EDITED_REPLACED: the transcoder's exports since 2.31.1-dev2, Q1; the
@@ -3900,6 +4407,42 @@ ERROR_SUFFIX = "_jxlphoto-error"
 def _is_error_output(path) -> bool:
     """A JXL renamed after a failed round-trip check (ERROR_SUFFIX)."""
     return Path(path).stem.lower().endswith(ERROR_SUFFIX)
+
+
+def _set_failed_output_aside(g, bad, final=None) -> str:
+    """#701: a JXL this run wrote that failed its pixel check never keeps its
+    final name — the next --sync would take it as up to date. Renamed
+    <stem>_jxlphoto-error.jxl; when that fails (the previous error file open
+    in a viewer: the targeted review's O4), <stem> (2)_jxlphoto-error.jxl and
+    on, never over another file; when no rename works, the failed JXL is
+    deleted (this run wrote it, and its source is kept). Returns the words for
+    the ERROR line. `final` (round 126, the transcoder's pixel check before
+    the swap): the name the error name is made from when `bad` is the run's
+    temp (`<uuid>_<name>.jxl.tmp`)."""
+    bad = Path(bad)
+    base = Path(final) if final is not None else bad
+    first = None
+    names = [base.with_name(base.stem + ERROR_SUFFIX + base.suffix)]
+    names += [base.with_name(f"{base.stem} ({n}){ERROR_SUFFIX}{base.suffix}")
+              for n in range(2, 10)]
+    for i, target in enumerate(names):
+        # Round 122 (U-31): a name that cannot be looked at is not free.
+        if i and g._path_state(target) != PATH_ABSENT:
+            continue
+        try:
+            os.replace(bad, target)
+            return f"its JXL was renamed {target.name}"
+        except OSError as e:
+            first = first or e
+            if g._path_state(bad) == PATH_ABSENT:
+                return f"its JXL is gone ({e})"
+    try:
+        bad.unlink()
+        return (f"its JXL could not be renamed ({first}), so it was deleted (it failed, "
+                f"and this run wrote it)")
+    except OSError as e:
+        return (f"its JXL could not be renamed ({first}) or deleted ({e}): delete "
+                f"{bad.name} by hand, or the next run takes it as up to date")
 
 
 def _iter_jxls(g, paths, root=None):
@@ -5936,6 +6479,20 @@ _MIN_EFFECTIVE_DISTANCE = 0.05
 # the size of d=0.05). Older builds share the pre-#4238 code.
 _MIN_EFFECTIVE_DISTANCE_PRE_012 = 0.01
 
+# Round 126 (the owner's call, 2026-12-18): the floor is KNOWN only for the
+# libjxl versions it was measured on (major, minor) -> floor. Measured again
+# in round 126 on the three builds of the owner's machine (a real PNG at
+# 0.001 ... 0.1, codestreams compared): 0.11.2 gives one file for 0.001,
+# 0.005 and 0.01 and real steps from 0.02 on; 0.12.0 and 0.13.0 give one file
+# for every distance from 0.001 to 0.05, another at 0.06
+# (tests/test_crossfix_r126_floor.py pins it when those builds are present).
+# Any other version -- older, or a newer one that may encode below 0.05 -- is
+# "not tested" and treated like an unknown version: the record keeps the
+# distance asked, every judgement takes the cautious 0.05.
+_TESTED_DISTANCE_FLOORS = {(0, 11): _MIN_EFFECTIVE_DISTANCE_PRE_012,
+                           (0, 12): _MIN_EFFECTIVE_DISTANCE,
+                           (0, 13): _MIN_EFFECTIVE_DISTANCE}
+
 
 def _sibling_str_settings(g, script_name: str, names) -> dict:
     """{name: value} of the plain string settings `names` at the top of the
@@ -6039,7 +6596,7 @@ def _jxl_orientation(g, jxl_path):
 
 
 def _warn_distance_clamp(g, distance, floor: float = _MIN_EFFECTIVE_DISTANCE,
-                         known: bool = True) -> None:
+                         known=True) -> None:
     """Say so when a requested distance buys nothing.
 
     `floor` is the installed cjxl's lossy floor (_min_effective_distance):
@@ -6060,14 +6617,22 @@ def _warn_distance_clamp(g, distance, floor: float = _MIN_EFFECTIVE_DISTANCE,
                          + " Use --distance 0 for true lossless.")
 
 
-def _distance_clamp_text(what: str, d, floor: float, known: bool = True) -> str:
+def _distance_clamp_text(what: str, d, floor: float, known=True) -> str:
     """The sentence of a clamp warning (`what` = "--distance 0.01",
-    "SCAN_DISTANCE 0.01", ...) — pure. With the cjxl's version unknown it
-    says what is not known, and that the record keeps the distance asked."""
-    if known:
+    "SCAN_DISTANCE 0.01", ...) — pure. `known`: True when the floor of this
+    cjxl is known (_floor_known); otherwise False (its version could not be
+    read) or the words of why it is not known (round 126: a version whose
+    floor was not tested). Then it says what is not known, and that the
+    record keeps the distance asked."""
+    if known is True:
         return (f"{what} behaves exactly like {floor}: this cjxl clamps every lossy "
                 f"distance below that to the same output, and the file's encode record "
                 f"says {floor}.")
+    if isinstance(known, str) and known:
+        return (f"{what} may behave like {floor}: the floor of this cjxl was not tested "
+                f"({known}); libjxl 0.12 and 0.13 clamp every lossy distance below "
+                f"{floor} to the same output. The file's encode record keeps {d:g}, the "
+                f"distance asked, and a delete judges it as {floor:g}.")
     return (f"{what} behaves exactly like {floor} if this cjxl is libjxl 0.12 or newer "
             f"(its version could not be read): such a cjxl clamps every lossy distance "
             f"below that to the same output. The file's encode record keeps {d:g}, the "
@@ -6091,14 +6656,54 @@ def _min_effective_distance(exe: str) -> float:
 
 
 def _known_distance_floor(exe: str):
-    """The floor of the cjxl that `exe` names when its version is KNOWN
-    (0.05 from libjxl 0.12 on, 0.01 before), else None: cannot tell."""
+    """The floor of the cjxl that `exe` names when it is KNOWN: its version
+    read and measured (_TESTED_DISTANCE_FLOORS: 0.01 for libjxl 0.11, 0.05
+    for 0.12 and 0.13), else None: cannot tell -- an unknown version, and
+    since round 126 any version whose floor was not tested (older, or a
+    newer one that may really encode below 0.05)."""
     v = _tool_version(exe)
     if v is None:
         return None
-    if v[:2] < (0, 12):
-        return _MIN_EFFECTIVE_DISTANCE_PRE_012
-    return _MIN_EFFECTIVE_DISTANCE
+    return _TESTED_DISTANCE_FLOORS.get(tuple(v[:2]))
+
+
+def _floor_known(exe: str):
+    """True when the floor of the cjxl that `exe` names is known
+    (_known_distance_floor), else why not, in words: False for a version
+    that could not be read, or "libjxl X.Y.Z: only 0.11, 0.12 and 0.13 were
+    measured" for an untested one (round 126) -- the `known` of the clamp
+    warnings (_distance_clamp_text) and of MASTER_MAX_DISTANCE's KEEP text."""
+    v = _tool_version(exe)
+    if v is None:
+        return False
+    if tuple(v[:2]) in _TESTED_DISTANCE_FLOORS:
+        return True
+    tested = ", ".join(f"{a}.{b}" for a, b in sorted(_TESTED_DISTANCE_FLOORS))
+    return f"libjxl {'.'.join(str(x) for x in v)}: only {tested} were measured"
+
+
+# cjxl prints its version in the banner of every encode ("JPEG XL encoder
+# v0.13.0 ..." on stderr, without --quiet): round 125's check, m2.
+_CJXL_BANNER_RE = re.compile(r"JPEG XL encoder v(\d+)\.(\d+)\.(\d+)")
+
+
+def _learn_version_from_banner(exe, text) -> None:
+    """Round 126 (m2 of round 125's fix-pass check): when `exe --version`
+    could not be read (_tool_version found nothing), the banner cjxl prints
+    at every encode names its version: remembered as _tool_version's answer
+    for `exe`, so the record of this very encode and every later one says
+    the distance cjxl really encoded at. Nothing when the version is known
+    already or the text holds no banner. Never raises."""
+    try:
+        if exe is None or _tool_version._found.get(exe) is not None:
+            return
+        if isinstance(text, bytes):
+            text = text.decode("utf-8", "replace")
+        m = _CJXL_BANNER_RE.search(str(text or ""))
+        if m:
+            _tool_version._found[exe] = tuple(int(x) for x in m.groups())
+    except Exception:
+        pass
 
 
 def _effective_distance(exe: str, distance):
@@ -6393,6 +6998,10 @@ def _run_captured(g, cmd, timeout, text=False, input=None, stall=None):
             o = o.decode("utf-8", "replace").replace("\r\n", "\n")
         if isinstance(e, bytes):
             e = e.decode("utf-8", "replace").replace("\r\n", "\n")
+    # Round 126 (m2): a cjxl whose --version could not be read names its
+    # version in the banner of the encode it just ran.
+    if rc == 0 and cmd and Path(str(cmd[0])).stem.lower() == "cjxl":
+        _learn_version_from_banner(str(cmd[0]), e)
     return g._CompletedProcess(cmd, rc, o, e)
 
 
@@ -13587,6 +14196,17 @@ def _metadata_left_out(g, sources, dst, reported, label):
     g._METADATA_LEFT_OUT_FILES.add(os.path.normcase(str(dst)))
     for s in sources:
         g._METADATA_LEFT_OUT[os.path.normcase(os.path.abspath(str(s)))] = what
+        # Round 126: on the list, with the output that left it out: class B
+        # for what is picture (a page left out), A for the rest.
+        if _script_get(g, "_NOT_PERFECT") is not None:
+            _pics = [d for d in reported if d[1] in _NP_PICTURE_GROUPS]
+            _meta = [d for d in reported if d[1] not in _NP_PICTURE_GROUPS]
+            if _pics:
+                _note_not_perfect(g, s, NP_PICTURE, _diff_text(_pics), output=dst,
+                                  action="source kept")
+            if _meta:
+                _note_not_perfect(g, s, NP_METADATA, _diff_text(_meta), output=dst,
+                                  action="source kept")
     g.logger.warning(f"  >Metadata left out | {label} | {what} -- the source is kept "
                      f"(neither deleted nor replaced)")
     return what
@@ -14141,7 +14761,13 @@ def _serve_job(g, main, raw, options, log_file):
     error = "" if code == 0 else _serve_one_line(
         text or " | ".join(errors.messages) or " | ".join(printed.lines)
         or (said[-1].strip() if said else "") or f"see the log: {log_file}")
-    return {"id": jid, "exit": code, "outputs": outputs, "error": error}, fatal
+    # Round 126: the job's list of imperfect outputs (main()'s
+    # emit_summary_json made it; [] when the job ended before that). Extra
+    # keys of an answer are free (JP-23): photo-backup reads id, exit, error.
+    with _NOT_PERFECT_LOCK:
+        not_perfect = [dict(e) for e in (_script_get(g, "_NOT_PERFECT_LAST") or [])]
+    return {"id": jid, "exit": code, "outputs": outputs, "error": error,
+            "not_perfect": not_perfect[:_NP_JSON_MAX]}, fatal
 
 
 def _serve(g, main, argv) -> int:

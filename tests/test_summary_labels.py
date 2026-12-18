@@ -68,7 +68,9 @@ def test_the_deletion_block_reads_the_common_keys(menu, tmp_path):
     summary = menu._parse_child_summary(line)
     text = _combined_log(menu, summary, tmp_path)
     assert "SOURCES DELETED: 2  (1 already archived)" in text
-    assert "Sources KEPT by a delete gate: 1 (see the child logs for why)" in text
+    # Round 126: the kept sources are named in the NOT A PERFECT OUTPUT section.
+    assert "Sources KEPT by a delete gate: 1 (each one named below)" in text
+    assert "see the child logs for why" not in text
     assert "Refused, output belongs to another source: 4" in text
     # popped into their own lines, never left in the generic extras line too
     assert common.SUMMARY_DELETED not in text     # covers "... (already archived)"

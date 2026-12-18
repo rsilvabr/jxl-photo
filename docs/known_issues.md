@@ -68,6 +68,12 @@ are kept; v2.31.2-dev1's first build still read the old one as 0.01 and
 deleted its TIFF). The entry stays as it is: a later encode appends its own
 entry and never rewrites an older one. A cjxl whose version cannot be read
 gets no guessed floor in the record: the distance asked is written.
+Since v2.31.2-dev2 the floor is known only for the libjxl versions measured
+(0.11: 0.01; 0.12 and 0.13: 0.05); any other version records the distance
+asked too, and a record is judged at the floor of the libjxl its History
+entry names, at the cautious 0.05 when it names none (written while the
+version could not be read, before v2.30.0) or an untested one (#1025,
+#1027): such a TIFF is kept under a limit below 0.05 by every cjxl.
 
 ### A delete refused for an output an earlier version wrote: the check is cautious on purpose — v2.31.1
 

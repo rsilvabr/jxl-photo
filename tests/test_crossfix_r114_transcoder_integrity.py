@@ -585,6 +585,19 @@ def _jpeg_maker(arr, **kw):
     return make
 
 
+def _caught_at_encode(src, name, caplog, words):
+    """Round 126 (#1022, #1023): a pixel encode is compared with its source in
+    every run, before it takes its final name: a JXL that is not the picture
+    is the file's ERROR, set aside as <name>_jxlphoto-error.jxl, its source
+    kept, and nothing reaches the delete gate."""
+    stem = Path(name).stem
+    assert (src / name).exists(), caplog.text
+    assert not (src / f"{stem}.jxl").exists(), caplog.text
+    assert (src / f"{stem}_jxlphoto-error.jxl").exists(), caplog.text
+    assert any(r.levelname == "ERROR" and "the pixel check failed" in r.getMessage()
+               and words in r.getMessage() for r in caplog.records), caplog.text
+
+
 def _gate(args):
     tr._delete_converted_sources(*args)
     return dict(tr._delete_stats)
@@ -688,9 +701,8 @@ def test_a_lossless_jxl_one_pixel_off_keeps_the_png(tmp_path, monkeypatch, caplo
     for key in tr._delete_stats:
         tr._delete_stats[key] = 0
     stats = _gate(seen["args"])
-    assert stats["deleted"] == 0 and stats["kept"] == 1, caplog.text
-    assert (src / "p16.png").exists()
-    assert "KEEP (the JXL is not this picture: a lossless JXL" in caplog.text
+    assert stats["deleted"] == 0, caplog.text
+    _caught_at_encode(src, "p16.png", caplog, "the JXL is not this picture: a lossless JXL")
 
 
 @needs_tools
@@ -720,14 +732,10 @@ def test_a_lossy_jxl_of_a_half_grey_picture_keeps_the_jpeg(tmp_path, monkeypatch
     for key in tr._delete_stats:
         tr._delete_stats[key] = 0
     stats = _gate(seen["args"])
-    assert stats["deleted"] == 0 and stats["kept"] == 1, caplog.text
-    assert (src / "photo.jpg").exists()
-    # Round 124's check (N-2): a JXL this run wrote below the floor is the
-    # file's ERROR, with the same reason.
-    assert ("the JXL this run wrote is too far from the picture to replace it (the JXL "
-            "is not this picture:" in caplog.text), caplog.text
-    assert any(r.levelname == "ERROR" and "too far from the picture" in r.getMessage()
-               for r in caplog.records), caplog.text
+    assert stats["deleted"] == 0, caplog.text
+    # Round 124's check (N-2), then round 126: a JXL this run wrote that is
+    # not the picture is the file's ERROR, caught before its final name.
+    _caught_at_encode(src, "photo.jpg", caplog, "the JXL is not this picture:")
 
 
 @needs_tools
@@ -1120,8 +1128,8 @@ def test_m2_sbit_does_not_hide_another_picture(tmp_path, monkeypatch, caplog):
     for key in tr._delete_stats:
         tr._delete_stats[key] = 0
     stats = _gate(seen["args"])
-    assert stats["deleted"] == 0 and stats["kept"] == 1, caplog.text
-    assert "not even at the 12 significant bits" in caplog.text
+    assert stats["deleted"] == 0, caplog.text
+    _caught_at_encode(src, "s12.png", caplog, "not even at the 12 significant bits")
 
 
 def _apng(frames):
@@ -1180,5 +1188,5 @@ def test_m3_every_frame_of_an_apng_is_compared(tmp_path, monkeypatch, caplog):
     for key in tr._delete_stats:
         tr._delete_stats[key] = 0
     stats = _gate(seen["args"])
-    assert stats["deleted"] == 0 and stats["kept"] == 1, caplog.text
-    assert (src / "anim.png").exists()
+    assert stats["deleted"] == 0, caplog.text
+    _caught_at_encode(src, "anim.png", caplog, "the JXL is not this picture")
