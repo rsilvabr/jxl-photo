@@ -5629,12 +5629,87 @@ def _note_recorded_original(g, copy, original, kind, output=None) -> None:
 
 def _drop_sent_originals(g, sources, output_of, read=True) -> list:
     """The list of sources without the files a ledger names that
-    _sent_original_verdicts leaves out (R1 and R2, round 127R)."""
+    _sent_original_verdicts leaves out (R1 and R2, round 127R), and without
+    the twin of a lost record (R6, _drop_lost_record_twins)."""
     sources = list(sources)
     found = _sent_original_verdicts(g, sources, output_of, read)
-    if not found:
+    if found:
+        sources = [s for s in sources if _np_key(s) not in found]
+    return _drop_lost_record_twins(g, sources, output_of, read)
+
+
+def _drop_lost_record_twins(g, sources, output_of, read=True) -> list:
+    """R6 of round 127R (the re-plan of 2026-12-19, the owner's yes to its
+    question 3: the design's own rule, as a fallback for a record deleted by
+    hand or a restore without it). A source that no record names, in the
+    folder of its own output, the same bytes as the ONE other source of this
+    run that maps to that output, is left out: converting it could only
+    give that output again, and leaving out a byte-for-byte twin loses
+    nothing. Without it the run stops with "Duplicate output destination"
+    (exit 2) at every run, as v2.31.2-dev2 does -- and still does for every
+    other shape: three or more sources of one output, none of them in its
+    folder, two in it, a file a record names, one file under two names. The
+    only change for a run that does not send: a file put by hand beside its
+    JXL that is the same bytes as its photo. Only names held by two sources
+    or more are placed by `output_of` (#665). `read` False (the wizard's
+    plan): the sizes only, so a same-size file of other bytes is left out by
+    the plan and stops the run (accepted)."""
+    by_name = {}
+    for s in sources:
+        by_name.setdefault(os.path.normcase(Path(str(s)).name), []).append(s)
+    groups = [grp for grp in by_name.values() if len(grp) > 1]
+    if not groups:
         return sources
-    return [s for s in sources if _np_key(s) not in found]
+    ledgers = {}
+
+    def recorded(s):
+        folder = os.path.dirname(os.path.abspath(str(s)))
+        fk = os.path.normcase(folder)
+        if fk not in ledgers:
+            st = _path_state(os.path.join(folder, SENT_LEDGER_FILE))
+            ledgers[fk] = None if st == PATH_UNREADABLE else (
+                _ledger_read(folder) if st == PATH_PRESENT else {})
+        led = ledgers[fk]
+        return led is None or os.path.normcase(Path(str(s)).name) in led
+
+    drop = {}
+    for grp in groups:
+        by_out = {}
+        for s in grp:
+            try:
+                o = output_of(s)
+            except Exception:
+                o = None
+            if o is not None and _sends_this_kind(s, o):
+                by_out.setdefault(_np_key(o), []).append((s, o))
+        for pairs in by_out.values():
+            if len(pairs) != 2:
+                continue
+            inside = [(s, o) for s, o in pairs
+                      if os.path.normcase(os.path.dirname(os.path.abspath(str(s))))
+                      == os.path.normcase(os.path.dirname(os.path.abspath(str(o))))]
+            if len(inside) != 1:
+                continue
+            s, o = inside[0]
+            twin = next(x for x, _o in pairs if x is not s)
+            if recorded(s) or _same_file(s, twin) is not False:
+                continue
+            try:
+                same = os.path.getsize(s) == os.path.getsize(twin)
+            except OSError:
+                continue
+            if same and read:
+                same = _same_file_bytes(s, twin)
+            if same:
+                drop[_np_key(s)] = (s, twin, o)
+    if not drop:
+        return sources
+    if read:
+        for _k, (s, twin, o) in sorted(drop.items()):
+            g.logger.info(f"Left out: {s} -- the same bytes as {twin}, in the folder of their "
+                          f"JXL {Path(str(o)).name}, and no record of sent originals names it: "
+                          f"not a photo of its own (never converted, overwritten nor removed)")
+    return [s for s in sources if _np_key(s) not in drop]
 
 
 def _serve_send_refusal(ns, g):

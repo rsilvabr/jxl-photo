@@ -290,8 +290,13 @@ _E = "H\\_EXPORT\\"
 _A, _P = "a [1] 50%off.jxl", "p [1].jxl"
 
 
+R6_JOBS = {"m6", "m6-sync", "m6-ow", "m6-cmp", "m6-cmp-del", "m6-list-del", "m7", "m6-dry"}
+
+
 def _golden(state, job):
     """(rc, sorted JXLs added or changed) the cell must give."""
+    if state == "ledger_gone" and job in R6_JOBS:
+        return _golden("untouched", job)        # R6: the copy left out, as with its record
     f = state.startswith("F_")
     gone = state in ("src_gone", "F_src_gone")
     rc = 1 if f else 0
@@ -337,7 +342,7 @@ def _golden(state, job):
         elif job == "m7-sub":
             jx = set()
         else:
-            rc, jx = 2, set()                   # dev2's duplicate stop (R6: later)
+            rc, jx = 2, set()                   # another layout: dev2's duplicate stop
     return rc, sorted(jx)
 
 
@@ -347,7 +352,7 @@ def _expected_gone(state, job):
     again in another layout). Never a copy, never the CMYK."""
     if job not in DELETING:
         return []
-    if state == "ledger_gone" and job != "m8-del":
+    if state == "ledger_gone" and job not in R6_JOBS and job != "m8-del":
         return []                               # stopped before any delete
     out = [_E + "TIFF16\\" + PERFECT]
     if state == "resaved_flat" or (state == "restored"
@@ -359,7 +364,9 @@ def _expected_gone(state, job):
 def _expected_left(state, job):
     """The recorded files R1 and R2 leave out of the cell's run."""
     copy = _E + "16B_JXL\\" + NAME
-    if state in ("none", "copy_gone", "ledger_gone") or job == "m7-sub":
+    if state == "ledger_gone":
+        return [copy] if job in R6_JOBS else []  # R6: only in its own output's folder
+    if state in ("none", "copy_gone") or job == "m7-sub":
         return []
     if state in ("src_gone", "F_src_gone"):
         # R2: left out while a file is at its output in THIS job.
@@ -390,9 +397,9 @@ def test_the_table_of_the_encoder(tmp_path, state, job):
         p = got["base"] / rel.replace("H\\", HOSTILE + "\\", 1)
         led = (p.parent / LEDGER).read_text(encoding="utf-8")
         assert any(ln.split(" | ")[0] == p.name for ln in led.splitlines()), (rel, led)
-    if state != "ledger_gone":
-        assert sorted(set(got["left"])) == _expected_left(state, job), (got["left"],
-                                                                         text[-3000:])
+    assert sorted(set(got["left"])) == _expected_left(state, job), (got["left"],
+                                                                     text[-3000:])
+    if state != "ledger_gone" or job in R6_JOBS:
         assert "Duplicate output destination" not in text, text[-3000:]
         assert "REFUSING" not in text, text[-3000:]
     for bad in FORBIDDEN:
@@ -895,3 +902,82 @@ def test_already_there_by_stat_and_any_difference_reads_the_bytes(tmp_path, monk
     status, words = com._send_decide(g, a, out, B, [], False)
     assert status == "there" and reads, (status, words)                   # the byte path
     enc._SEND_STATE.clear()
+
+
+# ------------------------------------------------ R6: the lost record
+def _r6_tree(tmp_path, data=b"photo" * 400):
+    root = tmp_path / HOSTILE
+    a = root / "_EXPORT" / "TIFF16" / NAME
+    a.parent.mkdir(parents=True)
+    a.write_bytes(data)
+    d = root / "_EXPORT" / "16B_JXL"
+    d.mkdir(parents=True)
+    shutil.copy2(a, d / NAME)
+    return root, a, d / NAME, d / "a [1] 50%off.jxl"
+
+
+def test_r6_the_twin_of_a_lost_record_in_its_output_folder(tmp_path):
+    """R6 (the owner's yes to the re-plan's question 3): no record, a file in
+    the folder of its own output, the same bytes as the one other source of
+    that output: left out (the plan by its size, the run by its bytes)."""
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, enc._G
+    root, a, copy, jxl = _r6_tree(tmp_path)
+    where = lambda s_: jxl
+    assert com._drop_sent_originals(g, [a, copy], where) == [a]
+    assert com._drop_sent_originals(g, [a, copy], where, read=False) == [a]
+
+
+def test_r6_every_other_shape_stops_as_before(tmp_path):
+    """Every shape R6 does not name keeps v2.31.2-dev2's duplicate stop: no
+    file in the output's folder; three sources of one output; a file a
+    record names (here a "moved" line of an older build); the same size and
+    other bytes (the plan leaves it out by its size, the run keeps it and
+    stops: accepted)."""
+    enc = _load("jxl_tiff_encoder")
+    com, g = enc._common, enc._G
+    root, a, copy, jxl = _r6_tree(tmp_path)
+    elsewhere = root / "B" / "x.jxl"
+    assert com._drop_sent_originals(g, [a, copy], lambda s_: elsewhere) == [a, copy]
+    third = root / "_EXPORT" / "OLD" / NAME
+    third.parent.mkdir()
+    shutil.copy2(a, third)
+    assert com._drop_sent_originals(g, [a, copy, third], lambda s_: jxl) == [a, copy, third]
+    (copy.parent / LEDGER).write_bytes((
+        "# jxl-photo: originals this toolkit sent into this folder\r\n"
+        "# name | size | md5 | how | source\r\n"
+        f"{NAME} | 2000 | {_md5(copy)} | moved | ..\\TIFF16\\{NAME}\r\n").encode("utf-8"))
+    assert com._drop_sent_originals(g, [a, copy], lambda s_: jxl) == [a, copy]
+    (copy.parent / LEDGER).unlink()
+    b = bytearray(copy.read_bytes())
+    b[7] ^= 1
+    copy.write_bytes(bytes(b))
+    assert com._drop_sent_originals(g, [a, copy], lambda s_: jxl, read=False) == [a]
+    assert com._drop_sent_originals(g, [a, copy], lambda s_: jxl) == [a, copy]
+
+
+@needs_tools
+@pytest.mark.parametrize("job", ["m6", "m6-otherdir"])
+def test_r6_is_the_one_change_for_a_run_that_sends_nothing(tmp_path, job):
+    """The exception, stated: a run without the option, a TIFF put by hand
+    beside its JXL with its photo's bytes and no record. In the layout of
+    that JXL folder (mode 6 into 16B_JXL) it is left out (v2.31.2-dev2:
+    "Duplicate output destination", exit 2, at every run); in another layout
+    it still stops as dev2 does."""
+    root = tmp_path / HOSTILE
+    src = root / "_EXPORT" / "TIFF16"
+    _tiff(src / NAME, 1, True)
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6")
+    assert rc == 0, text[-3000:]
+    jf = root / "_EXPORT" / "16B_JXL"
+    shutil.copy2(src / NAME, jf / NAME)             # by hand, no record
+    assert not (jf / LEDGER).exists()
+    keep = lambda: {k: v for k, v in _files(tmp_path / HOSTILE).items() if not _skip(k)}
+    before = keep()
+    args = _jobs(root, tmp_path)[job]
+    rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
+    if job == "m6":
+        assert rc == 0 and "Left out: " + str(jf / NAME) in text, text[-3000:]
+        assert keep() == before
+    else:
+        assert rc == 2 and "Duplicate output destination" in text, text[-3000:]

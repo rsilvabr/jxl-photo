@@ -412,8 +412,13 @@ def test_the_finders_leave_out_an_original_sent_earlier_and_only_that(tmp_path):
     jxl = out.with_suffix(".jxl")
     where = lambda s_: jxl
     # Fix pass 3 (B1): nothing recorded = not an original sent: kept (the
-    # duplicate stop of dev2).
+    # duplicate stop of dev2) -- unless it is R6's twin of a lost record
+    # (round 127R): the same bytes as the one other source of its output, in
+    # that output's folder (left out); other bytes: kept.
+    assert com._drop_sent_originals(g, [a, out], where) == [a]
+    out.write_bytes(b"r" * 500)
     assert com._drop_sent_originals(g, [a, out], where) == [a, out]
+    out.write_bytes(b"p" * 500)
     _record(com, out, a)                              # the copy sent earlier
     assert com._drop_sent_originals(g, [a, out], where) == [a]
     out.write_bytes(b"q" * 500)                       # changed after the record
