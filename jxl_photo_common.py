@@ -3938,8 +3938,11 @@ LEFTOUT_KINDS = {"picture": NP_PICTURE, "metadata": NP_METADATA}
 NOT_PERFECT_FILE = "jxlphoto_not_perfect.txt"
 _NOT_PERFECT_HEADER = "# jxl-photo: photos of this folder that did not become a perfect copy"
 # The metadata check's groups that are picture, not metadata (a reported
-# difference of these is class B on the list).
+# difference of these is class B on the list), and the keys that are
+# picture in a group that is not (round 126 fix pass, m1: a TIFF's
+# Photoshop layers, tag 37724, were listed twice, once as "only metadata").
 _NP_PICTURE_GROUPS = frozenset({"pages"})
+_NP_PICTURE_KEYS = frozenset({("IFD0", "37724"), ("tifftag", "37724")})
 # How many names of each class the block at the end of a run shows.
 _NP_BLOCK_MAX = 10
 # How many entries --summary-json and a serve answer carry.
@@ -3949,6 +3952,12 @@ _NOT_PERFECT_LOCK = threading.Lock()
 
 def _np_key(path) -> str:
     return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _np_is_picture_diff(d) -> bool:
+    """Is a reported difference (path, group, key, kind, why) picture, not
+    metadata?"""
+    return d[1] in _NP_PICTURE_GROUPS or (str(d[1]), str(d[2])) in _NP_PICTURE_KEYS
 
 
 def _reset_not_perfect(g) -> None:
@@ -4125,6 +4134,18 @@ def _np_entries(g, failures=(), unreadable=()) -> list:
                       "reason": " ".join(str(reason or "").split()),
                       "output": "", "action": action}
 
+    # Round 126 fix pass (m4): a source whose conversion failed or was
+    # refused has no output this run: an A or B entry the planning (or the
+    # metadata check of an output then set aside) made for it would say "the
+    # output is written". Only an up-to-date output's own marks stay.
+    failed = set()
+    for item in list(unreadable or ()) + list(failures or ()):
+        name = item[0] if isinstance(item, (tuple, list)) and len(item) == 2 else item
+        failed.add(_np_key(name))
+    for key in [k for k, e in items.items()
+                if k[0] in failed and k[1] in (NP_PICTURE, NP_METADATA)
+                and not e["action"].startswith("up to date")]:
+        del items[key]
     for name, reason in (unreadable or ()):
         _add(NP_DAMAGED, name, reason, "not converted")
     for item in (failures or ()):
@@ -4360,15 +4381,20 @@ def _xmp_leftout_marks(path):
                 if size and size < hlen + (4 if typ == b"brob" else 0):
                     return None                 # a box that cannot be: cannot tell
                 if typ == b"xml ":
-                    if size == 0 or size - hlen > 16 * 1024 * 1024:
+                    # size 0: the last box, to the end of the file (ISO BMFF).
+                    if size - hlen > 16 * 1024 * 1024:
                         return None
-                    data = f.read(size - hlen)
+                    data = f.read(16 * 1024 * 1024 + 1) if size == 0 else f.read(size - hlen)
+                    if len(data) > 16 * 1024 * 1024:
+                        return None
                     return sorted(set(m.decode("utf-8", "replace") for m in re.findall(
                         rb"jxlphoto-leftout:[a-z]+:[a-z0-9-]*", data)))
                 if typ == b"brob":
                     inner = f.read(4)
                     if inner == b"xml ":
                         return None
+                    if size == 0:
+                        return []               # the last box (m2: it looped for ever)
                     f.seek(size - hlen - 4, 1)
                     continue
                 if size == 0:
@@ -4425,6 +4451,15 @@ def _set_failed_output_aside(g, bad, final=None) -> str:
     names = [base.with_name(base.stem + ERROR_SUFFIX + base.suffix)]
     names += [base.with_name(f"{base.stem} ({n}){ERROR_SUFFIX}{base.suffix}")
               for n in range(2, 10)]
+    if final is not None and os.path.normcase(str(bad.parent)) != os.path.normcase(
+            str(base.parent)):
+        # Round 126 fix pass (m3): a staged JXL goes to the destination too
+        # (its folder made, as an output's would be); another volume is a
+        # copy through a temp beside the target, then the staged file goes.
+        try:
+            base.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            first = e
     for i, target in enumerate(names):
         # Round 122 (U-31): a name that cannot be looked at is not free.
         if i and g._path_state(target) != PATH_ABSENT:
@@ -4436,6 +4471,19 @@ def _set_failed_output_aside(g, bad, final=None) -> str:
             first = first or e
             if g._path_state(bad) == PATH_ABSENT:
                 return f"its JXL is gone ({e})"
+            if final is not None and target.parent.is_dir():
+                tmp = target.with_name(f"{uuid.uuid4().hex}_{target.name}.tmp")
+                try:
+                    shutil.copy2(bad, tmp)
+                    os.replace(tmp, target)
+                    bad.unlink(missing_ok=True)
+                    return f"its JXL was moved to {target.name}"
+                except OSError as e2:
+                    first = first or e2
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
     try:
         bad.unlink()
         return (f"its JXL could not be renamed ({first}), so it was deleted (it failed, "
@@ -6485,7 +6533,9 @@ _MIN_EFFECTIVE_DISTANCE_PRE_012 = 0.01
 # 0.001 ... 0.1, codestreams compared): 0.11.2 gives one file for 0.001,
 # 0.005 and 0.01 and real steps from 0.02 on; 0.12.0 and 0.13.0 give one file
 # for every distance from 0.001 to 0.05, another at 0.06
-# (tests/test_crossfix_r126_floor.py pins it when those builds are present).
+# (tests/test_crossfix_r126_not_perfect.py,
+# test_the_measured_floors_hold_on_the_installed_builds, pins it when those
+# builds are present).
 # Any other version -- older, or a newer one that may encode below 0.05 -- is
 # "not tested" and treated like an unknown version: the record keeps the
 # distance asked, every judgement takes the cautious 0.05.
@@ -14199,8 +14249,8 @@ def _metadata_left_out(g, sources, dst, reported, label):
         # Round 126: on the list, with the output that left it out: class B
         # for what is picture (a page left out), A for the rest.
         if _script_get(g, "_NOT_PERFECT") is not None:
-            _pics = [d for d in reported if d[1] in _NP_PICTURE_GROUPS]
-            _meta = [d for d in reported if d[1] not in _NP_PICTURE_GROUPS]
+            _pics = [d for d in reported if _np_is_picture_diff(d)]
+            _meta = [d for d in reported if not _np_is_picture_diff(d)]
             if _pics:
                 _note_not_perfect(g, s, NP_PICTURE, _diff_text(_pics), output=dst,
                                   action="source kept")

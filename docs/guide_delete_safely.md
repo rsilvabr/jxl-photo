@@ -124,7 +124,9 @@ The thumbnail page of a Capture One export that the encoder leaves out by design
 - **In `--summary-json`** and in a serve answer: the key `not_perfect` ([Summary for programs](automation.md#summary-for-programs)).
 - **In the wizard's summary** of a folder list: `NOT A PERFECT OUTPUT (N):`, by class; the combined log holds all of them.
 - **In the destination folder**: `jxlphoto_not_perfect.txt`, one line per photo of that folder (`class | source | output | what was done | reason`). Each run rewrites the lines of the photos it handled; a line goes when its photo becomes a perfect output or no longer exists, and the file goes when no line is left. A file of that name another program wrote is never touched. Never in a dry run, never in a serve job (its answer holds the list).
-- **In the JXL itself**, for the two classes whose output is written: the mark `jxlphoto-leftout:picture:<what>` or `jxlphoto-leftout:metadata:<what>` ([the mark](metadata_written.md#markers-in-xmp-dcrelation)). A later `--sync` run that finds the JXL up to date lists it again from the mark.
+- **In the JXL itself**, for the two classes whose output is written: the mark `jxlphoto-leftout:picture:<what>` or `jxlphoto-leftout:metadata:<what>` ([the mark](metadata_written.md#markers-in-xmp-dcrelation)). A later run (`--sync` included) that finds the JXL up to date lists it again from the mark.
+
+**A dry run** (`--dry-run`) lists what the real run decides before it writes: what a conversion cannot carry (read from the source), the marks of up-to-date outputs, a policy skip, a refusal. What only a write can find is not in it: a tool's error, a damaged source the encode reads, a pixel check that fails.
 
 The exit codes do not change: a photo kept by a gate still ends the run with `0`.
 

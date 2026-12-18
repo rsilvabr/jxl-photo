@@ -629,3 +629,159 @@ def test_m3_an_unknown_floor_is_said_as_a_judgement(monkeypatch):
     assert "judged as 0.05" in text and "not tested" in text, text
     _fake_version(monkeypatch, enc, (0, 13, 0))
     assert "which this cjxl encodes as 0.05" in enc._recorded_text(0.01)
+
+
+# ============================================================ the fix pass
+@needs_tools
+@needs_fixtures
+def test_fix_b1_the_transcoders_dry_run_lists_what_the_real_run_lists(tmp_path):
+    """B1: a dry run records the A and B entries of a pixel encode (read from
+    the source) and the real run the same; what only a write can find (a cut
+    JPEG's error) may be absent from the dry run."""
+    src = _copy_fixtures(tmp_path / HOSTILE, [_COM, _GAIN, _CUT],
+                         rename={_COM: "a [1] 50%off.jpg"})
+    got = {}
+    for how, extra in (("dry", ["--dry-run"]), ("real", [])):
+        rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", src, "--mode", "1",
+                       "--force-convert", "--distance", "1", "--summary-json", *extra)
+        got[how] = {(n, c) for n, c in _np_of(_summary(out))
+                    if c in ("picture_left_out", "metadata_left_out")}
+    assert got["dry"] and got["dry"] == got["real"], got
+    assert ("a [1] 50%off.jpg", "metadata_left_out") in got["dry"]
+    assert (_GAIN, "picture_left_out") in got["dry"]
+    # The dry run writes nothing, the list file neither.
+    assert not (src / "converted_jxl" / "jxlphoto_not_perfect.txt").exists() or got["real"]
+
+
+@needs_tools
+@needs_fixtures
+def test_fix_b1_the_recompressors_dry_run_lists_its_policy_skips(tmp_path):
+    m = tmp_path / HOSTILE
+    m.mkdir(parents=True)
+    shutil.copyfile(FIXTURES / "JPEG_varied" / "baseline420__DSCN9990.jpg",
+                    m / "a [1] 50%off.jpg")
+    rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", m, "--mode", "0")
+    assert rc == 0, out[-3000:]
+    (m / "a [1] 50%off.jpg").unlink()
+    got = {}
+    for how, extra in (("dry", ["--dry-run"]), ("real", [])):
+        rc, out = _run(tmp_path, "jxl_recompressor.py", m, tmp_path / "d", "--mode", "2",
+                       "--resize-long", "256", "--summary-json", *extra)
+        assert rc == 0, out[-3000:]
+        got[how] = _np_of(_summary(out))
+    assert got["dry"] == got["real"] == {("a [1] 50%off.jxl", "policy")}, got
+
+
+def _long8_tiff(path):
+    """The r118 test's builder: a camera page whose ExifIFD holds a LONG8
+    (42037), a tag the JXL's EXIF block cannot hold (A4)."""
+    spec = importlib.util.spec_from_file_location(
+        "r118_for_r126", str(SCRIPTS / "tests" / "test_crossfix_r118_encoder_raw_exif.py"))
+    r118 = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(SCRIPTS / "tests"))
+    try:
+        spec.loader.exec_module(r118)
+    finally:
+        sys.path.remove(str(SCRIPTS / "tests"))
+    page = r118.camera_page(maker_note=None)
+    page["exif"][42037] = r118.Q(1, 2)
+    r118.build_tiff(path, [page])
+    return path
+
+
+@needs_tools
+def test_fix_b2_an_up_to_date_master_with_the_mark_stays_on_the_list(tmp_path):
+    """B2: what only the encode found (an EXIF tag the block cannot hold) is
+    listed by the first run, and from the JXL's mark by a second run, a
+    --sync run and a dry run that find the master up to date."""
+    src = tmp_path / HOSTILE / "syn"
+    _long8_tiff(src / "a [1] 50%off.tif")
+    out = tmp_path / HOSTILE / "out"
+    lists = []
+    for extra in ([], [], ["--sync"], ["--dry-run"]):
+        rc, log = _run(tmp_path, "jxl_tiff_encoder.py", src, out, "--mode", "0",
+                       "--summary-json", *extra)
+        assert rc == 0, log[-4000:]
+        lists.append(_np_of(_summary(log)))
+    assert "jxlphoto-leftout:metadata:exif-42037" in _relation(out / "a [1] 50%off.jxl")
+    assert all(l == {(NAME, "metadata_left_out")} for l in lists), lists
+
+
+def test_fix_m1_a_layered_tiff_is_one_picture_entry():
+    enc = _load("jxl_tiff_encoder")
+    enc.setup_logger()
+    enc._reset_not_perfect()
+    src = Path(HOSTILE) / NAME
+    enc._note_not_perfect(src, enc.NP_PICTURE, "Photoshop layers (TIFF tag 37724)",
+                          action="source kept")
+    enc._common._metadata_left_out(enc._G, [src], src.with_suffix(".jxl"),
+                                   [(None, "IFD0", "37724", "lost", "layers"),
+                                    (None, "tifftag", "37724", "lost", "layers")], "x")
+    got = enc._common._np_entries(enc._G)
+    assert [e["class"] for e in got] == ["picture_left_out"], got
+    enc._reset_not_perfect()
+
+
+def _marks_within(com, path, seconds=20):
+    """_xmp_leftout_marks in a thread: a reader that loops is a failure, never a
+    hang of the suite (the pre-fix proof runs it on the old code)."""
+    import threading
+    box = {}
+    t = threading.Thread(target=lambda: box.setdefault("v", com._xmp_leftout_marks(path)),
+                         daemon=True)
+    t.start()
+    t.join(seconds)
+    assert "v" in box, f"_xmp_leftout_marks did not return in {seconds} s"
+    return box["v"]
+
+
+def test_fix_m2_a_last_box_of_size_0_never_hangs(tmp_path):
+    com = _load("jxl_tiff_encoder")._common
+    box = lambda t, p: (len(p) + 8).to_bytes(4, "big") + t + p
+    head = b"\x00\x00\x00\x0cJXL \r\n\x87\n" + box(b"ftyp", b"jxl \x00\x00\x00\x00jxl ")
+    p = tmp_path / HOSTILE / "z [0].jxl"
+    p.parent.mkdir(parents=True)
+    p.write_bytes(head + box(b"jxlc", b"\xff\x0a" + b"\x00" * 8)
+                  + b"\x00\x00\x00\x00brobExif" + b"\x00" * 32)
+    assert _marks_within(com, p) == []
+    xml = b"<x>jxlphoto-leftout:picture:pages</x>"
+    p.write_bytes(head + b"\x00\x00\x00\x00xml " + xml)
+    assert _marks_within(com, p) == ["jxlphoto-leftout:picture:pages"]
+
+
+def test_fix_m4_a_failed_source_keeps_no_written_output_entry():
+    """m4: a planning entry ("the output is written") of a source whose
+    conversion failed or was refused is dropped; an up-to-date mark stays."""
+    enc = _load("jxl_tiff_encoder")
+    enc._reset_not_perfect()
+    a, b = Path(HOSTILE) / NAME, Path(HOSTILE) / "b.tif"
+    enc._note_not_perfect(a, enc.NP_PICTURE, "layers", action="source kept")
+    enc._note_not_perfect(b, enc.NP_METADATA, "exif 42037", action="up to date; source kept")
+    got = enc._common._np_entries(enc._G, failures=[(str(a), "refused: output x already "
+                                                             "exists and belongs to another"),
+                                                    (str(b), "cjxl: TIMEOUT")])
+    cls = sorted((Path(e["file"]).name, e["class"]) for e in got)
+    assert cls == [(NAME, "safety_gate"), ("b.tif", "environment"),
+                   ("b.tif", "metadata_left_out")], got
+    enc._reset_not_perfect()
+
+
+@needs_tools
+@needs_fixtures
+def test_fix_m3_with_staging_the_failed_jxl_gets_the_error_name(tmp_path):
+    """m3: with a staging folder (another folder, here another drive when the
+    test's temp is on C:), a JXL below the floor reaches the destination as
+    <name>_jxlphoto-error.jxl; it was deleted before."""
+    src = _copy_fixtures(tmp_path / HOSTILE / "in", [_LOW])
+    stage = Path(os.environ.get("TEMP", str(tmp_path))) / f"r126 stage {os.getpid()} [s]"
+    stage.mkdir(parents=True, exist_ok=True)
+    try:
+        rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", src, "--mode", "1",
+                       "--force-convert", "--distance", "15", "--staging", stage)
+        assert rc == 1, out[-4000:]
+        conv = src / "converted_jxl"
+        assert (conv / (Path(_LOW).stem + "_jxlphoto-error.jxl")).exists(), out[-4000:]
+        assert not (conv / (Path(_LOW).stem + ".jxl")).exists()
+        assert (src / _LOW).exists()
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)

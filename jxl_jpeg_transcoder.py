@@ -5814,8 +5814,9 @@ def cmd_transcode(args, auto_decode: bool = False):
             logger.warning(f"Dry run: {len(_refused)} pair(s) would be REFUSED by "
                            f"the provenance check (see above); the real run fails "
                            f"those files.")
+        _dry_failures = _dry_run_list(_dry_pairs, _refused)          # round 126 (B1)
         record_summary(ok=len(pairs) - _n_skip, overwritten=0, skipped=_n_skip,
-                       errors=len(_refused),
+                       errors=len(_refused), failures=_dry_failures,
                        log_file=log_file, dry_run=True)
         return (0, False)
 
@@ -8204,6 +8205,42 @@ def _leftout_token_lines(src_path: Path) -> list:
     return ["-XMP-dc:Relation+=" + t for t in toks]
 
 
+def _dry_run_list(dry_pairs, refused=(), distance=None, pixel_to_jxl=False,
+                  edited=()) -> list:
+    """Round 126 fix pass (B1 of the round's check): a dry run records the
+    same list entries the real run would for everything decided before a
+    write -- an up-to-date output's marks (_note_existing_leftout), what a
+    pixel encode of a JPEG or PNG cannot carry (_note_converted_leftout: the
+    readers only read the source), and the refusals (returned as the
+    failures the real run would charge, for record_summary). What only a
+    write can find (a pixel check that fails, a tool's error) is not in a
+    dry run's list."""
+    failures = [(str(s_), f"refused: output {o} already exists and {w}")
+                for s_, o, w in refused or ()]
+    failures += [(str(s_), f"refused: the existing {Path(o).name} {w}")
+                 for s_, o, w in edited or ()]
+    for s_, o, _w in refused or ():
+        _note_handled([(s_, o)])
+    for f, out, go in dry_pairs:
+        _note_handled([(f, out)])
+        if not go:
+            _note_existing_leftout(f, out)
+            continue
+        if not pixel_to_jxl or Path(out).suffix.lower() not in JXL_EXTS:
+            continue
+        try:
+            jpeg = _is_jpeg_file(f)
+        except OSError:
+            continue
+        try:
+            lossless_jpeg = jpeg and float(distance or 0) == 0
+        except (TypeError, ValueError):
+            lossless_jpeg = False
+        if not lossless_jpeg:
+            _note_converted_leftout(f, out)
+    return failures
+
+
 def _note_existing_leftout(src_path: Path, output: Path) -> None:
     """Round 126: an output this run skips (up to date, or there already)
     whose jxlphoto-leftout marks say it did not carry everything stays on
@@ -10461,8 +10498,11 @@ def cmd_convert(args, from_jxl: bool = True):
             logger.warning(f"Dry run: {len(_refused)} pair(s) would be REFUSED by "
                            f"the provenance check (see above); the real run fails "
                            f"those files.")
+        # Round 126 (B1): the list the real run would make before writing.
+        _dry_failures = _dry_run_list(_dry_pairs, _refused, distance=args.distance,
+                                      pixel_to_jxl=(direction == "to_jxl"), edited=_ed)
         record_summary(ok=len(pairs) - _n_skip - len(_ed), overwritten=0, skipped=_n_skip,
-                       errors=len(_refused) + len(_ed),
+                       errors=len(_refused) + len(_ed), failures=_dry_failures,
                        log_file=log_file, dry_run=True)
         return (0, False)
 
@@ -11538,6 +11578,10 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
         _dry_tally["failures"] = (list(_refused_tally["failures"])
                                   + [(str(f), f"refused: the existing {o.name} {w}")
                                      for f, o, w in _ed])
+        # Round 126 (B1): the list the real run would make before writing
+        # (its failures are the tally's own, above).
+        _dry_run_list(_dry_pairs, _refused, distance=getattr(args, "distance", None),
+                      pixel_to_jxl=(not use_transcode and direction == "to_jxl"))
         return _dry_tally
 
     if not pairs:

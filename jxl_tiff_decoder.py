@@ -7176,11 +7176,19 @@ def main():
                 # must name THESE JXLs, like the real run requires.
                 if not _decode_output_is_ours(_ft, [e[0] for e in task["entries"]]):
                     _would_refuse.append(_ft)
+                    # Round 126 fix pass (B1): on the dry run's list too.
+                    _note_kept(task["main_jxl"], NP_SAFETY,
+                               f"refusing to overwrite {_ft.name}: this TIFF is not a decode "
+                               f"of these JXLs (an original master, or another JXL's decode)",
+                               output=_ft)
                 elif (_would_overwrite_group(task["entries"], _ft)
                         and _decoded_tiff_edited(_ft)):
                     # Ours, JXL newer — but retouched since the decode: the
                     # real run refuses to decode over the edit (D5).
                     _would_refuse_edited.append(_ft)
+                    _note_kept(task["main_jxl"], NP_SAFETY,
+                               f"refusing to overwrite {_ft.name}: this TIFF was edited "
+                               f"since it was decoded (--overwrite replaces it)", output=_ft)
             if _would_refuse:
                 logger.warning(f"Dry run: {len(_would_refuse)} existing TIFF(s) are not "
                                f"decodes of these JXLs (ORIGINAL masters with no "

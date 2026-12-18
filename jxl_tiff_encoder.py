@@ -4346,6 +4346,30 @@ def _leftout_tokens_for(tiff_path) -> list:
         return list(_LEFTOUT_TOKENS.get(os.path.normcase(str(tiff_path)), ()))
 
 
+def _note_skipped_leftout(all_items) -> None:
+    """Round 126 fix pass (B2 of the round's check): for every output this
+    run will skip as up to date (_would_skip, the same answer convert_one
+    gives), the jxlphoto-leftout marks it carries, read in Python from its
+    plain XMP box (_xmp_leftout_marks, as the transcoder does: one open, no
+    ExifTool), go on the list -- a dry run's too. A class the planning found
+    already keeps its reason; a JXL whose box cannot be read adds nothing
+    (cannot tell)."""
+    seen = set()
+    for t, j, *_ in all_items:
+        key = os.path.normcase(str(j))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if not _would_skip(t, j):
+                continue
+        except Exception:
+            continue
+        for cls, what in _common._leftout_entries(_common._xmp_leftout_marks(j) or ()):
+            _note_not_perfect(t, cls, f"{what} (its existing JXL {Path(j).name} carries "
+                                      f"the mark)", output=j, action="up to date; source kept")
+
+
 def _metadata_gate_class(why) -> str:
     """The list's class of a _metadata_gate_why reason (round 126)."""
     if "unexpected" in str(why):
@@ -9454,6 +9478,10 @@ def main():
     # (the set itself is cleared at the start of the run, where it is also
     # filled by the thumbnail guard).
     _mark_sync_same_bytes(all_items, args.dry_run)
+    # Round 126 fix pass (B2): an up-to-date master that carries
+    # jxlphoto-leftout stays on the list (a finding only its encode saw, the
+    # EXIF tags its block cannot hold, is not found again by the planning).
+    _note_skipped_leftout(all_items)
 
     # Cross-RUN output collision. The guard above only sees collisions inside
     # THIS run; an output written by an earlier run can belong to a different

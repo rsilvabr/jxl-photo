@@ -17,7 +17,8 @@ Per-release notes: [version_history.md](version_history.md) and the
   in every run, not only with `--delete-source`: a JXL below its PSNR floor
   is now an `ERROR` (exit 1) without a delete too, kept as
   `<name>_jxlphoto-error.jxl` and converted again by the next run. A
-  conversion at a very high `--distance` (15 and up) may meet this.
+  conversion at a high `--distance` may meet this, depending on the picture: on
+  70 real JPEGs, none at `--distance` 1, 3 or 6, two at 10 (24.7 and 20.1 dB).
 - **New lines at the end of a run** (`Not a perfect JXL (N):`, WARNING), a
   new key `not_perfect` in `--summary-json` and in a serve answer, and a new
   file `jxlphoto_not_perfect.txt` in a destination folder that has imperfect

@@ -7653,6 +7653,17 @@ def main():
                 continue
             tag = {"convert": "RECOMPRESS", "copy": "COPY",
                    "skip_unread": "ERROR"}.get(it["action"], "SKIP")
+            # Round 126 fix pass (B1): the dry run lists what the real run
+            # would list before writing: a policy skip (not in place), an
+            # item whose marks could not be read.
+            if (it["action"] == "skip" and os.path.normcase(str(it.get("final")))
+                    != os.path.normcase(str(it["src"]))):
+                _note_not_perfect(it["src"], NP_POLICY, it["reason"],
+                                  output=it.get("final"), action="no output (policy)")
+            elif it["action"] == "skip_unread":
+                _note_not_perfect(it["src"], _common._failure_class(it["reason"]),
+                                  it["reason"], output=it.get("final"),
+                                  action="not converted (error)")
             if DERIVATIVE and it["action"] == "convert":
                 tag = f"DERIVE ({_DERIVED_LABEL})"
             extra = f" ({it['reason']})" if it["action"] != "convert" else ""

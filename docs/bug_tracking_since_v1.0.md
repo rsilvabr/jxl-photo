@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1029.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1035.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1028 (7) |
+| [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1034 (13) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
 | [Round-122/123 — counters, fail-open leftovers and a PNG's chunks](#round-122123--counters-fail-open-leftovers-and-a-pngs-chunks-2026-12-09) | 2026-12-09 | v2.31.1-dev23 (not published), v2.31.1 | #978–#994 (17) |
@@ -155,7 +155,8 @@ in `jxlphoto_not_perfect.txt` of the destination folder, and, when its JXL is
 written, as `jxlphoto-leftout:` in the JXL (a feature: no number). With it,
 the bugs below; then the distance floor only for the libjxl versions measured
 (the owner's call) and the three minors of round 125's fix-pass check.
-Nothing deletes more than before; exit codes do not change. Pinned by
+Nothing deletes more than before; exit codes do not change. Then the six findings of its check (#1029–#1034), fixed before the version ran
+anywhere. Pinned by
 `tests/test_crossfix_r126_not_perfect.py` (hostile folders, real codecs and
 the owner's fixtures), whose tests that change behaviour fail on
 v2.31.2-dev1.
@@ -169,6 +170,12 @@ v2.31.2-dev1.
 | 1026 | m1 of round 125's fix-pass check: with `MASTER_MAX_DISTANCE` below the floor, every KEEP line, the start warning, the summary and the wizard's note advised "or raise MASTER_MAX_DISTANCE to 0.05, to delete it", which deletes nothing for a JXL encoded above the floor (at `--distance 1`) or with no record. The advice is now the one that works for that file: raise the limit AND encode at the floor, or `--distance 0` only for a record that cannot be read. Fail-safe (one wasted run). v2.31.2-dev1 only. | jxl_tiff_encoder.py, jxl_photo.py | Fixed |
 | 1027 | m2 of round 125's fix-pass check: a record written while cjxl's version could not be read said the distance asked (`d=0.01`) for what may be a 0.05 encode, and a later run with cjxl 0.11 under a 0.03 limit deleted that TIFF but kept the identical encode recorded with its version known. The version is now also read from the banner cjxl prints at every encode, and a recorded distance is judged at the floor of the libjxl its History entry names (the cautious 0.05 when it names none or an untested one), never below the installed cjxl's. Every version that writes the record (not a regression of round 125). | jxl_photo_common.py, jxl_tiff_encoder.py | Fixed |
 | 1028 | m3 of round 125's fix-pass check: with the cjxl's version unknown, the KEEP text said "which this cjxl encodes as 0.05" and "encoded at distance 0.05" as facts. It now says "judged as 0.05" and why (the version could not be read, or its floor was not tested); the wizard's note the same. v2.31.2-dev1 only. | jxl_tiff_encoder.py, jxl_photo.py | Fixed |
+| 1029 | B1 of round 126's check: a dry run did not give the list: the transcoder listed nothing (what a pixel encode cannot carry was recorded only after the write), the recompressor not its policy skips (recorded after the dry run returned). A dry run now records what the real run decides before it writes (`_dry_run_list`: what the source holds that the JXL cannot carry, an up-to-date output's marks, the refusals; the recompressor's policy skips and unreadable marks; the decoder's refusals of an original master or an edited TIFF). Never published: the first build of v2.31.2-dev2 only. | jxl_jpeg_transcoder.py, jxl_recompressor.py, jxl_tiff_decoder.py | Fixed |
+| 1030 | B2 of round 126's check: the encoder wrote `jxlphoto-leftout:` but never read it: what only the encode finds (EXIF tags the block cannot hold) dropped off the list on the next up-to-date run. The planning reads the marks of every output it will skip (`_note_skipped_leftout`, in Python), a dry run's too. Never published. | jxl_tiff_encoder.py | Fixed |
+| 1031 | m1 of round 126's check: a TIFF with Photoshop layers was listed twice, once as "only metadata left out" (the metadata check's reported tag 37724). A reported difference of tag 37724 is picture (`_NP_PICTURE_KEYS`): one entry. Never published. | jxl_photo_common.py | Fixed |
+| 1032 | m2 of round 126's check: the reader of the mark (`_xmp_leftout_marks`) looped for ever on a `brob` box of size 0 (the last box, to the end of the file), on every up-to-date skip of the transcoder. It ends there now, and an `xml ` box of size 0 is read to the end. Never published. | jxl_photo_common.py | Fixed |
+| 1033 | m3 of round 126's check: with a staging folder, a JXL that failed the transcoder's pixel check was deleted (its folder not made yet, or another volume) instead of renamed `_jxlphoto-error.jxl`. The folder is made and another volume is a copy through a temp beside the target. Never published. | jxl_photo_common.py | Fixed |
+| 1034 | m4 of round 126's check: a source whose conversion failed or was refused kept a planning entry saying "the output is written" (class A or B). Such entries are dropped at the end of the run; an up-to-date output's marks stay. Never published. | jxl_photo_common.py | Fixed |
 
 ## Round-125 — the review of rounds 113–124 (2026-12-18)
 
