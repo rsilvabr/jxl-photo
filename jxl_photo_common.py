@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.2-dev3"
+TOOLKIT_VERSION = "2.31.2-dev4"
 
 
 class Script:
@@ -4628,8 +4628,9 @@ def _jxl_plain_xmp(path):
 # Never over a file: one of another content at the name is "not sent". A
 # place where a copy would be taken again as a photo and converted somewhere
 # else (modes 3 and 4) is "not sent" (_send_place_problem). Every finder
-# leaves out an original sent earlier that is still the same bytes as its
-# source (_drop_sent_originals), and a copy whose photo now has a perfect JXL
+# leaves out a file the ledger names while its photo is there, and while a
+# file is at its output once its photo is gone (round 127R:
+# _drop_sent_originals, from `stat` alone), and a copy whose photo now has a perfect JXL
 # goes, only while its source is there with the same bytes
 # (_drop_redundant_copies). Run state in a script that sends: _SEND_STATE
 # (set by _configure_sending in each run, in _SERVE_FILE_CACHES).
@@ -5447,142 +5448,63 @@ def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
     return removed
 
 
-_SRC_TOKEN_RE = re.compile(rb"jxlphoto-src:([0-9a-f]{16})")
-_SRCSUM_TOKEN_RE = re.compile(rb"jxlphoto-srcsum:([0-9a-f]{16})")
-
-
 def _recorded_original_verdict(g, r, e, keys, where, read=True):
-    """What a source `r` its folder's ledger records (entry `e`) is, decided
-    from that line and the files as they are NOW (round 127 fix pass 4, B1
-    and B3 of its check: no state is kept between runs). None = a photo of
-    the run like any other (v2.31.2-dev2's behaviour: the duplicate stop, the
-    conversion, --sync); else (kind, the photo it was sent from, the output
-    to list it with):
-    - its photo is there with the SAME bytes and is a source of this run whose
-      original goes exactly here: "copy", the copy sent earlier;
-    - its photo is there with OTHER bytes: "older" (the photo's file is newer)
-      or "other" -- left out, never overwritten nor removed (the owner's m1,
-      option 2);
-    - its photo is there and this file is no longer the recorded bytes (other
-      size, or with `read` another MD5): "edited_here", the copy edited where
-      it is (fix pass 6, B2 of fix-check 5) -- left out with a WARNING, never
-      converted, overwritten nor removed; the photo converts as usual;
-    - its photo is gone (deleted by hand, or a deleting run archived a newer
-      version) and a JXL OF THAT PHOTO is at its own output (its
-      jxlphoto-src names the photo's place, as the ledger recorded it at the
-      send or as its path is now: fix pass 5, m4 of its check -- a tree moved,
-      or reached through a junction or a subst drive): "sent" when that JXL
-      was made from this file's bytes as they are (jxlphoto-srcsum), "gone"
-      when this file is still the recorded copy and the JXL holds another
-      version of the photo, and, when this file was CHANGED since it was sent
-      (fix pass 5, item 7: the user edited the copy where it is),
-      "edited_old" (the JXL was made from its bytes as they were sent),
-      "edited_other" (from another version of the photo: in the owner's case
-      the only copy of it) or "edited" (cannot tell which) -- each left out
-      with a WARNING, never overwritten nor removed, and never converted over
-      that JXL; with no JXL there it is the only copy and stays a photo of
-      the run (converted, or listed with its own class), as on
-      v2.31.2-dev2.
-    Every doubt -- a line of another kind than "copied" (an older build's
-    "moved"), a path that cannot be looked at, one file under two names, marks that
-    cannot be read or that name another place -- is None. `read` False (the
-    wizard's plan, #652: no whole file, no box): the sizes, and for a photo
-    that is gone whether a JXL is at the output; a same-size replacement of
-    the copy, and a JXL there of another photo, are seen by the run only."""
-    o_r = where(r)
-    if o_r is None or not _sends_this_kind(r, o_r):
-        return None
+    """Round 127R ("a recorded copy is never a photo", the re-plan of
+    2026-12-19, section 3.1): whether a source `r` that its folder's ledger
+    names (entry `e`) is a photo of this run, from `stat` alone -- never its
+    bytes, never the marks of a JXL, whatever this run's layout. None = a
+    photo of the run like any other (v2.31.2-dev2's behaviour); else (kind,
+    the photo it was sent from, the output to list it with):
+    - R1: its photo is there -- it is left out of every run, in every job,
+      whatever its bytes and wherever this run writes ("copy" when it has
+      the recorded size and its photo's date, _untouched_copy, else
+      "other": the words only);
+    - R2: its photo is gone -- it is left out while a file is at the output
+      this run plans for it ("gone" when it has the recorded size, else
+      "gone_other": the words only); with nothing there it IS the photo now.
+    Only a doubt of identity stays v2.31.2-dev2's: a line of another kind
+    than "copied" (an older build's "moved"), a photo that is this very file
+    under another name or cannot be told apart from it, a photo or an output
+    that cannot be looked at. `read` no longer changes the answer (the
+    wizard's plan and the run decide alike): it only says whether the run
+    says so (_sent_original_verdicts)."""
     if e.get("how") != "copied":
         return None
     src = e.get("source")
     if not src:
         return None
-    try:
-        size_ok = os.path.getsize(r) == e["size"]
-    except OSError:
-        return None
-
-    def _is_recorded():
-        # The MD5 is read only where a verdict waits on it (one read of a
-        # file that may be a 200 MB TIFF, at every run).
-        if not size_ok:
-            return False
-        if not read:
-            return True
-        try:
-            return md5_of_file(Path(str(r))) == e["md5"]
-        except OSError:
-            return False
-
     state = _path_state(src)
     if state == PATH_PRESENT:
         if _same_file(r, src) is not False:
             return None                 # the file itself, or cannot tell
         s = keys.get(_np_key(src))
         o_s = where(s) if s is not None else None
-        paired = (o_s is not None and _sends_this_kind(s, o_s)
-                  and _np_key(_sent_place(s, o_s)) == _np_key(r))
-        try:
-            same_size = os.path.getsize(src) == e["size"]
-        except OSError:
-            return None
-        if size_ok and same_size and not paired:
-            # The same bytes would be "a photo of the run" anyway: only
-            # other bytes need the reads.
-            if not read:
-                return None
-        if not _is_recorded():
-            # Fix pass 6 (B2 of fix-check 5): the copy edited where it is
-            # while its photo is there (a viewer's rotate, keywords written
-            # into it) -- left out with a WARNING, never converted,
-            # overwritten nor removed; the photo converts as usual. Was "a
-            # photo of the run", and every run of the tree stopped with
-            # "Duplicate output destination". `read` False: a size change
-            # only.
-            return "edited_here", src, (o_s or o_r)
-        if same_size:
-            if not read:
-                return ("copy", s, o_s) if paired else None
-            try:
-                same = md5_of_file(Path(str(src))) == e["md5"]
-            except OSError:
-                return None
-            if same:
-                return ("copy", s, o_s) if paired else None
-        kind = "older" if _other_version_words(r, src) == "an older original" else "other"
-        return kind, src, (o_s or o_r)
+        kind = "copy" if _untouched_copy(r, src, e.get("size")) else "other"
+        return kind, (s if s is not None else src), (o_s or where(r))
     if state != PATH_ABSENT:
         return None
-    if _path_state(o_r) != PATH_PRESENT:
-        return None                     # no JXL of it: the only copy, a photo
-    if not read:
-        return ("sent", src, o_r) if size_ok else None
+    o_r = where(r)
+    if o_r is None or _path_state(o_r) != PATH_PRESENT:
+        return None                     # nothing at its output: it is the photo now
     try:
-        xmp = _jxl_plain_xmp(o_r)
-    except _MarksUnreadable:
+        recorded = os.path.getsize(r) == e["size"]
+    except OSError:
         return None
-    if not xmp:
-        return None
-    ids = set(_SRC_TOKEN_RE.findall(xmp))
-    places = {_source_path_id(src).encode("ascii")}
-    if e.get("id"):
-        places.add(str(e["id"]).encode("ascii"))
-    if len(ids) != 1 or not ids <= places:
-        return None
-    sums = set(_SRCSUM_TOKEN_RE.findall(xmp))
-    if len(sums) != 1:
-        return None
+    return ("gone" if recorded else "gone_other"), src, o_r
+
+
+def _untouched_copy(copy, photo, size) -> bool:
+    """A recorded copy nobody touched, from `stat` alone (round 127R): the
+    size its ledger line records, and its photo's date (a copy keeps the
+    date of the file it was sent from, _copy_flushed), 2 s apart at most --
+    exFAT, FAT and many NAS keep a date to 2 s, so a copy on such a volume
+    is born with its date rounded. Never the bytes: an edit that keeps the
+    size and the date is not seen (the words only)."""
     try:
-        mine = _file_content_id(g, r).encode("ascii")
-    except (OSError, AttributeError):
-        return None
-    if mine in sums:
-        return "sent", src, o_r
-    if _is_recorded():
-        return "gone", src, o_r
-    old = str(e.get("sum") or "").encode("ascii")
-    kind = "edited" if not old else ("edited_old" if old in sums else "edited_other")
-    return kind, src, o_r
+        sc, sp = os.stat(str(copy)), os.stat(str(photo))
+    except OSError:
+        return False
+    return sc.st_size == size and abs(sc.st_mtime_ns - sp.st_mtime_ns) <= 2_000_000_000
 
 
 def _sent_original_verdicts(g, sources, output_of, read=True) -> dict:
@@ -5591,8 +5513,8 @@ def _sent_original_verdicts(g, sources, output_of, read=True) -> dict:
     and _recorded_original_verdict leaves out. One ledger read per folder;
     only the recorded files and their photos are placed by `output_of` (the
     script's own resolver; an error = not placed), never every file of a
-    large tree (#665). With `read`, each one is said (the copy: INFO; any
-    other: _note_older_original's WARNING and the list)."""
+    large tree (#665). With `read`, each one is said
+    (_note_recorded_original: INFO, or a WARNING and the list)."""
     keys = {}
     for s in sources:
         keys.setdefault(_np_key(s), s)
@@ -5626,102 +5548,60 @@ def _sent_original_verdicts(g, sources, output_of, read=True) -> dict:
             found[_np_key(r)] = (r,) + tuple(v)
     if read:
         for _k, (r, kind, original, output) in sorted(found.items()):
-            if kind == "copy":
-                g.logger.info(f"Left out: {r} -- the original of {original} sent to its "
-                              f"destination folder earlier (the same bytes), not a photo of "
-                              f"its own")
-            else:
-                _note_older_original(g, r, original, kind, output)
+            _note_recorded_original(g, r, original, kind, output)
     return found
 
 
-def _note_older_original(g, copy, original, kind, output=None) -> None:
-    """A recorded original of other bytes than its photo, or one whose photo
-    is gone, left out of the run: a WARNING naming both files, the file on
-    the list (H: nothing to do, never sent) with its photo's output, so the
-    list file of that folder names it too (m1 of the round 127 fix-pass-3
-    check). Never "delete it" for one whose photo is gone: it may be the only
-    copy of that version; never "remove the JXL" when that JXL may hold the
-    only copy of another one."""
+# The one advice for a file left out by R1 or R2 (the re-plan of 2026-12-19,
+# section 4; m1-m3 of round 127's fix-check 6): the only one every check
+# found safe in every case. Never "delete", "move it out", "remove the JXL"
+# nor "keep the one you want" (tests/test_r127r_recorded_copy.py).
+_RECORDED_ADVICE = "to have this file treated as a photo, give it another name"
+
+
+def _note_recorded_original(g, copy, original, kind, output=None) -> None:
+    """Say a recorded file that R1 or R2 leaves out of the run (round 127R).
+    "copy" (its photo there, _untouched_copy): INFO, the copy as it was
+    sent; its photo is listed with its own class. "gone" (its photo gone,
+    the size recorded, a file at its output): INFO. "other" (its photo
+    there, another size than recorded or another date than the photo's) and
+    "gone_other" (its photo gone, another size than recorded): a WARNING
+    that says the facts `stat` gives -- this toolkit copied an original to
+    that name; its size or date differ from the record; the photo there or
+    not -- and the one advice. No text says which bytes a file or a JXL
+    holds: nothing is read. Every kind but "copy" is on the list (a safety
+    rule: nothing to do, never sent) with its photo's output, so the list
+    file of that folder names it too: once its photo is gone it may hold
+    what no JXL holds. The words never decide anything."""
     name = Path(str(original)).name
-    if kind == "sent":
-        g.logger.warning(
-            f"Left out: {copy} -- the copy of {original} that this toolkit sent there; "
-            f"{name} is no longer there, and {output} was made from these same bytes. It "
-            f"is never overwritten nor removed: it holds the whole photo")
-        why = (f"the copy of {original} sent here earlier; {name} is no longer there and "
-               f"the JXL was made from it: never overwritten nor removed")
-    elif kind == "gone":
-        g.logger.warning(
-            f"Left out: {copy} -- an original of {original} (no longer there) that this "
-            f"toolkit sent there; {output} was made from another version of it. It is never "
-            f"overwritten nor removed: it may be the only copy of that version")
-        why = (f"an original of {original} (no longer there) sent here earlier; the JXL "
-               f"holds another version of it: never overwritten nor removed, it may be the "
-               f"only copy of that version")
-    elif kind == "edited_here":
-        # Fix pass 6 (B2 of fix-check 5): the copy edited where it is while
-        # its photo is there.
-        g.logger.warning(
-            f"Left out: {copy} -- the copy of {original} that this toolkit sent there, "
-            f"changed since. {name} is still there and is the photo: the run converts "
-            f"{name}, never this file. This file is never converted, overwritten nor "
-            f"removed; to convert your change, give it another name or move it out of the "
-            f"JXL folder")
-        why = (f"the copy of {original} sent here earlier, changed since ({name} is still "
-               f"there and is what the run converts): never converted, overwritten nor "
-               f"removed; to convert your change, give it another name or move it out of "
-               f"the JXL folder")
-    elif kind.startswith("edited"):
-        made = {"edited_old": "from this file's bytes as they were sent (before your change)",
-                "edited_other": (f"from another version of {name}, which it may be the "
-                                 f"only copy of"),
-                }.get(kind, "from other bytes than this file's")
-        # Fix pass 6 (B1 of fix-check 5): never "move it out and convert it"
-        # alone -- put back at the photo's own path, the next plain run
-        # converted it over a JXL that held the only copy of another version.
-        never = (f"never put it back as {original} while that JXL holds another version: "
-                 f"a run would convert it over that JXL")
-        todo = {"edited_old": ("to convert your change, move this file out of the JXL "
-                               "folder and convert it from there, or remove the old JXL "
-                               "(it holds only the earlier bytes)"),
-                "edited_other": (f"keep that JXL; to convert your change, give this file "
-                                 f"another name and convert it under that name, or convert "
-                                 f"it from a folder whose JXL is not {output}; {never}"),
-                }.get(kind, (f"keep that JXL; to convert your change, give this file "
-                             f"another name and convert it under that name, or convert it "
-                             f"from a folder whose JXL is not {output}; {never}"))
-        g.logger.warning(
-            f"Left out: {copy} -- the copy of {original} that this toolkit sent there; "
-            f"{name} is no longer there and this file was changed since. {output} was made "
-            f"{made}: it is never converted over that JXL, overwritten nor removed; {todo}")
-        why = (f"the copy of {original} sent here earlier, changed since ({name} is no "
-               f"longer there); the JXL was made {made}: {todo}")
-    elif kind == "older":
-        # Fix pass 6 (m1 of fix-check 5): never an invitation to delete --
-        # after a restore with a new date this file may be the only copy of
-        # the version it holds.
-        g.logger.warning(
-            f"Left out: {copy} -- an older original of {original} that this toolkit sent "
-            f"there (the photo was saved again since). It is never overwritten nor removed; "
-            f"it may be the only copy of that version: check it before you delete it")
-        why = (f"an older original of {original} sent here earlier: never overwritten nor "
-               f"removed; it may be the only copy of that version: check it before you "
-               f"delete it")
+    if kind == "copy":
+        g.logger.info(f"Left out: {copy} -- the original of {original} that this toolkit "
+                      f"copied there earlier (the size and date of the record): not a photo of "
+                      f"its own")
+        return
+    sent = f"this toolkit copied the original of {original} to this name"
+    if kind == "gone":
+        facts = (f"{name} is no longer there and {output} is at its output: this file is "
+                 f"never converted over it, overwritten nor removed")
+        g.logger.info(f"Left out: {copy} -- {sent}; {facts}; {_RECORDED_ADVICE}")
     else:
-        g.logger.warning(
-            f"Left out: {copy} -- another version of {original} that this toolkit sent "
-            f"there ({original} is not newer: an earlier version may have been put back). "
-            f"It is never overwritten nor removed; keep the one you want")
-        why = (f"another version of {original} sent here earlier ({name} "
-               f"is not newer): never overwritten nor removed, keep the one you want")
-    _note_not_perfect(g, copy, NP_SAFETY, why, output=output, action="left out of the run")
+        if kind == "other":
+            facts = (f"its size or date differ from the record (the photo saved again, this "
+                     f"copy changed since, or another file put at its name). {name} is still "
+                     f"there and is the photo the run converts: this file is never converted, "
+                     f"overwritten nor removed")
+        else:
+            facts = (f"its size differs from the record (this copy changed since, or another "
+                     f"file put at its name). {name} is no longer there and {output} is at its "
+                     f"output: this file is never converted over it, overwritten nor removed")
+        g.logger.warning(f"Left out: {copy} -- {sent}; {facts}; {_RECORDED_ADVICE}")
+    _note_not_perfect(g, copy, NP_SAFETY, f"{sent}; {facts}; {_RECORDED_ADVICE}",
+                      output=output, action="left out of the run")
 
 
 def _drop_sent_originals(g, sources, output_of, read=True) -> list:
-    """The list of sources without the originals this toolkit sent earlier
-    that _sent_original_verdicts leaves out (the copy of a photo of the run,
-    another version of a photo)."""
+    """The list of sources without the files a ledger names that
+    _sent_original_verdicts leaves out (R1 and R2, round 127R)."""
     sources = list(sources)
     found = _sent_original_verdicts(g, sources, output_of, read)
     if not found:

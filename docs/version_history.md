@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.2-dev4](#v2312-dev4) | 2026-12-19 | Development version, not published (tag only). A file the record of sent originals names is never a photo of a run while its photo is there, in every job and layout; once its photo is gone it is left out while a file is at its output. Decided from the file system alone: no copy or photo is read whole to decide (#1089–#1093) |
 | [v2.31.2-dev3](#v2312-dev3) | 2026-12-18 | Development version, not published (tag only). `--on-imperfect complete|all` copies the original of a photo that did not become a perfect JXL into the JXL's folder (never a move, its source stays, also in a run that deletes); a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1088) |
 | [v2.31.2-dev2](#v2312-dev2) | 2026-12-18 | Development version, not published (tag only). Every photo that did not become a perfect JXL is named, with its class and reason: at the end of the run, in `--summary-json`, in the wizard's summary, in `jxlphoto_not_perfect.txt` and, for what a JXL leaves out, in the JXL; the transcoder checks the pixels of every lossy JXL it writes; the distance floor is known only for the libjxl versions measured (#1022–#1042) |
 | [v2.31.2-dev1](#v2312-dev1) | 2026-12-18 | Development version, not published (tag only). `--strip` with `--delete-source` is refused; a TIFF with two things a JXL cannot hold converts again; the encode record names the distance cjxl really encoded at; a derivative run names the option that writes each skipped file |
@@ -195,6 +196,20 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.2-dev4
+
+**Not published: a development version** (2026-12-19), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.2-dev4` in
+its `xmpMM:History`. Round 127R, "a recorded copy is never a photo"
+(#1089–#1093):
+
+- A file that `jxlphoto_sent_originals.txt` names is left out of every run,
+  in every job and layout, while its photo is there (another output folder,
+  mode 2 into one folder, mode 5, mode 3, mode 8, a run over the JXL folder
+  alone stopped or converted it); once its photo is gone it is left out
+  while a file is at the output the run plans for it, and is the photo
+  itself when nothing is there. Decided from the file system alone.
 
 ## v2.31.2-dev3
 

@@ -1612,8 +1612,11 @@ def test_f4_b3_a_photo_put_back_makes_the_copy_its_copy_again(tmp_path, kind):
     """B3 of the fix-pass-3 check: v1 sent, v2 saved (v1 left out), the
     source put back to v1's bytes, a deleting run, then more runs. The copy
     is never called an older original once the photo has its bytes again:
-    it is its copy, the source stays (fix pass 5: copy only) and is listed
-    with its own class."""
+    it is left out (R1, round 127R), the source stays (fix pass 5: copy
+    only) and is listed with its own class. Round 127R: the words come from
+    `stat` alone, and the restore (a plain copy) gave the photo a new date,
+    so the copy's line is the WARNING of a file whose size or date is not
+    the photo's, never "an older original" nor "another version"."""
     root = tmp_path / HOSTILE
     src = root / "_EXPORT" / "TIFF16" / NAME
     dest = root / "_EXPORT" / "16B_JXL" / NAME
@@ -1642,9 +1645,11 @@ def test_f4_b3_a_photo_put_back_makes_the_copy_its_copy_again(tmp_path, kind):
         for words in ("an older original", "another version", "REFUSING"):
             assert words not in text, (i, text[-3000:])
         assert src.exists() and _md5(src) == v1 and dest.exists() and _md5(dest) == v1, i
-        assert "the original of" in text and "the same bytes" in text, (i, text[-3000:])
+        assert "Left out: " + str(dest) in text and "still there" in text, (i, text[-3000:])
+        assert "give it another name" in text, (i, text[-3000:])
         s = _summary(text)
-        assert not _entries_of(s, dest), (i, _entries_of(s, dest))
+        assert {e["class"] for e in _entries_of(s, dest)} == {"safety_gate"}, (
+            i, _entries_of(s, dest))
         want = "unsupported" if kind == "F" else "picture_left_out"
         if "--sync" not in extra or kind == "F":
             assert want in {e["class"] for e in _entries_of(s, src)}, (i, s["not_perfect"])
@@ -1676,7 +1681,9 @@ def test_f4_b1_a_recorded_copy_whose_photo_is_gone_is_never_skipped_silently(tmp
         assert {e["class"] for e in _entries_of(s, dst / "cmyk [1].tif")} == {"unsupported"}
         lay = _entries_of(s, dst / "layers [1].tif")
         assert [e["class"] for e in lay] == ["safety_gate"], lay
-        assert "was made from it" in lay[0]["reason"] and "delete" not in lay[0]["reason"]
+        # Round 127R: R2 decides by `stat` (a file at its output); the words
+        # no longer say which bytes that JXL holds.
+        assert "no longer there" in lay[0]["reason"] and "delete" not in lay[0]["reason"]
         assert "moved" not in text.lower().replace("removed", ""), text[-3000:]
         assert {n: _md5(dst / n) for n in h} == h
 
@@ -1727,9 +1734,10 @@ def test_f4_m2_the_plan_needs_the_recorded_photo(tmp_path):
 
 
 def test_f4_any_doubt_is_a_photo_of_the_run(tmp_path, monkeypatch):
-    """A recorded file whose photo cannot be looked at, whose JXL's marks
-    cannot be read, or that is the photo under another name: never left
-    out (v2.31.2-dev2's behaviour)."""
+    """A recorded file whose photo cannot be looked at, or that is the photo
+    under another name: never left out (v2.31.2-dev2's behaviour). Round
+    127R: a JXL's marks are no longer read -- a file at the output of a
+    copy whose photo is gone leaves it out (R2), whatever that file holds."""
     enc = _load("jxl_tiff_encoder")
     com, g = enc._common, _g(enc)
     a = tmp_path / HOSTILE / "TIFF16" / NAME
@@ -1750,7 +1758,7 @@ def test_f4_any_doubt_is_a_photo_of_the_run(tmp_path, monkeypatch):
     a.unlink()                                       # the photo gone
     assert com._drop_sent_originals(g, [out], where) == [out]           # no JXL
     jxl.write_bytes(b"\x00\x00\x00\x0cJXL \r\n\x87\n" + b"\x00\x00\x00\x05xml ")  # cut box
-    assert com._drop_sent_originals(g, [out], where) == [out]           # marks unread
+    assert com._drop_sent_originals(g, [out], where) == []              # R2: a file there
 
 
 def test_f4_m3_m4_the_ledger_is_relative_and_never_another_programs(tmp_path):
@@ -1782,7 +1790,10 @@ def test_f4_m3_m4_the_ledger_is_relative_and_never_another_programs(tmp_path):
 @needs_tools
 def test_f4_m3_a_copied_tree_keeps_its_records(tmp_path):
     """m3: the whole tree copied to another folder, then the photo saved
-    again there: its old copy is an older original (no duplicate stop)."""
+    again there: its old copy is left out (no duplicate stop). Round 127R:
+    the WARNING says the photo was saved again or the copy changed (R1, by
+    `stat`); "an older original" is only the photo's own "not sent" line,
+    which this run never reaches (the guard refuses the new version)."""
     root = tmp_path / HOSTILE
     sub = root / "_EXPORT" / "TIFF16"
     _tiff(sub / NAME, extratags=_LAYERS, seed=2)
@@ -1799,7 +1810,8 @@ def test_f4_m3_a_copied_tree_keeps_its_records(tmp_path):
     # refuses the new version as for any copied tree (v2.31.2-dev2, exit
     # 1); never the duplicate stop on the old copy (exit 2).
     assert rc != 2 and "Duplicate output destination" not in text, text[-3000:]
-    assert "an older original" in text
+    copy = other / "_EXPORT" / "16B_JXL" / NAME
+    assert "Left out: " + str(copy) in text and "photo saved again" in text, text[-3000:]
 
 
 @needs_tools
@@ -2013,7 +2025,8 @@ def test_f5_m4_a_moved_tree_keeps_the_older_copy_out(tmp_path, mode):
                   [*_DEL]):
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
         assert rc == 0 and "REFUSING" not in text, (extra, text[-3000:])
-        assert "WARNING" in text and "no longer there" in text, text[-3000:]
+        # Round 127R: the copy keeps its recorded size: an INFO (R2).
+        assert "Left out: " + str(copy[0]) in text and "no longer there" in text, text[-3000:]
         assert _md5(copy[0]) == h and _md5(jxl) == hj
 
 
@@ -2114,12 +2127,16 @@ def test_f5_m5_a_factor_other_than_1_or_2_is_not_supported(tmp_path, factors, ba
 
 # Item 7: the copy whose photo is gone, then edited where it is.
 @needs_tools
+@pytest.mark.parametrize("edit", ["same size", "other size"])
 @pytest.mark.parametrize("case", ["deleted by hand", "owner"])
-def test_f5_an_edited_copy_whose_photo_is_gone_never_replaces_its_jxl(tmp_path, case):
+def test_f5_an_edited_copy_whose_photo_is_gone_never_replaces_its_jxl(tmp_path, case, edit):
     """Fix-check 4's B2 with copy only: the user deletes the photo, then
-    edits its copy in the JXL folder. The copy is left out with a WARNING
-    that says what it is and what to do; its JXL is never overwritten --
-    with the guard off too (in the owner's case it is the only copy of v2)."""
+    edits its copy in the JXL folder. The copy is left out (R2) with a line
+    that says what it is and the one advice; its JXL is never overwritten --
+    with the guard off too (in the owner's case it is the only copy of v2).
+    Round 127R: decided by `stat` alone, so an edit of the same size is the
+    INFO of a copy as sent and one of another size the WARNING; the words
+    are the one advice ("give it another name") in both."""
     root = tmp_path / HOSTILE
     sub, base = _layout7(root, "6")
     _tiff(sub / NAME, extratags=_LAYERS, seed=2)
@@ -2135,7 +2152,8 @@ def test_f5_an_edited_copy_whose_photo_is_gone_never_replaces_its_jxl(tmp_path, 
     else:
         (sub / NAME).unlink()
     time.sleep(1.1)
-    _tiff(copy, extratags=_LAYERS, seed=9)                      # the user's edit
+    _tiff(copy, extratags=_LAYERS, seed=9,                      # the user's edit
+          pages=2 if edit == "other size" else 1)
     h, hj = _md5(copy), _md5(jxl)
     for extra in (["--sync"], [], ["--on-imperfect", "complete", "--sync", *_DEL],
                   ["--sync", "--provenance", "content"], ["--overwrite"],
@@ -2143,17 +2161,16 @@ def test_f5_an_edited_copy_whose_photo_is_gone_never_replaces_its_jxl(tmp_path, 
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *extra)
         assert rc == 0 and "REFUSING" not in text, (extra, text[-3000:])
         assert _md5(copy) == h and _md5(jxl) == hj, extra
-        warn = [ln for ln in text.splitlines() if "WARNING" in ln and "Left out:" in ln]
-        assert warn and "changed since" in warn[0], warn
+        line = [ln for ln in text.splitlines() if "Left out: " + str(copy) in ln]
+        assert line and "no longer there" in line[0], line
+        assert ("| WARNING |" if edit == "other size" else "| INFO |") in line[0], line
+        assert ("size differs from the record" in line[0]) == (edit == "other size"), line
+        assert "give it another name" in line[0], line
+        for bad in ("keep that JXL", "remove the old JXL", "move this file out",
+                    "out of the JXL folder", "never put it back", "keep the one you want"):
+            assert bad not in text, (bad, line)
         assert "--restamp-moved" not in text and "--provenance content" not in text.replace(
             "--sync --provenance content", "")
-        if case == "owner":
-            # Fix pass 6 (B1 of fix-check 5): never "move it out" alone.
-            assert "keep that JXL" in warn[0] and "remove the old JXL" not in warn[0], warn
-            assert "another name" in warn[0] and "never put it back" in warn[0], warn
-            assert "move this file out" not in warn[0], warn
-        else:
-            assert "remove the old JXL" in warn[0] and "move this file out" in warn[0], warn
 
 
 # Item 1: a "moved" line of an earlier build is doubt, never proof.
@@ -2223,10 +2240,11 @@ def _copy_of(root, sub, name=NAME):
 def test_f6_b1_the_advice_for_an_edited_copy_followed_never_loses_the_jxl(tmp_path, mode):
     """Fix-check 5's B1, the owner's case: v1 (layers) copied, v2 archived by a
     deleting run (its JXL the only copy of v2), then the copy of v1 edited.
-    The WARNING never says "move it out and convert it" alone: it says to
-    give the file another name, and never to put it back at the photo's
-    path. Followed literally (renamed, converted), then a plain and a --sync
-    run: the JXL of v2 never changes."""
+    The line never says "move it out and convert it": it says to give the
+    file another name (round 127R: the one advice; the edit keeps the size
+    recorded, so the line is an INFO). Followed literally (renamed,
+    converted), then a plain and a --sync run: the JXL of v2 never
+    changes."""
     root = tmp_path / HOSTILE
     sub, base = _layout7(root, mode)
     _tiff(sub / NAME, extratags=_LAYERS, seed=2)
@@ -2242,10 +2260,10 @@ def test_f6_b1_the_advice_for_an_edited_copy_followed_never_loses_the_jxl(tmp_pa
     _tiff(copy, extratags=_LAYERS, seed=9)                       # the user's edit
     hj = _md5(jxl)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base)
-    warn = [ln for ln in text.splitlines() if "WARNING" in ln and "Left out:" in ln]
+    warn = [ln for ln in text.splitlines() if "Left out: " + str(copy) in ln]
     assert rc == 0 and warn, text[-3000:]
-    assert "another name" in warn[0] and "never put it back" in warn[0], warn
-    assert "move this file out" not in warn[0], warn
+    assert "give it another name" in warn[0], warn
+    assert "move this file out" not in warn[0] and "out of the JXL folder" not in warn[0], warn
     # The advice, literally: another name, then convert it under that name.
     renamed = copy.with_name("a [1] 50%off v1 edit.tif")
     os.rename(copy, renamed)
@@ -2300,7 +2318,9 @@ def test_f6_b2_a_copy_edited_while_its_photo_is_there_never_stops_a_run(tmp_path
                 and str(copy) in ln]
         if mode != "7":         # with --export-subfolder the copy is no source
             assert warn and "changed since" in warn[0] and "still there" in warn[0], warn
-            assert "another name" in warn[0] and "out of the JXL folder" in warn[0], warn
+            # Round 127R: the one advice; never "move it out".
+            assert "give it another name" in warn[0], warn
+            assert "out of the JXL folder" not in warn[0], warn
         if i == 0:
             after = _jxls(root)
             changed = [k for k in after if Path(k).stem.startswith("o")
@@ -2366,18 +2386,20 @@ def test_f6_b2_the_transcoder_s_edited_copy_never_stops_a_run(tmp_path):
 
 def test_f6_m1_an_older_original_is_never_called_one_to_delete(tmp_path, monkeypatch):
     """Fix-check 5's m1: after a restore with a new date the "older" file may
-    be the only copy of its version: the words never invite a delete."""
+    be the only copy of its version: the words never invite a delete. Round
+    127R: the kinds are the words of R1 and R2 (_note_recorded_original),
+    the photo saved again among them."""
     enc = _load("jxl_tiff_encoder")
     com, g = enc._common, _g(enc)
     enc._reset_not_perfect()
     lines = []
     monkeypatch.setattr(enc.logger, "warning", lambda m, *a, **k: lines.append(m))
-    com._note_older_original(g, tmp_path / "copy.tif", tmp_path / "photo.tif", "older",
-                             tmp_path / "photo.jxl")
-    assert lines and "move or delete" not in lines[0], lines
-    assert "only copy of that version" in lines[0] and "check it before" in lines[0], lines
+    com._note_recorded_original(g, tmp_path / "copy.tif", tmp_path / "photo.tif", "other",
+                                tmp_path / "photo.jxl")
+    assert lines and "move or delete" not in lines[0] and "delete" not in lines[0], lines
+    assert "photo saved again" in lines[0] and "give it another name" in lines[0], lines
     entry = [e for (k, c), e in g._NOT_PERFECT.items()]
-    assert entry and "move or delete" not in entry[0]["reason"], entry
+    assert entry and "delete" not in entry[0]["reason"], entry
     enc._reset_not_perfect()
 
 
