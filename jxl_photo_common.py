@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.2-dev2"
+TOOLKIT_VERSION = "2.31.2-dev3"
 
 
 class Script:
@@ -3925,8 +3925,12 @@ _NP_CLASSES = {
                 "with another option"),
     NP_POLICY: ("policy or no gain", "a rule chosen for this run, or no gain",
                 "with another option"),
-    NP_UNVERIFIED: ("not verified", "the output was written; nobody compared its pixels",
-                    "verify it"),
+    # Round 127 (m3 of round 126's last check): what this class lists since
+    # round 126's fix pass 2 -- an up-to-date JXL whose marks could not be
+    # read, never "nobody compared its pixels".
+    NP_UNVERIFIED: ("not verified", "an up-to-date JXL whose marks could not be read (a "
+                    "damaged box): whether it left something out is not known",
+                    "check the JXL"),
 }
 # The mark in a JXL of class A or B: jxlphoto-leftout:<picture|metadata>:<what>
 # (<what>: short words joined by '-', no spaces). photo-backup will keep the
@@ -4081,10 +4085,15 @@ def _note_handled(g, pairs) -> None:
     entry without an output goes to (an error's planned output), and the
     sources whose old lines in a NOT_PERFECT_FILE this run replaces."""
     try:
+        # Round 127: the source's own spelling, for the originals a run
+        # sends (a script that sends has _SEND_STATE).
+        names = _script_get(g, "_SEND_STATE")
         with _NOT_PERFECT_LOCK:
             for src, out in pairs:
                 if src is not None and out is not None:
                     g._NOT_PERFECT_HANDLED[_np_key(src)] = str(out)
+                    if names is not None:
+                        names.setdefault("sources", {})[_np_key(src)] = str(src)
     except Exception:
         pass
 
@@ -4145,8 +4154,13 @@ def _np_entries(g, failures=(), unreadable=()) -> list:
     # Fix pass 2 (m5): a policy that writes nothing for the source (the
     # encoder's --multipage-mode skip, a recompressor skip) is the same: no
     # output is written.
+    # Round 127 (m1 of round 126's last check): so is an entry of a class
+    # that writes nothing -- a dry run's "not converted" of a TIFF it would
+    # refuse (CMYK with layers listed "picture content left out ... the
+    # output is written" next to it).
     failed |= {k[0] for k, e in items.items()
-               if k[1] == NP_POLICY and e["action"].startswith(("not converted", "no output"))}
+               if k[1] in (NP_POLICY, NP_UNSUPPORTED, NP_DAMAGED, NP_PIXELS, NP_UNEXPECTED)
+               and e["action"].startswith(("not converted", "no output"))}
     for key in [k for k, e in items.items()
                 if k[0] in failed and k[1] in (NP_PICTURE, NP_METADATA)
                 and not e["action"].startswith("up to date")]:
@@ -4332,6 +4346,14 @@ def _finish_not_perfect(g, failures=(), unreadable=(), dry_run=False, summary=Fa
     except Exception as e:
         g.logger.warning(f"The list of imperfect outputs could not be made ({e})")
         entries = []
+    # Round 127: the originals this run sends to their destination folder
+    # (--on-imperfect), before the list is said and written: each entry's
+    # action says what was done.
+    try:
+        sent = _send_originals(g, entries, dry_run)
+    except Exception as e:      # never stop the end of a run
+        g.logger.warning(f"The originals could not be sent ({e})")
+        sent = {}
     with _NOT_PERFECT_LOCK:
         g._NOT_PERFECT_LAST.clear()
         g._NOT_PERFECT_LAST.extend(entries)
@@ -4340,7 +4362,8 @@ def _finish_not_perfect(g, failures=(), unreadable=(), dry_run=False, summary=Fa
     if not dry_run and _script_get(g, "_SERVE_LOG") is None:
         _write_not_perfect_files(g, entries)
     return {"not_perfect": entries[:_NP_JSON_MAX],
-            "not_perfect_truncated": len(entries) > _NP_JSON_MAX}
+            "not_perfect_truncated": len(entries) > _NP_JSON_MAX,
+            **sent}
 
 
 def _leftout_token(kind, what) -> str:
@@ -4368,40 +4391,65 @@ def _xmp_leftout_marks(path):
     return _read_leftout_marks(path)[0]
 
 
+class _MarksUnreadable(Exception):
+    """A JXL whose boxes cannot be read (round 127, m2 of round 126's last
+    check): its marks are not known, and the caller lists it."""
+
+
 def _read_leftout_marks(path):
     """(marks, why): _xmp_leftout_marks_walk's answer, and None for `why`;
-    or (None, why) when reading the boxes raised anything at all (round 126
-    fix pass 2, m2 of its check: a damaged box header raised struct.error or
-    ValueError, and one up-to-date master stopped a whole --sync run). The
-    caller lists such an output as not verified and goes on."""
+    or (None, why) when the boxes cannot be read (round 126 fix pass 2, m2
+    of its check: a damaged box header raised struct.error or ValueError,
+    and one up-to-date master stopped a whole --sync run; round 127, m2 of
+    round 126's last check: a box past the end of the file, a short read, a
+    file of zero bytes or that is not a container, a read error). `why` is
+    plain words for the list (m3: never the Python error's text). The
+    caller lists such an output as not verified and goes on. A compressed XMP box stays (None, None): cannot tell."""
     try:
         return _xmp_leftout_marks_walk(path), None
-    except Exception as e:      # never stop a run: any failure is "cannot tell"
-        return None, f"{type(e).__name__}: {e}"
+    except _MarksUnreadable as e:
+        return None, str(e)
+    except Exception:           # never stop a run: any failure is "cannot tell"
+        return None, "a box of the file is damaged"
 
 
 def _xmp_leftout_marks_walk(path):
     """The jxlphoto-leftout tokens of a JXL's plain XMP box, read in Python
     (no ExifTool: an up-to-date file of a --sync run costs one open and a
-    few reads); [] when there are none, None when the box is compressed or
-    the file cannot be read (cannot tell: nothing is listed)."""
+    few reads); [] when there are none, None when the box is compressed
+    (cannot tell: nothing is listed). A file whose boxes cannot be read
+    raises _MarksUnreadable (round 127, m2)."""
     try:
         with open(path, "rb") as f:
+            total = os.fstat(f.fileno()).st_size
             head = f.read(12)
+            if not head:
+                raise _MarksUnreadable("the file is empty")
+            if head[:2] == b"\xff\x0a":
+                return []                   # a bare codestream: no box holds a mark
             if head[:4] != b"\x00\x00\x00\x0c" or head[4:8] != b"JXL ":
-                return None
+                raise _MarksUnreadable("the file is not a JXL (no JXL signature)")
             f.seek(0)
             while True:
+                at = f.tell()
+                if at == total:
+                    return []
                 hdr = f.read(8)
                 if len(hdr) < 8:
-                    return []
+                    raise _MarksUnreadable("a box of the file is cut short")
                 size, typ = struct.unpack(">I", hdr[:4])[0], hdr[4:8]
                 hlen = 8
                 if size == 1:
-                    size = struct.unpack(">Q", f.read(8))[0]
+                    big = f.read(8)
+                    if len(big) < 8:
+                        raise _MarksUnreadable("a box of the file is cut short")
+                    size = struct.unpack(">Q", big)[0]
                     hlen = 16
                 if size and size < hlen + (4 if typ == b"brob" else 0):
-                    return None                 # a box that cannot be: cannot tell
+                    raise _MarksUnreadable("a box of the file is damaged")
+                if size and at + size > total:
+                    raise _MarksUnreadable("a box of the file runs past its end (the file "
+                                           "is cut short, or a box size is damaged)")
                 if typ == b"xml ":
                     # size 0: the last box, to the end of the file (ISO BMFF).
                     if size - hlen > 16 * 1024 * 1024:
@@ -4409,10 +4457,14 @@ def _xmp_leftout_marks_walk(path):
                     data = f.read(16 * 1024 * 1024 + 1) if size == 0 else f.read(size - hlen)
                     if len(data) > 16 * 1024 * 1024:
                         return None
+                    if size and len(data) < size - hlen:
+                        raise _MarksUnreadable("a box of the file is cut short")
                     return sorted(set(m.decode("utf-8", "replace") for m in re.findall(
                         rb"jxlphoto-leftout:[a-z]+:[a-z0-9-]*", data)))
                 if typ == b"brob":
                     inner = f.read(4)
+                    if len(inner) < 4:
+                        raise _MarksUnreadable("a box of the file is cut short")
                     if inner == b"xml ":
                         return None
                     if size == 0:
@@ -4422,8 +4474,547 @@ def _xmp_leftout_marks_walk(path):
                 if size == 0:
                     return []                   # the last box, to the end of the file
                 f.seek(size - hlen, 1)
-    except OSError:
+    except OSError as e:
+        raise _MarksUnreadable(f"the file cannot be read ({e.strerror or e})")
+
+
+# === Sending the original to the destination (round 127) ===
+#
+# The owner's decision of 2026-12-18 (AI_tools 261218_imperfect_jxl_decision,
+# section 9 "Rodada 2", section 11): a photo that did not become a perfect JXL
+# can have its ORIGINAL sent to the JXL's folder -- same name, its own
+# extension -- so the destination holds every photo. Copied when the run
+# deletes nothing, moved when it deletes (a rename on one volume; on another a
+# copy, read back and compared, the source deleted only then with the delete
+# gate's questions). Per class: `--on-imperfect list|complete|all` and
+# `--on-left-out` (A), `--on-content-out` (B), `--on-failed` (C, D, E, F),
+# each `list|send`. G, H, I and J are never sent: the photo is fine (G, H),
+# or a rule chose it (I). Default `list` (photo-backup passes nothing, and its
+# serve process refuses the option): a run that does not ask sends nothing.
+# Only a JPEG/PNG/TIFF whose output is a JXL is sent (the encoder, the
+# transcoder's encode direction): the decoder and the recompressor never send.
+# Never over a file: one of another content at the name is "not sent". A
+# place where a copy would be taken again as a photo and converted somewhere
+# else (modes 3 and 4) is "not sent" (_send_place_problem). Every finder
+# leaves out an original sent earlier that is still the same bytes as its
+# source (_drop_sent_originals), and a copy whose photo now has a perfect JXL
+# goes, only while its source is there with the same bytes
+# (_drop_redundant_copies). Run state in a script that sends: _SEND_STATE
+# (set by _configure_sending in each run, in _SERVE_FILE_CACHES).
+
+ON_IMPERFECT_CHOICES = ("list", "complete", "all")
+SEND_CHOICES = ("list", "send")
+# The groups of classes a run may send, and the flag of each.
+SEND_GROUPS = {
+    "left_out": (NP_METADATA,),
+    "content_out": (NP_PICTURE,),
+    "failed": (NP_UNEXPECTED, NP_PIXELS, NP_DAMAGED, NP_UNSUPPORTED),
+}
+SEND_GROUP_FLAGS = {"left_out": "--on-left-out", "content_out": "--on-content-out",
+                    "failed": "--on-failed"}
+# What each --on-imperfect choice sends (the owner's decision 2: "only
+# metadata" sends its original only when everything matters).
+_ON_IMPERFECT_GROUPS = {"list": (), "complete": ("content_out", "failed"),
+                        "all": ("left_out", "content_out", "failed")}
+# Never sent, whatever is asked (the owner's small decisions).
+_NEVER_SEND = frozenset({NP_ENVIRONMENT, NP_SAFETY, NP_POLICY, NP_UNVERIFIED})
+# The words of a send, per status, for the summary line.
+_SEND_STATUSES = ("copied", "moved", "there", "not_sent", "removed")
+
+
+def _send_classes(on_imperfect, left_out=None, content_out=None, failed=None) -> frozenset:
+    """The classes a run sends, from --on-imperfect and the three per-class
+    flags (None: the choice decides; "list"/"send": that group) -- pure."""
+    groups = set(_ON_IMPERFECT_GROUPS.get(on_imperfect, ()))
+    for name, v in (("left_out", left_out), ("content_out", content_out),
+                    ("failed", failed)):
+        if v == "send":
+            groups.add(name)
+        elif v == "list":
+            groups.discard(name)
+    return frozenset(c for name in groups for c in SEND_GROUPS[name])
+
+
+def _configure_sending(g, parser, args, derivative=False) -> frozenset:
+    """Round 127: the classes this run sends (_SEND_STATE, run state of the
+    script), and its refusals, exit 2 like every refusal of a command line:
+    with the overwrite guard off (a run that sends must not also overwrite
+    outputs made from another path); with a derivative (a resized or
+    converted copy is not a destination of originals); a value of the
+    script's ON_IMPERFECT that is not a choice. Called after DELETE_SOURCE,
+    DELETE_SKIPPED and OVERWRITE_GUARD are final."""
+    st = g._SEND_STATE
+    st.clear()
+    choice = args.on_imperfect if getattr(args, "on_imperfect", None) else g.ON_IMPERFECT
+    if choice not in ON_IMPERFECT_CHOICES:
+        parser.error(f"ON_IMPERFECT = {choice!r} (the script's setting): use one of "
+                     f"{', '.join(ON_IMPERFECT_CHOICES)}")
+    classes = _send_classes(choice, getattr(args, "on_left_out", None),
+                            getattr(args, "on_content_out", None),
+                            getattr(args, "on_failed", None))
+    st.update(choice=choice, classes=classes, args=args, sources={},
+              counts={k: 0 for k in _SEND_STATUSES})
+    if not classes:
+        return classes
+    if not g.OVERWRITE_GUARD:
+        parser.error("--on-imperfect (or a per-class flag) sends originals: it cannot be "
+                     "combined with --no-overwrite-guard (or OVERWRITE_GUARD = False)")
+    if derivative:
+        parser.error("--on-imperfect (or a per-class flag) sends originals: it cannot be "
+                     "combined with a derivative (a resized, sharpened or colour-converted "
+                     "copy is not an archive)")
+    return classes
+
+
+def _log_sending(g) -> None:
+    """One INFO line at the start of a run that sends (after setup_logger)."""
+    st = _script_get(g, "_SEND_STATE") or {}
+    classes = st.get("classes") or frozenset()
+    if not classes:
+        return
+    how = "MOVED" if _script_get(g, "DELETE_SOURCE") else "COPIED"
+    titles = [_NP_CLASSES[c][0] for c in _NP_CLASSES if c in classes]
+    g.logger.info(f"Imperfect photos: --on-imperfect {st.get('choice')} -- the original is "
+                  f"{how} into its JXL's folder (same name) when: {'; '.join(titles)}. "
+                  f"Never over a file, never for a safety rule, a policy or a failure "
+                  f"of the environment.")
+
+
+def _sending(g) -> frozenset:
+    """The classes this run sends (empty: none, or a script that never
+    sends)."""
+    st = _script_get(g, "_SEND_STATE")
+    return (st or {}).get("classes") or frozenset()
+
+
+def _sends_this_kind(source, output) -> bool:
+    """Only a JPEG/PNG/TIFF whose output is a JXL is sent: the original of a
+    JXL (a decode, a recompression) never is -- pure."""
+    return (bool(source) and bool(output)
+            and Path(str(output)).suffix.lower() == ".jxl"
+            and Path(str(source)).suffix.lower() != ".jxl")
+
+
+def _sent_place(source, output) -> Path:
+    """Where the original of `source` goes: its output's folder, its own name."""
+    return Path(str(output)).parent / Path(str(source)).name
+
+
+def _send_place_problem(g, source, output, dest):
+    """Why `dest` is no place for the original (None: it is). A copy there must
+    not be taken again by this run's finders as a photo of ANOTHER output --
+    modes 3 and 4 (and the transcoder's --output-suffix) would convert it
+    into a folder inside the destination, again at every run. Asked of the
+    script's own _planned_output with this run's arguments: a place outside
+    the input tree, outside the flat modes' one folder, or left out by the
+    mode is never taken; else it must plan the same output."""
+    st = _script_get(g, "_SEND_STATE") or {}
+    args = st.get("args")
+    plan = _script_get(g, "_planned_output")
+    if args is None or plan is None:
+        return "where a copy there would go cannot be told"
+    try:
+        inp = Path(os.path.abspath(str(args.input)))
+        root = inp.parent if inp.is_file() else inp
+        dest_abs = Path(os.path.abspath(str(dest)))
+        if not _is_relative_to(dest_abs, root):
+            return None                      # outside the tree: never a source
+        if (args.mode in (0, 1)
+                and os.path.normcase(str(dest_abs.parent)) != os.path.normcase(str(root))):
+            return None                      # the flat modes look at one folder
+        with _logger_quiet(g):
+            # The resolver's own warnings (mode 4's missing token) are about
+            # this probe, not about a photo of the run.
+            other = plan(dest_abs, args)
+    except Exception as e:
+        return f"where a copy there would go cannot be told ({e})"
+    if other is None or _np_key(other) == _np_key(output):
         return None
+    return (f"in mode {args.mode} a copy in {dest_abs.parent} would be taken again as a "
+            f"photo and converted into {Path(str(other)).parent} (use mode 2, 5, 6 or 7 to "
+            f"send originals)")
+
+
+@contextlib.contextmanager
+def _logger_quiet(g):
+    """Nothing the script's logger is given in the block is said (a probe
+    at the end of a run, in the main thread)."""
+    class _Drop(logging.Filter):
+        def filter(self, record):
+            return False
+    f = _Drop()
+    lg = g.logger
+    lg.addFilter(f)
+    try:
+        yield
+    finally:
+        lg.removeFilter(f)
+
+
+def _copy_flushed(source, tmp) -> None:
+    """Copy `source` into `tmp` and flush it to the disk, then give it the
+    source's dates and attributes (a read-only original stays read-only)."""
+    with open(source, "rb") as fsrc, open(tmp, "wb") as fdst:
+        shutil.copyfileobj(fsrc, fdst, 1 << 20)
+        fdst.flush()
+        os.fsync(fdst.fileno())
+    shutil.copystat(str(source), str(tmp))
+
+
+def _unlink_own_temp(tmp) -> None:
+    """Remove a temp this run made, a read-only one too."""
+    try:
+        os.chmod(str(tmp), 0o600)           # clears Windows' read-only flag
+    except OSError:
+        pass
+    try:
+        Path(str(tmp)).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _send_delete_source(g, source, st0, dest):
+    """The last step of a move to another volume: the source is deleted only
+    when the delete gate's questions all say yes. Returns why it is kept, or
+    None once it is deleted."""
+    if _interrupted(g) or _aborted(g):
+        return "the run was stopped"
+    if _changed_since(source, st0):
+        return "the source changed while it was copied"
+    if not _same_file_bytes(source, dest):
+        return "the copy is no longer the source byte for byte"
+    try:
+        os.unlink(str(source))
+    except OSError as e:
+        return f"it could not be deleted ({e})"
+    return None
+
+
+def _send_original(g, source, dest, move):
+    """Send one original to `dest` (round 127): (status, words), status one
+    of copied, moved, there, not_sent. Never over a file: a file of the same
+    content at `dest` is "there" (a deleting run then deletes the source with
+    the move's last step), one of another content is "not sent".
+
+    Copy: a temp in the destination folder named like an output's stem temp
+    (`<uuid>_<stem>.tmp`, _ORPHAN_TEMP_RE: the orphan sweep of a later run
+    that plans that output removes one a kill left), flushed to the disk,
+    compared with the source (size + MD5) and with the source's own date and
+    size from before the copy, then renamed in without replacing anything
+    (_rename_into_place). Move: os.rename on one volume (atomic; Windows
+    never renames over a file); on another volume the copy above, then
+    _send_delete_source. At any moment the photo exists once at least: the
+    source goes only after its copy is complete, compared, and in place."""
+    source, dest = Path(str(source)), Path(str(dest))
+    try:
+        st0 = os.stat(source)
+    except OSError as e:
+        return "not_sent", f"the source cannot be read ({e})"
+    state = _path_state(dest)
+    if state == PATH_UNREADABLE:
+        return "not_sent", f"{dest} cannot be looked at (access denied?)"
+    if state == PATH_PRESENT:
+        if not _same_file_bytes(source, dest):
+            return "not_sent", (f"another file named {dest.name} is already in "
+                                f"{dest.parent} (never overwritten)")
+        if not move:
+            return "there", f"the original is already in {dest.parent}"
+        why = _send_delete_source(g, source, st0, dest)
+        if why:
+            return "there", f"the original is already in {dest.parent}; the source is kept: {why}"
+        return "moved", (f"the original was already in {dest.parent} (the same bytes); "
+                         f"the source was deleted")
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return "not_sent", f"the destination folder cannot be made ({e})"
+    if move:
+        try:
+            if os.name != "nt" and os.path.lexists(dest):
+                raise FileExistsError(str(dest))
+            os.rename(str(source), str(dest))
+            return "moved", f"original moved to {dest}"
+        except FileExistsError:
+            return "not_sent", f"a file appeared at {dest} (never overwritten)"
+        except OSError as e:
+            if _path_state(source) != PATH_PRESENT:
+                return "not_sent", f"the source is gone ({e})"
+            # Another volume (or a rename that does not cross): copy below.
+    tmp = dest.parent / f"{uuid.uuid4().hex}_{dest.stem}.tmp"
+    try:
+        _copy_flushed(source, tmp)
+        if _changed_since(source, st0):
+            raise _SendRefused("the source changed while it was copied")
+        if not _same_file_bytes(source, tmp):
+            raise _SendRefused("the copy is not the source byte for byte")
+        if os.name != "nt" and os.path.lexists(dest):
+            raise FileExistsError(str(dest))
+        _rename_into_place(tmp, dest, False)
+    except BaseException as e:
+        # A Ctrl+C or any failure: the temp goes, the source was never
+        # touched (only a temp a kill leaves stays, for the orphan sweep).
+        _unlink_own_temp(tmp)
+        if not isinstance(e, (OSError, _SendRefused)):
+            raise
+        if isinstance(e, FileExistsError):
+            return "not_sent", f"a file appeared at {dest} (never overwritten)"
+        if isinstance(e, _SendRefused):
+            return "not_sent", str(e)
+        return "not_sent", f"the copy failed ({e})"
+    if not move:
+        return "copied", f"original copied to {dest}"
+    why = _send_delete_source(g, source, st0, dest)
+    if why:
+        return "copied", f"original copied to {dest}; the source is kept: {why}"
+    return "moved", f"original moved to {dest} (copied, compared, then the source deleted)"
+
+
+class _SendRefused(Exception):
+    """A copy that must not take the final name (_send_original)."""
+
+
+def _send_moves(g, entries) -> bool:
+    """Does the original of this source move (the run deletes it), or is it
+    copied? A run that deletes moves every source it would have deleted: the
+    ones it converted, and an up-to-date one only with DELETE_SKIPPED."""
+    if not _script_get(g, "DELETE_SOURCE"):
+        return False
+    up_to_date = any(str(e.get("action", "")).startswith("up to date") for e in entries)
+    return (not up_to_date) or bool(_script_get(g, "DELETE_SKIPPED"))
+
+
+def _send_originals(g, entries, dry_run=False) -> dict:
+    """Round 127, at the end of a run (_finish_not_perfect): for each source
+    of the list with a class this run sends, its original goes to the JXL's
+    folder (_send_original); each of its entries' action says what was done.
+    Then the copies an earlier run sent whose photo now has a perfect JXL
+    (_drop_redundant_copies). Returns the summary keys (none when the run
+    sends nothing)."""
+    classes = _sending(g)
+    if not classes:
+        return {}
+    st = _script_get(g, "_SEND_STATE")
+    counts = st.setdefault("counts", {k: 0 for k in _SEND_STATUSES})
+    with _NOT_PERFECT_LOCK:
+        handled = dict(g._NOT_PERFECT_HANDLED)
+        names = dict(st.get("sources") or {})
+    by_src = {}
+    for e in entries:
+        by_src.setdefault(_np_key(e["file"]), []).append(e)
+    for key in sorted(by_src):
+        group = by_src[key]
+        cls = {e["class"] for e in group}
+        wanted = cls & classes
+        if not wanted:
+            continue
+        source = names.get(key) or group[0]["file"]
+        output = next((e["output"] for e in group if e["output"]), "") or handled.get(key, "")
+        if not _sends_this_kind(source, output):
+            continue
+        status, words = _send_decide(g, source, output, cls, group, dry_run)
+        if status is None:
+            continue
+        if status != "in_place":
+            counts[status] = counts.get(status, 0) + 1
+        for e in group:
+            act = e.get("action") or ""
+            if status == "moved":
+                act = act.replace("source kept", "source moved")
+            e["action"] = (act + "; " if act else "") + words
+        name = Path(str(source)).name
+        if status in ("copied", "moved", "there"):
+            g.logger.info(f"ORIGINAL {status.upper() if status != 'there' else 'ALREADY THERE'}"
+                          f" | {name} | {words}")
+        elif status == "would":
+            g.logger.info(f"DRY | {name} | {words}")
+        elif status == "in_place":
+            pass
+        else:
+            g.logger.warning(f"ORIGINAL NOT SENT | {name} | {words}")
+    _drop_redundant_copies(g, None, dry_run=dry_run, entries=entries)
+    said = {k: counts.get(k, 0) for k in _SEND_STATUSES}
+    if counts.get("would"):
+        g.logger.info(f"Dry run: {counts['would']} original(s) would be sent to their "
+                      f"destination folder (each named above)")
+    if any(said.values()):
+        g.logger.info(
+            f"Originals sent to the destination: {said['copied']} copied, {said['moved']} "
+            f"moved, {said['there']} already there, {said['not_sent']} not sent"
+            + (f"; {said['removed']} earlier copies removed (their photo now has a perfect "
+               f"JXL)" if said["removed"] else ""))
+    out = {"originals_" + k: v for k, v in said.items()}
+    if dry_run:
+        out["originals_would"] = counts.get("would", 0)
+    return out
+
+
+def _send_decide(g, source, output, cls, group, dry_run):
+    """(status, words) for one source of _send_originals; (None, None) when
+    nothing is to be said."""
+    never = cls & _NEVER_SEND
+    if never:
+        c = sorted(never, key=list(_NP_CLASSES).index)[0]
+        return "not_sent", (f"original not sent ({_NP_CLASSES[c][0]}: "
+                            f"{_NP_CLASSES[c][2]})")
+    dest = _sent_place(source, output)
+    if _np_key(dest) == _np_key(source):
+        # In place (mode 8, mode 0 without an output folder, or an original
+        # sent and moved earlier): nothing to send, nothing to count.
+        return "in_place", "the original is already in the destination folder"
+    why = _send_place_problem(g, source, output, dest)
+    if why:
+        return "not_sent", f"original not sent: {why}"
+    if _interrupted(g) or _aborted(g):
+        return "not_sent", "original not sent: the run was stopped"
+    move = _send_moves(g, group)
+    if dry_run:
+        return "would", f"would {'move' if move else 'copy'} the original to {dest.parent}"
+    status, words = _send_original(g, source, dest, move)
+    if status == "not_sent":
+        words = "original not sent: " + words
+    return status, words
+
+
+def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
+    """A copy an earlier run sent (`<the JXL's folder>\\<the source's name>`)
+    whose photo now has a perfect JXL goes -- only while the source is there
+    with the same bytes (size + MD5), so its removal loses nothing whatever
+    happens next; never the source itself, never when the source is on the
+    list (not perfect), never without a JXL at the output. Called before a
+    deleting run's gate for the sources it is about to judge (`sources`,
+    the gate may delete them next), and at the end of every run that sends.
+    Returns how many went."""
+    if not _sending(g):
+        return 0
+    st = _script_get(g, "_SEND_STATE")
+    with _NOT_PERFECT_LOCK:
+        handled = dict(g._NOT_PERFECT_HANDLED)
+        names = dict(st.get("sources") or {})
+        listed = {k for (k, _c) in g._NOT_PERFECT}
+    if entries is not None:
+        listed |= {_np_key(e["file"]) for e in entries}
+    wanted = None if sources is None else {_np_key(s) for s in sources}
+    removed = 0
+    for key, output in sorted(handled.items()):
+        if (wanted is not None and key not in wanted) or key in listed:
+            continue
+        source = names.get(key) or key
+        if not _sends_this_kind(source, output):
+            continue
+        dest = _sent_place(source, output)
+        if _np_key(dest) == key:
+            continue
+        if (_path_state(dest) != PATH_PRESENT or _path_state(output) != PATH_PRESENT
+                or _path_state(source) != PATH_PRESENT):
+            continue
+        if not _same_file_bytes(source, dest):
+            continue
+        if dry_run:
+            g.logger.info(f"DRY | would remove {dest}: the original sent earlier "
+                          f"(its photo now has a perfect JXL; the source is there)")
+            continue
+        if _interrupted(g):
+            continue
+        try:
+            os.unlink(str(dest))
+        except OSError as e:
+            g.logger.warning(f"The original sent earlier could not be removed: {dest} ({e})")
+            continue
+        removed += 1
+        g.logger.info(f"Removed {dest}: the original sent earlier (its photo now has a "
+                      f"perfect JXL, and {Path(str(source)).name} is there with the same "
+                      f"bytes)")
+    if removed:
+        counts = st.setdefault("counts", {k: 0 for k in _SEND_STATUSES})
+        counts["removed"] = counts.get("removed", 0) + removed
+    return removed
+
+
+def _sent_original_copies(g, pairs, read=True) -> dict:
+    """{key of a source: (that source, the source it is a copy of)} for every
+    source of `pairs` ((source, output)) that sits where ANOTHER source's
+    original is sent (_sent_place) and holds its bytes: an original sent
+    earlier, not a second photo. `read` False (the wizard's plan, which
+    reads no whole file, #652): the same size is taken for the same bytes;
+    the run itself compares the bytes (size + MD5). A file that cannot be
+    read is no copy: the duplicate abort then stops the run, as before."""
+    keys = {}
+    for s, _o in pairs:
+        keys.setdefault(_np_key(s), s)
+    found = {}
+    for s, o in pairs:
+        if o is None or not _sends_this_kind(s, o):
+            continue
+        place = _np_key(_sent_place(s, o))
+        if place == _np_key(s) or place not in keys or place in found:
+            continue
+        copy = keys[place]
+        try:
+            same = (_same_file_bytes(s, copy) if read
+                    else os.path.getsize(s) == os.path.getsize(copy))
+        except OSError:
+            same = False
+        if same:
+            found[place] = (copy, s)
+    if read:
+        for copy, original in found.values():
+            g.logger.info(f"Left out: {copy} -- the original of {original} sent to its "
+                          f"destination folder earlier (the same bytes), not a photo of "
+                          f"its own")
+    return found
+
+
+def _drop_sent_original_pairs(g, pairs, read=True) -> list:
+    """`pairs` ((source, output)) without the originals sent earlier
+    (_sent_original_copies). Run before _abort_on_duplicate_outputs: in modes
+    2, 5, 6 and 7 a copy lands on its source's own output."""
+    pairs = list(pairs)
+    names = collections.Counter(os.path.normcase(Path(str(s)).name) for s, _o in pairs)
+    cand = [(s, o) for s, o in pairs if names[os.path.normcase(Path(str(s)).name)] > 1]
+    if not cand:
+        return pairs
+    copies = _sent_original_copies(g, cand, read)
+    if not copies:
+        return pairs
+    return [(s, o) for s, o in pairs if _np_key(s) not in copies]
+
+
+def _drop_sent_originals(g, sources, output_of, read=True) -> list:
+    """The list of sources without the originals sent earlier: each source
+    whose name another source shares is placed by `output_of` (the script's
+    own resolver; an error = not placed) -- one resolution per such file
+    only, never per file of a large tree (#665)."""
+    sources = list(sources)
+    names = collections.Counter(os.path.normcase(Path(str(s)).name) for s in sources)
+    cand = []
+    for s in sources:
+        if names[os.path.normcase(Path(str(s)).name)] < 2:
+            continue
+        try:
+            o = output_of(s)
+        except Exception:
+            o = None
+        cand.append((s, o))
+    if not cand:
+        return sources
+    copies = _sent_original_copies(g, cand, read)
+    if not copies:
+        return sources
+    return [s for s in sources if _np_key(s) not in copies]
+
+
+def _serve_send_refusal(ns, g):
+    """A serve process sends nothing (photo-backup's contract: a job's
+    output folder holds what a single call writes, and the owner's round 3
+    lets photo-backup copy the TIFF itself)."""
+    if getattr(ns, "on_imperfect", None) not in (None, "list"):
+        return f"--on-imperfect {ns.on_imperfect} (it sends originals)"
+    for name, flag in SEND_GROUP_FLAGS.items():
+        if getattr(ns, "on_" + name, None) == "send":
+            return f"{flag} send (it sends originals)"
+    if _script_get(g, "ON_IMPERFECT", "list") not in (None, "list"):
+        return f"ON_IMPERFECT = {_script_get(g, 'ON_IMPERFECT')!r} (the script's setting)"
+    return None
 
 
 def _log_edited_replaced(g, what: str) -> None:
@@ -14706,6 +15297,10 @@ def _serve_refusal(g, options):
             return "--" + dest.replace("_", "-")
     if getattr(ns, "provenance", None) == "adopt":
         return "--provenance adopt (it rewrites existing outputs)"
+    # Round 127: a serve process sends no original (_serve_send_refusal).
+    _why = _serve_send_refusal(ns, g)
+    if _why:
+        return _why
     # A script adds its own settings (_SERVE_REFUSED_SETTINGS: the
     # transcoder's AUTO_REPAIR_JBRD, the owner's decision #14).
     for name in (("DELETE_SOURCE", "DELETE_SKIPPED")

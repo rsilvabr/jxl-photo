@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev2"
+TOOLKIT_VERSION = "2.31.2-dev3"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -3464,6 +3464,7 @@ def _not_perfect_section(lines, rule, entry_reports, cap) -> None:
     combined log holds the whole list."""
     items = _not_perfect_items(entry_reports)
     if not items:
+        _originals_sent_line(lines, entry_reports)
         return
     truncated = any((r.get("summary") or {}).get("not_perfect_truncated")
                     for r in entry_reports)
@@ -3486,6 +3487,21 @@ def _not_perfect_section(lines, rule, entry_reports, cap) -> None:
     if truncated:
         lines.append(("    Note: a child capped its list at 200; its log and the "
                       f"{_common.NOT_PERFECT_FILE} files hold the rest.", "yellow"))
+    _originals_sent_line(lines, entry_reports)
+
+
+def _originals_sent_line(lines, entry_reports) -> None:
+    """Round 127: what the runs did with the originals (--on-imperfect)."""
+    sent = {}
+    for rep in entry_reports:
+        for k, v in ((rep.get("summary") or {}).get("originals") or {}).items():
+            sent[k] = sent.get(k, 0) + (v or 0)
+    if any(sent.values()):
+        words = [f"{sent.get(k, 0)} {w}" for k, w in (
+            ("copied", "copied"), ("moved", "moved"), ("there", "already there"),
+            ("not_sent", "not sent"), ("removed", "earlier copies removed"),
+            ("would", "would be sent")) if sent.get(k)]
+        lines.append((f"  Originals sent to the destination: {', '.join(words)}", "yellow"))
 
 
 def _child_floor_known():
@@ -4028,6 +4044,8 @@ def _shaping_applies(ctx) -> bool:
 
 _D = frozenset
 _TIFF2JXL, _JXL2TIFF, _JXL2JXL = _D({"tiff2jxl"}), _D({"jxl2tiff"}), _D({"jxl2jxl"})
+# Round 127: the choices of --on-imperfect (the scripts' own, common).
+_IMPERFECT_CHOICES = tuple(_common.ON_IMPERFECT_CHOICES)
 _JPEG_OUT = _D({"jxl2jpeg"})
 
 REGISTRY: Tuple[Opt, ...] = (
@@ -4093,6 +4111,18 @@ REGISTRY: Tuple[Opt, ...] = (
         "deletion", "advanced", "Round-trip check before deleting",
         "Decode each output and compare it with the source before the delete.",
         policy="_policy_delete"),
+    # Round 127: what to do with a photo that does not become a perfect JXL
+    # (the review's "Imperfect photos" row). 'list' is the scripts' default:
+    # never passed, so a job that does not choose runs as before.
+    Opt("on_imperfect", "--on-imperfect", _D({"tiff2jxl", "jpeg2jxl"}), "value", "deletion",
+        "advanced", "Imperfect photos",
+        "list = name them only; complete = send the ORIGINAL into the JXL's folder when "
+        "part of the picture is left out or there is no JXL; all = also when only "
+        "metadata is left out. Copied, or MOVED when the run deletes ([D]).",
+        choices=_IMPERFECT_CHOICES, legacy_key="advanced.on_imperfect",
+        value=lambda c: (c.advanced.get('on_imperfect')
+                         if c.advanced.get('on_imperfect') not in (None, '', 'list') else None),
+        conflicts=("icc_profile",)),
     Opt("delete_skipped", "--delete-skipped", _ALL_DIRECTIONS, "policy", "deletion",
         "advanced", "Also delete skipped sources", "Delete sources whose output "
         "already existed (proved by provenance). Only with --delete-source.",
@@ -4365,6 +4395,14 @@ REGISTRY: Tuple[Opt, ...] = (
 # Child flags the job builder does not pass, and why. Phase 2 of the wrapper
 # redesign offers most of them (plan 261103, section 4).
 NOT_OFFERED: Dict[str, str] = {
+    # Round 127: the review's "Imperfect photos" row passes --on-imperfect;
+    # the per-class refinements go in the expert flags.
+    "jxl_tiff_encoder:--on-left-out": "per-class refinement of --on-imperfect (expert flags)",
+    "jxl_tiff_encoder:--on-content-out": "per-class refinement of --on-imperfect (expert flags)",
+    "jxl_tiff_encoder:--on-failed": "per-class refinement of --on-imperfect (expert flags)",
+    "jxl_jpeg_transcoder:--on-left-out": "per-class refinement of --on-imperfect (expert flags)",
+    "jxl_jpeg_transcoder:--on-content-out": "per-class refinement of --on-imperfect (expert flags)",
+    "jxl_jpeg_transcoder:--on-failed": "per-class refinement of --on-imperfect (expert flags)",
     "jxl_tiff_encoder:--icc-cache-dir": "Phase 4 (machine setting)",
     "jxl_tiff_encoder:--embed-thumbnail": "deprecated",
     "jxl_jpeg_transcoder:--ram": "no effect: accepted for compatibility (the transcoder picks memory or a temp file itself)",
@@ -4495,6 +4533,13 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
         # the wizard's own option alone neither (A-099).
         flag_on.discard("delete_skipped")
         on.discard("delete_skipped")
+    # Round 127: sending originals with the overwrite guard off is refused
+    # by the scripts (exit 2): said here first, before the HHMM.
+    if "on_imperfect" in on | flag_on and (adv.get('overwrite_guard') is False
+                                           or "overwrite_guard" in flag_on
+                                           or workflow.get('overwrite_guard') is False):
+        return ("'Imperfect photos' (--on-imperfect) sends originals: it cannot run with "
+                "the overwrite guard off")
     label = {o.id: o.label for o in REGISTRY}
     for o in REGISTRY:
         if o.id not in on | flag_on:
@@ -7618,6 +7663,7 @@ class InteractiveMenu:
         if workflow.get('adopt_scan') is False:
             advanced_options['adopt_scan'] = False
         for _k in ('on_downgrade', 'on_regeneration', 'on_unknown', 'on_scan',
+                   'on_imperfect',
                    'jbrd_policy', 'no_keep_smaller',
                    'rederive_on_encode_change', 'rederive_on_lower_effort',
                    'output_icc', 'rename_from', 'rename_to',
@@ -7964,7 +8010,62 @@ class InteractiveMenu:
                 adv['d50_patch'] = v
                 you('d50_patch')
             rows.append(("d50_patch", "D50 patch", str(workflow.get('d50_patch')), _d50))
+        if _direction(origin, dest) in ("tiff2jxl", "jpeg2jxl"):
+            rows.append(self._imperfect_row(workflow, delete_on))
         return rows
+
+    def _imperfect_row(self, workflow: Dict, delete_on: bool):
+        """Round 127: the review's "Imperfect photos" row -- what to do with a
+        photo that does not become a perfect JXL, asked by objective (the
+        owner's decision of 2026-12-18): list them only (the scripts'
+        default), a complete destination (the original goes into the JXL's
+        folder when part of the picture is left out or there is no JXL), or
+        everything matters (also when only metadata is left out). Copied, or
+        MOVED with [D]. Fixed where nothing can be sent: in place (the
+        originals are already in the destination) and modes 3 and 4 (a copy
+        there would be converted again into another folder)."""
+        ui = self.ui
+        adv = workflow.setdefault('advanced_options', {})
+        mode = workflow.get('mode')
+        out_dir = (workflow.get('mode_config') or {}).get('output_dir')
+        if mode == 8 or (mode == 0 and not out_dir):
+            return ("imperfect", "Imperfect photos",
+                    "listed (in place: the originals are already in the destination)", None)
+        if mode in (3, 4):
+            return ("imperfect", "Imperfect photos",
+                    "listed (mode 3/4: a copy in the destination would be converted again)",
+                    None)
+        how = "MOVED (with [D])" if delete_on else "copied"
+        labels = {"list": "list them only",
+                  "complete": f"complete destination: the original {how} when part of the "
+                              f"picture is left out or there is no JXL",
+                  "all": f"everything matters: the original {how} whenever the JXL is "
+                         f"not perfect"}
+
+        def _imperfect():
+            ui.line("A photo that does not become a perfect JXL is always named at the end "
+                    "of the run and in jxlphoto_not_perfect.txt. Its ORIGINAL can also go "
+                    "into the JXL's folder (same name, its own extension), "
+                    + ("MOVED there: this run deletes its sources." if delete_on
+                       else "COPIED there: the source stays.")
+                    + " A safety rule, a policy or a failure of the environment never sends "
+                    "it; a file of another content at that name is never overwritten.")
+            key = ui.choose("review.imperfect", "What to do with a photo that does not become "
+                            "a perfect JXL?",
+                            [("1", "Only the perfect ones: list the rest (as before)"),
+                             ("2", "Complete destination: send the original when part of "
+                                   "the picture is left out or there is no JXL"),
+                             ("3", "Everything matters: send the original whenever the JXL "
+                                   "is not perfect")],
+                            {"complete": "2", "all": "3"}.get(adv.get('on_imperfect'), "1"))
+            choice = {"2": "complete", "3": "all"}.get(key)
+            if choice:
+                adv['on_imperfect'] = choice
+            else:
+                adv.pop('on_imperfect', None)
+            (workflow.setdefault('_from', {}))['imperfect'] = 'you'
+        return ("imperfect", "Imperfect photos",
+                labels.get(adv.get('on_imperfect') or "list", "list them only"), _imperfect)
 
     def _summary_info(self, workflow: Dict) -> List[str]:
         """The run's state worth reading before it starts (the old Step 7's
@@ -12081,6 +12182,9 @@ class InteractiveMenu:
             "not_perfect": [],
             "not_perfect_truncated": bool(payload.get("not_perfect_truncated")),
         }
+        # Round 127: the originals a run sent (--on-imperfect).
+        clean["originals"] = {k[len("originals_"):]: _as_int(v) for k, v in payload.items()
+                              if str(k).startswith("originals_")}
         raw_np = payload.get("not_perfect")
         if isinstance(raw_np, list):
             clean["not_perfect"] = [

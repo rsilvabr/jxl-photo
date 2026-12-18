@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev2"
+TOOLKIT_VERSION = "2.31.2-dev3"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -695,6 +695,18 @@ OVERWRITE_GUARD = True
 # run's own outputs. Details: docs/behavior_and_limitations.md, "Renamed
 # folders and the overwrite guard".
 
+ON_IMPERFECT = "list"
+# What to do with a JPEG or PNG that does not become a perfect JXL (round 127,
+# 2.31.2-dev3; --on-imperfect sets it for one run). "list" names it (the end of
+# the run, --summary-json, jxlphoto_not_perfect.txt). "complete" also sends
+# the ORIGINAL into the JXL's folder (same name) when part of the picture is
+# left out (an HDR gain map, a Motion Photo) or there is no JXL; "all" also
+# when only metadata is left out. Sent = copied when the run deletes nothing,
+# MOVED when it deletes. The JPEG/PNG -> JXL direction only. The per-class
+# flags --on-left-out / --on-content-out / --on-failed refine it.
+# docs/guide_complete_destination.md. Not in the settings overlay: chosen here
+# or on the command line (photo-backup runs with "list").
+
 DELETE_SKIPPED = False
 # [DELETE_SOURCE only] Also delete sources whose output ALREADY EXISTS — the
 # files this run reports as SKIP.
@@ -933,6 +945,9 @@ _NOT_PERFECT = {}
 _NOT_PERFECT_HANDLED = {}
 _NOT_PERFECT_LAST = []
 _NOT_PERFECT_WHAT = "output"
+# Round 127: what this run sends (_configure_sending, common): its classes,
+# its arguments, the sources' own names and the counts. Run state.
+_SEND_STATE = {}
 _METADATA_UNEXPECTED_FILES = set()
 # Round 124 (round 121's N-3): the outputs whose XMP ExifTool copied BY NAME
 # (the block refused, unreadable back, too large, or not editable): their
@@ -946,6 +961,7 @@ _XMP_BY_NAME = set()
 _EXIF_BY_TAG = set()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
+                      "_SEND_STATE",                        # round 127
                       "_PIXEL_VERDICTS",                       # round 126: per run
                       "_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
                       "_planned_outputs", "_JXLINFO_NOTES",     # notes once per JOB (#711)
@@ -2628,6 +2644,10 @@ def _note_kept_line(*a, **k): return _common._note_kept_line(_G, *a, **k)
 def _set_failed_output_aside(*a, **k): return _common._set_failed_output_aside(_G, *a, **k)
 def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
 def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
+def _configure_sending(*a, **k): return _common._configure_sending(_G, *a, **k)
+def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, **k)
+def _drop_sent_original_pairs(*a, **k): return _common._drop_sent_original_pairs(_G, *a, **k)
+def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 
@@ -4624,6 +4644,10 @@ def process_group_transcode(group_pairs: list, workers: int, decode: bool,
 
 def _delete_transcoded_sources(results, tasks, moved_finals, use_staging, decode):
     """The delete gate of process_group_transcode, moved here unchanged (refactor plan 261113, A2)."""
+    # Round 127: the original an earlier run sent for a source that now has
+    # a perfect output goes BEFORE this gate may delete that source (only
+    # while the source is there with the same bytes, _drop_redundant_copies).
+    _drop_redundant_copies({r[0] for r in results if r[1] in ("ok", "reconvert")})
     deleted = 0
     deleted_skipped = 0
     src_map = {str(s): (s, f) for s, _, f in tasks}
@@ -5555,7 +5579,7 @@ def _output_on_route(src: Path, args, lossless: bool, single_file: bool):
                                   single_file=single_file)
 
 
-def _planned_groups(args):
+def _planned_groups(args, read=True):
     """main()'s routing (determine_command, _route) and the finders its
     command uses (_transcode_sources, _convert_sources, _auto_sources —
     without the walks that only feed a log line): (route, [(files,
@@ -5569,14 +5593,14 @@ def _planned_groups(args):
                                                args.force_convert)
     route, flag = _route(cmd, auto_decode, args)
     if route == "transcode":
-        files, _root = _transcode_sources(args, flag)
+        files, _root = _transcode_sources(args, flag, read=read)
         return route, [(files, True)]
     if route == "convert":
         files, _root, _direction = _convert_sources(
-            args, "from_jxl" if flag else "to_jxl", announce=False)
+            args, "from_jxl" if flag else "to_jxl", announce=False, read=read)
         return route, [(files, False)]
     if route == "auto":
-        jpeg_files, png_files, jxl_files = _auto_sources(args, announce=False)
+        jpeg_files, png_files, jxl_files = _auto_sources(args, announce=False, read=read)
         return route, [(jpeg_files, True), (png_files, False), (jxl_files, None)]
     return route, []
 
@@ -5591,7 +5615,7 @@ def _planned_sources(args, read_markers=True) -> list:
     decode leaves out in modes 6/7 (#602) without reading every JXL's
     markers; the thumbnail pages a resized/colour-converted run skips (#555)
     are never left out here. Needs the arguments _planned_output reads."""
-    route, groups = _planned_groups(args)
+    route, groups = _planned_groups(args, read=read_markers)
     if args.mode not in (6, 7):
         return [f for files, _lossless in groups for f in files]
     single_file = args.input.is_file()
@@ -5618,7 +5642,7 @@ def _planned_pairs(args, read_markers=True) -> list:
     and one resolution per file, where asking _planned_sources and then
     _planned_output walked the tree's outputs two or three times (#665).
     read_markers as in _planned_sources."""
-    route, groups = _planned_groups(args)
+    route, groups = _planned_groups(args, read=read_markers)
     single_file = args.input.is_file()
     pairs = []
     for files, lossless in groups:
@@ -5662,7 +5686,7 @@ def _auto_twin_output(src: Path, out, args, read_markers: bool):
     return twin
 
 
-def _transcode_sources(args, decode):
+def _transcode_sources(args, decode, read=True):
     """The files a lossless transcode run takes (JXLs to decode, else JPEGs;
     flat in modes 0/1) and its output root: moved out of cmd_transcode
     unchanged, so _planned_sources asks the same finders (refactor C1)."""
@@ -5675,6 +5699,11 @@ def _transcode_sources(args, decode):
     else:
         files = find_jpegs_flat(args.input) if args.mode in (0, 1) else find_jpegs_recursive(args.input, args)
         output_root = args.output or args.input
+    if not decode:
+        # Round 127: an original sent earlier into its JXL's folder, still the
+        # same bytes as its JPEG, is not a photo of its own.
+        files = _drop_sent_originals(files, lambda f: _planned_output(f, args, lossless=True),
+                                     read=read)
     return files, output_root
 
 
@@ -5698,6 +5727,7 @@ def cmd_transcode(args, auto_decode: bool = False):
     decode = args.decode or auto_decode
 
     log_file = setup_logger()
+    _common._log_sending(_G)          # round 127
     _warn_if_temp_path_long()               # R8b: only a warning
     _apply_staging_args(args)
     if not args.dry_run and not decode:
@@ -10238,7 +10268,7 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
     # the old file and delete the source anyway).
     return results, moved_finals
 
-def _convert_sources(args, direction, announce=True):
+def _convert_sources(args, direction, announce=True, read=True):
     """The files a convert run takes, its output root and its direction (a
     JPEG/PNG -> JXL run over a folder with neither falls back to its JXLs):
     moved out of cmd_convert, so _planned_sources asks the same finders
@@ -10287,6 +10317,10 @@ def _convert_sources(args, direction, announce=True):
     else:
         files = find_jxls_flat(args.input) if args.mode in (0, 1) else find_jxls_recursive(args.input)
         output_root = args.output or args.input
+    if direction == "to_jxl":
+        # Round 127: the originals sent earlier (_drop_sent_originals).
+        files = _drop_sent_originals(files, lambda f: _planned_output(f, args, lossless=False),
+                                     read=read)
     return files, output_root, direction
 
 
@@ -10310,6 +10344,7 @@ def cmd_convert(args, from_jxl: bool = True):
         DELETE_SOURCE = True
 
     log_file = setup_logger()
+    _common._log_sending(_G)          # round 127
     _warn_if_temp_path_long()               # R8b: only a warning
     _apply_staging_args(args)
     # A dry run runs no subprocess (the contract tests pin): the floor needs
@@ -10612,6 +10647,10 @@ def cmd_convert(args, from_jxl: bool = True):
 
 def _delete_converted_sources(results, pairs, moved_finals):
     """The lossy delete gate shared by cmd_convert and the auto mode's convert (_process_file_group), moved here unchanged (refactor plan 261113, A2): the two copies were identical."""
+    # Round 127: the original an earlier run sent for a source that now has
+    # a perfect output goes BEFORE this gate may delete that source (only
+    # while the source is there with the same bytes, _drop_redundant_copies).
+    _drop_redundant_copies({r[0] for r in results if r[1] in ("ok", "reconvert")})
     deleted = 0
     src_map = {str(s): (s, out) for s, out in pairs}
     _skip_marks = _lossy_skip_marks(results, src_map)
@@ -10848,7 +10887,7 @@ def _delete_converted_sources(results, pairs, moved_finals):
 # AUTO MODE (Per-file detection for directories)
 # --------------------------------------------─
 
-def _auto_sources(args, announce=True, untouched=None):
+def _auto_sources(args, announce=True, untouched=None, read=True):
     """The JPEGs, PNGs and JXLs an auto run takes, after --from-jxl,
     --from-jpeg and the one-direction rule of a deleting run (#542): moved
     out of cmd_auto, so _planned_sources asks the same finders (refactor
@@ -10929,6 +10968,11 @@ def _auto_sources(args, announce=True, untouched=None):
         if untouched is not None:
             untouched.extend(jxl_files)
         jxl_files = []
+    # Round 127: the originals sent earlier (_drop_sent_originals).
+    jpeg_files = _drop_sent_originals(
+        jpeg_files, lambda f: _planned_output(f, args, lossless=True), read=read)
+    png_files = _drop_sent_originals(
+        png_files, lambda f: _planned_output(f, args, lossless=False), read=read)
     return jpeg_files, png_files, jxl_files
 
 
@@ -10963,6 +11007,7 @@ def cmd_auto(args):
         DELETE_SOURCE = True
 
     log_file = setup_logger()
+    _common._log_sending(_G)          # round 127
     _warn_if_temp_path_long()               # R8b: only a warning
     _apply_staging_args(args)
     # A dry run runs no subprocess (see cmd_convert): the clamp floor is
@@ -11900,6 +11945,28 @@ Examples:
                              "ImageMagick) or turned upright with Orientation 1 "
                              "(upright). Default: script setting JPEG_ORIENTATION. "
                              "PNG and TIFF outputs are always upright.")
+    # Round 127: what to do with a photo that does not become a perfect JXL
+    # (docs/guide_complete_destination.md).
+    _imp = parser.add_argument_group(
+        "Photos that do not become a perfect JXL",
+        "Send the ORIGINAL into the JXL's folder (same name, its own extension): "
+        "copied when the run deletes nothing, MOVED when it deletes. Default: list "
+        "them only.")
+    _imp.add_argument("--on-imperfect", choices=("list", "complete", "all"), default=None,
+                      help="list: name them only (default: the script's ON_IMPERFECT, "
+                           "'list'); complete: send the original when part of the "
+                           "picture is left out or there is no JXL; all: also when "
+                           "only metadata is left out")
+    _imp.add_argument("--on-left-out", choices=("list", "send"), default=None,
+                      help="only metadata left out (class A): list or send (default: "
+                           "what --on-imperfect says)")
+    _imp.add_argument("--on-content-out", choices=("list", "send"), default=None,
+                      help="part of the picture left out (class B): list or send "
+                           "(default: what --on-imperfect says)")
+    _imp.add_argument("--on-failed", choices=("list", "send"), default=None,
+                      help="no JXL: an unexpected metadata difference, the pixel check, "
+                           "a damaged or unsupported source (classes C to F): list or "
+                           "send (default: what --on-imperfect says)")
 
     return parser
 
@@ -12299,6 +12366,11 @@ def _configure_run(parser, args):
     if _is_derivative() and (cmd == "transcode" or (cmd == "auto" and args.decode)):
         parser.error("a bit-exact JPEG reconstruction cannot be resized/sharpened — "
                      "drop --force-transcode/--decode (or the resize/sharpening flags)")
+
+    # Round 127: what this run sends (--on-imperfect), once DELETE_SOURCE,
+    # DELETE_SKIPPED and OVERWRITE_GUARD are final; never with a derivative.
+    _configure_sending(parser, args,
+                       derivative=bool(_is_derivative() or _COLOUR_DERIVATIVE))
 
     # Required tools, once, before any cmd_* runs. Without it a missing
     # cjxl/djxl/exiftool turns into N cryptic per-file FileNotFoundError

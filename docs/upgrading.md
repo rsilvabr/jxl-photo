@@ -11,6 +11,20 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v2.31.2-dev3 (a development version, not published): what an existing command line does differently
+
+- **Nothing, unless you ask for it.** The new `--on-imperfect complete|all`
+  (default `list`) sends the original of a photo that did not become a
+  perfect JXL into the JXL's folder ([the complete
+  destination](guide_complete_destination.md)).
+- **A file in a JXL folder with the same name and bytes as one of the run's
+  sources** (an original sent there, or a copy you made) is no longer a
+  source of its own in the encoder and the transcoder: a run that used to
+  stop with "Duplicate output destination" (modes 2, 5, 6, 7) leaves it out
+  with an INFO line. A copy of other bytes still stops the run, as before.
+- **`not_verified`** now also lists an up-to-date JXL whose box runs past
+  the end of the file, an empty file or one that is not a JXL.
+
 ## v2.31.2-dev2 (a development version, not published): what an existing command line does differently
 
 - **A lossy JPEG or PNG → JXL with the transcoder** checks the JXL's pixels
@@ -22,7 +36,11 @@ Per-release notes: [version_history.md](version_history.md) and the
 - **New lines at the end of a run** (`Not a perfect JXL (N):`, WARNING), a
   new key `not_perfect` in `--summary-json` and in a serve answer, and a new
   file `jxlphoto_not_perfect.txt` in a destination folder that has imperfect
-  outputs. The old keys and counts are unchanged.
+  outputs. The old keys and counts are unchanged, but one: a `--sync
+  --delete-source --delete-skipped` run over a master whose encode left out
+  an EXIF tag (marked `jxlphoto-leftout:metadata:exif-...`) no longer counts
+  it in `metadata_unexpected` (it is "left out", the truer count; the TIFF is
+  kept either way), and such a run says `Not carried` for it.
 - **A `MASTER_MAX_DISTANCE` set below 0.05 with a libjxl other than 0.11,
   0.12 or 0.13**: the record keeps the distance asked and the TIFF is kept as
   at 0.05. The default (0.1) is not concerned.

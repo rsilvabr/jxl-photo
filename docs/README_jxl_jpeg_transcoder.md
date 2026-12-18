@@ -71,6 +71,7 @@ The settings at the top of the script. A flag wins over a setting for one run; t
 |---|---|---|---|---|
 | `DELETE_SOURCE` | `False` | `--delete-source` | **safety** | Delete each source after a verified conversion, in every mode; irreversible |
 | `DELETE_SKIPPED` | `False` | `--delete-skipped` | **safety** | With a delete: also delete sources whose output already exists and proves itself |
+| `ON_IMPERFECT` | `"list"` | `--on-imperfect` | script | A JPEG or PNG that does not become a perfect JXL: `list` names it; `complete` also sends the original into the JXL's folder when part of the picture is left out (a gain map, a Motion Photo) or there is no JXL; `all` also when only metadata is left out. Copied, or moved when the run deletes ([the complete destination](guide_complete_destination.md)) |
 | `DELETE_CONFIRM` | `True` | `--delete-confirm-off` | **safety** | Ask before deleting; the flag is for programs that already asked |
 | `DELETE_SOURCE_REQUIRE_MD5` | `True` | none | **safety** | JPEG to JXL: delete a JPEG only when its `checksums.md5` line exists. `False` relies on the reconstruction alone; the recovery direction always needs the line |
 | `VERIFY_LOSSY_MIN_MEAN_RATIO` | `0.7` | none | **safety** | JPEG or PNG to a lossy JXL, before the source is deleted: the JXL's decoded mean over the source's must stay within this factor in both directions |
@@ -181,6 +182,8 @@ Nothing is deleted without `--delete-source`; it works in every mode. What each 
 | `--delete-confirm-off` | off | Skip the confirmation, for programs that already asked |
 | `--no-md5` | off | Do not write the JPEG's MD5 line to `checksums.md5` (encode). A later `--delete-skipped` then keeps the JPEG |
 | `--no-verify` | off | Do not compare a recovered JPEG with its `checksums.md5` line (decode). A deleting run then keeps the JXL |
+| `--on-imperfect` | `ON_IMPERFECT` (`list`) | A JPEG or PNG that does not become a perfect JXL: `list` names it; `complete` also sends the original into the JXL's folder when part of the picture is left out (a gain map, a Motion Photo) or there is no JXL; `all` also when only metadata is left out. Copied, or moved when the run deletes. JPEG/PNG to JXL only; refused with a derivative and with `--no-overwrite-guard` |
+| `--on-left-out`, `--on-content-out`, `--on-failed` | what `--on-imperfect` says | `list` or `send` for one class: only metadata left out, part of the picture left out, no JXL. [The complete destination](guide_complete_destination.md) |
 
 ### Repair
 

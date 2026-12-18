@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1043.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1047.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3 (not published) | #1043–#1046 (4) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
@@ -143,6 +144,28 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-127 — send the original when the JXL is not perfect (2026-12-18)
+
+Round 2 of the owner's decision of 2026-12-18
+(`AI_tools/jxl-photo/261218_imperfect_jxl_decision.md`, section 9): with
+`--on-imperfect complete|all` (and `--on-left-out`, `--on-content-out`,
+`--on-failed`), the encoder and the transcoder's JPEG/PNG → JXL send the
+original of an imperfect photo into its JXL's folder: copied, or moved when
+the run deletes; every finder leaves an original sent earlier out of its
+sources; a copy goes once its photo has a perfect JXL and its source is
+there with the same bytes (a feature: no number; default `list`). With it,
+the five minors of round 126's last check (m5 is a note outside the repo).
+Pinned by `tests/test_crossfix_r127_send_original.py` (hostile folders, real
+codecs, the owner's fixtures), whose tests that change behaviour fail on
+v2.31.2-dev2.
+
+| # | Bug | Script | Status |
+|---|---|---|---|
+| 1043 | m1 of round 126's last check: the encoder's dry run listed "picture content left out: the output is written" next to "not converted" for a TIFF it would refuse by its header (a CMYK TIFF with layers). An entry of a class that writes nothing ("not converted") drops the source's A/B entries, like a failure. Never published. | jxl_photo_common.py | Fixed |
+| 1044 | m2 of round 126's last check: the reader of `jxlphoto-leftout:` said "no marks" for a JXL whose box runs past the end of the file, and nothing for a file of zero bytes, a file that is not a JXL or a read error. Each is "cannot read": the up-to-date output is listed `not_verified`; a bare codestream has no box and no mark. v2.31.2-dev2 only. | jxl_photo_common.py | Fixed |
+| 1045 | m3 of round 126's last check: the class `not_verified` said "nobody compared its pixels" on screen while it lists an up-to-date JXL whose marks could not be read, and the reason held Python's error text. Its words now say what it lists ("check the JXL"), and the reason is plain. v2.31.2-dev2 only. | jxl_photo_common.py | Fixed |
+| 1046 | m4 of round 126's last check: `upgrading.md` said no old count changed in v2.31.2-dev2, but a `--sync --delete-source --delete-skipped` run over a master marked `jxlphoto-leftout:metadata:exif-...` no longer counts it in `metadata_unexpected` (the truer count; the TIFF is kept either way) and says `Not carried` for it. Said now. Docs only. | docs/upgrading.md | Fixed |
 
 ## Round-126 — the list of every photo that did not become a perfect JXL (2026-12-18)
 

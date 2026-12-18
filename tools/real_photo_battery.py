@@ -2208,6 +2208,95 @@ def unsupported_checks(folder):
     check("unsupported TIFFs: --delete-source keeps every one", not gone, f"gone={gone}")
 
 
+def complete_destination_checks(fixtures, a1):
+    """Round 127 (--on-imperfect, the three choices): real TIFFs (a perfect
+    export, the unsupported ones, a camera TIFF whose second page
+    --multipage-mode ignore leaves out) and real JPEGs (an Ultra HDR gain map,
+    a COM comment, a cut file) in mode 6 of a hostile tree. list sends
+    nothing; complete sends the picture-left-out and failed ones; all also
+    the metadata-left-out one. Copied without a delete (the sources stay,
+    byte for byte), moved with one; a second run changes nothing and never
+    aborts on the copies."""
+    section("Sending the original (--on-imperfect)")
+
+    def snap(root):
+        return {str(p.relative_to(root)): md5(p) for p in sorted(root.rglob("*"))
+                if p.is_file() and p.name != "jxlphoto_not_perfect.txt"}
+
+    tif_bad = sorted(p for p in (fixtures / "TIFF_unsupported").glob("*")
+                     if p.suffix.lower() in (".tif", ".tiff"))
+    thumb = sorted((fixtures / "TIFF_camera_thumb").glob("*nxstudio*.tif"))[:1]
+    jv = fixtures / "JPEG_varied"
+    jpegs = {"gm.jpg": jv / "mpo_pixel7a_gainmap_urniso__PXL_20250111_150408169~2.jpg",
+             "com.jpg": jv / "com_marker__wall14.jpg",
+             "cut.jpg": jv / "truncated_512_bytes__Reveillon 31-12-2002 029.jpg"}
+    if not tif_bad or not thumb or not all(p.exists() for p in jpegs.values()):
+        check("complete destination: fixtures present", False, "a fixture is missing")
+        return
+    # --multipage-mode ignore leaves out the pages after the first: a
+    # fixture export with a thumbnail page is "picture left out" too.
+    import tifffile
+    with tifffile.TiffFile(a1) as _tf:
+        a1_pages = len(_tf.pages)
+    b_tifs = {"thumb [1].tif"} | ({"perfect [1].tif"} if a1_pages > 1 else set())
+    want_tif = {"list": set(), "complete": {t.name for t in tif_bad} | b_tifs,
+                "all": {t.name for t in tif_bad} | b_tifs}
+    want_jpg = {"list": set(), "complete": {"gm.jpg", "cut.jpg"},
+                "all": {"gm.jpg", "cut.jpg", "com.jpg"}}
+    for choice in ("list", "complete", "all"):
+        for delete in (False, True):
+            tag = f"{choice}{'_del' if delete else ''}"
+            root = B / "complete_dest" / tag / "190815_Film [FINAL] 50%"
+            t = root / "_EXPORT" / "TIFF16"
+            for s_ in tif_bad:
+                cp(s_, t / s_.name)
+            cp(a1, t / "perfect [1].tif")
+            cp(thumb[0], t / "thumb [1].tif")
+            j = root / "_EXPORT" / "JPEG"
+            for n, s_ in jpegs.items():
+                cp(s_, j / n)
+            orig = {**{p.name: md5(p) for p in t.iterdir()},
+                    **{p.name: md5(p) for p in j.iterdir()}}
+            dele = ["--delete-source", "--delete-confirm-off"] if delete else []
+            rc_e, out_e = run(f"cd_enc_{tag}", [ENC, root, "--mode", "6", "--distance", "1",
+                                                "--effort", "2", "--no-preflight",
+                                                "--multipage-mode", "ignore", "--sync",
+                                                "--on-imperfect", choice] + dele)
+            rc_t, out_t = run(f"cd_trn_{tag}", [TR, root, "--mode", "6", "--force-convert",
+                                                "--from-jpeg", "--distance", "1", "--sync",
+                                                "--on-imperfect", choice] + dele)
+            dt, dj = root / "_EXPORT" / "16B_JXL", root / "_EXPORT" / "JXL_jpeg"
+            sent_t = {p.name for p in dt.glob("*") if p.suffix.lower() in (".tif", ".tiff")}
+            sent_j = {p.name for p in dj.glob("*.jpg")}
+            same = all(md5(d / n) == orig[n] for d, names in ((dt, sent_t), (dj, sent_j))
+                       for n in names)
+            if delete:
+                left = ({p.name for p in t.iterdir()} | {p.name for p in j.iterdir()})
+                moved_ok = not (left & (want_tif[choice] | want_jpg[choice]))
+            else:
+                moved_ok = all(md5(d / n) == orig[n] for d in (t, j) for n in
+                               [q.name for q in d.iterdir()])
+            check(f"--on-imperfect {choice}{' with a delete' if delete else ''}: the right "
+                  f"originals sent, byte for byte, the sources "
+                  f"{'moved' if delete else 'untouched'}",
+                  sent_t == want_tif[choice] and sent_j == want_jpg[choice] and same
+                  and moved_ok and "Traceback" not in out_e + out_t,
+                  f"enc rc={rc_e} trn rc={rc_t} tif={sorted(sent_t)} jpg={sorted(sent_j)}")
+            if not delete:
+                before = snap(root)
+                rc2, o2 = run(f"cd_enc2_{tag}", [ENC, root, "--mode", "6", "--distance", "1",
+                                                 "--effort", "2", "--no-preflight",
+                                                 "--multipage-mode", "ignore", "--sync",
+                                                 "--on-imperfect", choice])
+                rc3, o3 = run(f"cd_trn2_{tag}", [TR, root, "--mode", "6", "--force-convert",
+                                                 "--from-jpeg", "--distance", "1", "--sync",
+                                                 "--on-imperfect", choice])
+                check(f"--on-imperfect {choice}: a second run changes nothing and never "
+                      f"aborts on the copies",
+                      snap(root) == before and "Duplicate output destination" not in o2 + o3,
+                      f"rc={rc2}/{rc3}")
+
+
 def png_checks(pngs):
     """Every file in <fixtures>/PNG_varied (palette, RGBA, Adam7 interlaced,
     eXIf / iCCP / sBIT / XMP chunks from phones and screenshots, plus a file
@@ -3575,6 +3664,13 @@ def main():
                 plan.append((fn, (args.fixtures / folder,), "par"))
             else:
                 print(f"\n(no {folder}/: {what} checks skipped)")
+        # Round 127: --on-imperfect's three choices, copied and moved.
+        if all((args.fixtures / f).is_dir() for f in ("TIFF_unsupported", "TIFF_camera_thumb",
+                                                        "JPEG_varied")):
+            plan.append((complete_destination_checks, (args.fixtures, A1), "par"))
+        else:
+            print("\n(no TIFF_unsupported/TIFF_camera_thumb/JPEG_varied: the --on-imperfect "
+                  "checks skipped)")
         # v2.31.0: photo-backup's --verify-roundtrip on every TIFF that converts.
         plan.append((verify_each_page_checks,
                      ([args.fixtures / f for f in ("TIFF16", "raw_scan", "TIFF16_varied",

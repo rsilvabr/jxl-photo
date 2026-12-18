@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev2"
+TOOLKIT_VERSION = "2.31.2-dev3"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -736,6 +736,17 @@ MASTER_MAX_DISTANCE = 0.1
 # identical only up to d=0.1. None = no limit (every distance may replace its
 # TIFF, as before 2.31.1-dev3). A safety setting: never taken from the
 # settings overlay, and there is no flag for it — it is chosen here.
+
+ON_IMPERFECT = "list"
+# What to do with a TIFF that does not become a perfect JXL (round 127,
+# 2.31.2-dev3; --on-imperfect sets it for one run). "list" names it (the end of
+# the run, --summary-json, jxlphoto_not_perfect.txt). "complete" also sends
+# the ORIGINAL TIFF into the JXL's folder (same name) when part of the picture
+# is left out or there is no JXL; "all" also when only metadata is left out.
+# Sent = copied when the run deletes nothing, MOVED when it deletes. The
+# per-class flags --on-left-out / --on-content-out / --on-failed refine it.
+# docs/guide_complete_destination.md. Not in the settings overlay: chosen here
+# or on the command line (photo-backup runs with "list").
 
 DELETE_SKIPPED = False
 # [DELETE_SOURCE only] Also delete sources whose output ALREADY EXISTS, i.e. the
@@ -1886,9 +1897,13 @@ _NOT_PERFECT = {}
 _NOT_PERFECT_HANDLED = {}
 _NOT_PERFECT_LAST = []
 _NOT_PERFECT_WHAT = "JXL"
+# Round 127: what this run sends (_configure_sending, common): its classes,
+# its arguments, the sources' own names and the counts. Run state.
+_SEND_STATE = {}
 _METADATA_UNEXPECTED_FILES = set()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
+                      "_SEND_STATE",                        # round 127
                       "_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
                       "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES",
                       "_UNOPENABLE_NAMES_SAID",             # A-098: per run
@@ -2279,6 +2294,10 @@ def _note_kept(*a, **k): return _common._note_kept(_G, *a, **k)
 def _note_kept_line(*a, **k): return _common._note_kept_line(_G, *a, **k)
 def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
 def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
+def _configure_sending(*a, **k): return _common._configure_sending(_G, *a, **k)
+def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, **k)
+def _drop_sent_original_pairs(*a, **k): return _common._drop_sent_original_pairs(_G, *a, **k)
+def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
 def _read_creator_and_relation(*a, **k): return _common._read_creator_and_relation(_G, *a, **k)
@@ -7239,6 +7258,11 @@ def process_group(group_items: list, workers: int, mode: int = 0):
     # runs in every mode before the first byte is written — two sources mapping
     # to one output abort the run instead of costing two originals.
     if DELETE_SOURCE:
+        # Round 127: the original an earlier run sent for a TIFF that now has
+        # a perfect JXL goes BEFORE the gate may delete that TIFF (only while
+        # the TIFF is there with the same bytes, _drop_redundant_copies).
+        _drop_redundant_copies({r[0][0] for r in results
+                                if r[1] in ("ok", "overwrite") and r[3] is not None})
         _verify_errors = _delete_sources(results, tasks, moved_finals, use_staging,
                                          workers=workers)
         # #701: a page whose JXL failed its round-trip check in the gate is an
@@ -8518,6 +8542,28 @@ def build_parser():
                              "when jxl-thumb is the registered .jxl handler, lossless "
                              "outputs only otherwise (default), on = every output, off = none "
                              "(EXPLORER_THUMBNAIL)")
+    # Round 127: what to do with a photo that does not become a perfect JXL
+    # (docs/guide_complete_destination.md).
+    _imp = parser.add_argument_group(
+        "Photos that do not become a perfect JXL",
+        "Send the ORIGINAL into the JXL's folder (same name, its own extension): "
+        "copied when the run deletes nothing, MOVED when it deletes. Default: list "
+        "them only.")
+    _imp.add_argument("--on-imperfect", choices=("list", "complete", "all"), default=None,
+                      help="list: name them only (default: the script's ON_IMPERFECT, "
+                           "'list'); complete: send the original when part of the "
+                           "picture is left out or there is no JXL; all: also when "
+                           "only metadata is left out")
+    _imp.add_argument("--on-left-out", choices=("list", "send"), default=None,
+                      help="only metadata left out (class A): list or send (default: "
+                           "what --on-imperfect says)")
+    _imp.add_argument("--on-content-out", choices=("list", "send"), default=None,
+                      help="part of the picture left out (class B): list or send "
+                           "(default: what --on-imperfect says)")
+    _imp.add_argument("--on-failed", choices=("list", "send"), default=None,
+                      help="no JXL: an unexpected metadata difference, the pixel check, "
+                           "a damaged or unsupported source (classes C to F): list or "
+                           "send (default: what --on-imperfect says)")
     return parser
 
 
@@ -8940,7 +8986,14 @@ def _configure_run(parser, args):
     # (v2.31.0). A deleting run checks in its delete gate instead, never
     # twice; the setting alone (VERIFY_ROUNDTRIP, on by default) gates
     # deletions only, so a run that deletes nothing never pays for a decode.
-    _VERIFY_EACH_PAGE = bool(args.verify_roundtrip) and not DELETE_SOURCE
+    # Round 127: what this run sends (--on-imperfect), after DELETE_SOURCE,
+    # DELETE_SKIPPED and OVERWRITE_GUARD are final. A run that sends checks
+    # the pixels of every page it writes, with or without a deletion (the
+    # owner's decision 5): a page that fails is then an error with no JXL, and
+    # its TIFF goes to the destination like the others.
+    _sends = _configure_sending(parser, args)
+    _common._log_sending(_G)
+    _VERIFY_EACH_PAGE = (bool(args.verify_roundtrip) or bool(_sends)) and not DELETE_SOURCE
     # The same flag in a deleting run: the pages of a TIFF MASTER_MAX_DISTANCE
     # keeps (no gate check for it) are checked as without --delete-source.
     _VERIFY_ABOVE_LIMIT = bool(args.verify_roundtrip) and DELETE_SOURCE
@@ -9006,10 +9059,19 @@ def _output_root(args):
     return args.input
 
 
-def _find_sources(args):
+def _find_sources(args, read=True):
     """Which TIFFs this run takes and the output root, per mode: moved out of
     main() unchanged (refactor plan 261113, A3). One place that answers
-    "which files", so the wrapper can ask it instead of guessing (C1)."""
+    "which files", so the wrapper can ask it instead of guessing (C1).
+    Round 127: an original sent earlier into its JXL's folder, still the
+    same bytes as its TIFF, is not a photo of its own (_drop_sent_originals;
+    `read` False: the wizard's plan, which compares sizes only)."""
+    tiffs, root = _find_sources_found(args)
+    return _drop_sent_originals(tiffs, lambda t: _planned_output(t, args), read=read), root
+
+
+def _find_sources_found(args):
+    """_find_sources before the sent originals are left out."""
     if args.mode in (0, 1) and args.input.is_file():
         tiffs = [args.input]
     elif args.mode in (0, 1):
@@ -9077,7 +9139,7 @@ def _planned_sources(args, read_markers=True) -> list:
     copying its rules (refactor C1). Needs args.input, args.output and
     args.mode; the marker and folder settings are this module's globals.
     read_markers: the recompressor's switch; this list reads no marker."""
-    return list(_find_sources(args)[0])
+    return list(_find_sources(args, read=read_markers)[0])
 
 
 def _planned_pairs(args, read_markers=True) -> list:

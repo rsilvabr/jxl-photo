@@ -131,6 +131,8 @@ The thumbnail page of a Capture One export that the encoder leaves out by design
 
 The exit codes do not change: a photo kept by a gate still ends the run with `0`.
 
+**Sending the original** (`--on-imperfect complete` or `all`, the encoder and the transcoder's JPEG/PNG to JXL) moves the original of an imperfect photo into its JXL's folder when the run deletes. That move is a delete of the source: on one volume a rename; on another volume a copy read back and compared first, and the source deleted only after the same questions as the gates (Ctrl+C, a source that changed, the copy still its bytes). Never over a file, never for a photo a safety rule, a policy or the environment kept. [The complete destination](guide_complete_destination.md).
+
 ## The confirmation
 
 Before a run that deletes, or a recompression in place, the script asks once, and only when its plan can actually delete something (a re-run with nothing left to delete does not ask):
