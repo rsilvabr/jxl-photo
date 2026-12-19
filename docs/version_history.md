@@ -16,7 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too; the words say what moved (#1100–#1103) |
+| [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too; the words say what moved; the wizard asks copy or move for the originals of imperfect photos (#1100–#1103) |
 | [v2.31.2-dev6](#v2312-dev6) | 2026-12-19 | Development version, not published (tag only). `--move-originals`: in a run that deletes, the original of an imperfect photo is copied into its JXL's folder, compared byte for byte, and then its source is deleted (#1099) |
 | [v2.31.2-dev5](#v2312-dev5) | 2026-12-19 | Development version, not published (tag only). A one-file run or a serve job on a recorded original says it was left out on purpose; `--run-preset` exits 2 for a preset it refuses before anything starts; the words of a recorded copy, and what a decision by size and date cannot see (#1095–#1098) |
 | [v2.31.2-dev4](#v2312-dev4) | 2026-12-19 | Development version, not published (tag only). A file the record of sent originals names is never a photo of a run while its photo is there, in every job and layout; once its photo is gone it is left out while a file is at its output. Decided from the file system alone: no copy or photo is read whole to decide (#1089–#1094) |
@@ -232,6 +232,16 @@ wizard's question.
   summary: `SOURCES MOVED` under `SOURCES DELETED`); a photo whose original
   the run moves has INFO lines only, and a source that stays has one
   WARNING, the send's or the release's (#1103).
+- **The wizard asks copy or move.** On the review's *Imperfect photos* row,
+  with `[D]` in a TIFF job that sends (*Complete destination* or
+  *Everything matters*): `[c]` copy (the default) or `[m]` move
+  (`--move-originals`). The review, the list before the run and the time
+  confirmation say `MOVED`; the summary adds `SOURCES MOVED`. The answer is
+  saved with the job and its preset (`advanced.move_originals`); a preset
+  saved before copies, and a preset that deletes is still refused by
+  `--run-preset`. Typed in the expert flags, `--move-originals` is refused
+  and points to the row. The docs say where a moved original lives, what
+  its backup is, and that its sidecars and catalogue entry stay behind.
 
 ## v2.31.2-dev6
 

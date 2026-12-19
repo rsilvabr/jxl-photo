@@ -89,6 +89,12 @@ A source that is kept is not an error: the delete gate did not have the proof it
 **A TIFF was not deleted after `--delete-source`.**
 The usual reasons: its JXL is above `MASTER_MAX_DISTANCE` (0.1), a page was dropped, the TIFF has layers or a private tag too large to carry, the round-trip check failed, or the TIFF changed during the run. [What each conversion proves, and what is never deleted](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes).
 
+**A TIFF in my JXL folder** (`_EXPORT\16B_JXL\DSC_0412.tif` beside `DSC_0412.jxl`).
+It is the original of a photo whose JXL is not perfect (layers, pages, private data; or no JXL at all), sent there by `--on-imperfect complete` or `all` (the wizard's *Imperfect photos*): copied, or moved by `--move-originals` (the wizard's `[m]`), in which case it is the only copy of that photo now. `jxlphoto_sent_originals.txt` in that folder names it, and `jxlphoto_not_perfect.txt` says why. Later runs leave it out of their sources while its JXL is there; keep it with its JXL (a backup of the folder is its backup). To have it converted as a photo, give it another name. A re-export of the same photo is converted but not sent while it is there (`original not sent: an older original is already there`). [The complete destination](guide_complete_destination.md).
+
+**A source was kept with `ORIGINAL COPIED, SOURCE KEPT`** (`--move-originals`).
+The copy is there; the source stays because one check before its delete said no or could not tell: the line gives the reason (its JXL not proven by this run, `--delete-skipped` missing for a photo whose JXL already existed, a pixel check that failed, a file open in another program, the record's lock busy). Nothing is lost; the next moving run (with `--delete-skipped`) moves it once the reason is gone. [Copied or moved](guide_complete_destination.md#copied-or-moved).
+
 **A JPEG was not deleted.**
 A JPEG with an HDR gain map, a Motion Photo or data after the picture is kept after a lossy conversion (the JXL does not hold that part). A lossless archive is kept until the rebuilt JPEG matches its `checksums.md5` line in the same run. [What is never deleted](guide_delete_safely.md#what-is-never-deleted).
 

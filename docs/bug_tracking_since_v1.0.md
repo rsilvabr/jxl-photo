@@ -151,9 +151,13 @@ were never tagged and never shipped.
 
 Round M2 of the plan of 2026-12-19 (`AI_tools/jxl-photo/261219_move_original_plan_v2.md`,
 section 5) with the four minors of round M1's check
-(`AI_tools/jxl-photo/261219_move_M1_checker_report.md`). Pinned by
-`tests/test_m2_move_originals.py`, whose tests that change behaviour fail on
-`60460c8`.
+(`AI_tools/jxl-photo/261219_move_M1_checker_report.md`): the wizard's review
+asks `[c]` copy / `[m]` move on its *Imperfect photos* row with `[D]` in a
+TIFF job, the preset key `advanced.move_originals`, the time confirmation and
+the summary say MOVED, and the docs say where a moved original lives (a
+feature: no number; default copy). Pinned by `tests/test_m2_move_originals.py`,
+whose tests that change behaviour fail on `60460c8`; the battery's
+`complete_destination_checks` move too.
 
 | # | Bug | Script | Status |
 |---|---|---|---|

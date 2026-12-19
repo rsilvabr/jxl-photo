@@ -150,7 +150,7 @@ Nothing is deleted unless `--delete-source` is given. The checks that stand betw
 | — | `--on-left-out` | E T | — | Only metadata left out (class A): `list` or `send`, over what `--on-imperfect` says | flag | [the complete destination](guide_complete_destination.md#one-class-at-a-time) |
 | — | `--on-content-out` | E T | — | Part of the picture left out (class B): `list` or `send`, over what `--on-imperfect` says | flag | [the complete destination](guide_complete_destination.md#one-class-at-a-time) |
 | — | `--on-failed` | E T | — | No JXL (classes C to F: an unexpected metadata difference, the pixel check, a damaged or unsupported source): `list` or `send`, over what `--on-imperfect` says | flag | [the complete destination](guide_complete_destination.md#one-class-at-a-time) |
-| — | `--move-originals` | E | off | With `--delete-source` and a class sent: once the original is in its JXL's folder, compared byte for byte and recorded, its TIFF is deleted (never a rename) | flag | [copied or moved](guide_complete_destination.md#copied-or-moved) |
+| — | `--move-originals` | E | off | With `--delete-source` and a class sent: once the original is in its JXL's folder, compared byte for byte and recorded, its TIFF is deleted (never a rename). No setting at the top of the script; in the wizard the *Imperfect photos* row's `[m]` (with `[D]`), saved in a preset as `advanced.move_originals` | flag | [copied or moved](guide_complete_destination.md#copied-or-moved) |
 
 ## Colour
 

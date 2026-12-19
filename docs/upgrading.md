@@ -11,6 +11,30 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v2.31.2-dev7 (a development version, not published): what an existing command line does differently
+
+- **Nothing, without `--move-originals`.** A command line, a preset or a
+  wizard job of today keeps copying originals; its exit codes and
+  `--summary-json` keys are those of before. A preset saved before has no
+  `advanced.move_originals` key and copies. One small thing changes for
+  every run: an old temp file of a copy cut short (`<id>_<name>.tmp`, more
+  than an hour old) in a folder whose record names that original is now
+  removed by a run that writes into that folder or leaves the recorded copy
+  out (it stayed before once the photo was gone).
+- **The wizard asks copy or move**: with `[D]` in a TIFF job, once
+  *Imperfect photos* sends, `[c]` copy (the default) or `[m]` move. Typed in
+  the expert flags, `--move-originals` is refused and points to that row.
+- **A run that moves** now checks the pixels of the JXL of each photo it may
+  move (it needs djxl, as a deleting run with the round-trip check does), and
+  holds the photo and its copy during the last compare: a photo or copy
+  another program holds open for writing keeps the source. A photo whose
+  pixel check failed is copied, never moved. In such a run the lines of a
+  photo that moves are INFO (`KEEP source until its original is moved`), the
+  block at the end lists it under `..., original moved (N)`, and the log
+  says `Sources MOVED: N` after the originals line. A script that counts
+  WARNING lines, or reads the block's headings, sees fewer of them in a
+  moving run.
+
 ## v2.31.2-dev6 (a development version, not published): what an existing command line does differently
 
 - **Nothing, without the new option.** A command line or a preset of today
