@@ -1,0 +1,419 @@
+"""Round M2 (2.31.2-dev7): the four minors of round M1's check, then the
+user's side of --move-originals (the wizard's [c]/[m] question, the preset
+key advanced.move_originals, the help and the docs).
+
+m1 -- the release's final check sees a source (or copy) rewritten in place
+during the compare with its size and date put back: the copy is read first
+and the source last, each through a handle held until the source is deleted
+(on Windows no other program can write, rename over or delete either
+meanwhile; the source is deleted through its own handle), and the file ids
+are compared with the sizes and dates. The three plants of the M1 checker's
+mchk_rows.py (swap_src_in_read_keepdate, swap_copy_in_read_keepdate,
+replace_src_in_read_keepdate) keep the source.
+
+The cells that change behaviour fail on 60460c8 (v2.31.2-dev6):
+JXLPHOTO_SCRIPTS_UNDER_TEST=<a git archive of it>.
+"""
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+import test_m1_move_originals as M1
+
+REPO = M1.REPO
+SCRIPTS = M1.SCRIPTS
+NAME, LEDGER = M1.NAME, M1.LEDGER
+DEL, MOVE, CMP = M1.DEL, M1.MOVE, M1.CMP
+needs_tools, windows = M1.needs_tools, M1.windows
+_md5, _run, _env = M1._md5, M1._run, M1._env
+
+
+def _flip_keepdate(p, at=300):
+    """Another program's same-size edit of `p`, its date put back to the
+    nanosecond (raises OSError when the file cannot be written)."""
+    st = os.stat(p)
+    raw = bytearray(Path(p).read_bytes())
+    raw[at] ^= 1
+    Path(p).write_bytes(bytes(raw))
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+def _replace_keepdate(p, at=300):
+    """An exiftool -P style rewrite: a new file renamed over `p`, same size,
+    the old date put back."""
+    st = os.stat(p)
+    raw = bytearray(Path(p).read_bytes())
+    raw[at] ^= 1
+    tmp = str(p) + "_exiftool_tmp"
+    Path(tmp).write_bytes(bytes(raw))
+    os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+    try:
+        os.replace(tmp, p)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+# ------------------------------------------------------------------- m1
+# The M1 checker's three plants (mchk_rows.py), run inside the release's
+# whole read of the named file: the source or the copy changed right after
+# its read, the date put back. dev6 deleted the source in all three.
+_PLANTS = {
+    "swap_src_in_read_keepdate": ("src", _flip_keepdate),
+    "swap_copy_in_read_keepdate": ("dst", _flip_keepdate),
+    "replace_src_in_read_keepdate": ("src", _replace_keepdate),
+}
+
+
+@pytest.mark.parametrize("plant", list(_PLANTS))
+def test_m1_the_checkers_three_plants_keep_the_source(tmp_path, monkeypatch, plant):
+    """m1: each plant runs in the release's read of its file (as in the
+    checker's wrapper: not caught there, so a write refused while the file
+    is held ends the compare). The source stays, and its bytes are its
+    bytes; the copy is untouched."""
+    enc, com, g, s, d, out, m = M1._release_env(tmp_path, monkeypatch)
+    s_md5, d_md5 = _md5(s), _md5(d)
+    which, act = _PLANTS[plant]
+    target = str(s if which == "src" else d)
+    real = com.md5_of_file
+
+    def md5(p):
+        r = real(p)
+        if str(p) == target:
+            act(target)
+        return r
+    monkeypatch.setattr(com, "md5_of_file", md5)
+    why = com._release_source(g, s, d, {com.NP_PICTURE}, m, out)
+    assert why, "the source was deleted"
+    assert s.is_file() and d.is_file()
+    M1._never_zero(s_md5, s, d)
+    if os.name == "nt":
+        # Held: the other program's change was refused.
+        assert _md5(s) == s_md5 and _md5(d) == d_md5, why
+
+
+_WRITER = r'''
+import os, sys, time
+from pathlib import Path
+path, how, flag = sys.argv[1:]
+deadline = time.monotonic() + 20
+done = "refused"
+while time.monotonic() < deadline and not os.path.exists(flag + ".stop"):
+    try:
+        st = os.stat(path)
+        raw = bytearray(Path(path).read_bytes()) if how != "write_only" else None
+        if how == "replace":
+            raw[300] ^= 1
+            Path(path + ".n").write_bytes(bytes(raw))
+            os.utime(path + ".n", ns=(st.st_atime_ns, st.st_mtime_ns))
+            os.replace(path + ".n", path)
+        else:
+            with open(path, "r+b") as f:
+                f.seek(300)
+                b = f.read(1)
+                f.seek(300)
+                f.write(bytes([b[0] ^ 1]))
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        done = "written"
+        break
+    except OSError:
+        time.sleep(0.005)
+Path(flag).write_text(done, encoding="utf-8")
+'''
+
+
+@windows
+@pytest.mark.parametrize("which, how", [("src", "inplace"), ("dst", "inplace"),
+                                        ("src", "replace"), ("dst", "replace")])
+def test_m1_another_process_cannot_change_a_file_while_it_is_compared(tmp_path, monkeypatch,
+                                                                     which, how):
+    """m1, the real shape: ANOTHER process tries again and again to rewrite
+    the source or the copy (same size, its date put back; in place or a new
+    file renamed over it) while the release reads them. Every try is refused
+    while the file is held, so the bytes compared are the bytes deleted: the
+    source goes only when the copy holds its last bytes."""
+    enc, com, g, s, d, out, m = M1._release_env(tmp_path, monkeypatch)
+    s_md5 = _md5(s)
+    target = s if which == "src" else d
+    script = tmp_path / "writer.py"
+    script.write_text(_WRITER, encoding="utf-8")
+    flag = tmp_path / "writer.flag"
+    real = com.md5_of_file
+    procs = []
+
+    def md5(p):
+        if str(p) == str(target) and not procs:
+            procs.append(subprocess.Popen([sys.executable, str(script), str(target), how,
+                                           str(flag)], stdin=subprocess.DEVNULL))
+            time.sleep(1.0)              # the writer tries while the file is held
+        return real(p)
+    monkeypatch.setattr(com, "md5_of_file", md5)
+    at_delete = {}
+    real_delete = com._HeldFile.delete
+
+    def delete(self):
+        # Right before the source is deleted (both still held): the writer
+        # is stopped, and what it managed and the copy's bytes are noted.
+        Path(str(flag) + ".stop").write_text("", encoding="utf-8")
+        for p in procs:
+            p.wait(timeout=60)
+        at_delete["writer"] = flag.read_text(encoding="utf-8")
+        at_delete["copy"] = _md5(d)
+        return real_delete(self)
+    monkeypatch.setattr(com._HeldFile, "delete", delete)
+    try:
+        why = com._release_source(g, s, d, {com.NP_PICTURE}, m, out)
+    finally:
+        Path(str(flag) + ".stop").write_text("", encoding="utf-8")
+        for p in procs:
+            p.wait(timeout=60)
+    assert procs
+    M1._never_zero(s_md5, s, d)
+    # Held during the whole compare: every try of the other process was
+    # refused, and the copy held the source's bytes when the source went.
+    assert why is None, why
+    assert at_delete == {"writer": "refused", "copy": s_md5}, at_delete
+    assert not s.exists()
+
+
+def _not_held(com, monkeypatch):
+    """The release as on a system where a file cannot be held (a plain
+    read): only the file ids, sizes and dates guard the compare."""
+    class Plain(os.PathLike):
+        def __init__(self, path, delete=False):
+            self.path = str(path)
+            self._f = open(self.path, "rb")
+
+        def __fspath__(self):
+            return self.path
+
+        def __str__(self):
+            return self.path
+
+        def held_reader(self):
+            return self._f
+
+        def stat(self):
+            return os.stat(self.path) if self._f.closed else os.fstat(self._f.fileno())
+
+        def delete(self):
+            self._f.close()
+            os.unlink(self.path)
+
+        def close(self):
+            self._f.close()
+    monkeypatch.setattr(com, "_HeldFile", Plain)
+
+
+def test_m1_a_file_renamed_over_with_its_date_is_seen_by_its_id(tmp_path, monkeypatch):
+    """m1 without the hold (the fallback): a rewrite that renames a new
+    file over the source or the copy (exiftool -P, most editors), same size,
+    the date put back, has another file id: the source stays."""
+    for which in ("src", "dst"):
+        enc, com, g, s, d, out, m = M1._release_env(tmp_path / which, monkeypatch)
+        _not_held(com, monkeypatch)
+        s_md5 = _md5(s)
+        target = str(s if which == "src" else d)
+        real = com.md5_of_file
+
+        def md5(p, target=target, real=real):
+            r = real(p)
+            if str(p) == target:
+                p.close()               # a plain reader lets the rename through
+                _replace_keepdate(target)
+            return r
+        monkeypatch.setattr(com, "md5_of_file", md5)
+        why = com._release_source(g, s, d, {com.NP_PICTURE}, m, out)
+        assert why and "changed while they were compared" in why, why
+        assert s.is_file()
+        M1._never_zero(s_md5, s, d)
+        monkeypatch.undo()
+
+
+def test_m1_the_copy_is_read_first_and_the_source_last(tmp_path, monkeypatch):
+    """m1: the copy is read first and the source last, under the ledger's
+    lock, each through the handle the release holds (never opened again)."""
+    enc, com, g, s, d, out, m = M1._release_env(tmp_path, monkeypatch)
+    order = []
+    real = com.md5_of_file
+
+    def md5(p):
+        order.append((Path(p).name, type(p).__name__, os.path.exists(
+            str(d.parent / (LEDGER + ".lock")))))
+        return real(p)
+    monkeypatch.setattr(com, "md5_of_file", md5)
+    assert com._release_source(g, s, d, {com.NP_PICTURE}, m, out) is None
+    assert [(n, t) for n, t, _l in order] == [(NAME, "_HeldFile"), (NAME, "_HeldFile")]
+    assert all(lk for _n, _t, lk in order)
+    assert not s.exists() and d.is_file()
+
+
+@windows
+def test_m1_a_program_holding_the_file_open_keeps_the_source(tmp_path, monkeypatch):
+    """m1 neighbours: a program that holds the source or the copy open for
+    writing (a second handle opened before the compare), or a writable
+    mapping of it, keeps the source -- the hold cannot be taken."""
+    import mmap
+    for which in ("src", "dst", "map"):
+        enc, com, g, s, d, out, m = M1._release_env(tmp_path / which, monkeypatch)
+        target = d if which == "dst" else s
+        f = open(target, "r+b")
+        mp = None
+        if which == "map":
+            mp = mmap.mmap(f.fileno(), 0)
+            f.close()
+        try:
+            why = com._release_source(g, s, d, {com.NP_PICTURE}, m, out)
+        finally:
+            if mp is not None:
+                mp.close()
+            else:
+                f.close()
+        assert why and "cannot be held" in why, why
+        assert s.is_file() and d.is_file()
+        # Free again: it moves.
+        assert com._release_source(g, s, d, {com.NP_PICTURE}, m, out) is None
+        assert not s.exists()
+        monkeypatch.undo()
+
+
+@windows
+def test_m1_a_hard_link_made_during_the_compare_cannot_write_it(tmp_path, monkeypatch):
+    """m1 neighbour: a hard link to the source made while it is held, and a
+    write through it: refused (the hold is the file's, whatever its name);
+    the source's name goes, its bytes stay under the link and in the copy."""
+    enc, com, g, s, d, out, m = M1._release_env(tmp_path, monkeypatch)
+    s_md5 = _md5(s)
+    link = tmp_path / "link.tif"
+    real = com.md5_of_file
+    tried = []
+
+    def md5(p):
+        r = real(p)
+        if str(p) == str(s):
+            os.link(str(s), str(link))
+            try:
+                with open(link, "r+b") as f:
+                    f.write(b"X")
+                tried.append("written")
+            except OSError:
+                tried.append("refused")
+        return r
+    monkeypatch.setattr(com, "md5_of_file", md5)
+    assert com._release_source(g, s, d, {com.NP_PICTURE}, m, out) is None
+    assert tried == ["refused"]
+    assert not s.exists() and _md5(link) == s_md5 == _md5(d)
+
+
+@windows
+def test_m1_a_write_through_a_junction_or_a_subst_name_is_refused(tmp_path, monkeypatch):
+    """m1 neighbour: the source reached through a junction to its folder
+    while it is held: a write by that name is refused too."""
+    enc, com, g, s, d, out, m = M1._release_env(tmp_path, monkeypatch)
+    s_md5 = _md5(s)
+    junction = tmp_path / "J"
+    r = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(s.parent)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode:
+        pytest.skip(f"no junction: {r.stdout} {r.stderr}")
+    real = com.md5_of_file
+    tried = []
+
+    def md5(p):
+        res = real(p)
+        if str(p) == str(s):
+            try:
+                _flip_keepdate(junction / NAME)
+                tried.append("written")
+            except OSError:
+                tried.append("refused")
+        return res
+    monkeypatch.setattr(com, "md5_of_file", md5)
+    try:
+        assert com._release_source(g, s, d, {com.NP_PICTURE}, m, out) is None
+    finally:
+        os.rmdir(junction)
+    assert tried == ["refused"]
+    assert not s.exists() and _md5(d) == s_md5
+
+
+@needs_tools
+@windows
+@pytest.mark.parametrize("plant", ["swap_src_in_read_keepdate", "swap_copy_in_read_keepdate",
+                                   "replace_src_in_read_keepdate"])
+def test_m1_the_checkers_plants_through_a_real_run(tmp_path, plant):
+    """m1: the checker's plants as it ran them (a wrapper that patches the
+    release's md5_of_file before the encoder loads; the N-th whole read of
+    the release), in a real moving run: the source stays every time."""
+    root, src, jf, args, s, d = M1._m6(tmp_path)
+    s_md5 = _md5(s)
+    wrapper = tmp_path / "plant.py"
+    wrapper.write_text(_CHECKER_PLANT, encoding="utf-8")
+    r = subprocess.run([sys.executable, str(wrapper), str(SCRIPTS), plant,
+                        "jxl_tiff_encoder.py", *[str(a) for a in args], *CMP, "--sync", *DEL,
+                        *MOVE], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=900, env=_env(tmp_path),
+                       stdin=subprocess.DEVNULL)
+    text = r.stdout + r.stderr
+    assert "Traceback (most recent call last)" not in text, text[-3000:]
+    assert s.is_file() and d.is_file(), text[-3000:]
+    assert _md5(s) == s_md5
+    assert "ORIGINAL COPIED, SOURCE KEPT | " + NAME in text, text[-3000:]
+    assert "ORIGINAL MOVED" not in text
+
+
+# The M1 checker's plants (261219_move_M1_checker_scripts\mchk_lib.py), the
+# release's md5_of_file counted as it counted it: read 1 and read 2.
+_CHECKER_PLANT = r'''
+import importlib.util, os, runpy, sys
+from pathlib import Path
+scripts, plant, script, *argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
+com = importlib.util.module_from_spec(spec)
+sys.modules["jxl_photo_common"] = com
+spec.loader.exec_module(com)
+inrel = {"on": False}
+_rl = com._release_locked
+def _release_locked(g, source, dest, mark):
+    inrel["on"] = True
+    try:
+        return _rl(g, source, dest, mark)
+    finally:
+        inrel["on"] = False
+com._release_locked = _release_locked
+def flip(p, at=300):
+    b = bytearray(Path(p).read_bytes()); b[at] ^= 1
+    st = os.stat(p)
+    Path(p).write_bytes(bytes(b))
+    return st
+_md5 = com.md5_of_file
+reads = {"n": 0}
+def md5_of_file(p):
+    if inrel["on"]:
+        reads["n"] += 1
+        if plant == "swap_src_in_read_keepdate" and reads["n"] == 1:
+            r = _md5(p)
+            st = flip(p); os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+            return r
+        if plant == "swap_copy_in_read_keepdate" and reads["n"] == 2:
+            r = _md5(p)
+            st = flip(p); os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+            return r
+        if plant == "replace_src_in_read_keepdate" and reads["n"] == 1:
+            r = _md5(p)
+            st = os.stat(p)
+            b = bytearray(Path(p).read_bytes()); b[300] ^= 1
+            tmpn = str(p) + "_exiftool_tmp"
+            Path(tmpn).write_bytes(bytes(b))
+            os.utime(tmpn, ns=(st.st_atime_ns, st.st_mtime_ns))
+            os.replace(tmpn, p)
+            return r
+    return _md5(p)
+com.md5_of_file = md5_of_file
+sys.argv = [scripts + "/" + script, *argv]
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''

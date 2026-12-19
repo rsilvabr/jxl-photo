@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1100.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1101.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-M2 — the minors of round M1, and the wizard asks copy or move](#round-m2--the-minors-of-round-m1-and-the-wizard-asks-copy-or-move-2026-12-19) | 2026-12-19 | v2.31.2-dev7 (not published) | #1100 (1) |
 | [Round-M1 — move the original](#round-m1--move-the-original-2026-12-19) | 2026-12-19 | v2.31.2-dev6 (not published) | #1099 (1) |
 | [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3, v2.31.2-dev4, v2.31.2-dev5 (not published) | #1043–#1098 (56) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
@@ -145,6 +146,18 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-M2 — the minors of round M1, and the wizard asks copy or move (2026-12-19)
+
+Round M2 of the plan of 2026-12-19 (`AI_tools/jxl-photo/261219_move_original_plan_v2.md`,
+section 5) with the four minors of round M1's check
+(`AI_tools/jxl-photo/261219_move_M1_checker_report.md`). Pinned by
+`tests/test_m2_move_originals.py`, whose tests that change behaviour fail on
+`60460c8`.
+
+| # | Bug | Script | Status |
+|---|---|---|---|
+| 1100 | The last compare before `--move-originals` deletes a source took the size and date of the photo and its copy, read both whole and took them again: another program that rewrote either in place during the reads with the same size and the old date put back (to the nanosecond), or renamed a new file of that size and date over it, was not seen, and the source was deleted (a copy rewritten that way left the photo's bytes nowhere). The copy is now read first and the photo last, each through a handle held until the photo is deleted -- on Windows no other program can write to either, rename over it or delete it meanwhile, and the photo is deleted through its own handle -- and each file's id is compared with its size and date. A file another program holds open for writing keeps the source. Never released (m1 of round M1's check). | jxl_photo_common.py | Fixed |
 
 ## Round-M1 — move the original (2026-12-19)
 

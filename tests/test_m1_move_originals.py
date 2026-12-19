@@ -820,7 +820,10 @@ def test_the_release_reads_both_files_whole_under_the_lock(tmp_path, monkeypatch
             s.write_bytes(bytes(raw))
         return r
     monkeypatch.setattr(com, "md5_of_file", swap)
-    assert "changed while they were compared" in com._release_source(g, s, d, B, m, out)
+    # Round M2 (m1 of the M1 check): the source is held while it is compared
+    # (on Windows the write is refused; elsewhere the date changed).
+    why = com._release_source(g, s, d, B, m, out)
+    assert why and ("changed while they were compared" in why or "cannot be read" in why), why
     assert s.is_file()
     # The copy swapped during its read.
     enc, com, g, s, d, out, m = _release_env(tmp_path / "4", monkeypatch)
@@ -834,7 +837,8 @@ def test_the_release_reads_both_files_whole_under_the_lock(tmp_path, monkeypatch
             d.write_bytes(bytes(raw))
         return r
     monkeypatch.setattr(com, "md5_of_file", swap_d)
-    assert "changed while they were compared" in com._release_source(g, s, d, B, m, out)
+    why = com._release_source(g, s, d, B, m, out)
+    assert why and ("changed while they were compared" in why or "cannot be read" in why), why
     assert s.is_file()
     assert real_locked is com._ledger_locked
 
@@ -929,6 +933,7 @@ def block(where):
 real_locked = com._release_locked
 def locked(g, source, dest, mark):
     state["release"] = True
+    state["src"], state["dst"] = str(source), str(dest)
     try:
         return real_locked(g, source, dest, mark)
     finally:
@@ -985,9 +990,9 @@ elif plant in ("K5", "swap_source", "swap_copy"):
             if plant == "K5":
                 block("K5")
             r = real_md5(p)
-            if plant == "swap_source" and len(seen) == 1:
+            if plant == "swap_source" and str(p) == state["src"]:
                 flip(p)
-            if plant == "swap_copy" and len(seen) == 2:
+            if plant == "swap_copy" and str(p) == state["dst"]:
                 flip(p)
             return r
         return real_md5(p)
@@ -1050,8 +1055,10 @@ def _planted(tmp_path, plant, args, kill=False, env=None):
 
 @needs_tools
 @pytest.mark.parametrize("plant, words", [
-    ("swap_source", "changed while they were compared"),
-    ("swap_copy", "changed while they were compared"),
+    # Round M2 (m1 of the M1 check): both are held while they are compared,
+    # so another program's write during the compare is refused.
+    ("swap_source", "cannot be read" if os.name == "nt" else "changed while they were compared"),
+    ("swap_copy", "cannot be read" if os.name == "nt" else "changed while they were compared"),
     ("flush_fails", "could not be flushed"),
     ("ledger_swapped", "not as recorded"),
     ("changed_before_release", "the photo changed since this run read it"),

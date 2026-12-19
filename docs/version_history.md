@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted (#1100) |
 | [v2.31.2-dev6](#v2312-dev6) | 2026-12-19 | Development version, not published (tag only). `--move-originals`: in a run that deletes, the original of an imperfect photo is copied into its JXL's folder, compared byte for byte, and then its source is deleted (#1099) |
 | [v2.31.2-dev5](#v2312-dev5) | 2026-12-19 | Development version, not published (tag only). A one-file run or a serve job on a recorded original says it was left out on purpose; `--run-preset` exits 2 for a preset it refuses before anything starts; the words of a recorded copy, and what a decision by size and date cannot see (#1095–#1098) |
 | [v2.31.2-dev4](#v2312-dev4) | 2026-12-19 | Development version, not published (tag only). A file the record of sent originals names is never a photo of a run while its photo is there, in every job and layout; once its photo is gone it is left out while a file is at its output. Decided from the file system alone: no copy or photo is read whole to decide (#1089–#1094) |
@@ -198,6 +199,23 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.2-dev7
+
+**Not published: a development version** (2026-12-19), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.2-dev7` in
+its `xmpMM:History`. Round M2: the minors of round M1's check, then the
+wizard's question.
+
+- `--move-originals`: the last compare before a source is deleted reads the
+  copy first and the photo last, each through a handle held until the photo
+  is deleted (on Windows no other program can write to either, rename a file
+  over it or delete it meanwhile; the photo is deleted through that same
+  handle), and compares each file's id with its size and date before and
+  after. A photo rewritten in place during the compare with its size and
+  date put back, or replaced by a file renamed over it, used to be deleted;
+  now it is kept. A photo or copy another program holds open for writing
+  keeps the source (`cannot be held for the compare`) (#1100).
 
 ## v2.31.2-dev6
 

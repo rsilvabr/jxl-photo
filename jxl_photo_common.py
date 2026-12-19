@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.2-dev6"
+TOOLKIT_VERSION = "2.31.2-dev7"
 
 
 class Script:
@@ -3163,10 +3163,100 @@ def _grey_recipe_equal(stored: str, wanted: str, icc_label) -> bool:
 
 def md5_of_file(path: Path) -> str:
     h = hashlib.md5()
+    held = getattr(path, "held_reader", None)
+    if held is not None:
+        # Round M2 (m1 of the M1 check): a file the release holds
+        # (_HeldFile) is read through the handle it holds, from its start.
+        f = held()
+        f.seek(0)
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+        return h.hexdigest()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+class _HeldFile(os.PathLike):
+    """Round M2 (m1 of the M1 check): a file the release of a source reads
+    while no other program may change it. On Windows it is opened sharing
+    reads only: while it is held, a write, a rename over it or a delete by
+    any other handle fails (and opening it fails when another program holds
+    it open for writing or deleting: OSError, the caller keeps the source);
+    `delete=True` also asks the right to delete it through this handle
+    (delete()), so the file compared is the file deleted. Elsewhere a plain
+    read; the caller compares the file ids and dates again. os.fspath()
+    gives its path; md5_of_file reads it through the handle."""
+
+    _GENERIC_READ, _DELETE, _SHARE_READ = 0x80000000, 0x00010000, 0x1
+    _OPEN_EXISTING, _SEQUENTIAL = 3, 0x08000000
+    _FILE_DISPOSITION_INFO = 4
+
+    def __init__(self, path, delete=False):
+        self.path = str(path)
+        self._handle = None
+        self._k32 = None
+        if os.name != "nt":
+            self._f = open(self.path, "rb")
+            return
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                    ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.HANDLE]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                   ctypes.c_void_p, wintypes.DWORD]
+        k32.SetFileInformationByHandle.restype = wintypes.BOOL
+        access = self._GENERIC_READ | (self._DELETE if delete else 0)
+        h = k32.CreateFileW(self.path, access, self._SHARE_READ, None, self._OPEN_EXISTING,
+                            self._SEQUENTIAL, None)
+        if h is None or h == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            fd = msvcrt.open_osfhandle(h, os.O_RDONLY)
+        except OSError:
+            k32.CloseHandle(h)
+            raise
+        self._f = os.fdopen(fd, "rb")
+        self._handle, self._k32 = h, k32
+
+    def __fspath__(self):
+        return self.path
+
+    def __str__(self):
+        return self.path
+
+    def held_reader(self):
+        return self._f
+
+    def stat(self):
+        return os.fstat(self._f.fileno())
+
+    def delete(self) -> None:
+        """Delete the file (raises OSError): on Windows through the handle
+        held since the compare (the file goes when it is closed)."""
+        if self._handle is None:
+            os.unlink(self.path)
+            return
+        import ctypes
+        flag = ctypes.c_ubyte(1)
+        if not self._k32.SetFileInformationByHandle(self._handle, self._FILE_DISPOSITION_INFO,
+                                                    ctypes.byref(flag), 1):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def close(self) -> None:
+        self._f.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 def _delete_partial_if_written(write_path: Path, final_path: Path, pre_identity) -> None:
@@ -5516,8 +5606,10 @@ def _release_source(g, source, dest, cls, mark, output=None):
     8. the copy is flushed to the disk (V11);
     9. under the ledger's lock (another run's R4 takes it too): the stat of
        both, the source against the mark, the size and MD5 of both against
-       the ledger line, their stat again, the stop again, the one-file
-       question again, then the unlink."""
+       the ledger line (the copy read first, the source last, each held so
+       that no other program can change it, round M2), their file id, size
+       and date again, the stop again, the one-file question again, then the
+       delete through the source's own handle (_release_locked)."""
     source, dest = Path(str(source)), Path(str(dest))
     st = _script_get(g, "_SEND_STATE") or {}
     key = _np_key(source)
@@ -5562,8 +5654,21 @@ def _release_source(g, source, dest, cls, mark, output=None):
         lock.__exit__(None, None, None)
 
 
+def _release_identity(st):
+    """What the release compares of a file before and after it reads it
+    (round M2, m1 of the M1 check): its volume and file id with its size and
+    date -- a file renamed over it, or put back with its old size and date,
+    has another id."""
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
 def _release_locked(g, source, dest, mark):
-    """Step 9 of _release_source, the caller holding the ledger's lock."""
+    """Step 9 of _release_source, the caller holding the ledger's lock.
+    Round M2 (m1 of the M1 check): the copy is read first and the source
+    last, each through a handle held until the source is deleted
+    (_HeldFile: on Windows no other program can write, rename over or delete
+    either meanwhile, and the source is deleted through its own handle); the
+    file ids are compared with the sizes and dates, before and after."""
     why, line = _release_ledger_problem(source, dest)
     if why:
         return why
@@ -5575,28 +5680,52 @@ def _release_locked(g, source, dest, mark):
         return "the photo changed since this run's delete checks"
     if not s0.st_size == d0.st_size == line["size"]:
         return "the copy is not the photo byte for byte, or not as recorded (the sizes differ)"
+    changed = "the photo or its copy changed while they were compared"
     try:
-        md5_s, md5_d = md5_of_file(source), md5_of_file(dest)
+        held_d = _HeldFile(dest)
     except OSError as e:
-        return f"the photo or its copy cannot be read ({e})"
-    if not md5_s == md5_d == line["md5"]:
-        return "the copy is not the photo byte for byte, or not as recorded"
+        return f"the copy cannot be held for the compare (open in another program?) ({e})"
     try:
-        s1, d1 = os.stat(source), os.stat(dest)
-    except OSError as e:
-        return f"the photo or its copy cannot be looked at ({e})"
-    if ((s1.st_size, s1.st_mtime_ns) != (s0.st_size, s0.st_mtime_ns)
-            or (d1.st_size, d1.st_mtime_ns) != (d0.st_size, d0.st_mtime_ns)):
-        return "the photo or its copy changed while they were compared"
-    if _interrupted(g) or _aborted(g):
-        return "the run was stopped"
-    if _same_file(source, dest) is not False:
-        return "whether the copy is the source itself cannot be told"
-    try:
-        os.unlink(str(source))
-    except OSError as e:
-        return f"the source could not be deleted ({e})"
-    return None
+        try:
+            if _release_identity(held_d.stat()) != _release_identity(d0):
+                return changed
+            md5_d = md5_of_file(held_d)
+        except OSError as e:
+            return f"the photo or its copy cannot be read ({e})"
+        try:
+            held_s = _HeldFile(source, delete=True)
+        except OSError as e:
+            return f"the photo cannot be held for the compare (open in another program?) ({e})"
+        try:
+            try:
+                if _release_identity(held_s.stat()) != _release_identity(s0):
+                    return changed
+                md5_s = md5_of_file(held_s)
+            except OSError as e:
+                return f"the photo or its copy cannot be read ({e})"
+            if not md5_s == md5_d == line["md5"]:
+                return "the copy is not the photo byte for byte, or not as recorded"
+            try:
+                now_s = (os.stat(source), held_s.stat())
+                now_d = (os.stat(dest), held_d.stat())
+            except OSError as e:
+                return f"the photo or its copy cannot be looked at ({e})"
+            if (any(_release_identity(x) != _release_identity(s0) for x in now_s)
+                    or any(_release_identity(x) != _release_identity(d0) for x in now_d)):
+                return changed
+            if _interrupted(g) or _aborted(g):
+                return "the run was stopped"
+            if _same_file(source, dest) is not False:
+                return "whether the copy is the source itself cannot be told"
+            try:
+                held_s.delete()
+            except OSError as e:
+                return f"the source could not be deleted ({e})"
+            return None
+        finally:
+            held_s.close()
+    finally:
+        held_d.close()
 
 
 def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
