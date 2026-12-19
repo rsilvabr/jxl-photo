@@ -7748,6 +7748,67 @@ def _check_worth_starting(tiff_key, tiff_results, skip_proof, over_limit=None) -
                for r in tiff_results if r[1] == "skipped")
 
 
+def _release_mark_problem(tiff_key, tiff_results, by_final, use_staging, moved_finals,
+                          skip_proof):
+    """Why this run did not prove the JXLs of `tiff_key` (None: it did) --
+    the conditions of the release mark (_release_mark): every page settled,
+    every final JXL one this run planned and at its place (with staging: it
+    reached its folder), every skipped page proven by _skipped_archive_proof,
+    and the TIFF not changed since this run read it. Reads nothing but
+    `stat`."""
+    if not tiff_results or not all(_gate_page_settled(r) for r in tiff_results):
+        return "not every page of it was written by this run or proven"
+    key = os.path.normcase(tiff_key)
+    for r in sorted(tiff_results, key=lambda r: r[0][1]):
+        name = Path(r[2]).name
+        final = by_final.get(r[2])
+        if final is None:
+            return f"its JXL {name} is not one this run planned"
+        if _path_state(final) != _PATH_PRESENT:
+            return f"its JXL {name} is not at its place"
+        if r[1] == "skipped":
+            if not skip_proof.get((key, os.path.normcase(r[2])), False):
+                return (f"its existing JXL {name} was not proven to be of this photo as it "
+                        f"is now")
+        elif use_staging and os.path.normcase(str(final)) not in moved_finals:
+            return f"its JXL {name} did not reach its folder from staging"
+    if _source_changed_since_read(Path(tiff_key)):
+        return "the photo changed since this run read it"
+    return None
+
+
+def _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals, skip_proof):
+    """Round M1 (261219_move_original_plan_v2, section 4.2, step 4): in a run
+    that moves originals (_SEND_STATE["move"]), a TIFF the gate keeps ONLY
+    for being imperfect -- pages discarded, content its JXL does not keep,
+    the tag box, the metadata -- is marked releasable when this run proved
+    its JXLs (_release_mark_problem): _SEND_STATE["release"][key] = its size
+    and date, which _release_source compares again under the ledger's lock.
+    Else the reason goes to _SEND_STATE["unproven"] for the words. Called
+    right before the gate's `continue`: no verdict of the gate changes."""
+    if not _SEND_STATE.get("move"):
+        return
+    key = _common._np_key(tiff_key)
+    why = _release_mark_problem(tiff_key, tiff_results, by_final, use_staging,
+                                moved_finals, skip_proof)
+    if why is None:
+        try:
+            st = os.stat(tiff_key)
+        except OSError:
+            why = "the photo cannot be looked at"
+        else:
+            _SEND_STATE.setdefault("release", {})[key] = (st.st_size, st.st_mtime_ns)
+            return
+    _SEND_STATE.setdefault("unproven", {})[key] = why
+
+
+def _release_unproven(tiff_key, why):
+    """Round M1: why a TIFF the gate kept before the four marking places got
+    no release mark (_SEND_STATE["unproven"], the words of the release)."""
+    if _SEND_STATE.get("move"):
+        _SEND_STATE.setdefault("unproven", {})[_common._np_key(tiff_key)] = why
+
+
 def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, checks,
                             skip_proof=None, verify_errors=None, over_limit=None):
     """The gate's loop (_delete_sources): `checks` holds the pixel checks
@@ -7776,6 +7837,12 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                    else _master_limit_reasons(results_by_tiff, _skip_proof))
 
     for tiff_key, tiff_results in results_by_tiff.items():
+        if _SEND_STATE.get("move"):
+            # Round M1: every JXL this run planned for the TIFF; one at its
+            # place and not proven by this run keeps the source of a photo
+            # with no class A or B too (_release_source).
+            _SEND_STATE.setdefault("finals", {})[_common._np_key(tiff_key)] = sorted(
+                {str(r[2]) for r in tiff_results})
         if _interrupted():
             # #702 (review S2): no source is deleted after a Ctrl+C — the run
             # was asked to stop, so every source it has not deleted yet stays.
@@ -7805,12 +7872,17 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _imperfect = _only_skips and _common._np_has_class(
                 _G, tiff_key, (NP_PICTURE, NP_METADATA))
             _delete_stats["kept"] += 1
+            # Round M1 (the plan's 4.3, V4): with --move-originals the words
+            # say what would let the original move.
+            _moving = bool(_SEND_STATE.get("move"))
             if _only_skips:
                 logger.warning(
                     f"  KEEP source (up to date: this run does not delete sources whose "
                     f"output already exists) | {Path(tiff_key).name}"
-                    + (" | its JXL leaves something out (listed): the source stays with "
-                       "--delete-skipped too" if _imperfect else
+                    + ((" | its JXL leaves something out (listed): --delete-skipped lets "
+                        "--move-originals move it" if _moving else
+                        " | its JXL leaves something out (listed): the source stays with "
+                        "--delete-skipped too") if _imperfect else
                        " | pass --delete-skipped to delete sources that are already "
                        "archived"))
             else:
@@ -7819,6 +7891,10 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                          if _blocked_by_skip else "")
                 logger.warning(
                     f"  KEEP source (not all pages succeeded) | {Path(tiff_key).name}{_hint}")
+            _release_unproven(tiff_key, "this run does not delete sources whose JXL already "
+                              "existed: --delete-skipped lets --move-originals move it"
+                              if _only_skips else
+                              "not every page of it was written by this run or proven")
             if _imperfect:
                 pass                # its A/B entries already say "source kept"
             elif _blocked_by_skip:
@@ -7848,6 +7924,8 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 f"every page, then delete")
             _note_kept(tiff_key, NP_PICTURE, "pages were discarded (re-run with "
                        "--multipage-mode split to encode every page)")
+            _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
+                          _skip_proof)
             continue
         _held = _unarchived_content_sources.get(os.path.normcase(tiff_key))
         if _held:
@@ -7856,6 +7934,8 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 f"  KEEP source ({_held}, which its JXL does not keep as they "
                 f"are — deleting would lose them) | {Path(tiff_key).name}")
             _note_kept(tiff_key, None, _held)       # its entries: _record_unarchived
+            _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
+                          _skip_proof)
             continue
         if _origin_unread_of(tiff_key):
             # rc8 (Fable's W3): the master got no jxlphoto-origin, and only
@@ -7952,6 +8032,8 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP source ({_box_why}) | {Path(tiff_key).name}")
             _note_kept(tiff_key, NP_METADATA, _box_why)
+            _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
+                          _skip_proof)
             continue
 
         # Round 124 (D-5): what the masters carry of the TIFF's metadata --
@@ -7962,6 +8044,9 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _delete_stats["kept"] += 1
             logger.warning(f"  KEEP source ({_meta_why}) | {Path(tiff_key).name}")
             _note_kept(tiff_key, _metadata_gate_class(_meta_why), _meta_why)
+            if _metadata_gate_class(_meta_why) not in _common._NEVER_SEND:
+                _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
+                              _skip_proof)
             continue
 
         # MASTER_MAX_DISTANCE: above it a JXL is a smaller copy, not an archive
