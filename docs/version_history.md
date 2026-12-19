@@ -207,7 +207,8 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 **Released 2026-12-20**, the stable release after [v2.31.1](#v2311). It holds
 the eight development versions since v2.31.1 — [dev1](#v2312-dev1) to
 [dev8](#v2312-dev8), whose technical notes follow — and its code is dev8's,
-with the version number only. A command line, a preset or a manifest of
+with the version number and the address `setup` downloads ExifTool from
+(#1110). A command line, a preset or a manifest of
 v2.31.1 makes the same files: the same pixels and metadata, the same exit
 codes, the same sources deleted and kept. What is new is said, or done only
 when asked for. Against v2.31.1:
@@ -257,7 +258,7 @@ for the libjxl versions measured (#1018). A TIFF put by hand beside its JXL,
 byte for byte the photo the run converts, is left out instead of stopping
 the run with "Duplicate output destination".
 
-96 bugs fixed, #1014–#1109 (rounds 125–127, M1, M2 and dev8,
+97 bugs fixed, #1014–#1110 (rounds 125–127, M1, M2, dev8 and the setup's,
 [bug tracker](bug_tracking_since_v1.0.md)), most of them in the new options
 before they were published. What an existing command line does differently:
 [upgrading](upgrading.md#v2312-from-v2311-what-an-existing-command-line-does-differently).

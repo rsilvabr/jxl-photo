@@ -13700,7 +13700,11 @@ _SETUP_TESTED_TOOLS = {
     },
     "exiftool": {
         "version": "13.59",
-        "url": "https://sourceforge.net/projects/exiftool/files/exiftool-13.59_64.zip/download",
+        # exiftool.org and SourceForge keep only the newer releases: 13.59
+        # comes from the Internet Archive's copy of exiftool.org, the same
+        # file (its SHA-256 is checked) (#1110).
+        "url": "https://web.archive.org/web/20260529235244id_/"
+               "https://exiftool.org/exiftool-13.59_64.zip",
         "sha256": "44b512b25af500724ba579d0a53c8fc5851628b692dd5e5d94ae4a15c2cba9ec",
         "archive": "exiftool-13.59_64.zip",
     },

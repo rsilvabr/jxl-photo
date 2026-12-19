@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1110.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1111.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-setup — the setup's ExifTool download](#round-setup--the-setups-exiftool-download-2026-12-20) | 2026-12-20 | v2.31.2 | #1110 (1) |
 | [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published), v2.31.2 | #1104–#1109 (6) |
 | [Round-M2 — the minors of round M1, and the wizard asks copy or move](#round-m2--the-minors-of-round-m1-and-the-wizard-asks-copy-or-move-2026-12-19) | 2026-12-19 | v2.31.2-dev7 (not published), v2.31.2 | #1100–#1103 (4) |
 | [Round-M1 — move the original](#round-m1--move-the-original-2026-12-19) | 2026-12-19 | v2.31.2-dev6 (not published), v2.31.2 | #1099 (1) |
@@ -147,6 +148,15 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-setup — the setup's ExifTool download (2026-12-20)
+
+Found while v2.31.2 was packaged for Windows. Pinned by
+`tests/test_setup_tools.py::test_tested_versions_match_the_exe_and_install_md`.
+
+| # | Bug | Script | Status |
+|---|---|---|---|
+| 1110 | `jxl_photo.py setup`, `[d]` for ExifTool: SourceForge no longer serves 13.59, the tested version (it keeps only the newer ones): `Could not reach ... (HTTP Error 404: Not Found): nothing was downloaded`. The download now comes from the Internet Archive's copy of exiftool.org, the same file with the same SHA-256. v2.31.1 has the old address too: install ExifTool by hand there. | jxl_photo.py | Fixed |
 
 ## Round-dev8 — the minors of round M2's check, before v2.31.2 (2026-12-20)
 
