@@ -192,6 +192,7 @@ py jxl_recompressor.py "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run   #
 | [docs/guide_jpeg_archive.md](docs/guide_jpeg_archive.md) | Keep JPEGs as JXL, and get the same JPEG back |
 | [docs/guide_copies.md](docs/guide_copies.md) | Lighter JXLs, JPEGs and PNGs made from the masters |
 | [docs/guide_delete_safely.md](docs/guide_delete_safely.md) | What is proven before a delete, and what is never deleted |
+| [docs/guide_complete_destination.md](docs/guide_complete_destination.md) | A photo that does not become a perfect JXL: named, and its original copied (or moved) beside its JXL |
 | [docs/README_manifest.md](docs/README_manifest.md) | Folder lists (manifests): every column, recipes |
 | [docs/automation.md](docs/automation.md) | Presets without the menu, Task Scheduler, exit codes, logs, serve mode |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Viewers, colours, refused or kept files, messages |

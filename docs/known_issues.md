@@ -42,7 +42,7 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
-### An encode record that names a distance cjxl could not encode — before v2.31.2-dev1 (#1018)
+### An encode record that names a distance cjxl could not encode — before v2.31.2 (#1018)
 
 **What:** cjxl 0.12 and newer encode every lossy distance below 0.05 as
 0.05 (the run said so: `--distance 0.01 behaves exactly like 0.05`), but the
@@ -64,11 +64,10 @@ the floor of the cjxl it runs, an existing derivative is not made again for
 it, and `MASTER_MAX_DISTANCE` judges it as the distance that cjxl encodes it
 at: an old `d=0.01` record and a new `d=0.05` one of the same encode get the
 same answer (under a limit below 0.05 with libjxl 0.12 or newer, both TIFFs
-are kept; v2.31.2-dev1's first build still read the old one as 0.01 and
-deleted its TIFF). The entry stays as it is: a later encode appends its own
+are kept). The entry stays as it is: a later encode appends its own
 entry and never rewrites an older one. A cjxl whose version cannot be read
 gets no guessed floor in the record: the distance asked is written.
-Since v2.31.2-dev2 the floor is known only for the libjxl versions measured
+Since v2.31.2 the floor is known only for the libjxl versions measured
 (0.11: 0.01; 0.12 and 0.13: 0.05); any other version records the distance
 asked too, and a record is judged at the floor of the libjxl its History
 entry names, at the cautious 0.05 when it names none (written while the

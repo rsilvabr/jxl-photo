@@ -11,175 +11,66 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
-## v2.31.2-dev7 (a development version, not published): what an existing command line does differently
+## v2.31.2 (from v2.31.1): what an existing command line does differently
 
-- **Nothing, without `--move-originals`.** A command line, a preset or a
-  wizard job of today keeps copying originals; its exit codes and
-  `--summary-json` keys are those of before. A preset saved before has no
-  `advanced.move_originals` key and copies. One small thing changes for
-  every run: an old temp file of a copy cut short (`<id>_<name>.tmp`, more
-  than an hour old) in a folder whose record names that original is now
-  removed by a run that writes into that folder or leaves the recorded copy
-  out (it stayed before once the photo was gone).
-- **The wizard asks copy or move**: with `[D]` in a TIFF job, once
-  *Imperfect photos* sends, `[c]` copy (the default) or `[m]` move. Typed in
-  the expert flags, `--move-originals` is refused and points to that row.
-- **A run that moves** now checks the pixels of the JXL of each photo it may
-  move (it needs djxl, as a deleting run with the round-trip check does), and
-  holds the photo and its copy during the last compare: a photo or copy
-  another program holds open for writing keeps the source. A photo whose
-  pixel check failed is copied, never moved. In such a run the lines of a
-  photo that moves are INFO (`KEEP source until its original is moved`), the
-  block at the end lists it under `..., original moved (N)`, and the log
-  says `Sources MOVED: N` after the originals line. A script that counts
-  WARNING lines, or reads the block's headings, sees fewer of them in a
-  moving run.
+Nothing to do for most libraries. A command line, a preset or a manifest of
+v2.31.1 makes the same files: the same pixels and metadata, the same exit
+codes, the same sources deleted and kept. What it may do differently:
 
-## v2.31.2-dev6 (a development version, not published): what an existing command line does differently
-
-- **Nothing, without the new option.** A command line or a preset of today
-  keeps copying originals; its exit codes and `--summary-json` keys are
-  those of before.
-- **`--move-originals`** (the TIFF encoder, in a run with `--delete-source`
-  and a class sent) deletes the source of an original once its copy is in
-  the JXL's folder, compared byte for byte and recorded. The moved original
-  then lives in the JXL's folder only: its backup is that folder's backup.
-  A moved original edited where it is does not get its JXL made again, and a
-  photo exported again to the source's place is converted but not sent while
-  the older original is there. [Copied or moved](guide_complete_destination.md#copied-or-moved).
-- **Two runs at once over one JXL folder**: the removal of an earlier copy
-  whose photo now has a perfect JXL waits for the record's lock (30 s at
-  most, then the copy stays with a WARNING).
-
-## v2.31.2-dev5 (a development version, not published): what an existing command line does differently
-
-- **`--run-preset` exits 2 when it refuses a preset before anything was
-  started**: options that cannot run together (`on_imperfect: complete`
-  with the overwrite guard off, for one), a preset that deletes or replaces
-  in place, its folder or its manifest gone, a corrupt preset, a manifest
-  the wizard refuses before its first row. It was exit 1, the code of a run
-  that finished with errors; 2 already meant "no preset has that name". A
-  run that started and failed, or a script that stopped with its own exit 2,
-  still ends in 1. A batch file that treats 1 and 2 alike needs no change.
-- **A one-file run, or a `--serve` job, on a file `jxlphoto_sent_originals.txt`
-  names** still writes nothing and exits 0, but now says so: a WARNING
-  (`it is the one file this run was given: no output is written for it, on
-  purpose (not a failure)`) and an entry in the run's list, in
-  `--summary-json` and in the serve answer's `not_perfect` (class
-  `safety_gate`, *what was done* `left out of the run`). It said nothing
-  (an INFO line at most), and photo-backup counted a failed conversion.
-- **The WARNING for a copy whose photo is there** says the photo `is the
-  photo the run converts` only when this run takes the photo; otherwise
-  `is still there`.
-
-## v2.31.2-dev4 (a development version, not published): what an existing command line does differently
-
-- **A file `jxlphoto_sent_originals.txt` names is never a photo of a run
-  while its photo is there**, in every job and layout of the tree (another
-  JXL folder name, mode 2 into one folder, modes 3, 5 and 8, a run over the
-  JXL folder alone, the photo's folder excluded), whatever its bytes. Such
-  runs stopped with "Duplicate output destination" (exit 2), refused with
-  `--overwrite` or a delete (exit 1), or converted the copy into a folder
-  inside the JXL folder; now they leave it out and end in 0. Once its photo
-  is gone, it is left out while a file is at the output the run plans for
-  it, and is the photo when nothing is there (converted; the next run then
-  leaves it out beside its new JXL).
-- **Decided from the file system alone**: no copy or photo is read whole to
-  decide, at any run (a `complete` run read each copied TIFF four times and
-  its photo three). An untouched copy (the size recorded, its photo's date,
-  2 s apart at most) gets an INFO line; any other a WARNING that says its
-  size or date differ from the record, and one advice: **give it another
-  name** to have it treated as a photo. No line says which bytes a JXL was
-  made from, nor to delete, move out or keep anything.
-- **A known limit:** a copy whose photo was deleted is not converted again
-  by `--overwrite`; give it another name to convert it again.
-- **What a decision by size and date cannot see** (words only: nothing is
-  sent, converted, overwritten or deleted differently). An edit of a copy
-  that keeps its size and its date (2 s apart at most) gets the INFO of an
-  untouched copy, not the WARNING, and is not listed. Another version of
-  the photo, of the same size and saved within 2 s of the copy's date, is
-  `ORIGINAL ALREADY THERE` though the copy is the earlier version. A library
-  copied by a tool that does not keep file dates makes every untouched copy
-  WARN at every run, and a `complete` run reads it and its photo whole;
-  copy the library again with its dates kept, or give a copy its photo's
-  date once a `complete` run said `ORIGINAL ALREADY THERE` for it
-  (`--restamp-moved` does not change a file's date). [The next
-  runs](guide_complete_destination.md#the-next-runs).
-- **The one change for a run that does not ask for `--on-imperfect`:** a
-  file no record names, in the folder of its own JXL, byte for byte the
-  same as the one other source of the run that maps to that JXL (a TIFF put
-  by hand beside its JXL, or a copy whose record was lost), is left out
-  with an INFO line, where v2.31.2-dev2 stopped with "Duplicate output
-  destination". Every other shape stops as before. The wizard's plan
-  compares sizes there: a same-size file of other bytes is left out by the
-  plan and stops the run.
-
-## v2.31.2-dev3 (a development version, not published): what an existing command line does differently
-
-- **Nothing, unless you ask for it.** The new `--on-imperfect complete|all`
-  (default `list`) COPIES the original of a photo that did not become a
-  perfect JXL into the JXL's folder ([the complete
-  destination](guide_complete_destination.md)). It never moves one: the
-  photo's own file stays where it is, in a run with `--delete-source` too
-  (the delete gate never deletes the source of an imperfect JXL).
-- **New files in a JXL folder** where an original was copied:
-  `jxlphoto_sent_originals.txt`, the record of the originals this toolkit
-  copied there (one line each, with its size and MD5), and, for an instant
-  while a run writes it, `jxlphoto_sent_originals.txt.lock`.
-- **A copy recorded there that is still the same bytes as its photo** is not
-  a source of its own in the encoder and the transcoder: a run leaves it out
-  with an INFO line instead of stopping with "Duplicate output destination"
-  (modes 2, 5, 6, 7). Only a recorded copy counts: a copy you made yourself
-  still stops the run, as before.
-- **WARNINGs of later runs** about such a copy, which is never converted,
-  overwritten nor removed, each also listed in that folder's
-  `jxlphoto_not_perfect.txt`: their words and their advice were replaced in
-  v2.31.2-dev4 (above).
-- **The decoder and the transcoder's decode never write over a recorded
-  original**, with `--overwrite`, `--no-overwrite-guard` and
-  `--force-convert` too: the file is kept and the run says so. A file no
-  record names is judged as before.
-- **A deleting run without `--delete-skipped`** copies the original of an
-  up-to-date photo whose JXL leaves something out (copying deletes
-  nothing), and says `ORIGINAL ALREADY THERE` for one already copied; its
-  KEEP line for such a photo says `up to date`.
-- **`not_verified`** now also lists an up-to-date JXL whose box runs past
-  the end of the file, an empty file or one that is not a JXL.
-
-## v2.31.2-dev2 (a development version, not published): what an existing command line does differently
-
-- **A lossy JPEG or PNG → JXL with the transcoder** checks the JXL's pixels
-  in every run, not only with `--delete-source`: a JXL below its PSNR floor
-  is now an `ERROR` (exit 1) without a delete too, kept as
-  `<name>_jxlphoto-error.jxl` and converted again by the next run. A
-  conversion at a high `--distance` may meet this, depending on the picture: on
-  70 real JPEGs, none at `--distance` 1, 3 or 6, two at 10 (24.7 and 20.1 dB).
-- **New lines at the end of a run** (`Not a perfect JXL (N):`, WARNING), a
-  new key `not_perfect` in `--summary-json` and in a serve answer, and a new
-  file `jxlphoto_not_perfect.txt` in a destination folder that has imperfect
-  outputs. The old keys and counts are unchanged, but one: a `--sync
-  --delete-source --delete-skipped` run over a master whose encode left out
-  an EXIF tag (marked `jxlphoto-leftout:metadata:exif-...`) no longer counts
-  it in `metadata_unexpected` (it is "left out", the truer count; the TIFF is
-  kept either way), and such a run says `Not carried` for it.
-- **A `MASTER_MAX_DISTANCE` set below 0.05 with a libjxl other than 0.11,
-  0.12 or 0.13**: the record keeps the distance asked and the TIFF is kept as
-  at 0.05. The default (0.1) is not concerned.
-
-## v2.31.2-dev1 (a development version, not published): what an existing command line does differently
-
+- **Every photo that did not become a perfect JXL is named**: a block
+  `Not a perfect JXL (N):` at the end of the run (WARNING lines), a key
+  `not_perfect` in `--summary-json` and in a `--serve` answer, and a file
+  `jxlphoto_not_perfect.txt` in a destination folder that has such a photo
+  (an error, a source kept, a JXL that leaves something out). That file
+  holds the full path of each source, so it goes with the folder if you
+  share the folder; it can be deleted at any time (no run reads it to
+  decide anything, and the next run writes it again).
+- **`--run-preset` exits 2 when it refuses a preset before anything
+  starts**: options that cannot run together, a preset that deletes or
+  replaces in place, its folder or its manifest gone, a corrupt preset. It
+  was 1, the code of a run that finished with errors; 2 already meant "no
+  preset has that name". A batch file that treats 1 and 2 alike needs no
+  change.
 - **`--strip` with `--delete-source` is refused** (exit 2, nothing touched),
   in the encoder, the wizard, a manifest, a preset and `--serve`; so is
   `STRIP_METADATA = True` with a delete. Such a JXL holds none of the TIFF's
   EXIF, XMP, IPTC or GPS: run the delete without `--strip`.
-- **A `MASTER_MAX_DISTANCE` set below 0.05** (with libjxl 0.12 or newer):
-  a TIFF encoded at a distance below 0.05 is encoded at 0.05, its record
-  says so, and the TIFF is kept like any TIFF above the limit; so is the
-  TIFF of an existing master whose record names such a distance
-  (`d=0.01`: the same encode). With such a cjxl only `--distance 0`
-  (lossless) meets the limit, and the KEEP lines say so: to delete those
-  TIFFs, encode at 0 or raise `MASTER_MAX_DISTANCE` to 0.05. The default
-  (0.1) is not concerned.
+- **A lossy JPEG or PNG → JXL with the transcoder checks the JXL's pixels in
+  every run**, not only with `--delete-source`: a JXL below its PSNR floor
+  is an `ERROR` (exit 1), kept as `<name>_jxlphoto-error.jxl` and converted
+  again by the next run. On 70 real JPEGs none failed at `--distance` 1, 3
+  or 6, two did at 10. Such a run is slower: one more decode per file (a
+  third longer on a run of 11 JPEGs).
+- **A `MASTER_MAX_DISTANCE` set below 0.05** (the default, 0.1, is not
+  concerned): with libjxl 0.12 or 0.13 a TIFF encoded below 0.05 is encoded
+  at 0.05 and its record says `d=0.05`; with a libjxl the toolkit has not
+  measured (not 0.11 to 0.13) the record keeps the distance asked. Either
+  way the TIFF is kept like any TIFF above the limit, and so is the TIFF of
+  an existing master whose record names such a distance. With such a cjxl
+  only `--distance 0` meets the limit, and the KEEP lines say so: to delete
+  those TIFFs, encode at 0 or raise `MASTER_MAX_DISTANCE` to 0.05.
+- **A TIFF put by hand beside its JXL**, in the JXL's folder, byte for byte
+  the photo the run converts, is left out with an INFO line; v2.31.1 stopped
+  with "Duplicate output destination". Every other shape stops as before.
+- **Words**: some KEEP lines say more (`up to date`, what the JXL leaves
+  out), and one count moves: a `--sync --delete-source --delete-skipped` run
+  over a master whose encode left out an EXIF tag counts it as left out, no
+  longer in `metadata_unexpected` (the TIFF is kept either way).
+- **New, only when you ask for it**: `--on-imperfect complete` or `all` (the
+  wizard's *Imperfect photos* row) copies the original of an imperfect photo
+  into its JXL's folder; `--move-originals` (the TIFF encoder, with
+  `--delete-source`; the row's `[m]`) moves it: copied, compared byte for
+  byte, its JXL's pixels checked, then the source deleted. Such a run writes
+  `jxlphoto_sent_originals.txt` (and, for an instant,
+  `jxlphoto_sent_originals.txt.lock`) in that folder: that record must stay
+  with the folder. Sending originals needs the overwrite guard on: with the
+  guard off `complete` and `all` are refused (exit 2, nothing started).
+  [The complete destination](guide_complete_destination.md).
+- **Files earlier versions wrote**: a lossy JXL written at a distance from
+  0.01 to 0.049 by a version that ran libjxl 0.12 or newer names that
+  distance in its record, but its pixels are those of 0.05. Only the record
+  is wrong, and the toolkit reads it right: nothing to do
+  ([known issues](known_issues.md), #1018).
 
 ---
 

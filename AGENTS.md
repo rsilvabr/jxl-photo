@@ -584,7 +584,7 @@
 The sibling repo `photo-backup` (since its v0.14.0-rc2; JPEG since rc3) runs
 jxl-photo to keep a TIFF or a JPEG as JXL in a backup and to make it again on
 restore, and it reads the marks this repo writes. What it needs is written
-down, item by item (JP-1 to JP-24), in `../photo-backup/docs/jxlphoto_contract.md`
+down, item by item (JP-1 to JP-26), in `../photo-backup/docs/jxlphoto_contract.md`
 (仕様書). In short:
 - `jxl_photo.py encode --version` prints `jxl-photo X.Y.Z` (JP-1); a backup
   refuses a version older than photo-backup's `JXLPHOTO_MIN_VERSION`

@@ -738,14 +738,14 @@ MASTER_MAX_DISTANCE = 0.1
 # settings overlay, and there is no flag for it — it is chosen here.
 
 ON_IMPERFECT = "list"
-# What to do with a TIFF that does not become a perfect JXL (round 127,
-# 2.31.2-dev3; --on-imperfect sets it for one run). "list" names it (the end of
+# What to do with a TIFF that does not become a perfect JXL (since v2.31.2;
+# --on-imperfect sets it for one run). "list" names it (the end of
 # the run, --summary-json, jxlphoto_not_perfect.txt). "complete" also sends
 # the ORIGINAL TIFF into the JXL's folder (same name) when part of the picture
 # is left out or there is no JXL; "all" also when only metadata is left out.
 # Sent = COPIED: the TIFF itself stays where it is, also in a run that deletes
 # (its gate never deletes an imperfect photo's TIFF), unless that run also
-# asks --move-originals (round M1; the wizard's [m], round M2): then the TIFF
+# asks --move-originals (the wizard's [m]): then the TIFF
 # is deleted once its copy is checked. The per-class flags --on-left-out /
 # --on-content-out / --on-failed refine it.
 # docs/guide_complete_destination.md. Not in the settings overlay: chosen here

@@ -697,8 +697,8 @@ OVERWRITE_GUARD = True
 # folders and the overwrite guard".
 
 ON_IMPERFECT = "list"
-# What to do with a JPEG or PNG that does not become a perfect JXL (round 127,
-# 2.31.2-dev3; --on-imperfect sets it for one run). "list" names it (the end of
+# What to do with a JPEG or PNG that does not become a perfect JXL (since
+# v2.31.2; --on-imperfect sets it for one run). "list" names it (the end of
 # the run, --summary-json, jxlphoto_not_perfect.txt). "complete" also sends
 # the ORIGINAL into the JXL's folder (same name) when part of the picture is
 # left out (an HDR gain map, a Motion Photo) or there is no JXL; "all" also
