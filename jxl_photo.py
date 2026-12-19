@@ -4422,6 +4422,9 @@ NOT_OFFERED: Dict[str, str] = {
     "jxl_jpeg_transcoder:--on-left-out": "per-class refinement of --on-imperfect (expert flags)",
     "jxl_jpeg_transcoder:--on-content-out": "per-class refinement of --on-imperfect (expert flags)",
     "jxl_jpeg_transcoder:--on-failed": "per-class refinement of --on-imperfect (expert flags)",
+    # Round M1: refused in the expert flags (_expert_flags_problem) until
+    # round M2 asks it on the review's "Imperfect photos" row.
+    "jxl_tiff_encoder:--move-originals": "round M2 asks it (refused in the expert flags)",
     "jxl_tiff_encoder:--icc-cache-dir": "Phase 4 (machine setting)",
     "jxl_tiff_encoder:--embed-thumbnail": "deprecated",
     "jxl_jpeg_transcoder:--ram": "no effect: accepted for compatibility (the transcoder picks memory or a temp file itself)",
