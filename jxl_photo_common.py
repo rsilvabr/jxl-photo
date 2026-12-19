@@ -4706,6 +4706,14 @@ def _log_sending(g) -> None:
     if not classes:
         return
     titles = [_NP_CLASSES[c][0] for c in _NP_CLASSES if c in classes]
+    if st.get("move"):
+        # Round M1 (the plan's 4.3): the truth of a run that moves.
+        g.logger.info(f"Imperfect photos: --on-imperfect {st.get('choice')} "
+                      f"--move-originals -- the original is MOVED into its JXL's folder "
+                      f"(same name) when: {'; '.join(titles)}: copied, compared byte for "
+                      f"byte and recorded, then its source is deleted. Never over a file, "
+                      f"never for a safety rule, a policy or a failure of the environment.")
+        return
     g.logger.info(f"Imperfect photos: --on-imperfect {st.get('choice')} -- the original is "
                   f"COPIED into its JXL's folder (same name) when: {'; '.join(titles)}; "
                   f"its source is never deleted. Never over a file, never for a safety "
@@ -5298,6 +5306,8 @@ def _send_originals(g, entries, dry_run=False) -> dict:
         return {}
     st = _script_get(g, "_SEND_STATE")
     counts = st.setdefault("counts", {k: 0 for k in _SEND_STATUSES})
+    moving = _moving(g)
+    marks = dict(st.get("release") or {})
     with _NOT_PERFECT_LOCK:
         handled = dict(g._NOT_PERFECT_HANDLED)
         names = dict(st.get("sources") or {})
@@ -5321,11 +5331,37 @@ def _send_originals(g, entries, dry_run=False) -> dict:
             continue
         if status != "in_place":
             counts[status] = counts.get(status, 0) + 1
+        # Round M1: with --move-originals, the source of an original now at
+        # its place goes (_release_source); the words say which.
+        moved, kept = False, None
+        if moving and status in ("copied", "there", "would"):
+            dest = _sent_place(source, output)
+            if dry_run:
+                words = (f"would move the original to {dest.parent} (copied, checked, then "
+                         f"the source deleted)" if status == "would" else
+                         f"{words}; its source would be deleted once checked "
+                         f"(--move-originals)")
+            else:
+                kept = _release_source(g, source, dest, cls, marks.get(key), output)
+                if kept is None:
+                    moved = True
+                    counts["moved"] = counts.get("moved", 0) + 1
+                    words = (f"original moved to {dest.parent} (copied, checked, then the "
+                             f"source deleted)")
+                else:
+                    words = f"{words}; source kept: {kept}"
         for e in group:
             act = e.get("action") or ""
+            if moved:
+                # "source kept" (a delete gate's word) is no longer true.
+                act = re.sub(r"^source kept(?:, |; |$)", "", act)
             e["action"] = (act + "; " if act else "") + words
         name = Path(str(source)).name
-        if status in ("copied", "there"):
+        if moved:
+            g.logger.info(f"ORIGINAL MOVED | {name} | {words}")
+        elif kept is not None:
+            g.logger.warning(f"ORIGINAL COPIED, SOURCE KEPT | {name} | {words}")
+        elif status in ("copied", "there"):
             g.logger.info(f"ORIGINAL {status.upper() if status != 'there' else 'ALREADY THERE'}"
                           f" | {name} | {words}")
         elif status == "would":
@@ -5337,15 +5373,22 @@ def _send_originals(g, entries, dry_run=False) -> dict:
     _drop_redundant_copies(g, None, dry_run=dry_run, entries=entries)
     said = {k: counts.get(k, 0) for k in _SEND_STATUSES}
     if counts.get("would"):
-        g.logger.info(f"Dry run: {counts['would']} original(s) would be sent to their "
-                      f"destination folder (each named above)")
+        g.logger.info(f"Dry run: {counts['would']} original(s) would be "
+                      f"{'moved' if moving else 'sent'} to their destination folder (each "
+                      f"named above)")
     if any(said.values()):
         g.logger.info(
             f"Originals sent to the destination: {said['copied']} copied, {said['there']} "
             f"already there, {said['not_sent']} not sent"
             + (f"; {said['removed']} earlier copies removed (their photo now has a perfect "
-               f"JXL)" if said["removed"] else ""))
+               f"JXL)" if said["removed"] else "")
+            + (f"; {counts.get('moved', 0)} moved (their source deleted)"
+               if moving and not dry_run else ""))
     out = {"originals_" + k: v for k, v in said.items()}
+    if moving:
+        # Round M1: only in a run with --move-originals (without it the keys
+        # are those of before).
+        out["originals_moved"] = counts.get("moved", 0)
     if dry_run:
         out["originals_would"] = counts.get("would", 0)
     return out
@@ -5420,6 +5463,138 @@ def _recorded_twin(source, dest) -> bool:
     except OSError:
         return False
     return _untouched_copy(dest, source, e["size"])
+
+
+# === Moving the original (round M1, 261219_move_original_plan_v2) ===
+#
+# The owner's answers of 2026-12-19: in a run that deletes and asks
+# --move-originals (the encoder only), once the original is at its place in
+# the JXL's folder, compared and recorded (_send_original, status "copied" or
+# "there"), its source is deleted: copy, check, delete. Never a rename, no
+# write to the JXL nor to the ledger (its "copied" line is what makes R1 and
+# R2 hold for the copy at every later run), no new verdict, no change to a
+# finder: every interruption leaves a state of round 127R's table (1: the
+# source and its copy; 5 or 6: the copy alone, beside its JXL or not).
+
+def _moving(g) -> bool:
+    """Does this run move the originals it sends (--move-originals)?"""
+    return bool((_script_get(g, "_SEND_STATE") or {}).get("move"))
+
+
+def _release_ledger_problem(source, dest):
+    """Why the ledger of `dest`'s folder does not name `dest` as the copy
+    sent from `source` ("copied", that source), or None; and the line."""
+    e = _ledger_read(Path(str(dest)).parent).get(os.path.normcase(Path(str(dest)).name))
+    if e is None or e.get("how") != "copied" or not e.get("source"):
+        return (f"{SENT_LEDGER_FILE} does not record {Path(str(dest)).name} as an original "
+                f"this toolkit copied there"), None
+    if _np_key(e["source"]) != _np_key(source):
+        return (f"{SENT_LEDGER_FILE} records {Path(str(dest)).name} as sent from another "
+                f"path ({e['source']})"), None
+    return None, e
+
+
+def _release_source(g, source, dest, cls, mark, output=None):
+    """Round M1 (the plan's 4.2): delete `source` now that its original is
+    at `dest`. None when the source was deleted, else the words of why it
+    stays (nothing is deleted then). Never on `stat` alone: the source and
+    the copy are read whole at that moment, under the ledger's lock, and
+    compared with each other and with the ledger's line. In this order:
+    1. a stop asked (Ctrl+C, an abort) keeps it;
+    2. a class that is never sent (_NEVER_SEND) keeps it -- the "already
+       there" shortcut of _send_decide answers before that question;
+    3. a source changed since this run read it;
+    4. a photo with class A or B, or with a JXL at one of its outputs, needs
+       the encoder's mark (`mark`: this run's delete gate proved its JXLs,
+       _release_mark) -- else "its JXL was not proven" (V4, V9, V10);
+    5. a photo of class A or B needs its main JXL (`output`) at its place,
+       so the copy is left out once its source is gone (R2) (V16);
+    6. the source and the copy must be two files (_same_file is False);
+    7. the ledger names `dest` as copied from `source` (V13, V14);
+    8. the copy is flushed to the disk (V11);
+    9. under the ledger's lock (another run's R4 takes it too): the stat of
+       both, the source against the mark, the size and MD5 of both against
+       the ledger line, their stat again, the stop again, the one-file
+       question again, then the unlink."""
+    source, dest = Path(str(source)), Path(str(dest))
+    st = _script_get(g, "_SEND_STATE") or {}
+    key = _np_key(source)
+    if _interrupted(g) or _aborted(g):
+        return "the run was stopped"
+    never = cls & _NEVER_SEND
+    if never:
+        c = sorted(never, key=list(_NP_CLASSES).index)[0]
+        return f"{_NP_CLASSES[c][0]}: {_NP_CLASSES[c][2]}"
+    if _source_changed_since_read(g, source):
+        return "the photo changed since this run read it"
+    imperfect_jxl = bool(cls & {NP_PICTURE, NP_METADATA})
+    finals = list((st.get("finals") or {}).get(key) or ())
+    if output and str(output) not in finals:
+        finals.append(str(output))
+    jxl_there = [f for f in finals if _path_state(f) != PATH_ABSENT]
+    if (imperfect_jxl or jxl_there) and mark is None:
+        why = (st.get("unproven") or {}).get(key)
+        return ("its JXL was not proven by this run's delete checks"
+                + (f" ({why})" if why else ""))
+    if imperfect_jxl and (not output or _path_state(output) != PATH_PRESENT):
+        name = Path(str(output)).name if output else "of its main name"
+        return (f"its JXL {name} is not at its place: without it, the copy would be taken "
+                f"for the photo")
+    same = _same_file(source, dest)
+    if same is not False:
+        return ("the copy is the source itself" if same else
+                "whether the copy is the source itself cannot be told")
+    why, _line = _release_ledger_problem(source, dest)
+    if why:
+        return why
+    if not _flush_to_disk(g, dest):
+        return "the copy could not be flushed to the disk (read-only or in use?)"
+    try:
+        lock = _ledger_locked(dest.parent)
+        lock.__enter__()
+    except OSError as e:
+        return f"the lock of {SENT_LEDGER_FILE} could not be taken ({e})"
+    try:
+        return _release_locked(g, source, dest, mark)
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _release_locked(g, source, dest, mark):
+    """Step 9 of _release_source, the caller holding the ledger's lock."""
+    why, line = _release_ledger_problem(source, dest)
+    if why:
+        return why
+    try:
+        s0, d0 = os.stat(source), os.stat(dest)
+    except OSError as e:
+        return f"the photo or its copy cannot be looked at ({e})"
+    if mark is not None and (s0.st_size, s0.st_mtime_ns) != tuple(mark):
+        return "the photo changed since this run's delete checks"
+    if not s0.st_size == d0.st_size == line["size"]:
+        return "the copy is not the photo byte for byte, or not as recorded (the sizes differ)"
+    try:
+        md5_s, md5_d = md5_of_file(source), md5_of_file(dest)
+    except OSError as e:
+        return f"the photo or its copy cannot be read ({e})"
+    if not md5_s == md5_d == line["md5"]:
+        return "the copy is not the photo byte for byte, or not as recorded"
+    try:
+        s1, d1 = os.stat(source), os.stat(dest)
+    except OSError as e:
+        return f"the photo or its copy cannot be looked at ({e})"
+    if ((s1.st_size, s1.st_mtime_ns) != (s0.st_size, s0.st_mtime_ns)
+            or (d1.st_size, d1.st_mtime_ns) != (d0.st_size, d0.st_mtime_ns)):
+        return "the photo or its copy changed while they were compared"
+    if _interrupted(g) or _aborted(g):
+        return "the run was stopped"
+    if _same_file(source, dest) is not False:
+        return "whether the copy is the source itself cannot be told"
+    try:
+        os.unlink(str(source))
+    except OSError as e:
+        return f"the source could not be deleted ({e})"
+    return None
 
 
 def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
