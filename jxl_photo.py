@@ -393,6 +393,11 @@ def _expert_flags_problem(origin: str, dest: str, flags: Optional[str]) -> Optio
     if getattr(_ns, "serve", False):
         return ("--serve is for a program that sends the script its files one by one "
                 "(photo-backup), not for a run of the wizard")
+    if getattr(_ns, "move_originals", False):
+        # Round M1: the wizard's screens say "always COPIED"; until the wizard
+        # asks the question itself, a run that moves is a command line's.
+        return ("--move-originals is not offered by the wizard yet: run "
+                "jxl_tiff_encoder.py from a command line to move originals")
     # A-071: a maintenance mode (menus 5-8) has its own screen, with its own
     # dry run first; typed here it ran with every gate of a conversion and
     # stayed in the preset.
