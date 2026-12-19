@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104) |
 | [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too; the words say what moved; the wizard asks copy or move for the originals of imperfect photos (#1100–#1103) |
 | [v2.31.2-dev6](#v2312-dev6) | 2026-12-19 | Development version, not published (tag only). `--move-originals`: in a run that deletes, the original of an imperfect photo is copied into its JXL's folder, compared byte for byte, and then its source is deleted (#1099) |
 | [v2.31.2-dev5](#v2312-dev5) | 2026-12-19 | Development version, not published (tag only). A one-file run or a serve job on a recorded original says it was left out on purpose; `--run-preset` exits 2 for a preset it refuses before anything starts; the words of a recorded copy, and what a decision by size and date cannot see (#1095–#1098) |
@@ -199,6 +200,21 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.2-dev8
+
+**Not published: a development version** (2026-12-20), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.2-dev8` in
+its `xmpMM:History`. The last pass before v2.31.2: the minors of round M2's
+check and three small items of the release review.
+
+- `--move-originals`: the source is deleted through its held handle with
+  POSIX semantics (`FileDispositionInfoEx`): its name goes at once, even
+  while another program reads the photo sharing its delete (a viewer, the
+  Explorer's thumbnails, an antivirus). It stayed "delete pending" until that
+  program closed it, and a run in between could not read it (`UNREADABLE`,
+  exit 1). Where the volume has no POSIX delete the old call is made, and a
+  read-only photo is still kept (#1104).
 
 ## v2.31.2-dev7
 

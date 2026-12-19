@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1104.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1105.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published) | #1104 (1) |
 | [Round-M2 — the minors of round M1, and the wizard asks copy or move](#round-m2--the-minors-of-round-m1-and-the-wizard-asks-copy-or-move-2026-12-19) | 2026-12-19 | v2.31.2-dev7 (not published) | #1100–#1103 (4) |
 | [Round-M1 — move the original](#round-m1--move-the-original-2026-12-19) | 2026-12-19 | v2.31.2-dev6 (not published) | #1099 (1) |
 | [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3, v2.31.2-dev4, v2.31.2-dev5 (not published) | #1043–#1098 (56) |
@@ -146,6 +147,19 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-dev8 — the minors of round M2's check, before v2.31.2 (2026-12-20)
+
+The last pass before v2.31.2: the seven minors of round M2's check
+(`AI_tools/jxl-photo/261219_move_M2_checker_report.md`, N1–N7; N3 is the
+real-photo battery's, no number) and three small items of the release
+review (`AI_tools/jxl-photo/261220_v2312_release_review.md`). Pinned by
+`tests/test_dev8_minors.py`, whose tests that change behaviour fail on
+`becbba5`.
+
+| # | Bug | Script | Status |
+|---|---|---|---|
+| 1104 | A source `--move-originals` released was deleted through its held handle with the old disposition (`FileDispositionInfo`): while another program read the photo sharing its delete (a viewer, the Explorer's thumbnails, an antivirus), its name stayed "delete pending" until that program closed it, and a run in between failed on it (`UNREADABLE`, exit 1; a moving run also `REFUSING`). The delete now asks `FileDispositionInfoEx` with POSIX semantics, through the same handle and after the same compare: the name goes when the handle closes. Where the volume has no POSIX delete the old call is made; a read-only photo is still refused. Never released (N1 of round M2's check). | jxl_photo_common.py | Fixed |
 
 ## Round-M2 — the minors of round M1, and the wizard asks copy or move (2026-12-19)
 

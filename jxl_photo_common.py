@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.2-dev7"
+TOOLKIT_VERSION = "2.31.2-dev8"
 
 
 class Script:
@@ -3192,6 +3192,19 @@ class _HeldFile(os.PathLike):
     _GENERIC_READ, _DELETE, _SHARE_READ = 0x80000000, 0x00010000, 0x1
     _OPEN_EXISTING, _SEQUENTIAL = 3, 0x08000000
     _FILE_DISPOSITION_INFO = 4
+    # Round dev8 (N1 of the M2 check): FileDispositionInfoEx with
+    # FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS:
+    # the name goes when this handle closes, even while another program
+    # holds the file open sharing delete (a viewer, the shell, an antivirus);
+    # with the old class the name stayed "delete pending" until that program
+    # closed it. No IGNORE_READONLY: a read-only photo is still refused.
+    _FILE_DISPOSITION_INFO_EX = 21
+    _DISPOSITION_DELETE_POSIX = 0x1 | 0x2
+    # The answers of a volume or a Windows that has no POSIX delete
+    # (FAT/exFAT, some network shares, Windows 10 before 1709): the old
+    # class is asked instead. ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED,
+    # ERROR_INVALID_PARAMETER, ERROR_INVALID_LEVEL.
+    _NO_POSIX_DELETE = (1, 50, 87, 124)
 
     def __init__(self, path, delete=False):
         self.path = str(path)
@@ -3239,11 +3252,21 @@ class _HeldFile(os.PathLike):
 
     def delete(self) -> None:
         """Delete the file (raises OSError): on Windows through the handle
-        held since the compare (the file goes when it is closed)."""
+        held since the compare (the name goes when it is closed, even while
+        another program reads the file sharing delete; where the volume has
+        no POSIX delete, the old disposition: the name then stays until the
+        last other handle closes)."""
         if self._handle is None:
             os.unlink(self.path)
             return
         import ctypes
+        flags = ctypes.c_ulong(self._DISPOSITION_DELETE_POSIX)
+        if self._k32.SetFileInformationByHandle(self._handle, self._FILE_DISPOSITION_INFO_EX,
+                                                ctypes.byref(flags), ctypes.sizeof(flags)):
+            return
+        err = ctypes.get_last_error()
+        if err not in self._NO_POSIX_DELETE:
+            raise ctypes.WinError(err)
         flag = ctypes.c_ubyte(1)
         if not self._k32.SetFileInformationByHandle(self._handle, self._FILE_DISPOSITION_INFO,
                                                     ctypes.byref(flag), 1):
