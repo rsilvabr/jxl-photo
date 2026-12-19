@@ -32,12 +32,12 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published) | #1104–#1109 (6) |
-| [Round-M2 — the minors of round M1, and the wizard asks copy or move](#round-m2--the-minors-of-round-m1-and-the-wizard-asks-copy-or-move-2026-12-19) | 2026-12-19 | v2.31.2-dev7 (not published) | #1100–#1103 (4) |
-| [Round-M1 — move the original](#round-m1--move-the-original-2026-12-19) | 2026-12-19 | v2.31.2-dev6 (not published) | #1099 (1) |
-| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3, v2.31.2-dev4, v2.31.2-dev5 (not published) | #1043–#1098 (56) |
-| [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
-| [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
+| [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published), v2.31.2 | #1104–#1109 (6) |
+| [Round-M2 — the minors of round M1, and the wizard asks copy or move](#round-m2--the-minors-of-round-m1-and-the-wizard-asks-copy-or-move-2026-12-19) | 2026-12-19 | v2.31.2-dev7 (not published), v2.31.2 | #1100–#1103 (4) |
+| [Round-M1 — move the original](#round-m1--move-the-original-2026-12-19) | 2026-12-19 | v2.31.2-dev6 (not published), v2.31.2 | #1099 (1) |
+| [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3, v2.31.2-dev4, v2.31.2-dev5 (not published), v2.31.2 | #1043–#1098 (56) |
+| [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published), v2.31.2 | #1022–#1042 (21) |
+| [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published), v2.31.2 | #1014–#1021 (8) |
 | [Round-124 — the metadata check decides](#round-124--the-metadata-check-decides-2026-12-09) | 2026-12-09 | v2.31.1-dev24 (not published), v2.31.1 | #995–#1013 (19) |
 | [Round-122/123 — counters, fail-open leftovers and a PNG's chunks](#round-122123--counters-fail-open-leftovers-and-a-pngs-chunks-2026-12-09) | 2026-12-09 | v2.31.1-dev23 (not published), v2.31.1 | #978–#994 (17) |
 | [Round-121 — the transcoder writes EXIF and XMP as stored](#round-121--the-transcoder-writes-exif-and-xmp-as-stored-2026-12-09) | 2026-12-09 | v2.31.1-dev22 (not published), v2.31.1 | #972–#977 (6) |

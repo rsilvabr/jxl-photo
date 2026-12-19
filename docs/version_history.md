@@ -16,15 +16,16 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| **[v2.31.2](#v2312)** | 2026-12-20 | Against v2.31.1: the same files from the same command lines; every photo that did not become a perfect JXL is named, with its reason (end of the run, `--summary-json`, the wizard's summary, `jxlphoto_not_perfect.txt`, a mark in the JXL); on request, its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`, TIFFs, in a run that deletes); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused; `--run-preset` exits 2 for a preset it refuses; a TIFF with layers and DNG private data converts again; the encode record names the distance cjxl really encoded at; everything in the 8 development versions (#1014–#1109) |
 | [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104); elsewhere than on Windows the last compare of a move also compares the change time (#1105); the battery's move checks expect the read-only fixture to stay; the wizard never says MOVED for a run whose expert flags send nothing (#1106); one WARNING for a source a moving run keeps, and no untrue hint (#1107); --move-originals refused where no original is sent (#1108); the words of the no-djxl refusal and of a held photo (#1109); the review's words and its tour; upgrading.md says what changes from v2.31.1 |
 | [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too; the words say what moved; the wizard asks copy or move for the originals of imperfect photos (#1100–#1103) |
 | [v2.31.2-dev6](#v2312-dev6) | 2026-12-19 | Development version, not published (tag only). `--move-originals`: in a run that deletes, the original of an imperfect photo is copied into its JXL's folder, compared byte for byte, and then its source is deleted (#1099) |
 | [v2.31.2-dev5](#v2312-dev5) | 2026-12-19 | Development version, not published (tag only). A one-file run or a serve job on a recorded original says it was left out on purpose; `--run-preset` exits 2 for a preset it refuses before anything starts; the words of a recorded copy, and what a decision by size and date cannot see (#1095–#1098) |
 | [v2.31.2-dev4](#v2312-dev4) | 2026-12-19 | Development version, not published (tag only). A file the record of sent originals names is never a photo of a run while its photo is there, in every job and layout; once its photo is gone it is left out while a file is at its output. Decided from the file system alone: no copy or photo is read whole to decide (#1089–#1094) |
-| [v2.31.2-dev3](#v2312-dev3) | 2026-12-18 | Development version, not published (tag only). `--on-imperfect complete|all` copies the original of a photo that did not become a perfect JXL into the JXL's folder (never a move, its source stays, also in a run that deletes); a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1088) |
+| [v2.31.2-dev3](#v2312-dev3) | 2026-12-19 | Development version, not published (tag only). `--on-imperfect complete|all` copies the original of a photo that did not become a perfect JXL into the JXL's folder (never a move, its source stays, also in a run that deletes); a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1088) |
 | [v2.31.2-dev2](#v2312-dev2) | 2026-12-18 | Development version, not published (tag only). Every photo that did not become a perfect JXL is named, with its class and reason: at the end of the run, in `--summary-json`, in the wizard's summary, in `jxlphoto_not_perfect.txt` and, for what a JXL leaves out, in the JXL; the transcoder checks the pixels of every lossy JXL it writes; the distance floor is known only for the libjxl versions measured (#1022–#1042) |
 | [v2.31.2-dev1](#v2312-dev1) | 2026-12-18 | Development version, not published (tag only). `--strip` with `--delete-source` is refused; a TIFF with two things a JXL cannot hold converts again; the encode record names the distance cjxl really encoded at; a derivative run names the option that writes each skipped file |
-| **[v2.31.1](#v2311)** | 2026-12-11 | Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; every output is read back and its metadata compared with its source's, what it cannot hold keeps the source and any other difference is the file's error; EXIF and XMP copied as stored (maker notes whole, no tag invented); a JPEG, PNG or JXL is deleted only after its pixels are compared, with a PSNR floor that goes by distance; what a conversion leaves out is said per file and keeps the source; a PNG's chunks and a TIFF's large private tags ride in the JXL; ExifTool 12.71 is the tested minimum (a warning); Ctrl+C lets the files in progress finish; everything in the 24 development versions (#765–#1013); v2.31.1-rc1 was prepared but never published |
+| [v2.31.1](#v2311) | 2026-12-11 | Against v2.31.0: a damaged or cut-short TIFF, JPEG or PNG is an error, never converted nor deleted; every master carries an integrity record of its picture data; every output is read back and its metadata compared with its source's, what it cannot hold keeps the source and any other difference is the file's error; EXIF and XMP copied as stored (maker notes whole, no tag invented); a JPEG, PNG or JXL is deleted only after its pixels are compared, with a PSNR floor that goes by distance; what a conversion leaves out is said per file and keeps the source; a PNG's chunks and a TIFF's large private tags ride in the JXL; ExifTool 12.71 is the tested minimum (a warning); Ctrl+C lets the files in progress finish; everything in the 24 development versions (#765–#1013); v2.31.1-rc1 was prepared but never published |
 | [v2.31.1-dev24](#v2311-dev24) | 2026-12-09 | Development version, not published (tag only). The metadata check decides: what an output cannot hold keeps its source, any other difference is the file's error; PNG exports through ImageMagick hold no copies of the metadata in text chunks; a copy of a JPEG archive keeps its profile's bytes (#995–#1013). |
 | [v2.31.1-dev23](#v2311-dev23) | 2026-12-09 | Development version, not published (tag only). A staged output gone before its move is an error, a file that cannot be looked at is never taken for "not there", and a PNG's chunks ride in its JXL and come back in a PNG exported from it, a TIFF's large private tags and Photoshop block ride in a box of the master and come back byte for byte, and the lossy round-trip check asks more of a master the finer its distance (#978–#994). |
 | [v2.31.1-dev22](#v2311-dev22) | 2026-12-09 | Development version, not published (tag only). The JPEG transcoder's lossy JXLs and its JPEG/PNG exports carry the source's EXIF and XMP as stored: maker notes whole, XMP values and namespaces as written; a JPEG's IPTC record and a profile cjxl described in its own terms ride as markers; a JPEG whose maker notes ExifTool cannot parse converts (#972–#977). |
@@ -155,7 +156,7 @@ Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refac
 
 ## Tags without a release
 
-Tags that never became a release or a pre-release were removed on 2026-12-11. Each pointed at the commit below, which stays in the history. The development builds of v2.31.1 are listed in [its own table](#development-builds).
+Tags that never became a release or a pre-release were removed on 2026-12-11. Each pointed at the commit below, which stays in the history. The development builds of v2.31.2 and of v2.31.1 are listed in their own tables: [v2.31.2](#development-builds), [v2.31.1](#development-builds-1).
 
 | Tag | Commit | Date |
 |---|---|---|
@@ -200,6 +201,99 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.2
+
+**Released 2026-12-20**, the stable release after [v2.31.1](#v2311). It holds
+the eight development versions since v2.31.1 — [dev1](#v2312-dev1) to
+[dev8](#v2312-dev8), whose technical notes follow — and its code is dev8's,
+with the version number only. A command line, a preset or a manifest of
+v2.31.1 makes the same files: the same pixels and metadata, the same exit
+codes, the same sources deleted and kept. What is new is said, or done only
+when asked for. Against v2.31.1:
+
+**Every photo that did not become a perfect JXL is named** (dev2). A source
+whose output is not a perfect copy (part of the picture or of the metadata
+left out, an error, a damaged or unsupported file, a source kept by a safety
+rule or a policy) is named with its class and its reason: in a block
+`Not a perfect JXL (N):` at the end of the run, in the `not_perfect` key of
+`--summary-json` and of a `--serve` answer, in the wizard's summary, and in
+`jxlphoto_not_perfect.txt` in the destination folder. A JXL that leaves part
+of its source out carries a mark (`jxlphoto-leftout:`), so a later `--sync`
+lists it again. Nothing is deleted that was not before.
+[The list](guide_delete_safely.md#the-list-of-imperfect-outputs).
+
+**The complete destination, when asked** (dev3–dev5). `--on-imperfect
+complete` or `all` (the setting `ON_IMPERFECT`; the wizard's *Imperfect
+photos* row), in the encoder and in the transcoder's JPEG/PNG → JXL, copies
+the original of such a photo into its JXL's folder under its own name: read
+back, compared and recorded in `jxlphoto_sent_originals.txt`. The source
+stays where it is, also in a run that deletes. A later run leaves the copy
+out of its sources, and removes it once the photo has a perfect JXL. The
+default stays `list`, and sending needs the overwrite guard on.
+[The complete destination](guide_complete_destination.md).
+
+**Or moved, when asked** (dev6–dev8). `--move-originals` (the TIFF encoder,
+with `--delete-source`; the row's `[m]` in the wizard) copies the original,
+checks the pixels of the photo's JXL, compares the copy with the photo byte
+for byte while it holds both, and only then deletes the source. Any doubt
+keeps the source, and says why (`ORIGINAL COPIED, SOURCE KEPT`).
+
+**The transcoder checks the pixels of every lossy JXL it writes** (dev2),
+with or without a delete: one below its PSNR floor is an error (exit 1), set
+aside as `<name>_jxlphoto-error.jxl` and converted again by the next run.
+
+**Clearer refusals** (dev1, dev5). `--strip` with `--delete-source` is
+refused (exit 2): such a JXL holds none of the TIFF's metadata.
+`--run-preset` exits 2 when it refuses a preset before anything starts (it
+was 1, the code of a run that finished with errors).
+
+**Edge cases closed** (dev1, dev2, dev4). A TIFF with two things a JXL cannot
+hold (Photoshop layers and DNG private data) converts again and keeps its
+TIFF; v2.31.1 made it an error with no JXL. The encode record names the
+distance cjxl really encoded at: with libjxl 0.12 or newer a lossy distance
+below 0.05 is encoded at 0.05, and now recorded so; the floor is known only
+for the libjxl versions measured (#1018). A TIFF put by hand beside its JXL,
+byte for byte the photo the run converts, is left out instead of stopping
+the run with "Duplicate output destination".
+
+96 bugs fixed, #1014–#1109 (rounds 125–127, M1, M2 and dev8,
+[bug tracker](bug_tracking_since_v1.0.md)), most of them in the new options
+before they were published. What an existing command line does differently:
+[upgrading](upgrading.md#v2312-from-v2311-what-an-existing-command-line-does-differently).
+Files earlier versions wrote: only the encode record of a lossy JXL written
+below distance 0.05 with libjxl 0.12 or newer names a distance its pixels do
+not have; the toolkit reads it right, nothing to do
+([known issues](known_issues.md)).
+
+**Verification.** With libjxl 0.13.0: 7347 tests pass (11 skipped); the
+real-photo battery passes all 217 checks, in folders named with Japanese
+characters, `[ ]`, a space and `%`; photo-backup's contract test passes (36,
+JP-1 to JP-26).
+v2.31.1 and v2.31.2 were run side by side on the same copies of real photos
+(27 scenarios): the same exit codes, codestreams and pixels at every step;
+what differs is this release's own (the version, the `not_perfect` keys of
+`--summary-json`, the new options in the usage text,
+`jxlphoto_not_perfect.txt`). The owner's own presets, run by v2.31.1 and
+then by v2.31.2 over one library, redid no JXL and changed or removed no
+file. Every round was checked by an independent review, and every fix has a
+test that fails without it.
+
+### Development builds
+
+Tagged in git only, never published (no GitHub release, no exe). Each one's
+notes are in its own section below.
+
+| Tag | Commit | Date | What |
+|---|---|---|---|
+| [v2.31.2-dev1](#v2312-dev1) | [`c2053d9`](https://github.com/rsilvabr/jxl-photo/commit/c2053d91633e291f2bab953370f8347439fb7c8f) | 2026-12-18 | `--strip` with a delete refused; the encode record names the distance cjxl encoded at (round 125) |
+| [v2.31.2-dev2](#v2312-dev2) | [`3788fc3`](https://github.com/rsilvabr/jxl-photo/commit/3788fc374285dfaa835165ad20249bc0934598df) | 2026-12-18 | every photo that did not become a perfect JXL is named; the transcoder checks the pixels of every lossy JXL (round 126) |
+| [v2.31.2-dev3](#v2312-dev3) | [`347b37a`](https://github.com/rsilvabr/jxl-photo/commit/347b37a573ad4d259e75f36586656a80a1cf838b) | 2026-12-19 | `--on-imperfect complete\|all`: the original of an imperfect photo copied beside its JXL (round 127) |
+| [v2.31.2-dev4](#v2312-dev4) | [`de59925`](https://github.com/rsilvabr/jxl-photo/commit/de599250976f87f709017810707a24b7d1c3da9f) | 2026-12-19 | a recorded copy is never a photo of a run (round 127R) |
+| [v2.31.2-dev5](#v2312-dev5) | [`b244a77`](https://github.com/rsilvabr/jxl-photo/commit/b244a7727c5560f2494a3c8119650abb9f2882a6) | 2026-12-19 | the minors of round 127R's check; `--run-preset` exits 2 for a preset it refuses |
+| [v2.31.2-dev6](#v2312-dev6) | [`60460c8`](https://github.com/rsilvabr/jxl-photo/commit/60460c8060310c97798840b06812ec62fb757a3a) | 2026-12-19 | `--move-originals`: copied, compared, then the source deleted (round M1) |
+| [v2.31.2-dev7](#v2312-dev7) | [`becbba5`](https://github.com/rsilvabr/jxl-photo/commit/becbba554168bcc667a620b1f13f9cd8e2aa4234) | 2026-12-19 | the move holds both files while it compares them; the wizard asks copy or move (round M2) |
+| [v2.31.2-dev8](#v2312-dev8) | [`60f3648`](https://github.com/rsilvabr/jxl-photo/commit/60f364896fe3ed6863cf919294866dcfc38cee10) | 2026-12-20 | the minors of round M2's check and the release review's small items (round dev8) |
 
 ## v2.31.2-dev8
 
@@ -380,7 +474,7 @@ re-plan after the check of fix pass 6 (#1089–#1094):
 
 ## v2.31.2-dev3
 
-**Not published: a development version** (2026-12-18), tagged in git with
+**Not published: a development version** (2026-12-19), tagged in git with
 no GitHub release and no exe. Every file it writes records `2.31.2-dev3` in
 its `xmpMM:History`. Round 127 (#1043–#1088):
 
