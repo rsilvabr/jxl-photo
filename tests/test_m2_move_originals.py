@@ -673,3 +673,111 @@ def test_m3_a_real_kill_during_the_copy_then_the_move_then_the_sweep(tmp_path, w
     assert rc == 0, out[-3000:]
     assert not temps[0].exists(), out[-3000:]
     assert _md5(d) == s_md5 and NAME in M1._ledger_names(jf)
+
+
+# ------------------------------------------------------------------- m4
+# m4: the words. The end-of-run block files a moved photo under its own
+# meaning (never "the source is kept"); the summary says the moved sources
+# next to "Sources DELETED"; the gate's KEEP line of a photo it marked for
+# the move is INFO (the WARNING of a source that stays is the release's),
+# so a re-export after a move warns once per run in the owner's layout.
+def _warnings_naming(out, name):
+    """The WARNING lines that name `name`, the end block's list lines aside."""
+    return [ln for ln in out.splitlines()
+            if "| WARNING |" in ln and name in ln and "    -> " not in ln]
+
+
+@needs_tools
+def test_m4_the_end_block_and_the_summary_say_what_moved(tmp_path):
+    root, src, jf, args = M1._layout(tmp_path, "m7-sub")
+    M1._layered(src / NAME)
+    M1._cmyk(src / "c [1].tif")
+    M1._tiff(src / M1.PERFECT, 2)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE)
+    assert rc == 1, out[-3000:]                       # the CMYK's own error
+    assert ("picture content left out, original moved (1): the output is written, but part "
+            "of the picture is not in it; its original was moved into its JXL's folder "
+            "(copied, checked, then the source deleted)") in out, out[-3000:]
+    assert ("not supported, original moved (1): not converted: this kind of file is not "
+            "supported; its original was moved into its JXL's folder") in out
+    assert "picture content left out (1)" not in out and "not supported (1)" not in out
+    assert "the sources moved with their original are counted below (Sources MOVED)" in out
+    assert "Sources DELETED: 1 " in out
+    assert "Sources MOVED: 2 (each original copied into its JXL's folder, checked" in out
+    # Each moved photo: no WARNING naming it (the moves are INFO).
+    assert not _warnings_naming(out, NAME), _warnings_naming(out, NAME)
+    assert "KEEP source until its original is moved (Photoshop layers" in out
+
+
+@needs_tools
+def test_m4_without_the_option_the_words_are_those_of_before(tmp_path):
+    root, src, jf, args = M1._layout(tmp_path, "m7-sub")
+    M1._layered(src / NAME)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL)
+    assert rc == 0, out[-3000:]
+    assert "| WARNING |   KEEP source (Photoshop layers (TIFF tag 37724), which its JXL" in out
+    assert ("picture content left out (1): the output is written, but part of the picture is "
+            "not in it; the source is kept") in out
+    assert "Sources MOVED" not in out and "original moved" not in out
+    assert "counted below" not in out
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["m7-sub", "m6"])
+def test_m4_a_re_export_after_a_move_warns_once_per_run(tmp_path, mode):
+    """m4 (plan H1): the photo moved, then exported again with other bytes:
+    a moving run remakes its JXL, keeps the new TIFF (an older original is
+    already there) and says so with ONE warning naming it; in mode 6 the
+    copy's own "Left out" line (round 127R, a WARNING in a layout that
+    searches the JXL folder) is the second, as the plan's table says."""
+    root, src, jf, args = M1._layout(tmp_path, mode)
+    s = M1._layered(src / NAME, 1)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE)
+    assert rc == 0 and not s.exists(), out[-3000:]
+    M1._layered(src / NAME, 5)
+    M1._shift(src / NAME, 10)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE,
+                   "--delete-skipped")
+    assert rc == 0 and s.is_file(), out[-3000:]
+    w = _warnings_naming(out, NAME)
+    assert any("ORIGINAL NOT SENT" in ln and "an older original is already there" in ln
+               for ln in w), w
+    others = [ln for ln in w if "ORIGINAL NOT SENT" not in ln]
+    if mode == "m7-sub":
+        assert not others, others
+    else:
+        assert len(others) == 1 and "Left out:" in others[0], others
+
+
+def test_m4_the_wizards_summary_counts_the_moved_sources(tmp_path, monkeypatch):
+    """m4 in the wizard's summary: SOURCES MOVED next to SOURCES DELETED, the
+    kept count says how many of them then moved, the originals line counts
+    them, and a moved photo is filed under its own meaning."""
+    import json
+    import test_crossfix_r127_send_original as R127
+    wp, menu = R127._menu(tmp_path, monkeypatch)
+    line = "##JXLSUM## " + json.dumps({
+        "ok": 3, "errors": 0, "log": "",
+        "extras": {wp._common.SUMMARY_DELETED: 1, wp._common.SUMMARY_KEPT: 2},
+        "failures": [], "originals_copied": 2, "originals_there": 0,
+        "originals_not_sent": 0, "originals_removed": 0, "originals_moved": 2,
+        "not_perfect": [{"file": f"D:\\x\\{NAME}", "class": "picture_left_out",
+                         "reason": "Photoshop layers", "output": "a.jxl",
+                         "action": "original moved to D:\\x\\16B_JXL (copied, checked, then "
+                                   "the source deleted)"}]})
+    s = menu._parse_child_summary(line)
+    rep = {"index": 1, "mode": 7, "source": "x", "state": "ok", "summary": s, "deletes": True}
+    extras = dict(s["extras"])
+    lines = menu._build_manifest_summary_lines([rep], {"ok": 3, "overwritten": 0,
+                                                       "skipped": 0, "unreadable": 0,
+                                                       "errors": 0}, extras, [], [], [], 1, 0,
+                                               0, False, False)
+    text = "\n".join(t for t, _s in lines)
+    assert "SOURCES DELETED: 1" in text
+    assert "SOURCES MOVED: 2 (each original copied into its JXL's folder" in text
+    assert "Sources KEPT by a delete gate: 2 (each one named below; 2 of them then moved)" in text
+    assert "2 copied, 2 moved (their source deleted)" in text
+    assert "picture content left out, original moved (1): " in text
+    assert "the source is kept" not in text
+
+

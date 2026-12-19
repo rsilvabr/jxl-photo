@@ -4341,7 +4341,16 @@ def _record_unarchived(tiff_path, what, keys=(), items=None) -> None:
         _unarchived_content_keys.setdefault(key, set()).update(keys)
     if said:
         return          # once per file: the planning and convert_one both look
-    if DELETE_SOURCE:
+    _cls = {"picture": NP_PICTURE, "metadata": NP_METADATA, "unsupported": NP_UNSUPPORTED}
+    if DELETE_SOURCE and any(_moving_photo(tiff_path, _cls.get(k))
+                             for k, _i, _s in (items if items is not None
+                                               else [("metadata", what, what)])):
+        # Round M2 (m4 of the M1 check): a run that moves this photo's
+        # original says so; its WARNING, if the source stays, is the send's.
+        logger.info(f"  >Not carried | {name} | this TIFF holds {what}, which its JXL does "
+                    f"not keep as it is: no gate deletes it; --move-originals moves its "
+                    f"original into the JXL's folder at the end of the run, once checked")
+    elif DELETE_SOURCE:
         logger.warning(f"  >Not carried | {name} | this TIFF holds {what}, which its JXL "
                        f"does not keep as it is: the source will NOT be deleted")
     else:
@@ -7812,7 +7821,7 @@ def _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals, s
     = its size and date, which _release_source compares again under the
     ledger's lock. Else the reason goes to _SEND_STATE["unproven"] for the
     words. Called right before the gate's `continue`: the TIFF stays kept
-    whatever this says."""
+    whatever this says. Returns whether it marked the TIFF."""
     if not _SEND_STATE.get("move"):
         return
     key = _common._np_key(tiff_key)
@@ -7827,8 +7836,38 @@ def _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals, s
             why = "the photo cannot be looked at"
         else:
             _SEND_STATE.setdefault("release", {})[key] = (st.st_size, st.st_mtime_ns)
-            return
+            return True
     _SEND_STATE.setdefault("unproven", {})[key] = why
+    return False
+
+
+def _moving_photo(tiff_key, cls=None) -> bool:
+    """Round M2 (m4 of the M1 check): in a run that moves originals, is this
+    photo's original sent -- a class of its own (or `cls`, the one being
+    noted) that the run sends, and none it never sends?"""
+    if not _SEND_STATE.get("move"):
+        return False
+    sending = _common._sending(_G)
+    if _common._np_has_class(_G, tiff_key, tuple(_common._NEVER_SEND)):
+        return False
+    return (cls is not None and cls in sending) or _common._np_has_class(
+        _G, tiff_key, tuple(sending))
+
+
+def _say_kept_imperfect(why, name, tail="", marked=False) -> None:
+    """The gate's KEEP line of a TIFF it keeps for being imperfect. Round M2
+    (m4 of the M1 check): one this run marked for --move-originals
+    (_release_mark) whose original it sends (_moving_photo) is kept only
+    until that original is copied and checked at the end of the run, so its
+    line is INFO and says so; the WARNING of a source that stays is the
+    send's or the release's (ORIGINAL NOT SENT, ORIGINAL COPIED, SOURCE
+    KEPT). Any other: the WARNING of before, word for word."""
+    if marked:
+        logger.info(f"  KEEP source until its original is moved ({why}) | {name} | "
+                    f"--move-originals: copied into its JXL's folder at the end of the run, "
+                    f"checked, then the source deleted")
+    else:
+        logger.warning(f"  KEEP source ({why}) | {name}{tail}")
 
 
 def _release_unproven(tiff_key, why):
@@ -8017,24 +8056,24 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
         # a page that exists only in the source must keep the source alive.
         if os.path.normcase(tiff_key) in _discarded_real_page_sources:
             _delete_stats["kept"] += 1
-            logger.warning(
-                f"  KEEP source (pages were discarded, deleting would lose them) | "
-                f"{Path(tiff_key).name} | re-run with --multipage-mode split to encode "
-                f"every page, then delete")
+            _marked = _release_mark(tiff_key, tiff_results, by_final, use_staging,
+                                    moved_finals, _skip_proof, checks, verify_errors)
+            _say_kept_imperfect("pages were discarded, deleting would lose them",
+                                Path(tiff_key).name, " | re-run with --multipage-mode split "
+                                "to encode every page, then delete",
+                                _marked and _moving_photo(tiff_key, NP_PICTURE))
             _note_kept(tiff_key, NP_PICTURE, "pages were discarded (re-run with "
                        "--multipage-mode split to encode every page)")
-            _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
-                          _skip_proof, checks, verify_errors)
             continue
         _held = _unarchived_content_sources.get(os.path.normcase(tiff_key))
         if _held:
             _delete_stats["kept"] += 1
-            logger.warning(
-                f"  KEEP source ({_held}, which its JXL does not keep as they "
-                f"are — deleting would lose them) | {Path(tiff_key).name}")
+            _marked = _release_mark(tiff_key, tiff_results, by_final, use_staging,
+                                    moved_finals, _skip_proof, checks, verify_errors)
+            _say_kept_imperfect(f"{_held}, which its JXL does not keep as they are — "
+                                f"deleting would lose them", Path(tiff_key).name,
+                                marked=_marked and _moving_photo(tiff_key))
             _note_kept(tiff_key, None, _held)       # its entries: _record_unarchived
-            _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
-                          _skip_proof, checks, verify_errors)
             continue
         if _origin_unread_of(tiff_key):
             # rc8 (Fable's W3): the master got no jxlphoto-origin, and only
@@ -8129,10 +8168,11 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
         _box_why = _tag_box_keep_reason(tiff_key, tiff_results)
         if _box_why:
             _delete_stats["kept"] += 1
-            logger.warning(f"  KEEP source ({_box_why}) | {Path(tiff_key).name}")
+            _marked = _release_mark(tiff_key, tiff_results, by_final, use_staging,
+                                    moved_finals, _skip_proof, checks, verify_errors)
+            _say_kept_imperfect(_box_why, Path(tiff_key).name,
+                                marked=_marked and _moving_photo(tiff_key, NP_METADATA))
             _note_kept(tiff_key, NP_METADATA, _box_why)
-            _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
-                          _skip_proof, checks, verify_errors)
             continue
 
         # Round 124 (D-5): what the masters carry of the TIFF's metadata --
@@ -8141,11 +8181,12 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
         _meta_why = _metadata_gate_why(tiff_key, tiff_results)
         if _meta_why:
             _delete_stats["kept"] += 1
-            logger.warning(f"  KEEP source ({_meta_why}) | {Path(tiff_key).name}")
+            _marked = (_metadata_gate_class(_meta_why) not in _common._NEVER_SEND
+                       and _release_mark(tiff_key, tiff_results, by_final, use_staging,
+                                         moved_finals, _skip_proof, checks, verify_errors))
+            _say_kept_imperfect(_meta_why, Path(tiff_key).name, marked=_marked and _moving_photo(
+                tiff_key, _metadata_gate_class(_meta_why)))
             _note_kept(tiff_key, _metadata_gate_class(_meta_why), _meta_why)
-            if _metadata_gate_class(_meta_why) not in _common._NEVER_SEND:
-                _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
-                              _skip_proof, checks, verify_errors)
             continue
 
         # MASTER_MAX_DISTANCE: above it a JXL is a smaller copy, not an archive
@@ -10272,7 +10313,12 @@ def main():
                        if _delete_stats["deleted_archived"] else "")
                     + f" | kept by a gate: {_delete_stats['kept']}"
                     + (f" | refused (output belongs to another source): "
-                       f"{len(provenance_blocked)}" if provenance_blocked else ""))
+                       f"{len(provenance_blocked)}" if provenance_blocked else "")
+                    # Round M2 (m4 of the M1 check): a moved source is counted
+                    # once its original is checked, at the end of the run.
+                    + (" | the sources moved with their original are counted below "
+                       "(Sources MOVED)" if _SEND_STATE.get("move") and not args.dry_run
+                       else ""))
         if _master_limit_kept["count"]:
             logger.warning(
                 f"Kept above MASTER_MAX_DISTANCE {_master_limit():g}: "

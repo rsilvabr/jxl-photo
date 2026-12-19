@@ -4427,15 +4427,37 @@ def _log_not_perfect(g, entries) -> None:
         group = by_class.get(cls)
         if not group:
             continue
-        g.logger.warning(f"  {title} ({len(group)}): {meaning}")
-        for e in group[:_NP_BLOCK_MAX]:
-            # Round M1: the meaning says "the source is kept"; a source
-            # --move-originals deleted says where its original is.
-            moved = ("original moved to" in (e.get("action") or "")
-                     and " -- its original moved into its JXL's folder" or "")
-            g.logger.warning(f"    -> {e['file']}: {_cut_middle(e['reason'], 300)}{moved}")
-        if len(group) > _NP_BLOCK_MAX:
-            g.logger.warning(f"    ... and {len(group) - _NP_BLOCK_MAX} more (each one above)")
+        # Round M2 (m4 of the M1 check): a photo whose source --move-originals
+        # deleted is filed under its own meaning, never under "the source is
+        # kept".
+        kept = [e for e in group if not _np_moved(e)]
+        moved = [e for e in group if _np_moved(e)]
+        for part, head in ((kept, f"{title} ({len(kept)}): {meaning}"),
+                           (moved, f"{title}, original moved ({len(moved)}): "
+                                   f"{_np_moved_meaning(meaning)}")):
+            if not part:
+                continue
+            g.logger.warning(f"  {head}")
+            for e in part[:_NP_BLOCK_MAX]:
+                g.logger.warning(f"    -> {e['file']}: {_cut_middle(e['reason'], 300)}")
+            if len(part) > _NP_BLOCK_MAX:
+                g.logger.warning(f"    ... and {len(part) - _NP_BLOCK_MAX} more (each one above)")
+
+
+def _np_moved(e) -> bool:
+    """Did --move-originals move this entry's original (its source deleted)?
+    The list's action says so (_send_originals)."""
+    return "original moved to" in (e.get("action") or "")
+
+
+def _np_moved_meaning(meaning) -> str:
+    """A class meaning said of a photo whose original moved: its "the source
+    is kept" is no longer true (round M2, m4 of the M1 check)."""
+    moved = ("its original was moved into its JXL's folder (copied, checked, then the "
+             "source deleted)")
+    if "; the source is kept" in meaning:
+        return meaning.replace("; the source is kept", "; " + moved)
+    return f"{meaning}; {moved}"
 
 
 def _np_file_line(e) -> str:
@@ -5497,6 +5519,12 @@ def _send_originals(g, entries, dry_run=False) -> dict:
                f"JXL)" if said["removed"] else "")
             + (f"; {counts.get('moved', 0)} moved (their source deleted)"
                if moving and not dry_run else ""))
+    if moving and not dry_run and (any(said.values()) or counts.get("moved")):
+        # Round M2 (m4 of the M1 check): next to the gate's "Sources DELETED",
+        # which does not count them (they were kept by a gate, then moved).
+        g.logger.info(f"Sources MOVED: {counts.get('moved', 0)} (each original copied into "
+                      f"its JXL's folder, checked, then its source deleted; counted among "
+                      f"the kept by a gate above)")
     out = {"originals_" + k: v for k, v in said.items()}
     if moving:
         # Round M1: only in a run with --move-originals (without it the keys
@@ -15993,8 +16021,18 @@ def _metadata_left_out(g, sources, dst, reported, label):
             if _meta:
                 _note_not_perfect(g, s, NP_METADATA, _diff_text(_meta), output=dst,
                                   action="source kept")
-    g.logger.warning(f"  >Metadata left out | {label} | {what} -- the source is kept "
-                     f"(neither deleted nor replaced)")
+    _classes = ({NP_PICTURE} if any(_np_is_picture_diff(d) for d in reported) else set()) | (
+        {NP_METADATA} if any(not _np_is_picture_diff(d) for d in reported) else set())
+    if _moving(g) and _classes & _sending(g) and not any(
+            _np_has_class(g, s, tuple(_NEVER_SEND)) for s in sources):
+        # Round M2 (m4 of the M1 check): a run that moves this photo's
+        # original says so; its WARNING, if the source stays, is the send's.
+        g.logger.info(f"  >Metadata left out | {label} | {what} -- no gate deletes the "
+                      f"source; --move-originals moves its original into the JXL's folder "
+                      f"at the end of the run, once checked")
+    else:
+        g.logger.warning(f"  >Metadata left out | {label} | {what} -- the source is kept "
+                         f"(neither deleted nor replaced)")
     return what
 
 

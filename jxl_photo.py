@@ -3478,17 +3478,26 @@ def _not_perfect_section(lines, rule, entry_reports, cap) -> None:
     by_class = {}
     for idx, e in items:
         by_class.setdefault(e.get("class"), []).append((idx, e))
-    for cls, group in by_class.items():
+    for cls, whole in by_class.items():
         title, meaning, _retry = _common._NP_CLASSES.get(cls, (cls, "", ""))
-        lines.append((f"  {title} ({len(group)}): {meaning}", "yellow"))
-        for idx, e in group[:cap]:
-            lines.append((f"    [{idx}] {e.get('file')}", "yellow"))
-            if e.get("reason"):
-                lines.append((f"        -> {e.get('reason')}"
-                              + (f" ({e['action']})" if e.get("action") else ""), "yellow"))
-        if len(group) > cap:
-            lines.append((f"    ... and {len(group) - cap} more (full list in the combined log)",
-                          "yellow"))
+        # Round M2 (m4 of the M1 check): a photo whose original
+        # --move-originals moved is filed under its own meaning.
+        for moved in (False, True):
+            group = [t for t in whole if _common._np_moved(t[1]) == moved]
+            if not group:
+                continue
+            head = (f"{title}, original moved ({len(group)}): "
+                    f"{_common._np_moved_meaning(meaning)}" if moved
+                    else f"{title} ({len(group)}): {meaning}")
+            lines.append((f"  {head}", "yellow"))
+            for idx, e in group[:cap]:
+                lines.append((f"    [{idx}] {e.get('file')}", "yellow"))
+                if e.get("reason"):
+                    lines.append((f"        -> {e.get('reason')}"
+                                  + (f" ({e['action']})" if e.get("action") else ""), "yellow"))
+            if len(group) > cap:
+                lines.append((f"    ... and {len(group) - cap} more (full list in the combined "
+                              f"log)", "yellow"))
     if truncated:
         lines.append(("    Note: a child capped its list at 200; its log and the "
                       f"{_common.NOT_PERFECT_FILE} files hold the rest.", "yellow"))
@@ -3505,7 +3514,10 @@ def _originals_sent_line(lines, entry_reports) -> None:
         words = [f"{sent.get(k, 0)} {w}" for k, w in (
             ("copied", "copied"), ("there", "already there"),
             ("not_sent", "not sent"), ("removed", "earlier copies removed"),
-            ("would", "would be sent")) if sent.get(k)]
+            ("would", "would be sent"),
+            # Round M2 (m4 of the M1 check): only a run with --move-originals
+            # reports it.
+            ("moved", "moved (their source deleted)")) if sent.get(k)]
         lines.append((f"  Originals sent to the destination: {', '.join(words)}", "yellow"))
 
 
@@ -11174,17 +11186,28 @@ class InteractiveMenu:
         # "SOURCES DELETED" with nothing saying the count was incomplete.
         _uncounted = [r for r in entry_reports
                       if r.get("deletes") and not r.get("summary")]
-        if _del or _kept or _refused or _uncounted:
+        # Round M2 (m4 of the M1 check): the sources --move-originals deleted
+        # (their original copied into the JXL's folder first), next to the
+        # count of the gates' deletes, which does not hold them.
+        _moved = sum(int(((r.get("summary") or {}).get("originals") or {}).get("moved") or 0)
+                     for r in entry_reports)
+        if _del or _kept or _refused or _uncounted or _moved:
             lines.append((rule, "dim"))
             _txt = f"  SOURCES DELETED: {_del}"
             if _del_arch:
                 _txt += f"  ({_del_arch} already archived)"
             lines.append((_txt, "bold red" if _del else "bold"))
+            if _moved:
+                lines.append((f"  SOURCES MOVED: {_moved} (each original copied into its "
+                              f"JXL's folder, checked, then its source deleted; not in the "
+                              f"count above)", "bold red"))
             if _kept:
                 # Round 126: each kept source is named below, with its reason
                 # (NOT A PERFECT OUTPUT), no longer "see the child logs".
                 lines.append((f"  Sources KEPT by a delete gate: {_kept} "
-                              f"(each one named below)", "yellow"))
+                              f"(each one named below"
+                              + (f"; {_moved} of them then moved" if _moved else "") + ")",
+                              "yellow"))
             if _refused:
                 lines.append((f"  Refused, output belongs to another source: {_refused}",
                               "yellow"))

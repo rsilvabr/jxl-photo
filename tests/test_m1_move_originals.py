@@ -1145,8 +1145,11 @@ def test_the_move_equals_complete_then_the_source_deleted_by_hand(tmp_path, mode
                        *(MOVE if way == "move" else []))
         assert rc == 1, out[-3000:]                   # the CMYK's own error
         if way == "move":
-            # The end block (no --summary-json) says where each original is.
-            assert out.count("its original moved into its JXL's folder") == 2, out[-3000:]
+            # The end block (no --summary-json) says where each original is:
+            # round M2 (m4 of the M1 check) files each under its own meaning.
+            assert out.count(", original moved (1): ") == 2, out[-3000:]
+            assert out.count("its original was moved into its JXL's folder") == 2
+            assert "picture content left out (1)" not in out
         if way == "hand":
             (src / NAME).unlink()
             (src / "c [1].tif").unlink()
