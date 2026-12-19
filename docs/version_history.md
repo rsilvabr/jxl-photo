@@ -16,7 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first (#1100–#1101) |
+| [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too (#1100–#1102) |
 | [v2.31.2-dev6](#v2312-dev6) | 2026-12-19 | Development version, not published (tag only). `--move-originals`: in a run that deletes, the original of an imperfect photo is copied into its JXL's folder, compared byte for byte, and then its source is deleted (#1099) |
 | [v2.31.2-dev5](#v2312-dev5) | 2026-12-19 | Development version, not published (tag only). A one-file run or a serve job on a recorded original says it was left out on purpose; `--run-preset` exits 2 for a preset it refuses before anything starts; the words of a recorded copy, and what a decision by size and date cannot see (#1095–#1098) |
 | [v2.31.2-dev4](#v2312-dev4) | 2026-12-19 | Development version, not published (tag only). A file the record of sent originals names is never a photo of a run while its photo is there, in every job and layout; once its photo is gone it is left out while a file is at its output. Decided from the file system alone: no copy or photo is read whole to decide (#1089–#1094) |
@@ -223,6 +223,9 @@ wizard's question.
   `<name>_jxlphoto-error.jxl`, and the source stays. A photo whose pixel
   check failed or could not run is copied but never moved: the next run
   tries again where the photo is (#1101).
+- A temp file a kill left during the copy of an original is removed, once
+  it is an hour old, by a later run that writes into its folder or leaves a
+  recorded original out of it, also after the photo has moved (#1102).
 
 ## v2.31.2-dev6
 

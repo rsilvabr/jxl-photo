@@ -3776,6 +3776,27 @@ def _sweep_orphan_temps(g, finals):
     return removed
 
 
+def _recorded_originals_of(folders) -> list:
+    """Round M2 (m3 of the M1 check): the paths the record of sent originals
+    of each of these folders names (SENT_LEDGER_FILE), for the orphan sweep
+    (_sweep_orphan_temps): a copy a kill cut short stays a temp
+    `<uuid>_<stem>.tmp` beside its JXL, and once its source has moved no run
+    plans that photo's output any more. A folder without a record gives
+    nothing; one whose record cannot be read is skipped."""
+    out, seen = [], set()
+    for folder in folders:
+        if folder is None:
+            continue
+        key = os.path.normcase(os.path.abspath(str(folder)))
+        if key in seen:
+            continue
+        seen.add(key)
+        if _path_state(os.path.join(str(folder), SENT_LEDGER_FILE)) != PATH_PRESENT:
+            continue
+        out.extend(Path(str(folder)) / e["name"] for e in _ledger_read(folder).values())
+    return out
+
+
 def _report_staging_leftovers(g, staging_dir):
     """Say what is still sitting in staging, so the leak cannot stay invisible."""
     if not staging_dir:
@@ -6009,6 +6030,11 @@ def _drop_sent_originals(g, sources, output_of, read=True, single=False) -> list
     found = _sent_original_verdicts(g, sources, output_of, read, single=single)
     if found:
         sources = [s for s in sources if _np_key(s) not in found]
+        # Round M2 (m3 of the M1 check): where the encoder sweeps the
+        # leftover temps of recorded originals (_recorded_originals_of).
+        seen = _script_get(g, "_RECORDED_COPY_FOLDERS")
+        if seen is not None:
+            seen.update(os.path.dirname(k) for k in found)
     return _drop_lost_record_twins(g, sources, output_of, read)
 
 

@@ -569,3 +569,107 @@ def test_m2_a_perfect_photo_whose_check_fails_is_copied_never_moved(tmp_path):
     assert p.is_file() and _md5(p) == p_md5
     assert (jf / p.name).is_file() and _md5(jf / p.name) == p_md5
     assert "ORIGINAL COPIED, SOURCE KEPT | " + p.name in text, text[-3000:]
+
+
+# ------------------------------------------------------------------- m3
+# m3: a temp a kill left during the copy (K1-K3) is swept after the same
+# one-hour rule once the source has moved too: the encoder sweeps the
+# leftover temps of the originals recorded in the folders it writes into
+# or leaves a recorded copy out of. dev6 left it for good (the photo's
+# output is no longer planned once its source is gone).
+def _age(path, secs):
+    """Set every date of `path` (creation too, on Windows) `secs` back."""
+    t = time.time() - secs
+    os.utime(path, (t, t))
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                    ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.HANDLE]
+        h = k32.CreateFileW(str(path), 0x100, 7, None, 3, 0x80, None)   # FILE_WRITE_ATTRIBUTES
+        assert h not in (None, ctypes.c_void_p(-1).value)
+        ft = int((t + 11644473600) * 10_000_000)
+        val = wintypes.FILETIME(ft & 0xFFFFFFFF, ft >> 32)
+        try:
+            assert k32.SetFileTime(h, ctypes.byref(val), ctypes.byref(val), ctypes.byref(val))
+        finally:
+            k32.CloseHandle(h)
+
+
+_TMP_OLD = "0123456789abcdef0123456789abcdef_a [1] 50%off.tmp"
+_TMP_YOUNG = "fedcba9876543210fedcba9876543210_a [1] 50%off.tmp"
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["m6", "m7-sub"])
+def test_m3_an_old_temp_of_a_moved_original_is_swept(tmp_path, mode):
+    """m3: after the move, a temp of the moved original older than an hour
+    (by its newest date) is removed by a later run that writes into that
+    folder (m7-sub: another photo of TIFF16) or leaves the copy out (m6); a
+    younger one stays, said once. The copy, its line and the JXL stay."""
+    root, src, jf, args = M1._layout(tmp_path, mode)
+    s = M1._layered(src / NAME)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE)
+    assert rc == 0 and not s.exists(), out[-3000:]
+    old, young = jf / _TMP_OLD, jf / _TMP_YOUNG
+    old.write_bytes(b"x" * 777)
+    young.write_bytes(b"y" * 777)
+    _age(old, 7200)
+    if mode == "m7-sub":
+        M1._tiff(src / "new.tif", 5)          # a later photo: this run plans into 16B_JXL
+    keep = {p.name: _md5(p) for p in jf.iterdir()
+            if p.suffix != ".tmp" and p.name != "jxlphoto_not_perfect.txt"}
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, "--sync")
+    assert rc == 0, out[-3000:]
+    assert not old.exists() and young.exists(), out[-3000:]
+    assert "Removed a leftover temp from an interrupted run" in out
+    assert "younger than" in out
+    for name, md5 in keep.items():
+        assert _md5(jf / name) == md5, name
+
+
+@needs_tools
+def test_m3_a_folder_no_run_writes_into_keeps_its_temp(tmp_path):
+    """m3, the limit the guide names: in mode 7 with its subfolder, once
+    TIFF16 is empty no run looks at 16B_JXL again, so a leftover temp of a
+    moved original stays there until a run writes into that folder (or it is
+    deleted by hand). It is never a photo: its name ends in .tmp."""
+    root, src, jf, args = M1._layout(tmp_path, "m7-sub")
+    s = M1._layered(src / NAME)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE)
+    assert rc == 0 and not s.exists(), out[-3000:]
+    old = jf / _TMP_OLD
+    old.write_bytes(b"x" * 777)
+    _age(old, 7200)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, "--sync")
+    assert rc == 0 and old.exists(), out[-3000:]
+    M1._tiff(src / "new.tif", 5)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, "--sync")
+    assert rc == 0 and not old.exists(), out[-3000:]
+
+
+@needs_tools
+@windows
+@pytest.mark.parametrize("where", ["K1", "K3"])
+def test_m3_a_real_kill_during_the_copy_then_the_move_then_the_sweep(tmp_path, where):
+    """m3 with a real kill (taskkill /F /T) during the copy (K1) or before
+    the copy takes its name (K3); a moving run right away (the temp is too
+    young to go); the temp's dates two hours back; a plain run removes it,
+    and nothing else changes. Never zero copies."""
+    root, src, jf, args, s, d = M1._m6(tmp_path)
+    s_md5 = _md5(s)
+    M1._planted(tmp_path, where, [*args, *CMP, "--sync", *DEL, *MOVE], kill=True)
+    temps = list(jf.glob("*.tmp"))
+    assert len(temps) == 1, temps
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE,
+                   "--delete-skipped")
+    assert rc == 0 and not s.exists() and _md5(d) == s_md5, out[-3000:]
+    assert temps[0].exists()
+    _age(temps[0], 7200)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, "--sync")
+    assert rc == 0, out[-3000:]
+    assert not temps[0].exists(), out[-3000:]
+    assert _md5(d) == s_md5 and NAME in M1._ledger_names(jf)

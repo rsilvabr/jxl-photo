@@ -87,5 +87,5 @@ py jxl_jpeg_transcoder.py "D:\Phone" --mode 6 --force-convert --on-failed send
 
 ## If something goes wrong
 
-- **Ctrl+C or a failure during a copy**: the temp file is removed and the source is untouched. A run killed during a copy can leave one temp file (`<id>_<name>.tmp`, at most the photo's size) in the destination folder. A later run that sends that photo, or writes its output, removes it once it is an hour old; when no later run does (the photo was sent to a folder outside the input), delete it by hand.
+- **Ctrl+C or a failure during a copy**: the temp file is removed and the source is untouched. A run killed during a copy can leave one temp file (`<id>_<name>.tmp`, at most the photo's size) in the destination folder. A later run that sends that photo, writes its output, or writes into or leaves a recorded original out of that folder, removes it once it is an hour old (also once the photo has moved); when no later run does -- the photo was sent to a folder outside the input, or, in mode 7 with a subfolder, its export folder is empty after the move and no run writes into that JXL folder again -- delete it by hand when no run is going: it is never a photo (its name ends in `.tmp`).
 - **A destination that refuses the file, or a full disk**: the photo stays at the source and is listed `original not sent: ...`.

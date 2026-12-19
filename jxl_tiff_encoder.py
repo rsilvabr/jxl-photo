@@ -1901,10 +1901,15 @@ _NOT_PERFECT_WHAT = "JXL"
 # Round 127: what this run sends (_configure_sending, common): its classes,
 # its arguments, the sources' own names and the counts. Run state.
 _SEND_STATE = {}
+# Round M2 (m3 of the M1 check): the folders of the recorded copies this
+# run's finders left out (_drop_sent_originals); their leftover temps are
+# swept with the planned outputs' (_recorded_originals_of). Run state.
+_RECORDED_COPY_FOLDERS = set()
 _METADATA_UNEXPECTED_FILES = set()
 _SERVE_LOG = None
 _SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
                       "_SEND_STATE",                        # round 127
+                      "_RECORDED_COPY_FOLDERS",             # round M2
                       "_content_id_cache", "_planned_outputs", "_ORIGIN_UNREAD",
                       "_ADOPTED_OUTPUTS", "_DROPPED_THUMB_PAGES",
                       "_UNOPENABLE_NAMES_SAID",             # A-098: per run
@@ -9710,6 +9715,7 @@ def main():
 
     # Collect input files
     # Modes 0 and 1 accept a single file OR a directory
+    _RECORDED_COPY_FOLDERS.clear()
     tiffs, output_root = _find_sources(args)
 
     # Mode 1 always writes to <source folder>/converted_jxl/, so an output
@@ -9844,7 +9850,13 @@ def main():
     _swap_refusals.clear()
     _abort_on_duplicate_outputs([(item[0], item[1]) for item in all_items])
     if not args.dry_run:
-        _sweep_orphan_temps(item[1] for item in all_items)
+        # Round M2 (m3 of the M1 check): with the leftover temps of the
+        # originals recorded in the folders this run writes into or left a
+        # recorded copy out of -- a copy cut short by a kill stays a temp
+        # there, and once its source has moved no run plans that photo's
+        # output any more. The same one-hour rule.
+        _sweep_orphan_temps([item[1] for item in all_items] + _common._recorded_originals_of(
+            {Path(item[1]).parent for item in all_items} | set(_RECORDED_COPY_FOLDERS)))
         _record_planned_outputs((item[0], item[1]) for item in all_items)
 
     # --restamp-moved stops here: no preflight, no conversion, no delete.
