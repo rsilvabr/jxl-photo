@@ -5278,10 +5278,8 @@ def _ledger_entry(g, name, source, size, md5) -> dict:
     reads these two columns (R1/R2 are decided by `stat`), and the content
     id costs a whole read of the source at each send. They are still
     computed and written on purpose: the ledger's format stays as it is
-    (the re-plan), v2.31.2-dev3 reads them, and the planned "move" of
-    originals (261219_move_original_plan.md, its repair step) proves a JXL's
-    lineage from the location id and the content id this line recorded at
-    the send -- they cannot be made again later, once the photo is gone."""
+    (the re-plan), and v2.31.2-dev3 reads them. The move of originals
+    (round M1) reads neither."""
     try:
         csum = _file_content_id(g, source)
     except (OSError, AttributeError):
