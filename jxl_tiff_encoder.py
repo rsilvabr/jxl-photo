@@ -7347,18 +7347,27 @@ def _delete_sources(results, tasks, moved_finals, use_staging, workers=1):
     skip_proof = _skipped_archive_proof_of(results_by_tiff)
     over_limit = _master_limit_reasons(results_by_tiff, skip_proof)
     checks, check_pool = {}, None
+    todo = []
     if VERIFY_ROUNDTRIP:
         # A source MASTER_MAX_DISTANCE keeps is checked only on the pages this
         # run wrote, and only when _limit_check_fresh_pages says so.
         todo = [(tk, r[0][1], r[2], r[1]) for tk, trs in results_by_tiff.items()
                 if _check_worth_starting(tk, trs, skip_proof, over_limit) for r in trs
                 if os.path.normcase(tk) not in over_limit or r[1] in ("ok", "overwrite")]
-        if todo:
-            check_pool = ThreadPoolExecutor(max_workers=max(1, min(int(workers or 1), len(todo))))
-            for tk, page, final, status in todo:
-                _d_chk, _kw = _gate_check_args(tk, final, status)
-                checks[(tk, page, final)] = check_pool.submit(
-                    _verify_roundtrip_page, Path(tk), page, Path(final), _d_chk, **_kw)
+    if _SEND_STATE.get("move"):
+        # Round M2 (m2 of the M1 check): a TIFF whose source may be moved is
+        # checked on every page, also where the gate keeps it before its own
+        # pixel check (_release_check_wanted, _release_pixel_problem).
+        started = {(tk, page, final) for tk, page, final, _s in todo}
+        todo += [(tk, r[0][1], r[2], r[1]) for tk, trs in results_by_tiff.items()
+                 if _release_check_wanted(tk, trs, skip_proof) for r in trs
+                 if (tk, r[0][1], r[2]) not in started]
+    if todo:
+        check_pool = ThreadPoolExecutor(max_workers=max(1, min(int(workers or 1), len(todo))))
+        for tk, page, final, status in todo:
+            _d_chk, _kw = _gate_check_args(tk, final, status)
+            checks[(tk, page, final)] = check_pool.submit(
+                _verify_roundtrip_page, Path(tk), page, Path(final), _d_chk, **_kw)
     verify_errors = {}
     try:
         _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, checks,
@@ -7787,20 +7796,25 @@ def _release_mark_problem(tiff_key, tiff_results, by_final, use_staging, moved_f
     return None
 
 
-def _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals, skip_proof):
+def _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals, skip_proof,
+                  checks=None, verify_errors=None):
     """Round M1 (261219_move_original_plan_v2, section 4.2, step 4): in a run
     that moves originals (_SEND_STATE["move"]), a TIFF the gate keeps ONLY
     for being imperfect -- pages discarded, content its JXL does not keep,
     the tag box, the metadata -- is marked releasable when this run proved
-    its JXLs (_release_mark_problem): _SEND_STATE["release"][key] = its size
-    and date, which _release_source compares again under the ledger's lock.
-    Else the reason goes to _SEND_STATE["unproven"] for the words. Called
-    right before the gate's `continue`: no verdict of the gate changes."""
+    its JXLs (_release_mark_problem) and, since round M2 (m2 of the M1
+    check), their pixels (_release_pixel_problem): _SEND_STATE["release"][key]
+    = its size and date, which _release_source compares again under the
+    ledger's lock. Else the reason goes to _SEND_STATE["unproven"] for the
+    words. Called right before the gate's `continue`: the TIFF stays kept
+    whatever this says."""
     if not _SEND_STATE.get("move"):
         return
     key = _common._np_key(tiff_key)
     why = _release_mark_problem(tiff_key, tiff_results, by_final, use_staging,
                                 moved_finals, skip_proof)
+    if why is None:
+        why = _release_pixel_problem(tiff_key, tiff_results, checks, verify_errors)
     if why is None:
         try:
             st = os.stat(tiff_key)
@@ -7817,6 +7831,76 @@ def _release_unproven(tiff_key, why):
     no release mark (_SEND_STATE["unproven"], the words of the release)."""
     if _SEND_STATE.get("move"):
         _SEND_STATE.setdefault("unproven", {})[_common._np_key(tiff_key)] = why
+
+
+def _release_check_wanted(tiff_key, tiff_results, skip_proof) -> bool:
+    """Round M2 (m2 of the M1 check): in a run that moves originals, does a
+    TIFF reach one of the gate's marking places that come before its pixel
+    check, which _check_worth_starting does not start for it (pages
+    discarded, content its JXL does not keep, metadata left out)? Its pixel
+    check is then started up front too, for its release mark
+    (_release_pixel_problem). Only spares waiting: _release_mark makes the
+    check itself when none was started."""
+    if not _SEND_STATE.get("move") or not tiff_results:
+        return False
+    if not all(_gate_page_settled(r) for r in tiff_results):
+        return False
+    key = os.path.normcase(tiff_key)
+    if not (key in _discarded_real_page_sources or _unarchived_content_sources.get(key)
+            or _metadata_keep_reason(tiff_key)):
+        return False
+    if _origin_unread_of(tiff_key):
+        return False
+    return all(skip_proof.get((key, os.path.normcase(r[2])), False)
+               for r in tiff_results if r[1] == "skipped")
+
+
+def _release_pixel_problem(tiff_key, tiff_results, checks=None, verify_errors=None):
+    """Round M2 (m2 of the M1 check): the pixel check of a TIFF the gate
+    keeps for being imperfect, before its source may be moved -- what a run
+    that copies makes of every page it writes (_VERIFY_EACH_PAGE), which the
+    gate never reaches for such a TIFF. Every page's JXL, written by this
+    run or skipped, is decoded and compared with its TIFF page at the gate's
+    own thresholds (_gate_check_args; the check started up front in
+    `checks` when there is one). None when every page passed, else why (the
+    source then stays). A page THIS run wrote that fails with a verdict is
+    the run's error and is set aside, as the gate does with any page it
+    checks (#701): never a master under its final name."""
+    failed = []
+    for r in sorted(tiff_results, key=lambda r: r[0][1]):
+        page = r[0][1]
+        fut = (checks or {}).get((tiff_key, page, r[2]))
+        try:
+            if fut is not None:
+                ok_v, detail = _future_result(fut)
+            else:
+                _d_chk, _kw = _gate_check_args(tiff_key, r[2], r[1])
+                ok_v, detail = _verify_roundtrip_page(Path(tiff_key), page, Path(r[2]),
+                                                      _d_chk, **_kw)
+        except Exception as e:
+            ok_v, detail = False, f"the check itself failed ({type(e).__name__}: {e})"
+        if not ok_v:
+            failed.append((r, page, detail))
+            continue
+        logger.debug(f"  verify page{page} OK ({detail}) | {Path(tiff_key).name}")
+    if not failed:
+        return None
+    if _source_changed_since_read(Path(tiff_key)):
+        # Compared with a version the JXL was never made from: not the JXL's
+        # fault (the gate's own rule).
+        return "the photo changed since this run read it"
+    bad = [f for f in failed if f[0][1] != "skipped" and _is_verdict(f[2])]
+    for _r, _page, detail in bad:
+        _where = _set_failed_output_aside(Path(_r[2]))
+        _why = (f"round-trip verification FAILED on page {_page}: {detail} — the source is "
+                f"kept, {_where}, and the next run encodes it again")
+        logger.error(f"  ERROR | {Path(tiff_key).name} | {_why}")
+        if verify_errors is not None:
+            verify_errors[_r[0]] = _why
+        _note_not_perfect(tiff_key, NP_PIXELS, _why, output=_r[2],
+                          action=f"source kept, {_where}")
+    _r, _page, detail = (bad or failed)[0]
+    return f"the pixel check of its JXL failed on page {_page}: {detail}"
 
 
 def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, checks,
@@ -7935,7 +8019,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _note_kept(tiff_key, NP_PICTURE, "pages were discarded (re-run with "
                        "--multipage-mode split to encode every page)")
             _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
-                          _skip_proof)
+                          _skip_proof, checks, verify_errors)
             continue
         _held = _unarchived_content_sources.get(os.path.normcase(tiff_key))
         if _held:
@@ -7945,7 +8029,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
                 f"are — deleting would lose them) | {Path(tiff_key).name}")
             _note_kept(tiff_key, None, _held)       # its entries: _record_unarchived
             _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
-                          _skip_proof)
+                          _skip_proof, checks, verify_errors)
             continue
         if _origin_unread_of(tiff_key):
             # rc8 (Fable's W3): the master got no jxlphoto-origin, and only
@@ -8043,7 +8127,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             logger.warning(f"  KEEP source ({_box_why}) | {Path(tiff_key).name}")
             _note_kept(tiff_key, NP_METADATA, _box_why)
             _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
-                          _skip_proof)
+                          _skip_proof, checks, verify_errors)
             continue
 
         # Round 124 (D-5): what the masters carry of the TIFF's metadata --
@@ -8056,7 +8140,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _note_kept(tiff_key, _metadata_gate_class(_meta_why), _meta_why)
             if _metadata_gate_class(_meta_why) not in _common._NEVER_SEND:
                 _release_mark(tiff_key, tiff_results, by_final, use_staging, moved_finals,
-                              _skip_proof)
+                              _skip_proof, checks, verify_errors)
             continue
 
         # MASTER_MAX_DISTANCE: above it a JXL is a smaller copy, not an archive
@@ -9162,7 +9246,10 @@ def _configure_run(parser, args):
     # --verify-roundtrip needs tools the rest of the encoder does not. Checked
     # up front, and fatally: a verification that silently could not run would
     # be worse than no verification at all — it gates an irreversible delete.
-    _needs_decode = VERIFY_ROUNDTRIP or (PROVENANCE_CHECK == "adopt" and ADOPT_SCAN)
+    # Round M2 (m2 of the M1 check): a run that moves originals checks the
+    # pixels of each photo whose source it may delete (_release_pixel_problem).
+    _needs_decode = (VERIFY_ROUNDTRIP or (PROVENANCE_CHECK == "adopt" and ADOPT_SCAN)
+                     or bool(_SEND_STATE.get("move")))
     if _needs_decode and not args.dry_run:
         if not DELETE_SOURCE:
             # The setting alone is not a reason to decode anything here; the

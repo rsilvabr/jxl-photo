@@ -5594,7 +5594,8 @@ def _release_source(g, source, dest, cls, mark, output=None):
     compared with each other and with the ledger's line. In this order:
     1. a stop asked (Ctrl+C, an abort) keeps it;
     2. a class that is never sent (_NEVER_SEND) keeps it -- the "already
-       there" shortcut of _send_decide answers before that question;
+       there" shortcut of _send_decide answers before that question -- and
+       so does class D, a pixel check that failed (round M2);
     3. a source changed since this run read it;
     4. a photo with class A or B, or with a JXL at one of its outputs, needs
        the encoder's mark (`mark`: this run's delete gate proved its JXLs,
@@ -5619,6 +5620,12 @@ def _release_source(g, source, dest, cls, mark, output=None):
     if never:
         c = sorted(never, key=list(_NP_CLASSES).index)[0]
         return f"{_NP_CLASSES[c][0]}: {_NP_CLASSES[c][2]}"
+    if NP_PIXELS in cls:
+        # Round M2 (m2 of the M1 check): a pixel check that failed, or could
+        # not be made, keeps the source -- the next run tries again where
+        # the photo is.
+        return ("its JXL failed the pixel check, or it could not be made: the next run "
+                "tries again where the photo is")
     if _source_changed_since_read(g, source):
         return "the photo changed since this run read it"
     imperfect_jxl = bool(cls & {NP_PICTURE, NP_METADATA})

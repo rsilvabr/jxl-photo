@@ -417,3 +417,155 @@ com.md5_of_file = md5_of_file
 sys.argv = [scripts + "/" + script, *argv]
 runpy.run_path(sys.argv[0], run_name="__main__")
 '''
+
+
+# ------------------------------------------------------------------- m2
+# m2: in a moving run the JXL of a photo whose source may be released is
+# pixel-checked, as a run that copies checks every page it writes: every
+# page (written this run or skipped) at the gate's thresholds. dev6 decoded
+# only the perfect photo's JXL in a deleting run, with or without the move.
+_DECODE = r'''
+import importlib.util, os, runpy, sys
+from pathlib import Path
+scripts, script, *argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
+com = importlib.util.module_from_spec(spec)
+sys.modules["jxl_photo_common"] = com
+spec.loader.exec_module(com)
+LOG, SPOIL, HOW = (os.environ.get(k, "") for k in ("M2_LOG", "M2_SPOIL", "M2_HOW"))
+real = com._decode_jxl_for_verify
+def decode(g, jxl_path, *a, **k):
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(Path(jxl_path).name + "\n")
+    if SPOIL and SPOIL in Path(jxl_path).name:
+        if HOW == "raise":
+            raise RuntimeError("djxl failed (planted)")
+        dec = real(g, jxl_path, *a, **k).copy()
+        dec[...] = 0
+        return dec
+    return real(g, jxl_path, *a, **k)
+com._decode_jxl_for_verify = decode
+sys.argv = [scripts + "/" + script, *argv]
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''
+
+
+def _decode_run(tmp_path, args, spoil="", how=""):
+    """A run of the encoder that logs each JXL its pixel checks decode (and
+    spoils the decode of a JXL whose name holds `spoil`: all zeros, or a
+    decode that fails with how="raise"). (rc, text, decoded names)."""
+    wrapper = tmp_path / "decode.py"
+    wrapper.write_text(_DECODE, encoding="utf-8")
+    log = tmp_path / "decoded.txt"
+    log.unlink(missing_ok=True)
+    log.write_text("", encoding="utf-8")
+    r = subprocess.run([sys.executable, str(wrapper), str(SCRIPTS), "jxl_tiff_encoder.py",
+                        *[str(a) for a in args]], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=900,
+                       env=_env(tmp_path, M2_LOG=str(log), M2_SPOIL=spoil, M2_HOW=how),
+                       stdin=subprocess.DEVNULL)
+    text = r.stdout + r.stderr
+    assert "Traceback (most recent call last)" not in text, text[-4000:]
+    return r.returncode, text, log.read_text(encoding="utf-8").splitlines()
+
+
+def _m2_tree(tmp_path, mode):
+    """A layered TIFF (B), a two-page layered TIFF (B, V15), a TIFF with DNG
+    private data (A) and a perfect one, dated two hours back."""
+    root, src, jf, args = M1._layout(tmp_path, mode)
+    files = {"B": M1._layered(src / NAME), "B2": M1._layered(src / "m [2].tif", 4, pages=2),
+             "A": M1._tiff(src / "dng [1].tif", 3, M1._DNG), "P": M1._tiff(src / M1.PERFECT, 2)}
+    for f in src.iterdir():
+        M1._shift(f, -7200)
+    return root, src, jf, args, files
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["m6", "m7-sub"])
+def test_m2_a_moving_run_checks_the_pixels_of_each_photo_it_moves(tmp_path, mode):
+    """m2: every page's JXL of a photo whose source a moving run may release
+    is decoded and compared before the source goes (and they all pass: the
+    sources move); a deleting run without the option decodes only the
+    perfect photo's, as before."""
+    root, src, jf, args, files = _m2_tree(tmp_path / "copy", mode)
+    rc, text, decoded = _decode_run(tmp_path / "copy", [*args, "--on-imperfect", "all",
+                                                        "--sync", *DEL])
+    assert rc == 0, text[-3000:]
+    assert sorted(decoded) == ["p [1].jxl"], decoded
+    root, src, jf, args, files = _m2_tree(tmp_path / "move", mode)
+    md5s = {k: _md5(f) for k, f in files.items()}
+    rc, text, decoded = _decode_run(tmp_path / "move", [*args, "--on-imperfect", "all",
+                                                        "--sync", *DEL, *MOVE])
+    assert rc == 0, text[-3000:]
+    assert sorted(decoded) == sorted(["a [1] 50%off.jxl", "m [2].jxl", "m [2]_page1.jxl",
+                                      "dng [1].jxl", "p [1].jxl"]), decoded
+    for k in ("B", "B2", "A"):
+        assert not files[k].exists(), (k, text[-3000:])
+        assert _md5(jf / files[k].name) == md5s[k]
+    assert not files["P"].exists() and not (jf / files["P"].name).exists()
+
+
+@needs_tools
+@pytest.mark.parametrize("mode", ["m6", "m7-sub"])
+def test_m2_a_jxl_that_fails_its_pixel_check_keeps_the_source(tmp_path, mode):
+    """m2: the layered photo's JXL decodes to other pixels: the run's error
+    (#701: set aside as <name>_jxlphoto-error.jxl, never under its final
+    name), the source stays, its original is copied (class D is sent by
+    `complete`), and the next run makes the JXL again and moves it."""
+    root, src, jf, args, files = _m2_tree(tmp_path, mode)
+    s = files["B"]
+    s_md5 = _md5(s)
+    jxl = jf / Path(NAME).with_suffix(".jxl")
+    rc, text, decoded = _decode_run(tmp_path, [*args, *CMP, "--sync", *DEL, *MOVE],
+                                    spoil="a [1]")
+    assert rc == 1, text[-3000:]
+    assert s.is_file() and _md5(s) == s_md5
+    assert not jxl.exists() and (jf / "a [1] 50%off_jxlphoto-error.jxl").is_file()
+    assert (jf / NAME).is_file() and _md5(jf / NAME) == s_md5
+    assert "ORIGINAL COPIED, SOURCE KEPT | " + NAME in text, text[-3000:]
+    assert "round-trip verification FAILED on page 0" in text
+    assert not files["B2"].exists() and not files["P"].exists()      # the others moved
+    rc, text, decoded = _decode_run(tmp_path, [*args, *CMP, "--sync", *DEL, *MOVE,
+                                               "--delete-skipped"])
+    assert rc == 0, text[-3000:]
+    assert not s.exists() and jxl.is_file() and _md5(jf / NAME) == s_md5
+
+
+@needs_tools
+def test_m2_a_skipped_jxl_that_fails_or_a_check_that_cannot_run_keeps_the_source(tmp_path):
+    """m2 neighbours: state 1 (the copy there, the JXL up to date) with
+    --delete-skipped -- the skipped JXL decodes to other pixels: kept, the
+    JXL is not this run's and stays as it is; a decode that cannot run
+    (djxl fails): kept, no JXL set aside. Never a run error for a page this
+    run did not write."""
+    root, src, jf, args, files = _m2_tree(tmp_path, "m6")
+    s = files["B"]
+    s_md5 = _md5(s)
+    jxl = jf / Path(NAME).with_suffix(".jxl")
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP)
+    assert rc == 0 and (jf / NAME).is_file(), out[-3000:]
+    j_md5 = _md5(jxl)
+    for how in ("", "raise"):
+        rc, text, decoded = _decode_run(tmp_path, [*args, *CMP, "--sync", *DEL, *MOVE,
+                                                   "--delete-skipped"], spoil="a [1]", how=how)
+        assert rc == 0, text[-3000:]
+        assert s.is_file() and _md5(s) == s_md5 and _md5(jxl) == j_md5, how
+        assert "ORIGINAL COPIED, SOURCE KEPT | " + NAME in text and "pixel check" in text
+        assert not list(jf.glob("*_jxlphoto-error.jxl"))
+
+
+@needs_tools
+def test_m2_a_perfect_photo_whose_check_fails_is_copied_never_moved(tmp_path):
+    """m2 neighbour (class D alone): a perfect TIFF whose fresh JXL fails the
+    gate's own pixel check is the run's error and its original is sent
+    (`complete` sends class D) -- in a moving run its source stays: the next
+    run tries again where the photo is. dev6 deleted it."""
+    root, src, jf, args, files = _m2_tree(tmp_path, "m7-sub")
+    p = files["P"]
+    p_md5 = _md5(p)
+    rc, text, decoded = _decode_run(tmp_path, [*args, *CMP, "--sync", *DEL, *MOVE],
+                                    spoil="p [1]")
+    assert rc == 1, text[-3000:]
+    assert p.is_file() and _md5(p) == p_md5
+    assert (jf / p.name).is_file() and _md5(jf / p.name) == p_md5
+    assert "ORIGINAL COPIED, SOURCE KEPT | " + p.name in text, text[-3000:]

@@ -688,7 +688,9 @@ def test_each_step_of_the_release_keeps_the_source(tmp_path, monkeypatch):
     why = com._release_source(g, s, d, B, None, out)
     assert "not proven" in why and "why it was not proven" in why
     # A photo with no class A or B and a JXL at its output: a mark too.
-    assert "not proven" in com._release_source(g, s, d, {com.NP_PIXELS}, None, out)
+    assert "not proven" in com._release_source(g, s, d, {com.NP_UNEXPECTED}, None, out)
+    # Round M2 (m2 of the M1 check): a pixel check that failed keeps it.
+    assert "pixel check" in com._release_source(g, s, d, {com.NP_PIXELS}, m, out)
     gone = out.with_name("gone.jxl")
     assert "not at its place" in com._release_source(g, s, d, B, m, gone)       # V16
     assert com._release_source(g, s, d, B, m, None)
@@ -767,6 +769,12 @@ def test_the_release_mark_conditions(tmp_path, monkeypatch):
     enc._release_mark(tk, [r_ok], by_final, False, set(), {})
     assert "release" not in enc._SEND_STATE
     enc._SEND_STATE["move"] = True
+    # Round M2 (m2 of the M1 check): and its pixels -- a check that fails
+    # gives no mark (this stand-in TIFF and JXL cannot be compared).
+    enc._release_mark(tk, [r_ok], by_final, False, set(), {})
+    assert "release" not in enc._SEND_STATE
+    assert "pixel check" in enc._SEND_STATE["unproven"][enc._common._np_key(tk)]
+    monkeypatch.setattr(enc, "_release_pixel_problem", lambda *a, **k: None)
     enc._release_mark(tk, [r_ok], by_final, False, set(), {})
     st = os.stat(tif)
     assert enc._SEND_STATE["release"] == {enc._common._np_key(tk): (st.st_size,
