@@ -422,7 +422,10 @@ def test_a_copy_whose_photo_is_no_source_of_the_run(tmp_path, job, flags):
     excluded, mode 0 over the JXL folder, the copy alone as the input -- and
     mode 8 over the tree. 347b37a: REFUSING ... belongs to a DIFFERENT file,
     exit 1, with --overwrite or a delete. Now: exit 0, the copy left out
-    with an INFO line, nothing in the JXL folder changes, the photo stays."""
+    with an INFO line, nothing in the JXL folder changes, the photo stays.
+    The copy alone is a one-file run: its line is a WARNING that says no
+    output is written for it on purpose (2.31.2-dev5, m2 of the round 127R
+    check: the run said nothing a caller could read)."""
     base, root, src, jf = _make(tmp_path, "untouched")
     copy = jf / NAME
     args = {"m6-excluded": [root, "--mode", "6", "--exclude-folders", "TIFF16"],
@@ -435,7 +438,11 @@ def test_a_copy_whose_photo_is_no_source_of_the_run(tmp_path, job, flags):
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
         assert rc == 0 and "REFUSING" not in text, text[-3000:]
         line = [ln for ln in text.splitlines() if "Left out: " + str(copy) in ln]
-        assert line and "| INFO |" in line[0], text[-3000:]
+        if job == "the copy alone":
+            assert line and "| WARNING |" in line[0] and "the one file this run was given" \
+                in line[0], text[-3000:]
+        else:
+            assert line and "| INFO |" in line[0], text[-3000:]
         assert {p.name: _md5(p) for p in jf.iterdir() if not _skip(p.name)} == keep
         assert _md5(src / NAME) == photo
 

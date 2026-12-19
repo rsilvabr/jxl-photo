@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.2-dev4"
+TOOLKIT_VERSION = "2.31.2-dev5"
 
 
 class Script:
@@ -5264,7 +5264,16 @@ def _send_original(g, source, dest):
 def _ledger_entry(g, name, source, size, md5) -> dict:
     """The ledger line of an original sent from `source`: its photo's
     location id as its JXL writes it, and its content id (None when it
-    cannot be read: the line then holds "-")."""
+    cannot be read: the line then holds "-").
+
+    m6 of the round 127R check: since round 127R no decision of this build
+    reads these two columns (R1/R2 are decided by `stat`), and the content
+    id costs a whole read of the source at each send. They are still
+    computed and written on purpose: the ledger's format stays as it is
+    (the re-plan), v2.31.2-dev3 reads them, and the planned "move" of
+    originals (261219_move_original_plan.md, its repair step) proves a JXL's
+    lineage from the location id and the content id this line recorded at
+    the send -- they cannot be made again later, once the photo is gone."""
     try:
         csum = _file_content_id(g, source)
     except (OSError, AttributeError):
@@ -5535,14 +5544,15 @@ def _untouched_copy(copy, photo, size) -> bool:
     return sc.st_size == size and abs(sc.st_mtime_ns - sp.st_mtime_ns) <= 2_000_000_000
 
 
-def _sent_original_verdicts(g, sources, output_of, read=True) -> dict:
+def _sent_original_verdicts(g, sources, output_of, read=True, single=False) -> dict:
     """{key of a source: (that source, kind, its photo, output)} for every
     source of the run that an original's ledger (SENT_LEDGER_FILE) records
     and _recorded_original_verdict leaves out. One ledger read per folder;
     only the recorded files and their photos are placed by `output_of` (the
     script's own resolver; an error = not placed), never every file of a
     large tree (#665). With `read`, each one is said
-    (_note_recorded_original: INFO, or a WARNING and the list)."""
+    (_note_recorded_original: INFO, or a WARNING and the list). `single`:
+    the run was given one file (a one-file run, a serve job)."""
     keys = {}
     for s in sources:
         keys.setdefault(_np_key(s), s)
@@ -5576,7 +5586,11 @@ def _sent_original_verdicts(g, sources, output_of, read=True) -> dict:
             found[_np_key(r)] = (r,) + tuple(v)
     if read:
         for _k, (r, kind, original, output) in sorted(found.items()):
-            _note_recorded_original(g, r, original, kind, output)
+            # m1 of the round 127R check: "the photo the run converts" only
+            # when the photo is a source of this run.
+            _note_recorded_original(g, r, original, kind, output,
+                                    taken=_np_key(original) in keys,
+                                    single=single and len(sources) == 1)
     return found
 
 
@@ -5587,7 +5601,19 @@ def _sent_original_verdicts(g, sources, output_of, read=True) -> dict:
 _RECORDED_ADVICE = "to have this file treated as a photo, give it another name"
 
 
-def _note_recorded_original(g, copy, original, kind, output=None) -> None:
+# The list's "what was done" of a file R1 or R2 leaves out (and of the one
+# file of a one-file run or a serve job left out so: m2 of the round 127R
+# check). A caller reads it in a serve answer's `not_perfect` (class
+# safety_gate, `file` = the job's input) to tell "left out on purpose" from
+# "failed": keep the words.
+_RECORDED_ACTION = "left out of the run"
+# What a one-file run (a serve job too) adds to the line and the list.
+_RECORDED_SINGLE = ("it is the one file this run was given: no output is written for it, "
+                    "on purpose (not a failure)")
+
+
+def _note_recorded_original(g, copy, original, kind, output=None, taken=True,
+                            single=False) -> None:
     """Say a recorded file that R1 or R2 leaves out of the run (round 127R).
     "copy" (its photo there, _untouched_copy): INFO, the copy as it was
     sent; its photo is listed with its own class. "gone" (its photo gone,
@@ -5596,43 +5622,63 @@ def _note_recorded_original(g, copy, original, kind, output=None) -> None:
     "gone_other" (its photo gone, another size than recorded): a WARNING
     that says the facts `stat` gives -- this toolkit copied an original to
     that name; its size or date differ from the record; the photo there or
-    not -- and the one advice. No text says which bytes a file or a JXL
-    holds: nothing is read. Every kind but "copy" is on the list (a safety
-    rule: nothing to do, never sent) with its photo's output, so the list
-    file of that folder names it too: once its photo is gone it may hold
-    what no JXL holds. The words never decide anything."""
+    not, and "the photo the run converts" only when it is a source of this
+    run (`taken`, m1 of the round 127R check) -- and the one advice. No text
+    says which bytes a file or a JXL holds: nothing is read. Every kind but
+    "copy" is on the list (a safety rule: nothing to do, never sent) with
+    its photo's output, so the list file of that folder names it too: once
+    its photo is gone it may hold what no JXL holds. `single` (the one file
+    of a one-file run or a serve job, m2 of that check): every kind, "copy"
+    too, is a WARNING and on the list, and says that no output is written
+    for it on purpose -- the run's answer was "exit 0, nothing written,
+    nothing said", which a caller (photo-backup) took for a failed
+    conversion. The words never decide anything."""
     name = Path(str(original)).name
-    if kind == "copy":
+    if kind == "copy" and not single:
+        # m6 of the round 127R check: the record holds the size; the date
+        # compared is the photo's (_untouched_copy).
         g.logger.info(f"Left out: {copy} -- the original of {original} that this toolkit "
-                      f"copied there earlier (the size and date of the record): not a photo of "
-                      f"its own")
+                      f"copied there earlier (the size recorded, and the date of {name}): not "
+                      f"a photo of its own")
         return
     sent = f"this toolkit copied the original of {original} to this name"
-    if kind == "gone":
+    warn = kind in ("other", "gone_other") or single
+    if kind == "copy":
+        facts = (f"the size recorded, and the date of {name}, which is still there: this "
+                 f"file is not a photo of its own (never converted, overwritten nor removed)")
+    elif kind == "gone":
         facts = (f"{name} is no longer there and {output} is at its output: this file is "
                  f"never converted over it, overwritten nor removed")
-        g.logger.info(f"Left out: {copy} -- {sent}; {facts}; {_RECORDED_ADVICE}")
+    elif kind == "other":
+        there = (f"{name} is still there and is the photo the run converts" if taken
+                 else f"{name} is still there")
+        facts = (f"its size or date differ from the record (the photo saved again, this "
+                 f"copy changed since, or another file put at its name). {there}: this file "
+                 f"is never converted, overwritten nor removed")
     else:
-        if kind == "other":
-            facts = (f"its size or date differ from the record (the photo saved again, this "
-                     f"copy changed since, or another file put at its name). {name} is still "
-                     f"there and is the photo the run converts: this file is never converted, "
-                     f"overwritten nor removed")
-        else:
-            facts = (f"its size differs from the record (this copy changed since, or another "
-                     f"file put at its name). {name} is no longer there and {output} is at its "
-                     f"output: this file is never converted over it, overwritten nor removed")
-        g.logger.warning(f"Left out: {copy} -- {sent}; {facts}; {_RECORDED_ADVICE}")
-    _note_not_perfect(g, copy, NP_SAFETY, f"{sent}; {facts}; {_RECORDED_ADVICE}",
-                      output=output, action="left out of the run")
+        facts = (f"its size differs from the record (this copy changed since, or another "
+                 f"file put at its name). {name} is no longer there and {output} is at its "
+                 f"output: this file is never converted over it, overwritten nor removed")
+    if single:
+        facts = f"{facts}; {_RECORDED_SINGLE}"
+    text = f"{sent}; {facts}; {_RECORDED_ADVICE}"
+    (g.logger.warning if warn else g.logger.info)(f"Left out: {copy} -- {text}")
+    # An untouched copy given alone names no output: the run's list, its
+    # --summary-json and a serve answer carry it, but no folder's list file
+    # (its line would stay there, for a file no later run lists).
+    _note_not_perfect(g, copy, NP_SAFETY, text,
+                      output=None if kind == "copy" else output, action=_RECORDED_ACTION)
 
 
-def _drop_sent_originals(g, sources, output_of, read=True) -> list:
+def _drop_sent_originals(g, sources, output_of, read=True, single=False) -> list:
     """The list of sources without the files a ledger names that
     _sent_original_verdicts leaves out (R1 and R2, round 127R), and without
-    the twin of a lost record (R6, _drop_lost_record_twins)."""
+    the twin of a lost record (R6, _drop_lost_record_twins). `single`: the
+    run was given one file (the input is a file: a one-file run, a serve
+    job), which is then said as left out on purpose (m2 of the round 127R
+    check). R6 needs two sources: never in such a run."""
     sources = list(sources)
-    found = _sent_original_verdicts(g, sources, output_of, read)
+    found = _sent_original_verdicts(g, sources, output_of, read, single=single)
     if found:
         sources = [s for s in sources if _np_key(s) not in found]
     return _drop_lost_record_twins(g, sources, output_of, read)

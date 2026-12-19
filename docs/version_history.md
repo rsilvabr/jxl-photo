@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.2-dev5](#v2312-dev5) | 2026-12-19 | Development version, not published (tag only). A one-file run or a serve job on a recorded original says it was left out on purpose; the words of a recorded copy (#1095, #1097) |
 | [v2.31.2-dev4](#v2312-dev4) | 2026-12-19 | Development version, not published (tag only). A file the record of sent originals names is never a photo of a run while its photo is there, in every job and layout; once its photo is gone it is left out while a file is at its output. Decided from the file system alone: no copy or photo is read whole to decide (#1089–#1094) |
 | [v2.31.2-dev3](#v2312-dev3) | 2026-12-18 | Development version, not published (tag only). `--on-imperfect complete|all` copies the original of a photo that did not become a perfect JXL into the JXL's folder (never a move, its source stays, also in a run that deletes); a later run leaves that copy out of its sources and removes it once the photo has a perfect JXL; the wizard's review asks it as *Imperfect photos* (#1043–#1088) |
 | [v2.31.2-dev2](#v2312-dev2) | 2026-12-18 | Development version, not published (tag only). Every photo that did not become a perfect JXL is named, with its class and reason: at the end of the run, in `--summary-json`, in the wizard's summary, in `jxlphoto_not_perfect.txt` and, for what a JXL leaves out, in the JXL; the transcoder checks the pixels of every lossy JXL it writes; the distance floor is known only for the libjxl versions measured (#1022–#1042) |
@@ -196,6 +197,22 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.2-dev5
+
+**Not published: a development version** (2026-12-19), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.2-dev5` in
+its `xmpMM:History`. The minors of the round 127R check (#1095, #1097):
+
+- A one-file run, or a `--serve` job, on a file `jxlphoto_sent_originals.txt`
+  names still writes nothing (exit 0), and now says so: a WARNING, and an
+  entry in the run's list, in `--summary-json` and in the serve answer's
+  `not_perfect` (class `safety_gate`, *what was done* `left out of the
+  run`), so a program can tell "left out on purpose" from a failed
+  conversion (#1095).
+- The WARNING for a recorded copy says its photo "is the photo the run
+  converts" only when the run takes it; the INFO of an untouched copy names
+  what is compared (the size recorded, the photo's date) (#1097).
 
 ## v2.31.2-dev4
 

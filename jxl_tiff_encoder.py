@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev4"
+TOOLKIT_VERSION = "2.31.2-dev5"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -9111,7 +9111,8 @@ def _find_sources(args, read=True):
     same bytes as its TIFF, is not a photo of its own (_drop_sent_originals;
     `read` False: the wizard's plan, which compares sizes only)."""
     tiffs, root = _find_sources_found(args)
-    return _drop_sent_originals(tiffs, lambda t: _planned_output(t, args), read=read), root
+    return _drop_sent_originals(tiffs, lambda t: _planned_output(t, args), read=read,
+                                single=args.input.is_file()), root
 
 
 def _find_sources_found(args):

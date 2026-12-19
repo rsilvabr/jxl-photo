@@ -49,7 +49,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev4"
+TOOLKIT_VERSION = "2.31.2-dev5"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -5877,7 +5877,7 @@ def _transcode_sources(args, decode, read=True):
         # Round 127: an original sent earlier into its JXL's folder, still the
         # same bytes as its JPEG, is not a photo of its own.
         files = _drop_sent_originals(files, lambda f: _planned_output(f, args, lossless=True),
-                                     read=read)
+                                     read=read, single=args.input.is_file())
     return files, output_root
 
 
@@ -10500,7 +10500,7 @@ def _convert_sources(args, direction, announce=True, read=True):
     if direction == "to_jxl":
         # Round 127: the originals sent earlier (_drop_sent_originals).
         files = _drop_sent_originals(files, lambda f: _planned_output(f, args, lossless=False),
-                                     read=read)
+                                     read=read, single=args.input.is_file())
     return files, output_root, direction
 
 
@@ -11169,9 +11169,11 @@ def _auto_sources(args, announce=True, untouched=None, read=True):
         jxl_files = []
     # Round 127: the originals sent earlier (_drop_sent_originals).
     jpeg_files = _drop_sent_originals(
-        jpeg_files, lambda f: _planned_output(f, args, lossless=True), read=read)
+        jpeg_files, lambda f: _planned_output(f, args, lossless=True), read=read,
+        single=args.input.is_file())
     png_files = _drop_sent_originals(
-        png_files, lambda f: _planned_output(f, args, lossless=False), read=read)
+        png_files, lambda f: _planned_output(f, args, lossless=False), read=read,
+        single=args.input.is_file())
     return jpeg_files, png_files, jxl_files
 
 
