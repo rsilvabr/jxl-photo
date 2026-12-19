@@ -541,17 +541,20 @@ def test_v15_a_tiff_of_two_pages_moves_once(tmp_path):
 @pytest.mark.parametrize("mode", ["3", "4", "8", "0"])
 def test_v17_modes_that_never_send_never_release(tmp_path, mode):
     """V17: modes 3 and 4 (a copy would be converted again), mode 8 and mode
-    0 without an output folder (in place): nothing sent, nothing released."""
+    0 without an output folder (in place): nothing sent, nothing released.
+    Round dev8 (N6 of the M2 check): refused up front there (exit 2, nothing
+    written), as without a class sent -- its INFO lines promised a move."""
     src = tmp_path / HOSTILE / "Export_TIFF"
     s = _layered(src / NAME)
     s_md5 = _md5(s)
     target = src if mode == "0" else tmp_path / HOSTILE
+    before = sorted(str(f) for f in (tmp_path / HOSTILE).rglob("*"))
     rc, out = _run(tmp_path, "jxl_tiff_encoder.py", target, "--mode", mode, *CMP, *DEL, *MOVE,
                    "--summary-json")
-    assert rc == 0 and s.is_file() and _md5(s) == s_md5, out[-3000:]
-    assert "ORIGINAL MOVED" not in out and _summary(out).get("originals_moved") == 0
-    found = [f for f in tmp_path.rglob("*") if f.name == NAME]
-    assert found == [s], found
+    assert rc == 2 and s.is_file() and _md5(s) == s_md5, out[-3000:]
+    assert "--move-originals moves an original into its JXL's folder: in mode " + mode in out
+    assert "ORIGINAL MOVED" not in out and "until its original is moved" not in out
+    assert sorted(str(f) for f in (tmp_path / HOSTILE).rglob("*")) == before
 
 
 @needs_tools

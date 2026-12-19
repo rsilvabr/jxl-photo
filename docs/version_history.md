@@ -16,7 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104); elsewhere than on Windows the last compare of a move also compares the change time (#1105); the battery's move checks expect the read-only fixture to stay; the wizard never says MOVED for a run whose expert flags send nothing (#1106); one WARNING for a source a moving run keeps, and no untrue hint (#1107) |
+| [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104); elsewhere than on Windows the last compare of a move also compares the change time (#1105); the battery's move checks expect the read-only fixture to stay; the wizard never says MOVED for a run whose expert flags send nothing (#1106); one WARNING for a source a moving run keeps, and no untrue hint (#1107); --move-originals refused where no original is sent (#1108) |
 | [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too; the words say what moved; the wizard asks copy or move for the originals of imperfect photos (#1100–#1103) |
 | [v2.31.2-dev6](#v2312-dev6) | 2026-12-19 | Development version, not published (tag only). `--move-originals`: in a run that deletes, the original of an imperfect photo is copied into its JXL's folder, compared byte for byte, and then its source is deleted (#1099) |
 | [v2.31.2-dev5](#v2312-dev5) | 2026-12-19 | Development version, not published (tag only). A one-file run or a serve job on a recorded original says it was left out on purpose; `--run-preset` exits 2 for a preset it refuses before anything starts; the words of a recorded copy, and what a decision by size and date cannot see (#1095–#1098) |
@@ -236,6 +236,9 @@ check and three small items of the release review.
   "`--delete-skipped` lets `--move-originals` move it" is said only where
   it is true: not for a re-export (an older original is there) nor for a
   photo whose class the run does not send (#1107).
+- `--move-originals` in modes 3 and 4, mode 8 and mode 0 without an output
+  folder is refused (exit 2, nothing started): no original is sent there,
+  and its INFO lines promised a move that never came (#1108).
 
 ## v2.31.2-dev7
 

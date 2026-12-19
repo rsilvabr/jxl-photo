@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1108.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1109.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published) | #1104–#1107 (4) |
+| [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published) | #1104–#1108 (5) |
 | [Round-M2 — the minors of round M1, and the wizard asks copy or move](#round-m2--the-minors-of-round-m1-and-the-wizard-asks-copy-or-move-2026-12-19) | 2026-12-19 | v2.31.2-dev7 (not published) | #1100–#1103 (4) |
 | [Round-M1 — move the original](#round-m1--move-the-original-2026-12-19) | 2026-12-19 | v2.31.2-dev6 (not published) | #1099 (1) |
 | [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3, v2.31.2-dev4, v2.31.2-dev5 (not published) | #1043–#1098 (56) |
@@ -163,6 +163,7 @@ review (`AI_tools/jxl-photo/261220_v2312_release_review.md`). Pinned by
 | 1105 | Elsewhere than on Windows (no hold during the last compare of a move) the copy could be rewritten in place, its date put back, while the photo was read, and the photo was deleted: the release compared only the file id, size and date. It now compares the change time too there, which every write and every date put back move. Windows unchanged (the hold refuses the write). Never released (N2 of round M2's check). | jxl_photo_common.py | Fixed |
 | 1106 | The wizard: with `[D]`, the *Imperfect photos* row on complete or all and `[m]`, expert flags that send nothing (`--on-imperfect list`, or every per-class flag on `list`, typed after the row's choice) made the encoder refuse `--move-originals` (exit 2, nothing written) after the review, the summary and the time confirmation had said MOVED. Such flags are refused at the `[x]` entry and by the gates before the time confirmation; the row says the move is refused; the command line no longer carries the move; `[m]` answered while such flags are set is not kept. Never released (N4 of round M2's check). | jxl_photo.py | Fixed |
 | 1107 | In a run with `--move-originals` and no `--delete-skipped`, a source kept because its JXL was up to date had two WARNINGs (the gate's and the end of the run's), and the gate's hint "`--delete-skipped` lets `--move-originals` move it" was untrue for a re-export (an older original is there) and for a photo whose class the run does not send. The gate's line is INFO when the run sends the photo's original (its one WARNING is the end of the run's), and the hint is said only where it is true. Never released (N5 of round M2's check). | jxl_tiff_encoder.py | Fixed |
+| 1108 | `--move-originals` typed on a command line in modes 3, 4 or 8 (or mode 0 without an output folder) was taken, and the photo's INFO lines promised a move that never happened (no original is sent there). Refused up front now (exit 2, nothing started). Never released (N6 of round M2's check). | jxl_tiff_encoder.py | Fixed |
 
 ## Round-M2 — the minors of round M1, and the wizard asks copy or move (2026-12-19)
 

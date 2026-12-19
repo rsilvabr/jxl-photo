@@ -8853,7 +8853,8 @@ def build_parser():
                       help="in a run that deletes (--delete-source): once the original "
                            "is copied into its JXL's folder, compared byte for byte and "
                            "recorded, delete its source (copy, check, delete; never a "
-                           "rename). Needs a choice that sends a class. The wizard asks it "
+                           "rename). Needs a choice that sends a class, and a mode that sends "
+                           "(not 3, 4, 8, nor 0 without an output folder). The wizard asks it "
                            "on the review's Imperfect photos row ([m], with [D])")
     return parser
 
@@ -8975,6 +8976,18 @@ def _configure_run(parser, args):
             parser.error("--move-originals moves the originals a run sends: it needs "
                          "--on-imperfect complete or all (or --on-left-out, "
                          "--on-content-out or --on-failed send)")
+        # Round dev8 (N6 of the M2 check): where no original is ever sent
+        # (the wizard never gives it there), refused like the rest: in place
+        # the original already is in the JXL's folder, and in modes 3 and 4
+        # a copy in the destination would be converted again.
+        if args.mode in (3, 4) or args.mode == 8 or (args.mode == 0 and args.output is None):
+            parser.error(f"--move-originals moves an original into its JXL's folder: in mode "
+                         f"{args.mode}{' without an output folder' if args.mode == 0 else ''} "
+                         f"no original is sent there ("
+                         + ("a copy in the destination would be converted again"
+                            if args.mode in (3, 4) else
+                            "the JXL is written beside its TIFF")
+                         + "), so nothing could move")
     if args.restamp_moved and (DELETE_SOURCE or args.overwrite):
         parser.error("--restamp-moved only rewrites provenance records: it cannot be "
                      "combined with --delete-source (or DELETE_SOURCE = True) or --overwrite.")

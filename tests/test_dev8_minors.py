@@ -12,6 +12,7 @@ N4 -- expert flags that leave a run nothing to send (`--on-imperfect list`)
       the [x] entry and the gates refuse it before the HHMM.
 N5 -- a source kept in a moving run gets ONE warning, and the hint
       "--delete-skipped lets --move-originals move it" only where it is true.
+N6 -- --move-originals in a mode that never sends is refused up front.
 
 The cells that change behaviour fail on becbba5 (v2.31.2-dev7):
 JXLPHOTO_SCRIPTS_UNDER_TEST=<a git archive of it>.
@@ -546,4 +547,30 @@ def test_n5_a_class_the_run_does_not_send_gets_the_true_hint(tmp_path):
             assert ("its JXL leaves something out (listed): the source stays with "
                     "--delete-skipped too") in out, out[-3000:]
     assert not d.exists()
+
+
+# ------------------------------------------------------------------- N6
+@needs_tools
+def test_n6_a_mode_that_sends_still_takes_it(tmp_path):
+    """N6's neighbour: mode 0 WITH an output folder sends (and moves);
+    only the modes that never send refuse --move-originals (the V17 test)."""
+    src = tmp_path / HOSTILE / "Export_TIFF"
+    s = M1._layered(src / NAME)
+    s_md5 = _md5(s)
+    outdir = tmp_path / HOSTILE / "JXL [o]"
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", src, outdir, "--mode", "0", *CMP, *DEL,
+                   *MOVE)
+    assert rc == 0 and not s.exists() and _md5(outdir / NAME) == s_md5, out[-3000:]
+
+
+@pytest.mark.parametrize("mode", ["3", "4", "8", "0"])
+def test_n6_the_refusal_comes_before_anything(tmp_path, mode):
+    """N6: refused by the parser (exit 2) with --dry-run too, before any
+    tool is looked for; the words name the mode and why."""
+    src = tmp_path / HOSTILE / "Export_TIFF"
+    src.mkdir(parents=True)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", src, "--mode", mode, *CMP, *DEL, *MOVE,
+                   "--dry-run")
+    assert rc == 2, out[-3000:]
+    assert f"in mode {mode}" in out and "nothing could move" in out, out[-3000:]
 
