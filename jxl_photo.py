@@ -394,10 +394,11 @@ def _expert_flags_problem(origin: str, dest: str, flags: Optional[str]) -> Optio
         return ("--serve is for a program that sends the script its files one by one "
                 "(photo-backup), not for a run of the wizard")
     if getattr(_ns, "move_originals", False):
-        # Round M1: the wizard's screens say "always COPIED"; until the wizard
-        # asks the question itself, a run that moves is a command line's.
-        return ("--move-originals is not offered by the wizard yet: run "
-                "jxl_tiff_encoder.py from a command line to move originals")
+        # Round M1, round M2: the review's "Imperfect photos" row asks it
+        # ([c] copy / [m] move, with [D]); typed here the screens and the
+        # HHMM would not know the run moves.
+        return ("--move-originals is asked by the wizard on the review's 'Imperfect "
+                "photos' row: with [D], choose 'complete' or 'all', then [m] (move)")
     # A-071: a maintenance mode (menus 5-8) has its own screen, with its own
     # dry run first; typed here it ran with every gate of a conversion and
     # stayed in the preset.
@@ -3021,6 +3022,11 @@ def _hhmm_delete_text(workflow: Optional[Dict]) -> str:
     else:
         text = ("The transcoder runs in AUTO mode, BOTH directions (JPEG/PNG → JXL and "
                 "JXL → JPEG): files of both kinds may be DELETED once converted")
+    if _workflow_moves_originals(workflow):
+        # Round M2 (the move plan's section 5): the run's imperfect photos.
+        text += (". The ORIGINALS of the imperfect photos will be MOVED into their JXL's "
+                 "folder: each copied there, compared byte for byte, then DELETED from "
+                 "where it is")
     return text + rows
 
 
@@ -4072,6 +4078,28 @@ def _imperfect_can_send(mode, mode_config) -> bool:
     return True
 
 
+def _moves_originals(advanced, origin, dest, mode, mode_config, delete_on) -> bool:
+    """Round M2 (the move plan's section 5): does this run MOVE the originals
+    it sends (--move-originals) rather than copy them? Only a TIFF -> JXL run
+    that deletes ([D], the expert flags' --delete-source or the encoder's
+    own DELETE_SOURCE), whose "Imperfect photos" row sends (complete or all)
+    where a copy can go, and whose answer to the row's second question was
+    [m] (`advanced.move_originals`). Anything else copies, as before: an old
+    preset without the key, a run without [D]."""
+    adv = advanced or {}
+    return bool(adv.get('move_originals') and (origin, dest) == ('tiff', 'jxl')
+                and adv.get('on_imperfect') in ('complete', 'all')
+                and _imperfect_can_send(mode, mode_config) and delete_on)
+
+
+def _workflow_moves_originals(workflow) -> bool:
+    """_moves_originals of a whole run (the review, the HHMM, the summary):
+    its own answers and its own delete (_step6_delete_on)."""
+    return _moves_originals(workflow.get('advanced_options'), workflow.get('origin_format'),
+                            workflow.get('dest_format'), workflow.get('mode'),
+                            workflow.get('mode_config'), _step6_delete_on(workflow))
+
+
 _D = frozenset
 _TIFF2JXL, _JXL2TIFF, _JXL2JXL = _D({"tiff2jxl"}), _D({"jxl2tiff"}), _D({"jxl2jxl"})
 # Round 127: the choices of --on-imperfect (the scripts' own, common).
@@ -4148,12 +4176,22 @@ REGISTRY: Tuple[Opt, ...] = (
         "advanced", "Imperfect photos",
         "list = name them only; complete = send the ORIGINAL into the JXL's folder when "
         "part of the picture is left out or there is no JXL; all = also when only "
-        "metadata is left out. Always COPIED: the source stays, also with [D].",
+        "metadata is left out. COPIED (the source stays), unless a TIFF run with [D] "
+        "answers [m] to the row's second question (Move imperfect originals).",
         choices=_IMPERFECT_CHOICES, legacy_key="advanced.on_imperfect",
         value=lambda c: (c.advanced.get('on_imperfect')
                          if c.advanced.get('on_imperfect') not in (None, '', 'list')
                          and _imperfect_can_send(c.mode, c.mode_config) else None),
         conflicts=("icc_profile",)),
+    # Round M2: the "Imperfect photos" row's second question, asked only in a
+    # TIFF -> JXL run with [D] that sends ([c] copy, the default / [m] move);
+    # emitted by _policy_delete next to --delete-source (_moves_originals).
+    Opt("move_originals", "--move-originals", _TIFF2JXL, "policy", "deletion", "advanced",
+        "Move imperfect originals",
+        "With [D] and Imperfect photos complete/all: the original of an imperfect photo is "
+        "MOVED into its JXL's folder (copied, compared byte for byte, then its source "
+        "deleted) instead of copied. An old preset without this key copies.",
+        policy="_policy_delete", danger=True, legacy_key="advanced.move_originals"),
     Opt("delete_skipped", "--delete-skipped", _ALL_DIRECTIONS, "policy", "deletion",
         "advanced", "Also delete skipped sources", "Delete sources whose output "
         "already existed (proved by provenance). Only with --delete-source.",
@@ -4434,9 +4472,6 @@ NOT_OFFERED: Dict[str, str] = {
     "jxl_jpeg_transcoder:--on-left-out": "per-class refinement of --on-imperfect (expert flags)",
     "jxl_jpeg_transcoder:--on-content-out": "per-class refinement of --on-imperfect (expert flags)",
     "jxl_jpeg_transcoder:--on-failed": "per-class refinement of --on-imperfect (expert flags)",
-    # Round M1: refused in the expert flags (_expert_flags_problem) until
-    # round M2 asks it on the review's "Imperfect photos" row.
-    "jxl_tiff_encoder:--move-originals": "round M2 asks it (refused in the expert flags)",
     "jxl_tiff_encoder:--icc-cache-dir": "Phase 4 (machine setting)",
     "jxl_tiff_encoder:--embed-thumbnail": "deprecated",
     "jxl_jpeg_transcoder:--ram": "no effect: accepted for compatibility (the transcoder picks memory or a temp file itself)",
@@ -7733,7 +7768,7 @@ class InteractiveMenu:
         if workflow.get('adopt_scan') is False:
             advanced_options['adopt_scan'] = False
         for _k in ('on_downgrade', 'on_regeneration', 'on_unknown', 'on_scan',
-                   'on_imperfect',
+                   'on_imperfect', 'move_originals',
                    'jbrd_policy', 'no_keep_smaller',
                    'rederive_on_encode_change', 'rederive_on_lower_effort',
                    'output_icc', 'rename_from', 'rename_to',
@@ -8090,11 +8125,13 @@ class InteractiveMenu:
         owner's decision of 2026-12-18): list them only (the scripts'
         default), a complete destination (the original goes into the JXL's
         folder when part of the picture is left out or there is no JXL), or
-        everything matters (also when only metadata is left out). Always
-        copied, also with [D] (round 127 fix pass 5: this version never moves
-        an original). Fixed where nothing can be sent: in place (the
-        originals are already in the destination) and modes 3 and 4 (a copy
-        there would be converted again into another folder)."""
+        everything matters (also when only metadata is left out). Fixed where
+        nothing can be sent: in place (the originals are already in the
+        destination) and modes 3 and 4 (a copy there would be converted
+        again into another folder). Round M2 (the move plan's section 5): in
+        a TIFF run with [D] that sends, a second question, [c] copy (the
+        default, as before) or [m] move (copied, compared, then the source
+        deleted: --move-originals, `advanced.move_originals`)."""
         ui = self.ui
         adv = workflow.setdefault('advanced_options', {})
         mode = workflow.get('mode')
@@ -8105,7 +8142,8 @@ class InteractiveMenu:
             return ("imperfect", "Imperfect photos",
                     "listed (mode 3/4: a copy in the destination would be converted again)",
                     None)
-        how = "copied"
+        can_move = delete_on and workflow.get('origin_format') == 'tiff'
+        how = "MOVED" if _workflow_moves_originals(workflow) else "copied"
         labels = {"list": "list them only",
                   "complete": f"complete destination: the original {how} when part of the "
                               f"picture is left out or there is no JXL",
@@ -8116,7 +8154,9 @@ class InteractiveMenu:
             ui.line("A photo that does not become a perfect JXL is always named at the end "
                     "of the run and in jxlphoto_not_perfect.txt. Its ORIGINAL can also go "
                     "into the JXL's folder (same name, its own extension), "
-                    + ("COPIED there: the source stays, even though this run deletes "
+                    + ("COPIED there, or MOVED (asked next): copied, compared byte for "
+                       "byte, then deleted from where it is." if can_move
+                       else "COPIED there: the source stays, even though this run deletes "
                        "its other sources." if delete_on
                        else "COPIED there: the source stays.")
                     + " A safety rule, a policy or a failure of the environment never sends "
@@ -8134,6 +8174,22 @@ class InteractiveMenu:
                 adv['on_imperfect'] = choice
             else:
                 adv.pop('on_imperfect', None)
+            if choice and can_move:
+                ui.line("Copy keeps the original where it is too (as before). Move leaves "
+                        "it only in the JXL's folder, beside its JXL: copied there, compared "
+                        "byte for byte under the record's lock, then deleted from where it "
+                        "is; any doubt keeps it. A later re-export of the same photo is not "
+                        "moved while the older original is there (a warning says so).")
+                how_key = ui.choose("review.imperfect_move", "Copy or move the original?",
+                                    [("c", "Copy: the source stays (as before)"),
+                                     ("m", "Move: copied, checked, then the source deleted")],
+                                    "m" if adv.get('move_originals') else "c")
+                if how_key == "m":
+                    adv['move_originals'] = True
+                else:
+                    adv.pop('move_originals', None)
+            elif not choice:
+                adv.pop('move_originals', None)
             (workflow.setdefault('_from', {}))['imperfect'] = 'you'
         return ("imperfect", "Imperfect photos",
                 labels.get(adv.get('on_imperfect') or "list", "list them only"), _imperfect)
@@ -8187,6 +8243,10 @@ class InteractiveMenu:
                 info.append(f"Match existing outputs by: {_adv['provenance']}")
             if _adv.get('adopt_scan') is False:
                 info.append("Adopt scan: OFF (pairing trusted, not verified)")
+        if _workflow_moves_originals(workflow):
+            # Round M2: the "Imperfect photos" row's [m].
+            info.append("Imperfect photos: their ORIGINALS are MOVED into the JXL's folder "
+                        "(copied, compared byte for byte, then the source deleted)")
         if _adv.get('overwrite_guard') is False:
             info.append("Overwrite guard: off")
         _extras = _extra_options_summary(workflow)
@@ -12178,13 +12238,24 @@ class InteractiveMenu:
                     _note = f"No delete for this row: {_never}."
                     self.ui.markup(f"[yellow]{_rich_safe(_note)}[/yellow]", _note)
                 delete = False
+        # Round M2: the "Imperfect photos" row's [m], next to the delete that
+        # carries it (_moves_originals); never without one: the encoder would
+        # refuse it (exit 2).
+        _flag_delete = _flags_request_delete(ctx.workflow.get('expert_flags'), ctx.origin,
+                                             ctx.dest)
+        _move = _moves_originals(adv, ctx.origin, ctx.dest, ctx.mode, ctx.mode_config,
+                                 delete or _flag_delete)
         if not delete:
+            if _move:
+                cmd.append('--move-originals')
             return
         cmd.extend(['--delete-source', '--delete-confirm-off'])
         if ctx.direction in ("tiff2jxl", "jxl2jxl") and adv.get('verify_roundtrip'):
             cmd.append('--verify-roundtrip')
         if adv.get('delete_skipped') or _script_skipped:
             cmd.append('--delete-skipped')
+        if _move:
+            cmd.append('--move-originals')
 
     def _policy_format(self, cmd: List, ctx: "_CmdCtx") -> None:
         """The transcoder's output format, from the destination."""

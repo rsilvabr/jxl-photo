@@ -781,3 +781,205 @@ def test_m4_the_wizards_summary_counts_the_moved_sources(tmp_path, monkeypatch):
     assert "the source is kept" not in text
 
 
+# ============================================================ part B: M2
+# The wizard asks it (the move plan's section 5): on the review's "Imperfect
+# photos" row, only with [D] and only in a TIFF job, a second question [c]
+# copy (the default) / [m] move; the time screen and the summary say it; the
+# preset key advanced.move_originals (an old preset without it copies, a
+# preset that deletes stays refused on its own); --move-originals goes to
+# the encoder next to --delete-source, never without it.
+def _wizard(tmp_path, monkeypatch):
+    import test_crossfix_r127_send_original as R127
+    wp, menu = R127._menu(tmp_path, monkeypatch)
+    return wp, menu, R127._wf
+
+
+def _argv(wp, menu, wf, mode=None, manifest=False):
+    mode = wf["mode"] if mode is None else mode
+    origin, dest = wf["origin_format"], wf["dest_format"]
+    script = "jxl_tiff_encoder.py" if origin == "tiff" else "jxl_jpeg_transcoder.py"
+    return menu.build_child_cmd(script, origin, dest, str(tmp_dir_of(wf)), None, mode, 2, wf,
+                                wf["advanced_options"], manifest=manifest, quiet=True)
+
+
+def tmp_dir_of(wf):
+    return Path(wf["input_dir"])
+
+
+def test_b_the_review_asks_copy_or_move_only_with_d_in_a_tiff_job(tmp_path, monkeypatch):
+    wp, menu, _wf = _wizard(tmp_path, monkeypatch)
+
+    def edit(wf, delete_on, answers):
+        menu._ui = wp.ScriptedUI(answers)
+        menu._imperfect_row(wf, delete_on)[3]()
+        return menu._ui.asked
+
+    # [D] in a TIFF job, complete: the second question; [m] moves.
+    wf = _wf(adv={"delete_source": True})
+    assert menu._imperfect_row(wf, True)[2] == "list them only"
+    asked = edit(wf, True, {"review.imperfect": ["2"], "review.imperfect_move": ["m"]})
+    assert asked == ["review.imperfect", "review.imperfect_move"]
+    assert wf["advanced_options"]["move_originals"] is True
+    assert wf["advanced_options"]["on_imperfect"] == "complete"
+    assert "MOVED" in menu._imperfect_row(wf, True)[2]
+    # Enter on the second question: its default is the answer before ([m]);
+    # a fresh one defaults to [c].
+    edit(wf, True, {"review.imperfect": ["3"], "review.imperfect_move": [None]})
+    assert wf["advanced_options"]["move_originals"] is True
+    edit(wf, True, {"review.imperfect": ["3"], "review.imperfect_move": ["c"]})
+    assert "move_originals" not in wf["advanced_options"]
+    assert "copied" in menu._imperfect_row(wf, True)[2]
+    w2 = _wf(adv={"delete_source": True})
+    edit(w2, True, {"review.imperfect": ["2"], "review.imperfect_move": [None]})
+    assert "move_originals" not in w2["advanced_options"]
+    # [m] again, then 'list them only': no move is kept.
+    edit(wf, True, {"review.imperfect": ["2"], "review.imperfect_move": ["m"]})
+    assert edit(wf, True, {"review.imperfect": ["1"]}) == ["review.imperfect"]
+    assert "move_originals" not in wf["advanced_options"]
+    assert "on_imperfect" not in wf["advanced_options"]
+    # Without [D], and in a JPEG job with [D]: never asked (ScriptedUI raises
+    # on a question it has no answer for).
+    for w, delete_on in ((_wf(), False),
+                         (_wf("jpeg", adv={"delete_source": True}, conv="convert_lossy"), True)):
+        assert edit(w, delete_on, {"review.imperfect": ["2"]}) == ["review.imperfect"]
+        assert "move_originals" not in w["advanced_options"]
+    # Fixed rows (in place, modes 3/4): nothing to ask.
+    for mode in (8, 3, 4):
+        assert menu._imperfect_row(_wf(mode=mode, adv={"delete_source": True}), True)[3] is None
+    # A move answered, then [D] turned off: the row says copied, the run copies.
+    w3 = _wf(adv={"on_imperfect": "complete", "move_originals": True})
+    assert "copied" in menu._imperfect_row(w3, False)[2]
+
+
+def test_b_the_encoder_gets_move_only_with_its_delete_and_a_choice_that_sends(tmp_path,
+                                                                            monkeypatch):
+    wp, menu, _wf = _wizard(tmp_path, monkeypatch)
+    full = {"delete_source": True, "on_imperfect": "complete", "move_originals": True}
+    argv = _argv(wp, menu, _wf(adv=full))
+    assert "--move-originals" in argv and "--delete-source" in argv
+    assert argv.index("--move-originals") > argv.index("--delete-source")
+    assert argv[argv.index("--on-imperfect") + 1] == "complete"
+    # Each missing piece: no --move-originals (the encoder would exit 2).
+    for drop in ("delete_source", "on_imperfect", "move_originals"):
+        adv = {k: v for k, v in full.items() if k != drop}
+        assert "--move-originals" not in _argv(wp, menu, _wf(adv=adv)), drop
+    assert "--move-originals" not in _argv(wp, menu, _wf(adv={**full, "on_imperfect": "list"}))
+    for mode in (3, 4, 8):
+        a = _argv(wp, menu, _wf(mode=mode, adv=full))
+        assert "--move-originals" not in a and "--on-imperfect" not in a, mode
+    a = _argv(wp, menu, _wf(mode=0, adv=full))
+    assert "--move-originals" not in a
+    w = _wf(mode=0, adv=full)
+    w["mode_config"] = {"output_dir": str(tmp_path / "out")}
+    assert "--move-originals" in _argv(wp, menu, w)
+    # A JPEG job never gets it, whatever its options say.
+    jw = _wf("jpeg", adv=full, conv="convert_lossy")
+    assert "--move-originals" not in _argv(wp, menu, jw)
+    # The delete typed in the expert flags carries it too (the screens say MOVED).
+    fw = _wf(adv={"on_imperfect": "all", "move_originals": True})
+    fw["expert_flags"] = "--delete-source"
+    assert "--move-originals" in _argv(wp, menu, fw)
+    # The child takes the argv: the encoder's own parser and refusals.
+    enc = M1._load("jxl_tiff_encoder")
+    argv = _argv(wp, menu, _wf(adv=full))
+    ns = enc.build_parser().parse_args(argv[2:])
+    assert ns.move_originals and ns.delete_source and ns.on_imperfect == "complete"
+
+
+def test_b_the_expert_flags_point_to_the_question(tmp_path, monkeypatch):
+    wp, menu, _wf = _wizard(tmp_path, monkeypatch)
+    why = wp._expert_flags_problem("tiff", "jxl", "--delete-source --move-originals")
+    assert why and "Imperfect photos" in why and "[m]" in why, why
+    assert wp._expert_flags_problem("tiff", "jxl", "--sync") is None
+
+
+def test_b_the_time_screen_and_the_summary_say_moved(tmp_path, monkeypatch):
+    wp, menu, _wf = _wizard(tmp_path, monkeypatch)
+    full = {"delete_source": True, "on_imperfect": "all", "move_originals": True}
+    text = wp._hhmm_delete_text(_wf(adv=full))
+    assert "ORIGINALS of the imperfect photos will be MOVED into their JXL's folder" in text
+    for adv in ({"delete_source": True, "on_imperfect": "all"},
+                {**full, "on_imperfect": "list"}):
+        assert "MOVED" not in wp._hhmm_delete_text(_wf(adv=adv))
+    assert "MOVED" not in wp._hhmm_delete_text(_wf(mode=3, adv=full))
+    mf = _wf(mode=99, adv=full)
+    assert "MOVED" in wp._hhmm_delete_text(mf) and "manifest row" in wp._hhmm_delete_text(mf)
+    monkeypatch.setattr(menu, "_count_origin_files", lambda wf, mode: 3)
+    info = menu._summary_info(_wf(adv=full))
+    assert any("ORIGINALS are MOVED" in i for i in info), info
+    info = menu._summary_info(_wf(adv={"delete_source": True, "on_imperfect": "all"}))
+    assert not any("MOVED" in i for i in info), info
+
+
+def test_b_the_preset_key_and_old_presets(tmp_path, monkeypatch):
+    """advanced.move_originals rides in a preset (the job and its v1 copy);
+    an old preset without the key copies; a preset with the key and no delete
+    copies (the key alone moves nothing)."""
+    wp, menu, _wf = _wizard(tmp_path, monkeypatch)
+    adv = {"delete_source": True, "on_imperfect": "complete", "move_originals": True}
+    session = {"last_origin_format": "tiff", "last_dest_format": "jxl",
+               "last_conversion_type": "jxl_tiff_encoder", "last_output_mode": "7",
+               "last_input_dir": str(tmp_path), "last_advanced_options": dict(adv)}
+    back = wp._preset_session(wp._preset_v2(session))
+    assert back["last_advanced_options"]["move_originals"] is True
+    old = dict(session, last_advanced_options={"delete_source": True,
+                                               "on_imperfect": "complete"})
+    back = wp._preset_session(wp._preset_v2(old))
+    assert "move_originals" not in back["last_advanced_options"]
+    w = _wf(adv=back["last_advanced_options"])
+    assert "--move-originals" not in _argv(wp, menu, w)
+    w = _wf(adv={"on_imperfect": "complete", "move_originals": True})
+    assert "--move-originals" not in _argv(wp, menu, w)
+
+
+def test_b_a_preset_that_moves_is_refused_unattended(tmp_path):
+    """A preset that deletes (and so may move) stays refused by --run-preset,
+    exit 2, before anything starts; its --dry-run simulates the move."""
+    import json
+    tree = tmp_path / "t"
+    root, src, jf, args = M1._layout(tree, "m7-sub")
+    s = M1._layered(src / NAME)
+    preset = {"last_origin_format": "tiff", "last_dest_format": "jxl",
+              "last_conversion_type": "jxl_tiff_encoder", "last_output_mode": "7",
+              "last_input_dir": str(root),
+              "last_mode_config": {"export_subfolder": "TIFF16"},
+              "last_advanced_options": {"delete_source": True, "on_imperfect": "complete",
+                                        "move_originals": True, "sync": True}}
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".jxl_tools_config.json").write_text(
+        json.dumps({"presets": {"mv": preset}, "dependencies_checked": False}), encoding="utf-8")
+    env = _env(tmp_path, USERPROFILE=str(home), HOME=str(home))
+    r = subprocess.run([sys.executable, str(SCRIPTS / "jxl_photo.py"), "--run-preset", "mv"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=600, env=env, stdin=subprocess.DEVNULL, cwd=str(tmp_path))
+    out = r.stdout + r.stderr
+    assert "Traceback (most recent call last)" not in out, out[-3000:]
+    assert r.returncode == 2, out[-3000:]
+    assert "deletes source files" in out, out[-3000:]
+    assert s.is_file() and not jf.exists()
+
+
+def test_b_a_folder_list_moves_in_the_rows_that_can_send(tmp_path, monkeypatch):
+    """A manifest is asked once (one review, one HHMM); each row's command
+    gets --move-originals only where it sends: a mode-7 row does, a mode-3,
+    mode-4 or mode-8 row neither sends nor moves."""
+    wp, menu, _wf = _wizard(tmp_path, monkeypatch)
+    full = {"delete_source": True, "on_imperfect": "complete", "move_originals": True}
+    mf = _wf(mode=99, adv=full)
+    for mode, want in ((7, True), (6, True), (2, True), (3, False), (4, False), (8, False)):
+        a = _argv(wp, menu, mf, mode=mode, manifest=True)
+        assert ("--move-originals" in a) is want, (mode, a)
+        assert ("--on-imperfect" in a) is want, (mode, a)
+        assert "--delete-source" in a
+
+
+def test_b_without_the_answer_the_argv_is_that_of_before(tmp_path, monkeypatch):
+    """The wizard's argv of a job that never answered [m] (or answered [c])
+    is the argv of before, flag for flag (the goldens do not change)."""
+    wp, menu, _wf = _wizard(tmp_path, monkeypatch)
+    for adv in ({}, {"delete_source": True}, {"on_imperfect": "complete"},
+                {"delete_source": True, "on_imperfect": "all", "delete_skipped": True}):
+        base = _argv(wp, menu, _wf(adv=adv))
+        assert "--move-originals" not in base
+        assert _argv(wp, menu, _wf(adv={**adv, "move_originals": False})) == base

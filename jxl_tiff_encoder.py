@@ -743,9 +743,11 @@ ON_IMPERFECT = "list"
 # the run, --summary-json, jxlphoto_not_perfect.txt). "complete" also sends
 # the ORIGINAL TIFF into the JXL's folder (same name) when part of the picture
 # is left out or there is no JXL; "all" also when only metadata is left out.
-# Sent = always COPIED: the TIFF itself stays where it is, also in a run that
-# deletes (its gate never deletes an imperfect photo's TIFF). The per-class
-# flags --on-left-out / --on-content-out / --on-failed refine it.
+# Sent = COPIED: the TIFF itself stays where it is, also in a run that deletes
+# (its gate never deletes an imperfect photo's TIFF), unless that run also
+# asks --move-originals (round M1; the wizard's [m], round M2): then the TIFF
+# is deleted once its copy is checked. The per-class flags --on-left-out /
+# --on-content-out / --on-failed refine it.
 # docs/guide_complete_destination.md. Not in the settings overlay: chosen here
 # or on the command line (photo-backup runs with "list").
 
@@ -8839,7 +8841,8 @@ def build_parser():
                       help="in a run that deletes (--delete-source): once the original "
                            "is copied into its JXL's folder, compared byte for byte and "
                            "recorded, delete its source (copy, check, delete; never a "
-                           "rename). Needs a choice that sends a class")
+                           "rename). Needs a choice that sends a class. The wizard asks it "
+                           "on the review's Imperfect photos row ([m], with [D])")
     return parser
 
 
