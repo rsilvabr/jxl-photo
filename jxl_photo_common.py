@@ -5633,23 +5633,38 @@ def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
             continue                # B1 of the round 127 check: one file, or cannot tell
         if _ledger_entry_of(dest) is None:
             continue                # fix pass 3: only a file this toolkit sent
-        if not _same_file_bytes(source, dest):
-            continue
         if dry_run:
+            if not _same_file_bytes(source, dest):
+                continue
             g.logger.info(f"DRY | would remove {dest}: the original sent earlier "
                           f"(its photo now has a perfect JXL; the source is there)")
             continue
         if _interrupted(g):
             continue
+        # Round M1 (the move plan's 4.2, V21): the byte compare and the unlink
+        # under the ledger's lock, which the release of a source takes too --
+        # two runs at once can never delete both the copy and its source.
         try:
-            os.unlink(str(dest))
+            lock = _ledger_locked(dest.parent)
+            lock.__enter__()
         except OSError as e:
             g.logger.warning(f"The original sent earlier could not be removed: {dest} ({e})")
             continue
         try:
-            _ledger_update(dest.parent, dest.name, drop=True)
-        except OSError:
-            pass                    # a line without its file is pruned later
+            if not _same_file_bytes(source, dest) or _interrupted(g):
+                continue
+            try:
+                os.unlink(str(dest))
+            except OSError as e:
+                g.logger.warning(f"The original sent earlier could not be removed: {dest} "
+                                 f"({e})")
+                continue
+            try:
+                _ledger_change(dest.parent, dest.name, drop=True)
+            except OSError:
+                pass                # a line without its file is pruned later
+        finally:
+            lock.__exit__(None, None, None)
         removed += 1
         g.logger.info(f"Removed {dest}: the original sent earlier (its photo now has a "
                       f"perfect JXL, and {Path(str(source)).name} is there with the same "
