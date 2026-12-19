@@ -2301,8 +2301,14 @@ def complete_destination_checks(fixtures, a1):
     # Round M2 (the move plan's section 5): --move-originals, the encoder only
     # (the wizard's [m]). In a deleting run each sent TIFF is copied into the
     # JXL's folder, compared byte for byte, then its source is deleted; the
-    # perfect photo's goes by its own gate; nothing else of TIFF16 stays but
-    # what cannot leave. A second moving run and a plain one change nothing.
+    # perfect photo's goes by its own gate. A second moving run and a plain
+    # one change nothing.
+    # Round dev8 (N3 of the M2 check): a read-only original is kept by design
+    # (plan row V11: its copy inherits the attribute and cannot be flushed,
+    # so the source stays, said once as ORIGINAL COPIED, SOURCE KEPT). The
+    # fixtures hold one (bit1_lzw__APOSTILA SPSS 029.tif); should none be
+    # read-only, the first sent copy is made read-only here, so the check
+    # always meets that case and expects it kept.
     for choice in ("complete", "all"):
         tag = f"{choice}_move"
         root = B / "complete_dest" / tag / "190815_Film [FINAL] 50%"
@@ -2311,6 +2317,11 @@ def complete_destination_checks(fixtures, a1):
             cp(s_, t / s_.name)
         cp(a1, t / "perfect [1].tif")
         cp(thumb[0], t / "thumb [1].tif")
+        ro = {n for n in want_tif[choice] if not os.access(t / n, os.W_OK)}
+        if not ro:
+            first = sorted(n for n in want_tif[choice] if (t / n).is_file())[0]
+            os.chmod(t / first, 0o444)
+            ro = {first}
         orig = {p.name: md5(p) for p in t.iterdir()}
         mv = ["--delete-source", "--delete-confirm-off", "--move-originals"]
         enc_args = [ENC, root, "--mode", "6", "--distance", "1", "--effort", "2",
@@ -2321,13 +2332,17 @@ def complete_destination_checks(fixtures, a1):
         sent_t = {p.name for p in dt.glob("*") if p.suffix.lower() in (".tif", ".tiff")}
         same = all(md5(dt / n) == orig[n] for n in sent_t)
         left = {q.name for q in t.iterdir()} if t.is_dir() else set()
-        moved_said = len(re.findall(r"ORIGINAL MOVED \| ", out_e))
+        ro_same = all(md5(t / n) == orig[n] for n in ro & left)
+        moved_said = set(re.findall(r"ORIGINAL MOVED \| ([^|\r\n]+?) \|", out_e))
+        kept_said = set(re.findall(r"ORIGINAL COPIED, SOURCE KEPT \| ([^|\r\n]+?) \|", out_e))
         check(f"--on-imperfect {choice} --move-originals: every sent original is in the "
-              f"JXL's folder byte for byte and its source is gone; TIFF16 keeps nothing",
-              sent_t == want_tif[choice] and same and not left
-              and moved_said == len(want_tif[choice]) and "Traceback" not in out_e
-              and "ORIGINAL COPIED, SOURCE KEPT" not in out_e,
-              f"enc rc={rc_e} tif={sorted(sent_t)} left={sorted(left)} moved={moved_said}")
+              f"JXL's folder byte for byte; each source is gone but the read-only one "
+              f"({', '.join(sorted(ro))}), kept by design (V11)",
+              sent_t == want_tif[choice] and same and left == ro and ro_same
+              and moved_said == want_tif[choice] - ro and kept_said == ro
+              and "read-only" in out_e and "Traceback" not in out_e,
+              f"enc rc={rc_e} tif={sorted(sent_t)} left={sorted(left)} "
+              f"moved={sorted(moved_said)} kept={sorted(kept_said)}")
         before = snap(root)
         rc2, o2 = run(f"cd_enc2_{tag}", enc_args + mv + ["--delete-skipped"])
         rc3, o3 = run(f"cd_enc3_{tag}", enc_args)

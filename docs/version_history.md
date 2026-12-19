@@ -16,7 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104); elsewhere than on Windows the last compare of a move also compares the change time (#1105) |
+| [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104); elsewhere than on Windows the last compare of a move also compares the change time (#1105); the battery's move checks expect the read-only fixture to stay |
 | [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too; the words say what moved; the wizard asks copy or move for the originals of imperfect photos (#1100–#1103) |
 | [v2.31.2-dev6](#v2312-dev6) | 2026-12-19 | Development version, not published (tag only). `--move-originals`: in a run that deletes, the original of an imperfect photo is copied into its JXL's folder, compared byte for byte, and then its source is deleted (#1099) |
 | [v2.31.2-dev5](#v2312-dev5) | 2026-12-19 | Development version, not published (tag only). A one-file run or a serve job on a recorded original says it was left out on purpose; `--run-preset` exits 2 for a preset it refuses before anything starts; the words of a recorded copy, and what a decision by size and date cannot see (#1095–#1098) |
@@ -219,6 +219,10 @@ check and three small items of the release review.
   files during the last compare): each file's change time is compared too,
   so a copy or a photo rewritten in place during the compare with its date
   put back keeps the source (#1105).
+- The real-photo battery's move checks expect a read-only original to stay
+  where it is (`ORIGINAL COPIED, SOURCE KEPT`, plan row V11) and make one
+  read-only when the fixtures hold none: they failed on the read-only TIFF
+  of the fixtures (215/217).
 
 ## v2.31.2-dev7
 
