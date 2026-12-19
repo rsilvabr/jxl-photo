@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1099.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1100.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-M1 — move the original](#round-m1--move-the-original-2026-12-19) | 2026-12-19 | v2.31.2-dev6 (not published) | #1099 (1) |
 | [Round-127 — send the original when the JXL is not perfect](#round-127--send-the-original-when-the-jxl-is-not-perfect-2026-12-18) | 2026-12-18 | v2.31.2-dev3, v2.31.2-dev4, v2.31.2-dev5 (not published) | #1043–#1098 (56) |
 | [Round-126 — the list of every photo that did not become a perfect JXL](#round-126--the-list-of-every-photo-that-did-not-become-a-perfect-jxl-2026-12-18) | 2026-12-18 | v2.31.2-dev2 (not published) | #1022–#1042 (21) |
 | [Round-125 — the review of rounds 113–124](#round-125--the-review-of-rounds-113124-2026-12-18) | 2026-12-18 | v2.31.2-dev1 (not published) | #1014–#1021 (8) |
@@ -144,6 +145,26 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-M1 — move the original (2026-12-19)
+
+Round M1 of the plan of 2026-12-19 (`AI_tools/jxl-photo/261219_move_original_plan_v2.md`),
+the owner's answers: `--move-originals` (the TIFF encoder, in a run that
+deletes and sends originals) deletes the source of an original once its copy
+is in the JXL's folder, compared byte for byte under the record's lock and
+recorded; the delete gate marks the TIFFs it keeps only for being imperfect
+when it proved their JXLs; the wizard refuses the option in the expert flags
+until round M2 (a feature: no number; default off). With it, minor n1 of the
+round 127R minors check (a comment of `_ledger_entry` named a repair step
+this plan does not have: no number). Pinned by
+`tests/test_m1_move_originals.py` (the plan's table 3.1 and 3.2 as a test,
+real kills, the plants on the delete path, the equivalence with a copy and a
+delete by hand, round 127R's states 5 and 6 on the state the move made),
+whose tests that change behaviour fail on `b244a77`.
+
+| # | Bug | Script | Status |
+|---|---|---|---|
+| 1099 | The removal of an earlier copy whose photo now has a perfect JXL (R4 of round 127R) compared the copy with its source and deleted it outside the record's lock. With the move, which deletes a source while its copy is there under that lock, two runs at once that judged one photo differently could have deleted both; R4 alone never could (it deletes a copy only while its source is there with the same bytes). The compare and the delete now run under the lock; a lock held past its wait keeps the copy. Never released. | jxl_photo_common.py | Fixed |
 
 ## Round-127 — send the original when the JXL is not perfect (2026-12-18)
 

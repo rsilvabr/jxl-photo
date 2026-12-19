@@ -11,6 +11,22 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v2.31.2-dev6 (a development version, not published): what an existing command line does differently
+
+- **Nothing, without the new option.** A command line or a preset of today
+  keeps copying originals; its exit codes and `--summary-json` keys are
+  those of before.
+- **`--move-originals`** (the TIFF encoder, in a run with `--delete-source`
+  and a class sent) deletes the source of an original once its copy is in
+  the JXL's folder, compared byte for byte and recorded. The moved original
+  then lives in the JXL's folder only: its backup is that folder's backup.
+  A moved original edited where it is does not get its JXL made again, and a
+  photo exported again to the source's place is converted but not sent while
+  the older original is there. [Copied or moved](guide_complete_destination.md#copied-or-moved).
+- **Two runs at once over one JXL folder**: the removal of an earlier copy
+  whose photo now has a perfect JXL waits for the record's lock (30 s at
+  most, then the copy stays with a WARNING).
+
 ## v2.31.2-dev5 (a development version, not published): what an existing command line does differently
 
 - **`--run-preset` exits 2 when it refuses a preset before anything was
