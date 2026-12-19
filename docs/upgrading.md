@@ -11,6 +11,27 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v2.31.2-dev5 (a development version, not published): what an existing command line does differently
+
+- **`--run-preset` exits 2 when it refuses a preset before anything was
+  started**: options that cannot run together (`on_imperfect: complete`
+  with the overwrite guard off, for one), a preset that deletes or replaces
+  in place, its folder or its manifest gone, a corrupt preset, a manifest
+  the wizard refuses before its first row. It was exit 1, the code of a run
+  that finished with errors; 2 already meant "no preset has that name". A
+  run that started and failed, or a script that stopped with its own exit 2,
+  still ends in 1. A batch file that treats 1 and 2 alike needs no change.
+- **A one-file run, or a `--serve` job, on a file `jxlphoto_sent_originals.txt`
+  names** still writes nothing and exits 0, but now says so: a WARNING
+  (`it is the one file this run was given: no output is written for it, on
+  purpose (not a failure)`) and an entry in the run's list, in
+  `--summary-json` and in the serve answer's `not_perfect` (class
+  `safety_gate`, *what was done* `left out of the run`). It said nothing
+  (an INFO line at most), and photo-backup counted a failed conversion.
+- **The WARNING for a copy whose photo is there** says the photo `is the
+  photo the run converts` only when this run takes the photo; otherwise
+  `is still there`.
+
 ## v2.31.2-dev4 (a development version, not published): what an existing command line does differently
 
 - **A file `jxlphoto_sent_originals.txt` names is never a photo of a run
@@ -32,6 +53,18 @@ Per-release notes: [version_history.md](version_history.md) and the
   made from, nor to delete, move out or keep anything.
 - **A known limit:** a copy whose photo was deleted is not converted again
   by `--overwrite`; give it another name to convert it again.
+- **What a decision by size and date cannot see** (words only: nothing is
+  sent, converted, overwritten or deleted differently). An edit of a copy
+  that keeps its size and its date (2 s apart at most) gets the INFO of an
+  untouched copy, not the WARNING, and is not listed. Another version of
+  the photo, of the same size and saved within 2 s of the copy's date, is
+  `ORIGINAL ALREADY THERE` though the copy is the earlier version. A library
+  copied by a tool that does not keep file dates makes every untouched copy
+  WARN at every run, and a `complete` run reads it and its photo whole;
+  copy the library again with its dates kept, or give a copy its photo's
+  date once a `complete` run said `ORIGINAL ALREADY THERE` for it
+  (`--restamp-moved` does not change a file's date). [The next
+  runs](guide_complete_destination.md#the-next-runs).
 - **The one change for a run that does not ask for `--on-imperfect`:** a
   file no record names, in the folder of its own JXL, byte for byte the
   same as the one other source of the run that maps to that JXL (a TIFF put
