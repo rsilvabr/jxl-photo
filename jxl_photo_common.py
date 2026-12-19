@@ -5733,11 +5733,16 @@ def _release_source(g, source, dest, cls, mark, output=None):
         lock.__exit__(None, None, None)
 
 
-def _release_identity(st):
+def _release_identity(st, posix=os.name != "nt"):
     """What the release compares of a file before and after it reads it
     (round M2, m1 of the M1 check): its volume and file id with its size and
     date -- a file renamed over it, or put back with its old size and date,
-    has another id."""
+    has another id. Round dev8 (N2 of the M2 check): elsewhere than on
+    Windows nothing holds the files during the compare, so their change time
+    is compared too -- every write and every date put back moves it, and no
+    program can set it back."""
+    if posix:
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
 
 

@@ -6,6 +6,7 @@ N1 -- the source a move releases is deleted through its held handle with
       handle closes, even while another program reads it sharing delete (a
       viewer, the shell, an antivirus); the old call is kept where the volume
       has no POSIX delete.
+N2 -- elsewhere than on Windows the release compares the change time too.
 
 The cells that change behaviour fail on becbba5 (v2.31.2-dev7):
 JXLPHOTO_SCRIPTS_UNDER_TEST=<a git archive of it>.
@@ -14,11 +15,13 @@ import os
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
 
 import test_m1_move_originals as M1
+import test_m2_move_originals as M2
 
 REPO = M1.REPO
 SCRIPTS = M1.SCRIPTS
@@ -317,4 +320,43 @@ def test_n1_a_real_kill_after_the_delete_is_asked(tmp_path, viewer):
             h.close()
     assert not _listed(s) and _md5(d) == s_md5
     assert (jf / Path(NAME).with_suffix(".jxl")).is_file()
+
+
+# ------------------------------------------------------------------- N2
+def test_n2_elsewhere_the_change_time_is_compared_too(tmp_path, monkeypatch):
+    """N2: without the hold (any system but Windows) a write in place with
+    the date put back moves the change time, which no program can set back:
+    the release's identity holds it there; on Windows (the hold refuses
+    the write) it stays volume, id, size and date."""
+    enc, com, g, s, d, out, m = M1._release_env(tmp_path, monkeypatch)
+    a = types.SimpleNamespace(st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4, st_ctime_ns=5)
+    b = types.SimpleNamespace(**{**vars(a), "st_ctime_ns": 6})
+    assert com._release_identity(a, posix=True) != com._release_identity(b, posix=True)
+    assert com._release_identity(a, posix=False) == com._release_identity(b, posix=False) \
+        == (1, 2, 3, 4)
+    assert com._release_identity(a) == com._release_identity(a, posix=os.name != "nt")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX change time (no hold there)")
+@pytest.mark.parametrize("which", ["src", "dst"])
+def test_n2_a_file_rewritten_in_place_after_its_read_is_seen(tmp_path, monkeypatch, which):
+    """N2, the checker's repro (POSIX only): the copy, or the photo, written
+    in place right after its read, same size, its date put back: the source
+    stays."""
+    enc, com, g, s, d, out, m = M1._release_env(tmp_path, monkeypatch)
+    M2._not_held(com, monkeypatch)
+    s_md5 = _md5(s)
+    target = str(s if which == "src" else d)
+    real = com.md5_of_file
+
+    def md5(p):
+        r = real(p)
+        if str(p) == target:
+            M2._flip_keepdate(target)
+        return r
+    monkeypatch.setattr(com, "md5_of_file", md5)
+    why = com._release_source(g, s, d, {com.NP_PICTURE}, m, out)
+    assert why and "changed while they were compared" in why, why
+    assert s.is_file()
+    M1._never_zero(s_md5, s, d)
 
