@@ -8014,8 +8014,20 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _delete_stats["kept"] += 1
             # Round M1 (the plan's 4.3, V4): with --move-originals the words
             # say what would let the original move.
-            _moving = bool(_SEND_STATE.get("move"))
-            if _only_skips:
+            # Round dev8 (N5 of the M2 check): only a photo whose original the
+            # run sends (_moving_photo); and then the line is INFO: the end
+            # of the run says, once, whether its source moved (ORIGINAL
+            # MOVED) or why it stays (ORIGINAL COPIED, SOURCE KEPT, with the
+            # --delete-skipped hint when that is the reason; ORIGINAL NOT
+            # SENT for a re-export, where the hint would be untrue).
+            _moving = _moving_photo(tiff_key)
+            if _only_skips and _imperfect and _moving:
+                logger.info(
+                    f"  KEEP source until its original is sent (up to date: this run does "
+                    f"not delete sources whose output already exists) | "
+                    f"{Path(tiff_key).name} | its JXL leaves something out (listed): the "
+                    f"end of the run says whether --move-originals moves it")
+            elif _only_skips:
                 logger.warning(
                     f"  KEEP source (up to date: this run does not delete sources whose "
                     f"output already exists) | {Path(tiff_key).name}"

@@ -10,6 +10,8 @@ N2 -- elsewhere than on Windows the release compares the change time too.
 N4 -- expert flags that leave a run nothing to send (`--on-imperfect list`)
       cannot stand with the row's [m]: the screens never say MOVED for it,
       the [x] entry and the gates refuse it before the HHMM.
+N5 -- a source kept in a moving run gets ONE warning, and the hint
+      "--delete-skipped lets --move-originals move it" only where it is true.
 
 The cells that change behaviour fail on becbba5 (v2.31.2-dev7):
 JXLPHOTO_SCRIPTS_UNDER_TEST=<a git archive of it>.
@@ -478,4 +480,70 @@ def test_n4_the_wizards_argv_runs_in_the_real_encoder(tmp_path, monkeypatch):
         if words:
             assert words in out, out[-3000:]
     assert (src / NAME).is_file() and not jf.exists()
+
+
+# ------------------------------------------------------------------- N5
+@needs_tools
+def test_n5_a_kept_source_without_delete_skipped_has_one_warning(tmp_path):
+    """N5 (V4, state 1): the original copied by an earlier run, its JXL up to
+    date; a moving run without --delete-skipped keeps the source with ONE
+    WARNING (ORIGINAL COPIED, SOURCE KEPT, whose reason says that
+    --delete-skipped lets it move); the gate's line is INFO. On becbba5 the
+    gate's line was a second WARNING."""
+    root, src, jf, args, s, d = M1._m6(tmp_path)
+    s_md5 = _md5(s)
+    M1._copy_run(tmp_path, [*args, "--sync"])
+    assert d.is_file()
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE)
+    assert rc == 0 and s.is_file(), out[-3000:]
+    w = M2._warnings_naming(out, NAME)
+    assert len(w) == 1 and "ORIGINAL COPIED, SOURCE KEPT" in w[0], w
+    assert "--delete-skipped lets --move-originals move it" in w[0], w
+    assert "| INFO |   KEEP source until its original is sent (up to date" in out, out[-3000:]
+    # The hint is true: with --delete-skipped it moves.
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE,
+                   "--delete-skipped")
+    assert rc == 0 and not s.exists() and _md5(d) == s_md5, out[-3000:]
+
+
+@needs_tools
+def test_n5_a_re_export_gets_no_untrue_hint(tmp_path):
+    """N5 (H1 in the owner's layout, mode 7 with a subfolder, no
+    --delete-skipped): the photo moved, exported again, then two moving
+    runs. In the second (its JXL now up to date) ONE WARNING names it,
+    ORIGINAL NOT SENT; "--delete-skipped lets --move-originals move it"
+    is said nowhere (it would not: an older original is there)."""
+    root, src, jf, args = M1._layout(tmp_path, "m7-sub")
+    s = M1._layered(src / NAME, 1)
+    rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE)
+    assert rc == 0 and not s.exists(), out[-3000:]
+    M1._layered(src / NAME, 5)
+    M1._shift(src / NAME, 10)
+    for _ in range(2):
+        rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE)
+        assert rc == 0 and s.is_file(), out[-3000:]
+        w = M2._warnings_naming(out, NAME)
+        assert len(w) == 1 and "ORIGINAL NOT SENT" in w[0], w
+        assert "--delete-skipped lets --move-originals move it" not in out
+
+
+@needs_tools
+def test_n5_a_class_the_run_does_not_send_gets_the_true_hint(tmp_path):
+    """N5: a photo whose JXL leaves only metadata out, in a moving run on
+    'complete' (which does not send it), JXL up to date, no
+    --delete-skipped: the gate's WARNING says the source stays with
+    --delete-skipped too (it does: nothing moves it); becbba5 said
+    --delete-skipped would move it."""
+    root, src, jf, args, s, d = M1._m6(tmp_path, maker=lambda p: M1._tiff(p, 1, M1._DNG))
+    s_md5 = _md5(s)
+    M1._copy_run(tmp_path, [*args, "--sync"])
+    for extra in ([], ["--delete-skipped"]):
+        rc, out = _run(tmp_path, "jxl_tiff_encoder.py", *args, *CMP, "--sync", *DEL, *MOVE,
+                       *extra)
+        assert rc == 0 and s.is_file() and _md5(s) == s_md5, out[-3000:]
+        assert "--delete-skipped lets --move-originals move it" not in out, out[-3000:]
+        if not extra:
+            assert ("its JXL leaves something out (listed): the source stays with "
+                    "--delete-skipped too") in out, out[-3000:]
+    assert not d.exists()
 
