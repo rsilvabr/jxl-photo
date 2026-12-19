@@ -722,6 +722,58 @@ def test_each_step_of_the_release_keeps_the_source(tmp_path, monkeypatch):
     assert not s5.exists() and d5.is_file()
 
 
+def test_the_release_mark_conditions(tmp_path, monkeypatch):
+    """The plan's 4.2, step 4: the encoder's gate marks a TIFF only when every
+    page is settled, every final JXL is one this run planned and at its place
+    (with staging: it reached its folder), every skipped page is proven, the
+    TIFF did not change -- and (the coder's fail-closed additions) each JXL
+    passes the gate's structural check and carries its jxlphoto-origin."""
+    import struct
+    enc = _load("jxl_tiff_encoder")
+    monkeypatch.setattr(enc, "DELETE_SKIPPED", True)
+    tif = tmp_path / HOSTILE / NAME
+    tif.parent.mkdir(parents=True)
+    tif.write_bytes(b"II*\x00" + b"\x00" * 100)
+    good = tif.with_suffix(".jxl")
+    good.write_bytes(b"\x00\x00\x00\x0cJXL \r\n\x87\n" + struct.pack(">I", 12) + b"jxlc"
+                     + b"\xff\x0a\x00\x00")
+    tk, final = str(tif), str(good)
+    r_ok = ((tk, 0), "ok", final, 1.0)
+    r_skip = ((tk, 0), "skipped", final, None)
+    by_final = {final: good}
+    proof = {(os.path.normcase(tk), os.path.normcase(final)): True}
+    P = enc._release_mark_problem
+    assert P(tk, [r_ok], by_final, False, set(), {}) is None
+    assert P(tk, [r_skip], by_final, False, set(), proof) is None
+    assert "was not proven" in P(tk, [r_skip], by_final, False, set(), {})
+    assert P(tk, [((tk, 0), "error", final, None)], by_final, False, set(), {})
+    assert "not one this run planned" in P(tk, [r_ok], {}, False, set(), {})
+    assert "staging" in P(tk, [r_ok], by_final, True, set(), {})
+    assert P(tk, [r_ok], by_final, True, {os.path.normcase(final)}, {}) is None
+    good.write_bytes(good.read_bytes()[:-2])            # cut short
+    assert "integrity" in P(tk, [r_ok], by_final, False, set(), {})
+    good.unlink()
+    assert "not at its place" in P(tk, [r_ok], by_final, False, set(), {})
+    good.write_bytes(b"\x00\x00\x00\x0cJXL \r\n\x87\n" + struct.pack(">I", 12) + b"jxlc"
+                     + b"\xff\x0a\x00\x00")
+    monkeypatch.setattr(enc, "_origin_unread_of", lambda k: True)
+    assert "jxlphoto-origin" in P(tk, [r_ok], by_final, False, set(), {})
+    monkeypatch.setattr(enc, "_origin_unread_of", lambda k: False)
+    monkeypatch.setattr(enc, "_source_changed_since_read", lambda p: True)
+    assert "changed" in P(tk, [r_ok], by_final, False, set(), {})
+    # Without --move-originals nothing is marked; with it, the size and date.
+    monkeypatch.setattr(enc, "_source_changed_since_read", lambda p: False)
+    enc._SEND_STATE.clear()
+    enc._release_mark(tk, [r_ok], by_final, False, set(), {})
+    assert "release" not in enc._SEND_STATE
+    enc._SEND_STATE["move"] = True
+    enc._release_mark(tk, [r_ok], by_final, False, set(), {})
+    st = os.stat(tif)
+    assert enc._SEND_STATE["release"] == {enc._common._np_key(tk): (st.st_size,
+                                                                     st.st_mtime_ns)}
+    enc._SEND_STATE.clear()
+
+
 def test_the_release_reads_both_files_whole_under_the_lock(tmp_path, monkeypatch):
     """Rule of the brief: never on `stat` alone -- the source and the copy are
     read whole at that moment, under the ledger's lock, and compared with

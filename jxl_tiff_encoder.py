@@ -7754,8 +7754,10 @@ def _release_mark_problem(tiff_key, tiff_results, by_final, use_staging, moved_f
     the conditions of the release mark (_release_mark): every page settled,
     every final JXL one this run planned and at its place (with staging: it
     reached its folder), every skipped page proven by _skipped_archive_proof,
-    and the TIFF not changed since this run read it. Reads nothing but
-    `stat`."""
+    and the TIFF not changed since this run read it; and, fail closed, two
+    checks of the gate that its first two marking places come before: each
+    JXL's structure (_verify_jxl_integrity, its box headers) and its
+    jxlphoto-origin (_origin_unread_of). Reads no file whole."""
     if not tiff_results or not all(_gate_page_settled(r) for r in tiff_results):
         return "not every page of it was written by this run or proven"
     key = os.path.normcase(tiff_key)
@@ -7766,12 +7768,20 @@ def _release_mark_problem(tiff_key, tiff_results, by_final, use_staging, moved_f
             return f"its JXL {name} is not one this run planned"
         if _path_state(final) != _PATH_PRESENT:
             return f"its JXL {name} is not at its place"
+        if not _verify_jxl_integrity(Path(final)):
+            # The coder's addition (fail closed): the gate's own structural
+            # check, which the first two marking places come before.
+            return f"its JXL {name} failed the integrity check"
         if r[1] == "skipped":
             if not skip_proof.get((key, os.path.normcase(r[2])), False):
                 return (f"its existing JXL {name} was not proven to be of this photo as it "
                         f"is now")
         elif use_staging and os.path.normcase(str(final)) not in moved_finals:
             return f"its JXL {name} did not reach its folder from staging"
+    if _origin_unread_of(tiff_key):
+        # The coder's addition (fail closed): the JXL lacks the mark only
+        # this TIFF can give it, a check the first two places come before.
+        return "its marks could not be read: its JXL carries no jxlphoto-origin"
     if _source_changed_since_read(Path(tiff_key)):
         return "the photo changed since this run read it"
     return None
