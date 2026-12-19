@@ -13,6 +13,7 @@ N4 -- expert flags that leave a run nothing to send (`--on-imperfect list`)
 N5 -- a source kept in a moving run gets ONE warning, and the hint
       "--delete-skipped lets --move-originals move it" only where it is true.
 N6 -- --move-originals in a mode that never sends is refused up front.
+N7 -- the no-djxl refusal of a moving run names the move.
 
 The cells that change behaviour fail on becbba5 (v2.31.2-dev7):
 JXLPHOTO_SCRIPTS_UNDER_TEST=<a git archive of it>.
@@ -573,4 +574,38 @@ def test_n6_the_refusal_comes_before_anything(tmp_path, mode):
                    "--dry-run")
     assert rc == 2, out[-3000:]
     assert f"in mode {mode}" in out and "nothing could move" in out, out[-3000:]
+
+
+# ------------------------------------------------------------------- N7
+_NO_DJXL = r'''
+import os, runpy, shutil, sys
+real = shutil.which
+shutil.which = lambda name, *a, **k: None if os.path.basename(str(name)).lower().startswith(
+    "djxl") else real(name, *a, **k)
+sys.argv = [sys.argv[1], *sys.argv[2:]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''
+
+
+@needs_tools
+@pytest.mark.parametrize("move", [True, False])
+def test_n7_the_no_djxl_refusal_names_the_move(tmp_path, move):
+    """N7: a moving run without djxl is refused up front (exit 1, nothing
+    written) and the message names --move-originals; a deleting run that
+    does not move keeps its words of before."""
+    root, src, jf, args, s, d = M1._m6(tmp_path)
+    wrapper = tmp_path / "nodjxl.py"
+    wrapper.write_text(_NO_DJXL, encoding="utf-8")
+    r = subprocess.run([sys.executable, str(wrapper), str(SCRIPTS / "jxl_tiff_encoder.py"),
+                        *[str(a) for a in (*args, *CMP, "--sync", *DEL,
+                                           *(MOVE if move else []))]],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=600, env=_env(tmp_path), stdin=subprocess.DEVNULL)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1 and s.is_file() and not jf.exists(), out[-3000:]
+    if move:
+        assert "This run needs djxl in PATH: --move-originals decodes the JXL" in out, out
+    else:
+        assert ("This run needs djxl in PATH: --verify-roundtrip and the --provenance adopt "
+                "scan both decode each JXL back") in out, out
 

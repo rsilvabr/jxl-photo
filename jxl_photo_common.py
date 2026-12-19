@@ -3183,7 +3183,8 @@ class _HeldFile(os.PathLike):
     while no other program may change it. On Windows it is opened sharing
     reads only: while it is held, a write, a rename over it or a delete by
     any other handle fails (and opening it fails when another program holds
-    it open for writing or deleting: OSError, the caller keeps the source);
+    it open for writing, or -- `delete=True` -- without delete sharing, as
+    most readers do: OSError, the caller keeps the source);
     `delete=True` also asks the right to delete it through this handle
     (delete()), so the file compared is the file deleted. Elsewhere a plain
     read; the caller compares the file ids and dates again. os.fspath()

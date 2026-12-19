@@ -9347,9 +9347,18 @@ def _configure_run(parser, args):
                     "checked, is an error and gets no JXL.")
         else:
             if shutil.which("djxl") is None:
-                logger.error("This run needs djxl in PATH: --verify-roundtrip and the "
-                             "--provenance adopt scan both decode each JXL back to "
-                             "compare it with the source.")
+                if _SEND_STATE.get("move"):
+                    # Round dev8 (N7 of the M2 check): the move is the reason
+                    # even with VERIFY_ROUNDTRIP off (_release_pixel_problem).
+                    logger.error("This run needs djxl in PATH: --move-originals decodes the "
+                                 "JXL of each photo whose source it may delete, to compare it "
+                                 "with the photo first (so do --verify-roundtrip and the "
+                                 "--provenance adopt scan when they are on). Nothing was "
+                                 "started.")
+                else:
+                    logger.error("This run needs djxl in PATH: --verify-roundtrip and the "
+                                 "--provenance adopt scan both decode each JXL back to "
+                                 "compare it with the source.")
                 sys.exit(1)
             try:
                 import imagecodecs  # noqa: F401
