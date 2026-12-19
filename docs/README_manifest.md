@@ -419,7 +419,8 @@ renamed folder) is an error of that row: the other rows run, and the
 manifest ends with an error. The same holds for a row whose script stops
 with exit 2 (it refused its command line, or a safety check stopped it):
 that row's error, and the next rows run; the cases the wrapper can foresee
-are refused for the whole manifest before the first row. Only a script that
+are refused for the whole manifest before the first row (exit 2 of
+`--run-preset`: nothing was started). Only a script that
 was killed (no output for too long) or a Ctrl+C stops the list. An unattended
 manifest with a failed row, or with a row cancelled by its script's own
 question, ends with an error (exit 1 of `--run-preset`).

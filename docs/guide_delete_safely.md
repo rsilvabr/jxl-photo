@@ -158,7 +158,7 @@ The wizard refuses a job that would delete after a JPEG export or an 8-bit PNG, 
 ## In a manifest or a scheduled run
 
 - **A folder list (manifest)** with delete on asks the delete questions once, for every row, and the time once, when it runs. A row that cannot delete (a derivative) refuses the whole list before anything runs ([deleting originals from a manifest](README_manifest.md#deleting-originals-from-a-manifest)).
-- **A preset that deletes is refused unattended**, in any mode (exit 1): the confirmation is a typed time, and a scheduled task must not delete originals on its own. So is a preset that recompresses in place ([run a preset without the menu](automation.md#run-a-preset-without-the-menu)).
+- **A preset that deletes is refused unattended**, in any mode (exit 2, nothing started): the confirmation is a typed time, and a scheduled task must not delete originals on its own. So is a preset that recompresses in place ([run a preset without the menu](automation.md#run-a-preset-without-the-menu)).
 - **A script started with no terminal** (Task Scheduler, another program) and `--delete-source` is cancelled at the confirmation: exit 3, nothing deleted. With `--delete-confirm-off` it would delete without asking; do that only from a program that asked its user first.
 - **Serve mode never deletes:** it exits 2 before the first job when asked to ([serve mode](automation.md#serve-mode)).
 

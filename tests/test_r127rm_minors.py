@@ -9,6 +9,9 @@
   on purpose: a WARNING, and an entry in the run's list / --summary-json /
   the serve answer's `not_perfect` (class safety_gate, action "left out of
   the run", file = the input).
+- m3: `--run-preset` refused a preset before anything was started with
+  exit 1 (RODAR_JXL.bat: "TERMINOU COM ERROS"); it is exit 2, as a script
+  refusing its command line ("RECUSADO").
 - m6: the INFO line said "the size and date of the record" (the record holds
   no date: the photo's date is compared).
 
@@ -229,3 +232,147 @@ def test_m2_an_untouched_copy_given_alone_writes_no_list_line(tmp_path):
     rc, text = r127r._run(tmp_path, "jxl_tiff_encoder.py", copy, jf, "--mode", "0")
     assert rc == 0 and SINGLE in _left_line(text, copy), text[-3000:]
     assert (listed.read_bytes() if listed.exists() else None) == before
+
+
+# ------------------------------------------------------------------ m3
+sys.path.insert(0, str(SCRIPTS))
+
+
+def _wp():
+    import jxl_photo
+    return jxl_photo
+
+
+def _preset_config(tmp_path, **preset):
+    src = tmp_path / HOSTILE
+    src.mkdir(parents=True, exist_ok=True)
+    data = {"last_input_dir": str(src), "dependencies_checked": True,
+            "presets": {"P": {"last_input_dir": str(src), "last_output_mode": "6",
+                              "last_origin_format": "tiff", "last_dest_format": "jxl",
+                              "last_conversion_type": "jxl_tiff_encoder", "last_workers": 2,
+                              **preset}}}
+    path = tmp_path / ".jxl_tools_config.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _run_preset(monkeypatch, cfg, argv=("--run-preset", "P"), child_rc=None):
+    """main() as RODAR_JXL.bat runs it: (exit code, the child command lines
+    started). `child_rc` None: no child may start."""
+    wp = _wp()
+    started = []
+
+    def child(self, cmd):
+        if child_rc is None:
+            pytest.fail(f"a child was started: {cmd}")
+        started.append(cmd)
+        return child_rc
+
+    monkeypatch.setattr(wp.ConfigManager, "_get_config_path", lambda self: cfg)
+    monkeypatch.setattr(wp.DependencyChecker, "check_dependencies",
+                        lambda self, force=False, persist=True, **kw:
+                        {"cjxl": True, "djxl": True})
+    monkeypatch.setattr(wp.InteractiveMenu, "_stream_child", child)
+    monkeypatch.setattr(wp, "RICH_AVAILABLE", False)
+    monkeypatch.setattr(sys, "argv", ["jxl_photo.py", *argv])
+    monkeypatch.setattr("builtins.input",
+                        lambda *a, **k: pytest.fail("--run-preset must not prompt"))
+    with pytest.raises(SystemExit) as e:
+        wp.main()
+    return e.value.code, started
+
+
+def _manifest(tmp_path, rows):
+    import csv
+    path = tmp_path / "m.csv"
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["Source", "Destination", "Mode", "Direction"])
+        w.writerows(rows)
+    return str(path)
+
+
+def _refusals(tmp_path):
+    src = tmp_path / HOSTILE
+    (src / "sub").mkdir(parents=True, exist_ok=True)
+    return {
+        # the round 127R check's m3: the owner's guard off + complete
+        "options that cannot run together": dict(
+            last_overwrite_guard=False,
+            last_advanced_options={"sync": True, "on_imperfect": "complete"}),
+        "a preset that deletes": dict(
+            last_output_mode="8", last_advanced_options={"sync": True, "delete_source": True}),
+        "its folder gone": dict(last_input_dir=str(tmp_path / "gone")),
+        "its manifest gone": dict(last_output_mode="99",
+                                  last_manifest_path=str(tmp_path / "gone.csv")),
+        "a corrupt preset": dict(last_output_mode="sete"),
+        "expert flags that cannot run": dict(last_expert_flags="--no-such-flag"),
+        "a manifest refused before its first row": dict(
+            last_output_mode="99",
+            last_manifest_path=_manifest(tmp_path, [[str(src), str(src), "6", "tiff2jxl"],
+                                                    [str(src / "sub"), str(src / "sub"),
+                                                     "6", "tiff2jxl"]])),
+    }
+
+
+_REFUSAL_CASES = ("options that cannot run together", "a preset that deletes", "its folder gone",
+                  "its manifest gone", "a corrupt preset", "expert flags that cannot run",
+                  "a manifest refused before its first row")
+
+
+@pytest.mark.parametrize("case", _REFUSAL_CASES)
+def test_m3_a_preset_refused_before_anything_started_exits_2(tmp_path, monkeypatch, capsys,
+                                                             case):
+    """de59925: exit 1 for each one (only "no such preset" was 2)."""
+    cfg = _preset_config(tmp_path, **_refusals(tmp_path)[case])
+    code, started = _run_preset(monkeypatch, cfg)
+    assert code == 2, (case, capsys.readouterr().out[-3000:])
+    assert started == []
+
+
+def test_m3_the_owners_conflict_says_why(tmp_path, monkeypatch, capsys):
+    cfg = _preset_config(tmp_path, **_refusals(tmp_path)["options that cannot run together"])
+    code, _ = _run_preset(monkeypatch, cfg)
+    out = capsys.readouterr().out
+    assert code == 2 and "cannot run together" in out and "Nothing was" in out, out[-2000:]
+
+
+@pytest.mark.parametrize("child_rc, code", [(0, 0), (1, 1), (2, 1), (3, 1), (130, 1)])
+def test_m3_a_run_that_started_keeps_its_codes(tmp_path, monkeypatch, child_rc, code):
+    """Once a script was started, its outcome is 0 or 1 as before: a script's
+    own exit 2 may come after work (an abort), so it is never "nothing was
+    started"."""
+    monkeypatch.setattr(_wp().InteractiveMenu, "_count_origin_files", lambda *a, **k: 1)
+    cfg = _preset_config(tmp_path)
+    got, started = _run_preset(monkeypatch, cfg, child_rc=child_rc)
+    assert got == code and len(started) == 1, (got, started)
+
+
+def test_m3_a_manifest_row_that_fails_is_1(tmp_path, monkeypatch):
+    src = tmp_path / HOSTILE
+    src.mkdir(parents=True, exist_ok=True)
+    cfg = _preset_config(tmp_path, last_output_mode="99",
+                         last_manifest_path=_manifest(tmp_path, [[str(src), str(src), "6",
+                                                                  "tiff2jxl"]]))
+    got, started = _run_preset(monkeypatch, cfg, child_rc=2)
+    assert got == 1 and len(started) == 1
+
+
+def test_m3_the_menu_run_is_not_marked_refused_after_a_refusal(tmp_path, monkeypatch):
+    """The flag is the run's: a refused replay, then one that runs, from the
+    same menu (menu 2 twice) -- the second starts from a clean flag."""
+    wp = _wp()
+    cfg_path = _preset_config(tmp_path)
+    monkeypatch.setattr(wp.ConfigManager, "_get_config_path", lambda self: cfg_path)
+    monkeypatch.setattr(wp, "RICH_AVAILABLE", False)
+    monkeypatch.setattr(wp.InteractiveMenu, "_stream_child", lambda self, cmd: 0)
+    monkeypatch.setattr(wp.InteractiveMenu, "_count_origin_files", lambda *a, **k: 1)
+    cfg = wp.ConfigManager()
+    menu = wp.InteractiveMenu(cfg, wp.DependencyChecker(cfg))
+    session = dict(json.loads(cfg_path.read_text(encoding="utf-8"))["presets"]["P"])
+    bad = dict(session, last_output_mode="sete")
+    answers = {"overwrite": False, "dry_run": False}
+    assert menu._run_saved_session(bad, {"cjxl": True}, answers=answers) is False
+    assert menu._run_refused is True
+    assert menu._run_saved_session(session, {"cjxl": True}, answers=answers) is True
+    assert menu._run_refused is False

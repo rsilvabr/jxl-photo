@@ -677,11 +677,14 @@ def test_unknown_preset_exits_with_an_error(tmp_path, monkeypatch, capsys):
 
 def test_deleting_presets_refuse_to_run_unattended(tmp_path, monkeypatch, capsys):
     """Mode 8 + delete_source is gated behind an HHMM token nobody can type in a
-    scheduled task; skipping that gate would let cron delete originals."""
+    scheduled task; skipping that gate would let cron delete originals.
+    Exit 2 since 2.31.2-dev5 (m3 of the round 127R check): refused before
+    anything was started, as a script refusing its command line; it was 1,
+    the code of a run that finished with errors."""
     cfg_path = _config_with_preset(tmp_path, last_output_mode="8",
                                    last_advanced_options={"sync": True, "delete_source": True})
     code, workflow = _run_cli(monkeypatch, cfg_path, ["--run-preset", "nightly"])
-    assert code == 1 and workflow is None
+    assert code == 2 and workflow is None
     assert "deletes source files" in capsys.readouterr().out
 
 
@@ -693,9 +696,11 @@ def test_deleting_preset_may_still_be_simulated(tmp_path, monkeypatch):
 
 
 def test_run_preset_fails_when_the_folder_is_gone(tmp_path, monkeypatch):
+    """Exit 2 since 2.31.2-dev5 (m3 of the round 127R check): nothing was
+    started, as a script given an input that does not exist."""
     cfg_path = _config_with_preset(tmp_path, last_input_dir=str(tmp_path / "deleted"))
     code, workflow = _run_cli(monkeypatch, cfg_path, ["--run-preset", "nightly"])
-    assert code == 1 and workflow is None
+    assert code == 2 and workflow is None
 
 
 def test_list_presets_prints_and_exits(tmp_path, monkeypatch, capsys):

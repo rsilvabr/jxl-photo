@@ -316,7 +316,7 @@ Leave  [d] delete a preset   [b] back
 py jxl_photo.py --run-preset "NIGHTLY SYNC"
 ```
 
-runs a preset with no menu and no question and exits: `0` it ran, `1` something failed or was refused, `2` no preset has that name. `--dry-run` and `--overwrite` go with it; `--list-presets` lists the names. A preset that deletes or replaces in place is refused unattended. Scheduling, batch files of several presets and the exit codes: [Run a preset without the menu](automation.md#run-a-preset-without-the-menu).
+runs a preset with no menu and no question and exits: `0` it ran, `1` something failed, `2` refused before anything was started (no preset has that name, or the preset cannot run: the reason is printed). `--dry-run` and `--overwrite` go with it; `--list-presets` lists the names. A preset that deletes or replaces in place is refused unattended. Scheduling, batch files of several presets and the exit codes: [Run a preset without the menu](automation.md#run-a-preset-without-the-menu).
 
 #### Keep the window open — or a failed run goes unseen
 
@@ -337,7 +337,7 @@ F:\Photos\2026,,3,tiff2jxl
 
 Menu 4 asks the task, then lists the `manifest_*.csv` files in `manifests\` next to `jxl_photo.py` (Auto Mode's `[P]` writes one there; `[M]` in the mode step of a New job picks one too), then goes to the review. The options of the review apply to every row; the CSV carries what differs per folder, with optional columns for copies, export folders and exclusions.
 
-Each row is a separate script run, so one failed folder does not stop the others; an unattended folder list with a failed row ends with exit 1. Before anything runs, the wizard refuses the whole list when two rows would write the same output, or one row's output is another row's source: a script sees only its own row, so that check lives here. A list with deleting rows asks once, and the HHMM is asked when it runs.
+Each row is a separate script run, so one failed folder does not stop the others; an unattended folder list with a failed row ends with exit 1. Before anything runs, the wizard refuses the whole list when two rows would write the same output, or one row's output is another row's source (exit 2 of `--run-preset`: nothing was started): a script sees only its own row, so that check lives here. A list with deleting rows asks once, and the HHMM is asked when it runs.
 
 Save it from Excel as **CSV UTF-8 (comma delimited)**; a plain CSV is refused rather than read with a guessed encoding. Every column, the checks, deleting from a list and recipes: [README_manifest.md](README_manifest.md).
 

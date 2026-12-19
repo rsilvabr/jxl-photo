@@ -20,11 +20,11 @@ Quote a name that holds spaces. The name is the one in the list, written the sam
 | Default | Sync: only what is newer than its output is converted again. `--overwrite` redoes everything |
 | `--dry-run` | Off unless you type it. It is never taken from the stored job: a saved simulation does not turn the scheduled job into a simulation, nor the other way round |
 | `--overwrite`, `--dry-run` | Refused (exit 2) without `--run-preset`: a stray `--dry-run` that did nothing would be a real conversion for someone who asked for a simulation |
-| Exit code | `0` it ran with no failure, `1` something failed or was refused (cjxl and djxl both missing included), `2` no preset has that name (the names that exist are printed) or the command line is wrong |
+| Exit code | `0` it ran with no failure, `1` something failed (cjxl and djxl both missing included, or a script missing), `2` refused before anything was started: no preset has that name (the names that exist are printed), the command line is wrong, or the preset cannot run (options that cannot run together, a preset that deletes or replaces, its folder or manifest gone, a corrupt preset; the reason is printed) |
 
 `--list-presets` reads only; it works with no codecs installed, which helps to check what a settings file carries before copying it to another machine. The other wizard flags are `--version` (print `jxl-photo X.Y.Z` and exit) and `--recheck` (look for cjxl, djxl, ExifTool and ImageMagick again and refresh the menu's status line; use it after installing or moving a tool). At start the wizard warns, without stopping, when a script in its folder is from another release than the wizard itself.
 
-**A preset that deletes or replaces cannot run unattended**, in any mode. A preset with `delete_source` on, with `--delete-source` in its expert flags, with `DELETE_SOURCE = True` in the script, or one that recompresses JXLs in place (mode 0 or 8, or a mode 2 output folder inside the input that already holds JXLs) is refused with an explanation (exit 1): the confirmation is a typed token, and honouring it automatically would let a scheduled task delete originals on its own. Run it from the menu, or add `--dry-run` to simulate it. [The confirmation](guide_delete_safely.md#the-confirmation), [in a manifest or a scheduled run](guide_delete_safely.md#in-a-manifest-or-a-scheduled-run).
+**A preset that deletes or replaces cannot run unattended**, in any mode. A preset with `delete_source` on, with `--delete-source` in its expert flags, with `DELETE_SOURCE = True` in the script, or one that recompresses JXLs in place (mode 0 or 8, or a mode 2 output folder inside the input that already holds JXLs) is refused with an explanation (exit 2, nothing started): the confirmation is a typed token, and honouring it automatically would let a scheduled task delete originals on its own. Run it from the menu, or add `--dry-run` to simulate it. [The confirmation](guide_delete_safely.md#the-confirmation), [in a manifest or a scheduled run](guide_delete_safely.md#in-a-manifest-or-a-scheduled-run).
 
 **A folder list as a preset.** Make the manifest CSV, prove it once from menu 4 (a dry run first if you like), then save that run as a preset. The preset keeps the path of the CSV, not a copy of its rows, so the scheduled job follows your edits. One manifest holds one direction (TIFF to JXL, JXL to JXL, JPEG to JXL, never mixed); a library with several workflows has one preset per manifest, run together by [a batch file](#several-presets-in-one-run). [The manifest](README_manifest.md).
 
@@ -83,7 +83,7 @@ rem py jxl_photo.py --run-preset "JPEG FOLDER"
 echo === %date% %time%  done
 ```
 
-- **The `echo` lines are the morning report.** With the window kept open, each preset ends in one line (`0` ran, `1` something failed or was refused, `2` no such preset), so the bottom of the window says whether to scroll up.
+- **The `echo` lines are the morning report.** With the window kept open, each preset ends in one line (`0` ran, `1` something failed, `2` refused before anything was started: no such preset, or a preset that cannot run), so the bottom of the window says whether to scroll up.
 - **Order matters** when one preset reads what another writes: masters first, derivatives after.
 - **Each line runs even if the one before failed.** Every preset is its own run with its own log, so one bad folder does not cancel the others. Join lines with `&&` only if a failure must stop everything after it.
 - **`rem` switches a line off** without deleting it.

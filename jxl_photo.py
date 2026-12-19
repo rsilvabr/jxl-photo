@@ -6419,7 +6419,23 @@ def _job_gates(menu, workflow: Dict, path: str, **ctx) -> bool:
     its checks always ran, so the order of the messages is the old one."""
     for _name, paths, rule in _GATE_RULES:
         if path in paths and rule(menu, workflow, ctx):
+            # m3 of the round 127R check: every gate runs before a child is
+            # started, so a refusal here is "nothing was started" (exit 2
+            # through --run-preset, _refused).
+            _refused(menu)
             return True
+    return False
+
+
+def _refused(menu) -> bool:
+    """Mark the run as refused before anything was started (m3 of the round
+    127R check): --run-preset then exits 2, as a script refusing its command
+    line does, never 1 ("finished with errors"). Returns False, for
+    `return _refused(self)` where a refusal returned False."""
+    try:
+        menu._run_refused = True
+    except Exception:
+        pass
     return False
 
 # === END OF JOB GATES ========================================================
@@ -6433,6 +6449,9 @@ class InteractiveMenu:
         # Summary parsed from the last child's ##JXLSUM## line, or None when it
         # produced none (crash, cancellation, older script).
         self._last_child_summary: Optional[Dict] = None
+        # True once a run was refused before anything was started (_refused):
+        # --run-preset exits 2 then (m3 of the round 127R check).
+        self._run_refused = False
         # argparse's own error line from the last child, or None. See
         # _CHILD_USAGE_ERROR_RE: exit 2 means two very different things.
         self._last_child_usage_error: Optional[str] = None
@@ -10319,7 +10338,7 @@ class InteractiveMenu:
         manifest_entries = workflow.get('manifest_entries', [])
         if not manifest_entries:
             self._print_error("No manifest entries found!")
-            return False
+            return _refused(self)
 
         origin = workflow['origin_format']
         dest = workflow['dest_format']
@@ -10451,7 +10470,7 @@ class InteractiveMenu:
         # copies: they are made again after the answer, or a "No" was ignored
         # and every row was sent --delete-skipped (rc6, Fable's second sweep D1).
         if self._confirm_lossy_delete_skipped(workflow) is False:
-            return False
+            return _refused(self)
         _row_effs = [_row_effective_options(workflow, advanced, _o, origin, dest)
                      for _o in _row_opts_all]
 
@@ -12460,7 +12479,7 @@ class InteractiveMenu:
         # so repeats and presets are gated too, not just [D]. A "no" to a
         # --delete-skipped of the expert flags or the script refuses (A-061).
         if self._confirm_lossy_delete_skipped(workflow) is False:
-            return False
+            return _refused(self)
 
         # Delete gate, at EXECUTION time (was Step 4): the user has already had
         # the chance to pick dry-run, and a simulation never charges the HHMM
@@ -12742,6 +12761,7 @@ class InteractiveMenu:
         They are still explicit choices — passed as CLI flags, never inherited
         from the stored run. Returns True only when a run actually executed."""
         unattended = answers is not None
+        self._run_refused = False
 
         # Everything below comes from hand-editable JSON with no type checking,
         # and goes on to pick a mode and build a command line. Check it before
@@ -12753,7 +12773,7 @@ class InteractiveMenu:
             self._print_error(
                 f"This saved workflow is corrupt: {_corrupt}.\n"
                 f"Fix it in the settings file, or re-save the workflow from the menu.")
-            return False
+            return _refused(self)
 
         last_dir = session.get('last_input_dir') or ""
         # Coerced, not just validated: see _session_int. This is also what makes
@@ -12792,13 +12812,13 @@ class InteractiveMenu:
                 self._print_error(
                     f"The manifest for the last run is gone: {manifest_path or '(not saved)'}\n"
                     f"Use 'New workflow' to generate or pick another one.")
-                return False
+                return _refused(self)
             manifest_entries = self._load_manifest_entries(
                 manifest_path, last_origin, last_dest,
                 row_options=manifest_row_options)
             if manifest_entries is None:
                 # _load_manifest_entries already explained why.
-                return False
+                return _refused(self)
 
         # Which knob the run is actually steered by — decided by the DIRECTION,
         # mirroring _describe_session (fix #319a): TIFF->JXL and the lossy
@@ -12938,7 +12958,7 @@ class InteractiveMenu:
             input_path = Path(new_folder) if new_folder else Path.cwd()
             if not new_folder or not input_path.exists():
                 self._print_error(f"The preset's input folder is gone: {new_folder or '(not saved)'}")
-                return False
+                return _refused(self)
         else:
             # Enter keeps the stored folder (just below).
             new_folder = self.ui.ask_line(
@@ -15726,7 +15746,10 @@ def _main():
         ok = menu._run_saved_session(
             _preset_session(presets[args.run_preset]), status,
             answers={'overwrite': args.overwrite, 'dry_run': args.dry_run})
-        sys.exit(0 if ok else 1)
+        # m3 of the round 127R check: refused before anything was started =
+        # 2, as a script refusing its command line (RODAR_JXL.bat says
+        # "RECUSADO" for 2, "TERMINOU COM ERROS" for 1).
+        sys.exit(0 if ok else (2 if getattr(menu, "_run_refused", False) else 1))
 
     # Menu runs only: a scheduled --run-preset log is no place for it.
     # A new release? Menu runs only, like the tip: --run-preset and
