@@ -65,6 +65,11 @@ def _sessions(lib: Path):
         "26_job_back_delete": f"1\n1\n{lib}\n\nD\ny\n6\ny\n<\n1\n\nq\n0\n",
         # '<' outside a New job: refused, the question again.
         "27_back_not_here": "<\n9\n<\n0\n0\n",
+        # The review's "Imperfect photos" row (round 127) and its second
+        # question (round M2): [D], mode 6, row 11, complete, [m] move -- the
+        # row says MOVED -- then [c] copy again, and cancel.
+        "28_job_imperfect_move": f"1\n1\n{lib}\n\nD\ny\n6\ny\n\n\n\n\n\n11\n2\nm\n11\n2\nc\n"
+                                 f"\nq\n0\nq\n0\n",
     }
 
 

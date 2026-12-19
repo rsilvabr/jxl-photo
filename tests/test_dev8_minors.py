@@ -14,6 +14,7 @@ N5 -- a source kept in a moving run gets ONE warning, and the hint
       "--delete-skipped lets --move-originals move it" only where it is true.
 N6 -- --move-originals in a mode that never sends is refused up front.
 N7 -- the no-djxl refusal of a moving run names the move.
+B  -- the review's copy/move words, the ui_tour session of the row.
 
 The cells that change behaviour fail on becbba5 (v2.31.2-dev7):
 JXLPHOTO_SCRIPTS_UNDER_TEST=<a git archive of it>.
@@ -609,3 +610,39 @@ def test_n7_the_no_djxl_refusal_names_the_move(tmp_path, move):
         assert ("This run needs djxl in PATH: --verify-roundtrip and the --provenance adopt "
                 "scan both decode each JXL back") in out, out
 
+
+# -------------------------------------------------------------------- B
+def test_b_the_copy_or_move_words_have_no_before(tmp_path, monkeypatch):
+    """The release review's A1: "(as before)" spoke of a build that was
+    never published: gone from the copy/move question and its note."""
+    wp, menu, _wf = M2._wizard(tmp_path, monkeypatch)
+    wf = _wf(adv={"delete_source": True})
+    seen = {}
+    ui = wp.ScriptedUI({"review.imperfect": ["2"], "review.imperfect_move": ["c"]})
+    real = ui.choose
+
+    def choose(qid, prompt, options, *a, **k):
+        seen[qid] = [o[1] for o in options]
+        return real(qid, prompt, options, *a, **k)
+    ui.choose = choose
+    menu._ui = ui
+    menu._imperfect_row(wf, True)[3]()
+    assert seen["review.imperfect_move"][0] == "Copy: the source stays"
+    assert not any("(as before)" in t for t in ui.output), ui.output
+    assert any(t.startswith("Copy keeps the original where it is too. Move leaves")
+               for t in ui.output), ui.output
+
+
+def test_b_ui_tour_has_a_session_for_the_imperfect_row(tmp_path):
+    """The release review's A2: tools/ui_tour.py enters the review's
+    Imperfect photos row, answers [m], sees MOVED, then [c]."""
+    out = tmp_path / HOSTILE / "tour"
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "ui_tour.py"), "--out", str(out),
+                        "28_job_imperfect_move"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=300,
+                       env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    assert r.returncode == 0 and "rc   0" in r.stdout, r.stdout + r.stderr
+    text = (out / "screens" / "28_job_imperfect_move.txt").read_text(encoding="utf-8")
+    assert "Copy or move the original?" in text
+    assert "complete destination: the original MOVED" in text
+    assert "complete destination: the original copied" in text

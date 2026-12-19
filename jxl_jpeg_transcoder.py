@@ -12161,15 +12161,15 @@ Examples:
                            "picture is left out or there is no JXL; all: also when "
                            "only metadata is left out")
     _imp.add_argument("--on-left-out", choices=("list", "send"), default=None,
-                      help="only metadata left out (class A): list or send (default: "
+                      help="only metadata left out: list or send (default: "
                            "what --on-imperfect says)")
     _imp.add_argument("--on-content-out", choices=("list", "send"), default=None,
-                      help="part of the picture left out (class B): list or send "
+                      help="part of the picture left out: list or send "
                            "(default: what --on-imperfect says)")
     _imp.add_argument("--on-failed", choices=("list", "send"), default=None,
                       help="no JXL: an unexpected metadata difference, the pixel check, "
-                           "a damaged or unsupported source (classes C to F): list or "
-                           "send (default: what --on-imperfect says)")
+                           "a damaged or unsupported source: list or send (default: "
+                           "what --on-imperfect says)")
 
     return parser
 

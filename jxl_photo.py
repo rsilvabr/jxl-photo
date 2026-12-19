@@ -8232,13 +8232,13 @@ class InteractiveMenu:
             else:
                 adv.pop('on_imperfect', None)
             if choice and can_move:
-                ui.line("Copy keeps the original where it is too (as before). Move leaves "
+                ui.line("Copy keeps the original where it is too. Move leaves "
                         "it only in the JXL's folder, beside its JXL: copied there, compared "
                         "byte for byte under the record's lock, then deleted from where it "
                         "is; any doubt keeps it. A later re-export of the same photo is not "
                         "moved while the older original is there (a warning says so).")
                 how_key = ui.choose("review.imperfect_move", "Copy or move the original?",
-                                    [("c", "Copy: the source stays (as before)"),
+                                    [("c", "Copy: the source stays"),
                                      ("m", "Move: copied, checked, then the source deleted")],
                                     "m" if adv.get('move_originals') else "c")
                 if how_key == "m":
