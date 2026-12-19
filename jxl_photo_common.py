@@ -4318,7 +4318,11 @@ def _log_not_perfect(g, entries) -> None:
             continue
         g.logger.warning(f"  {title} ({len(group)}): {meaning}")
         for e in group[:_NP_BLOCK_MAX]:
-            g.logger.warning(f"    -> {e['file']}: {_cut_middle(e['reason'], 300)}")
+            # Round M1: the meaning says "the source is kept"; a source
+            # --move-originals deleted says where its original is.
+            moved = ("original moved to" in (e.get("action") or "")
+                     and " -- its original moved into its JXL's folder" or "")
+            g.logger.warning(f"    -> {e['file']}: {_cut_middle(e['reason'], 300)}{moved}")
         if len(group) > _NP_BLOCK_MAX:
             g.logger.warning(f"    ... and {len(group) - _NP_BLOCK_MAX} more (each one above)")
 
