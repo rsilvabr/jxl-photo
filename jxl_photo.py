@@ -4092,12 +4092,59 @@ def _moves_originals(advanced, origin, dest, mode, mode_config, delete_on) -> bo
                 and _imperfect_can_send(mode, mode_config) and delete_on)
 
 
+def _flags_send_nothing(origin, dest, flags, row_choice) -> Optional[str]:
+    """Round dev8 (N4 of the M2 check): the expert flags come last on the
+    child's command line, so `--on-imperfect list` there (or every per-class
+    flag on 'list') overrides the row's complete/all: the run sends nothing
+    and the encoder refuses --move-originals (exit 2). The typed flags that
+    do it (for the message), or None when the run still sends a class (or
+    the flags set none of it). Read by the child's own parse (_child_flags);
+    flags it cannot parse are refused by _expert_flags_problem first."""
+    ns = _child_flags(origin, dest, flags)
+    if ns is None:
+        return None
+    keys = ('on_imperfect', 'on_left_out', 'on_content_out', 'on_failed')
+    typed = {k: getattr(ns, k, None) for k in keys}
+    if not any(typed.values()):
+        return None
+    if _common._send_classes(typed['on_imperfect'] or row_choice or 'list',
+                             typed['on_left_out'], typed['on_content_out'],
+                             typed['on_failed']):
+        return None
+    return " ".join(f"--{k.replace('_', '-')} {v}" for k, v in typed.items() if v)
+
+
+def _move_stopped_by_flags(workflow, flags=None) -> Optional[str]:
+    """Why the row's [m] cannot run with these expert flags (the workflow's
+    own when `flags` is None), or None. Only for a run whose answers move
+    (_moves_originals): the review says so on the row, the [x] entry refuses
+    such flags, and the gates refuse the run before the HHMM -- so the
+    screens never say MOVED for a run the encoder would refuse."""
+    adv = workflow.get('advanced_options') or {}
+    origin, dest = workflow.get('origin_format'), workflow.get('dest_format')
+    if flags is None:
+        flags = workflow.get('expert_flags')
+    if not _moves_originals(adv, origin, dest, workflow.get('mode'),
+                            workflow.get('mode_config'),
+                            _step6_delete_on({**workflow, 'expert_flags': flags})):
+        return None
+    typed = _flags_send_nothing(origin, dest, flags, adv.get('on_imperfect'))
+    if not typed:
+        return None
+    return (f"the expert flags ({typed}) override the 'Imperfect photos' row: the run "
+            f"would send no original, so it cannot move one (--move-originals). Choose "
+            f"on the row instead, or remove them from the expert flags")
+
+
 def _workflow_moves_originals(workflow) -> bool:
     """_moves_originals of a whole run (the review, the HHMM, the summary):
-    its own answers and its own delete (_step6_delete_on)."""
-    return _moves_originals(workflow.get('advanced_options'), workflow.get('origin_format'),
-                            workflow.get('dest_format'), workflow.get('mode'),
-                            workflow.get('mode_config'), _step6_delete_on(workflow))
+    its own answers and its own delete (_step6_delete_on). Round dev8 (N4):
+    not when the expert flags leave it nothing to send (the run is refused,
+    _move_stopped_by_flags)."""
+    return (_moves_originals(workflow.get('advanced_options'), workflow.get('origin_format'),
+                             workflow.get('dest_format'), workflow.get('mode'),
+                             workflow.get('mode_config'), _step6_delete_on(workflow))
+            and not _move_stopped_by_flags(workflow))
 
 
 _D = frozenset
@@ -4619,6 +4666,12 @@ def _registry_rule_problem(workflow: Dict) -> Optional[str]:
         else:
             on.discard("on_imperfect")
             flag_on.discard("on_imperfect")
+        # Round dev8 (N4 of the M2 check): the row's [m] with expert flags
+        # that send nothing -- the encoder refuses --move-originals (exit 2),
+        # and the review and the HHMM would have said MOVED.
+        _stop = _move_stopped_by_flags(workflow)
+        if _stop:
+            return _stop
     # Round 127: sending originals with the overwrite guard off is refused
     # by the scripts (exit 2): said here first, before the HHMM.
     if "on_imperfect" in on | flag_on and (adv.get('overwrite_guard') is False
@@ -8143,7 +8196,11 @@ class InteractiveMenu:
                     "listed (mode 3/4: a copy in the destination would be converted again)",
                     None)
         can_move = delete_on and workflow.get('origin_format') == 'tiff'
-        how = "MOVED" if _workflow_moves_originals(workflow) else "copied"
+        # Round dev8 (N4): a [m] the expert flags stop (they send nothing) is
+        # said on the row; the gates refuse that run before the HHMM.
+        stopped = _move_stopped_by_flags(workflow)
+        how = ("MOVED (refused: the expert flags send nothing)" if stopped
+               else "MOVED" if _workflow_moves_originals(workflow) else "copied")
         labels = {"list": "list them only",
                   "complete": f"complete destination: the original {how} when part of the "
                               f"picture is left out or there is no JXL",
@@ -8186,6 +8243,11 @@ class InteractiveMenu:
                                     "m" if adv.get('move_originals') else "c")
                 if how_key == "m":
                     adv['move_originals'] = True
+                    _stop = _move_stopped_by_flags(workflow)
+                    if _stop:
+                        # Round dev8 (N4): flags typed before the row.
+                        adv.pop('move_originals', None)
+                        ui.warn(f"Not moved: {_stop}.")
                 else:
                     adv.pop('move_originals', None)
             elif not choice:
@@ -8373,8 +8435,9 @@ class InteractiveMenu:
                     flags = ui.ask_text("review.expert",
                                         "Expert flags (applied last; empty = none)",
                                         workflow.get('expert_flags') or "").strip()
-                    problem = _expert_flags_problem(workflow['origin_format'],
-                                                    workflow['dest_format'], flags)
+                    problem = (_expert_flags_problem(workflow['origin_format'],
+                                                     workflow['dest_format'], flags)
+                               or _move_stopped_by_flags(workflow, flags))
                     if problem:
                         message = ("Expert flags not changed", f"{problem}.")
                     else:
@@ -12243,8 +12306,13 @@ class InteractiveMenu:
         # refuse it (exit 2).
         _flag_delete = _flags_request_delete(ctx.workflow.get('expert_flags'), ctx.origin,
                                              ctx.dest)
-        _move = _moves_originals(adv, ctx.origin, ctx.dest, ctx.mode, ctx.mode_config,
-                                 delete or _flag_delete)
+        # Round dev8 (N4): never when the expert flags leave the run nothing
+        # to send (the gates refuse that run; the command line shows no move).
+        _move = (_moves_originals(adv, ctx.origin, ctx.dest, ctx.mode, ctx.mode_config,
+                                  delete or _flag_delete)
+                 and not _flags_send_nothing(ctx.origin, ctx.dest,
+                                             ctx.workflow.get('expert_flags'),
+                                             adv.get('on_imperfect')))
         if not delete:
             if _move:
                 cmd.append('--move-originals')

@@ -7,6 +7,9 @@ N1 -- the source a move releases is deleted through its held handle with
       viewer, the shell, an antivirus); the old call is kept where the volume
       has no POSIX delete.
 N2 -- elsewhere than on Windows the release compares the change time too.
+N4 -- expert flags that leave a run nothing to send (`--on-imperfect list`)
+      cannot stand with the row's [m]: the screens never say MOVED for it,
+      the [x] entry and the gates refuse it before the HHMM.
 
 The cells that change behaviour fail on becbba5 (v2.31.2-dev7):
 JXLPHOTO_SCRIPTS_UNDER_TEST=<a git archive of it>.
@@ -359,4 +362,120 @@ def test_n2_a_file_rewritten_in_place_after_its_read_is_seen(tmp_path, monkeypat
     assert why and "changed while they were compared" in why, why
     assert s.is_file()
     M1._never_zero(s_md5, s, d)
+
+
+# ------------------------------------------------------------------- N4
+_FULL = {"delete_source": True, "on_imperfect": "complete", "move_originals": True}
+# Expert flags that leave a sending row nothing to send (the encoder refuses
+# --move-originals then, exit 2), and some that still send.
+_SEND_NOTHING = ["--on-imperfect list", "--on-imperfect complete --on-imperfect list",
+                 "--on-left-out list --on-content-out list --on-failed list",
+                 "--on-imperfect list --on-failed list", "--sync --on-imperfect list"]
+_STILL_SENDS = ["", "--sync", "--on-imperfect all", "--on-failed send",
+                "--on-imperfect list --on-failed send", "--on-content-out list",
+                "--on-left-out send --on-content-out list"]
+
+
+def _child_moves(wp, argv):
+    """What the encoder does with this argv: (it moves, it refuses)."""
+    enc = M1._load("jxl_tiff_encoder")
+    ns = enc.build_parser().parse_args(argv[2:])
+    sends = wp._common._send_classes(ns.on_imperfect or "list", ns.on_left_out,
+                                     ns.on_content_out, ns.on_failed)
+    return bool(ns.move_originals and sends), bool(ns.move_originals and not sends)
+
+
+@pytest.mark.parametrize("flags", _SEND_NOTHING + _STILL_SENDS)
+@pytest.mark.parametrize("row", ["complete", "all"])
+def test_n4_the_screens_say_moved_only_when_the_child_moves(tmp_path, monkeypatch, flags, row):
+    """N4: with [D], the row on complete/all and [m], expert flags that send
+    nothing (typed after the row's choice, they win) give no MOVED on the
+    review, the summary or the time screen, no --move-originals on the
+    command line, and the gates refuse the run before the HHMM, naming the
+    flags. Flags that still send keep the move, the words and the argv. In
+    every case the screens say MOVED exactly when the encoder moves, and the
+    encoder never gets a move it refuses."""
+    wp, menu, _wf = M2._wizard(tmp_path, monkeypatch)
+    wf = _wf(adv={**_FULL, "on_imperfect": row})
+    wf["expert_flags"] = flags
+    argv = M2._argv(wp, menu, wf)
+    argv = argv + wp._split_expert_flags(flags)          # applied last, as the run does
+    moves, refuses = _child_moves(wp, argv)
+    assert not refuses, argv
+    stop = flags in _SEND_NOTHING
+    assert moves is (not stop), (flags, argv)
+    said = "MOVED" in menu._imperfect_row(wf, True)[2]
+    monkeypatch.setattr(menu, "_count_origin_files", lambda w, mode: 3)
+    info = " ".join(menu._summary_info(wf))
+    assert ("ORIGINALS are MOVED" in info) is moves
+    assert ("will be MOVED" in wp._hhmm_delete_text(wf)) is moves
+    problem = wp._registry_rule_problem(wf)
+    if stop:
+        assert "refused: the expert flags send nothing" in menu._imperfect_row(wf, True)[2]
+        assert problem and "override the 'Imperfect photos' row" in problem, problem
+        assert wp._move_stopped_by_flags(wf)
+    else:
+        assert said and problem is None, problem
+
+
+def test_n4_the_gates_refuse_it_before_the_hhmm(tmp_path, monkeypatch):
+    """N4: the run's gates (the "common" path every run takes before its
+    time confirmation) refuse [m] with flags that send nothing, and say why."""
+    wp, menu, _wf = M2._wizard(tmp_path, monkeypatch)
+    errors = []
+    monkeypatch.setattr(menu, "_print_error", lambda t: errors.append(t))
+    wf = _wf(adv=dict(_FULL))
+    wf["input_dir"] = str(tmp_path)
+    wf["expert_flags"] = "--on-imperfect list"
+    assert wp._job_gates(menu, wf, "common") is True
+    assert errors and "--on-imperfect list" in errors[-1] and "--move-originals" in errors[-1]
+    errors.clear()
+    wf["expert_flags"] = "--sync"
+    assert wp._job_gates(menu, wf, "common") is False, errors
+
+
+def test_n4_the_x_entry_and_the_row_refuse_the_pair(tmp_path, monkeypatch):
+    """N4 at the review: such flags typed after [m] are not taken ("Expert
+    flags not changed"); [m] answered while such flags are set is not kept
+    (a warning says why; the row copies, as the flags list)."""
+    wp, menu, _wf = M2._wizard(tmp_path, monkeypatch)
+    wf = _wf(adv=dict(_FULL))
+    why = wp._move_stopped_by_flags(wf, "--on-imperfect list")
+    assert why and "--on-imperfect list" in why
+    assert wp._expert_flags_problem("tiff", "jxl", "--on-imperfect list") is None
+    assert wp._move_stopped_by_flags(wf, "--on-imperfect all") is None
+    # Without [m] the flags are taken as before.
+    assert wp._move_stopped_by_flags(_wf(adv={"delete_source": True,
+                                              "on_imperfect": "complete"}),
+                                     "--on-imperfect list") is None
+    w2 = _wf(adv={"delete_source": True})
+    w2["expert_flags"] = "--on-imperfect list"
+    menu._ui = wp.ScriptedUI({"review.imperfect": ["2"], "review.imperfect_move": ["m"]})
+    menu._imperfect_row(w2, True)[3]()
+    assert "move_originals" not in w2["advanced_options"]
+    assert any(t.startswith("WARNING: Not moved: the expert flags (--on-imperfect list)")
+               for t in menu._ui.output), menu._ui.output
+
+
+@needs_tools
+def test_n4_the_wizards_argv_runs_in_the_real_encoder(tmp_path, monkeypatch):
+    """N4 through the real encoder (--dry-run, the checker's 70 argvs): the
+    wizard's argv with flags that send nothing no longer exits 2 (no move is
+    on it; the wizard refuses the run itself), and one that still sends
+    simulates the move."""
+    wp, menu, _wf = M2._wizard(tmp_path, monkeypatch)
+    root, src, jf, args = M1._layout(tmp_path / "t", "m6")
+    M1._layered(src / NAME)
+    for flags, words in (("--on-imperfect list", None),
+                         ("--on-failed send", "would move the original")):
+        wf = _wf(adv=dict(_FULL))
+        wf["input_dir"] = str(root)
+        wf["expert_flags"] = flags
+        argv = M2._argv(wp, menu, wf) + wp._split_expert_flags(flags)
+        rc, out = _run(tmp_path, *argv[1:], "--dry-run")
+        assert rc == 0, out[-3000:]
+        assert ("--move-originals" in argv) is (words is not None)
+        if words:
+            assert words in out, out[-3000:]
+    assert (src / NAME).is_file() and not jf.exists()
 
