@@ -2214,10 +2214,13 @@ def complete_destination_checks(fixtures, a1):
     --multipage-mode ignore leaves out) and real JPEGs (an Ultra HDR gain map,
     a COM comment, a cut file) in mode 6 of a hostile tree. list sends
     nothing; complete sends the picture-left-out and failed ones; all also
-    the metadata-left-out one. Always copied: without a delete every source
-    stays byte for byte; with one, the sources of the sent originals stay
-    too (round 127 fix pass 5: copy only), only a perfect photo's goes. A
-    second run changes nothing and never aborts on the copies."""
+    the metadata-left-out one. Copied: without a delete every source stays
+    byte for byte; with one, the sources of the sent originals stay too
+    (round 127 fix pass 5), only a perfect photo's goes. A second run changes
+    nothing and never aborts on the copies. Moved (round M2, the encoder's
+    --move-originals in a deleting run): each sent TIFF ends in the JXL's
+    folder byte for byte and its source is gone; the next runs change
+    nothing."""
     section("Sending the original (--on-imperfect)")
 
     def snap(root):
@@ -2295,6 +2298,44 @@ def complete_destination_checks(fixtures, a1):
                   f"run changes nothing and never aborts on the copies",
                   snap(root) == before and "Duplicate output destination" not in o2 + o3,
                   f"rc={rc2}/{rc3}")
+    # Round M2 (the move plan's section 5): --move-originals, the encoder only
+    # (the wizard's [m]). In a deleting run each sent TIFF is copied into the
+    # JXL's folder, compared byte for byte, then its source is deleted; the
+    # perfect photo's goes by its own gate; nothing else of TIFF16 stays but
+    # what cannot leave. A second moving run and a plain one change nothing.
+    for choice in ("complete", "all"):
+        tag = f"{choice}_move"
+        root = B / "complete_dest" / tag / "190815_Film [FINAL] 50%"
+        t = root / "_EXPORT" / "TIFF16"
+        for s_ in tif_bad:
+            cp(s_, t / s_.name)
+        cp(a1, t / "perfect [1].tif")
+        cp(thumb[0], t / "thumb [1].tif")
+        orig = {p.name: md5(p) for p in t.iterdir()}
+        mv = ["--delete-source", "--delete-confirm-off", "--move-originals"]
+        enc_args = [ENC, root, "--mode", "6", "--distance", "1", "--effort", "2",
+                    "--no-preflight", "--multipage-mode", "ignore", "--sync",
+                    "--on-imperfect", choice]
+        rc_e, out_e = run(f"cd_enc_{tag}", enc_args + mv)
+        dt = root / "_EXPORT" / "16B_JXL"
+        sent_t = {p.name for p in dt.glob("*") if p.suffix.lower() in (".tif", ".tiff")}
+        same = all(md5(dt / n) == orig[n] for n in sent_t)
+        left = {q.name for q in t.iterdir()} if t.is_dir() else set()
+        moved_said = len(re.findall(r"ORIGINAL MOVED \| ", out_e))
+        check(f"--on-imperfect {choice} --move-originals: every sent original is in the "
+              f"JXL's folder byte for byte and its source is gone; TIFF16 keeps nothing",
+              sent_t == want_tif[choice] and same and not left
+              and moved_said == len(want_tif[choice]) and "Traceback" not in out_e
+              and "ORIGINAL COPIED, SOURCE KEPT" not in out_e,
+              f"enc rc={rc_e} tif={sorted(sent_t)} left={sorted(left)} moved={moved_said}")
+        before = snap(root)
+        rc2, o2 = run(f"cd_enc2_{tag}", enc_args + mv + ["--delete-skipped"])
+        rc3, o3 = run(f"cd_enc3_{tag}", enc_args)
+        check(f"--on-imperfect {choice} --move-originals: a second moving run and a plain "
+              f"run change nothing and never stop on the moved originals",
+              snap(root) == before and "Duplicate output destination" not in o2 + o3
+              and "REFUSING" not in o2 + o3 and "Traceback" not in o2 + o3,
+              f"rc={rc2}/{rc3}")
 
 
 def png_checks(pngs):
