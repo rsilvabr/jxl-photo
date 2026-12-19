@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2-dev5"
+TOOLKIT_VERSION = "2.31.2-dev6"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -8591,8 +8591,8 @@ def build_parser():
     _imp = parser.add_argument_group(
         "Photos that do not become a perfect JXL",
         "COPY the ORIGINAL into the JXL's folder (same name, its own extension); "
-        "its source is never deleted, also in a run that deletes. Default: list "
-        "them only.")
+        "its source is never deleted, also in a run that deletes, unless "
+        "--move-originals is given. Default: list them only.")
     _imp.add_argument("--on-imperfect", choices=("list", "complete", "all"), default=None,
                       help="list: name them only (default: the script's ON_IMPERFECT, "
                            "'list'); complete: send the original when part of the "
@@ -8608,6 +8608,13 @@ def build_parser():
                       help="no JXL: an unexpected metadata difference, the pixel check, "
                            "a damaged or unsupported source (classes C to F): list or "
                            "send (default: what --on-imperfect says)")
+    # Round M1 (261219_move_original_plan_v2, section 4.1): the move is its
+    # own option, the copy stays the default.
+    _imp.add_argument("--move-originals", action="store_true",
+                      help="in a run that deletes (--delete-source): once the original "
+                           "is copied into its JXL's folder, compared byte for byte and "
+                           "recorded, delete its source (copy, check, delete; never a "
+                           "rename). Needs a choice that sends a class")
     return parser
 
 
@@ -8714,6 +8721,20 @@ def _configure_run(parser, args):
         PROVENANCE_CHECK = args.provenance
     if args.no_overwrite_guard:
         OVERWRITE_GUARD = False
+    if args.move_originals:
+        # Round M1: refused before anything starts, each refusal naming it.
+        if args.restamp_moved:
+            parser.error("--move-originals cannot be combined with --restamp-moved: a "
+                         "run that rewrites records deletes nothing")
+        if not DELETE_SOURCE:
+            parser.error("--move-originals deletes the source of an original once its "
+                         "copy is checked: it needs --delete-source (or DELETE_SOURCE = "
+                         "True)")
+        if not _common._send_classes(args.on_imperfect or ON_IMPERFECT, args.on_left_out,
+                                     args.on_content_out, args.on_failed):
+            parser.error("--move-originals moves the originals a run sends: it needs "
+                         "--on-imperfect complete or all (or --on-left-out, "
+                         "--on-content-out or --on-failed send)")
     if args.restamp_moved and (DELETE_SOURCE or args.overwrite):
         parser.error("--restamp-moved only rewrites provenance records: it cannot be "
                      "combined with --delete-source (or DELETE_SOURCE = True) or --overwrite.")
@@ -9036,6 +9057,7 @@ def _configure_run(parser, args):
     # owner's decision 5): a page that fails is then an error with no JXL, and
     # its TIFF goes to the destination like the others.
     _sends = _configure_sending(parser, args)
+    _SEND_STATE["move"] = bool(args.move_originals and _sends and DELETE_SOURCE)
     _common._log_sending(_G)
     _VERIFY_EACH_PAGE = (bool(args.verify_roundtrip) or bool(_sends)) and not DELETE_SOURCE
     # The same flag in a deleting run: the pages of a TIFF MASTER_MAX_DISTANCE

@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.2-dev5"
+TOOLKIT_VERSION = "2.31.2-dev6"
 
 
 class Script:
@@ -16058,6 +16058,10 @@ def _serve_refusal(g, options):
     except SystemExit:
         last = [ln for ln in err.getvalue().strip().splitlines() if ln.strip()]
         return "these options: " + (last[-1].split("error: ", 1)[-1] if last else "invalid")
+    # Round M1: named first, whatever else the job asks (a serve process never
+    # deletes a source, so it never moves an original).
+    if getattr(ns, "move_originals", False):
+        return "--move-originals (a serve process never deletes a source)"
     refused = tuple(_SERVE_REFUSED_ALWAYS) + tuple(_script_get(g, "_SERVE_REFUSED", ()))
     for dest in refused:
         if getattr(ns, dest, None) not in (None, False):

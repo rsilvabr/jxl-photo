@@ -16,7 +16,7 @@ py jxl_tiff_encoder.py "D:\2025\190815_Film [FINAL]" --mode 6 --on-imperfect com
 
 The setting `ON_IMPERFECT` at the top of each script does the same for every run; it is not taken from the settings file. In the wizard it is the review's row *Imperfect photos*, saved with the job and its preset, and asked once for every row of a folder list.
 
-## Always copied
+## Copied or moved
 
 - **The original is copied, never moved.** The photo's own file stays where it was, in a run that deletes (`--delete-source`) too: the delete gate never deletes the source of an imperfect JXL, so the copy beside the JXL is a second copy when it is made.
 - **How:** into a temp file beside its final name, flushed to the disk, read back and compared with the source (size and MD5) and with the source's own date and size from before the copy; only then does it take its name.
