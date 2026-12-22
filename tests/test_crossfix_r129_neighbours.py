@@ -5,12 +5,14 @@ leaves the EXIF of a master with a maker note byte for byte as it is."""
 import os
 import shutil
 import struct
+import subprocess
+import sys
 import time
 
 import pytest
 
-from _r129_helpers import (LSI1, Round, exif_box, jxl_note, load, needs_tools, notes_of,
-                           page, relation, tag, tiff)
+from _r129_helpers import (ENC, LSI1, SCRIPTS, Round, env, exif_box, jxl_note, load,
+                           needs_tools, notes_of, page, relation, tag, tiff)
 
 LEFT = "jxlphoto-leftout:metadata:a-camera-maker-note"
 
@@ -282,3 +284,96 @@ def test_the_boxes_go_back_as_they_were(tmp_path):
     assert com._drop_exif_boxes(bare) == []
 
 
+
+
+# ------------------------------------------------ killed in one of the new steps
+
+_CHILD = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+script, where = sys.argv[2], sys.argv[3]
+import importlib
+m = importlib.import_module(script)
+c = m._common
+end = lambda *a, **k: os._exit(77)
+if where == "before_the_note":
+    m._patch_plain_notes = end
+elif where == "note_half_written":            # its bytes appended, the pointer not changed
+    real = m._patch_plain_notes
+    def patch(path, plans):
+        os.fsync = lambda fd: os._exit(77)
+        return real(path, plans)
+    m._patch_plain_notes = patch
+elif where == "note_not_read_back":
+    real = m._patch_plain_notes
+    def patch(path, plans):
+        c._verify_patched = end
+        return real(path, plans)
+    m._patch_plain_notes = patch
+elif where == "before_the_mark":
+    m._leftout_tokens_for = lambda t: os._exit(77) if m._LEFTOUT_TOKENS else []
+elif where == "exif_out":
+    real = c._drop_exif_boxes
+    c._drop_exif_boxes = lambda p: (real(p), os._exit(77))
+elif where == "exif_back":
+    real = c._put_boxes_back
+    c._put_boxes_back = lambda p, t: (real(p, t), os._exit(77))
+sys.argv = [script + ".py"] + sys.argv[4:]
+sys.exit(m.main())
+"""
+
+
+def _killed(tmp, script, where, *args):
+    """Run `script` in a child that ends itself, without any clean-up, at
+    `where`."""
+    r = subprocess.run([sys.executable, "-c", _CHILD, str(SCRIPTS), script, where,
+                        *map(str, args)], stdin=subprocess.DEVNULL, capture_output=True,
+                       timeout=600, env=env(tmp))
+    assert r.returncode == 77, (r.returncode, r.stdout[-1500:], r.stderr[-1500:])
+
+
+@needs_tools
+@pytest.mark.parametrize("where", ["before_the_note", "note_half_written",
+                                   "note_not_read_back"])
+def test_a_decode_killed_at_the_note(tmp_path, where):
+    """The TIFF that was there stays, nothing half made carries its name, and
+    the next run makes it whole."""
+    r = Round(tmp_path, {"scan": tiff([page("Canon", "lsi1", full=True), page()])})
+    assert r.archive() == 0 and r.decode() == 0
+    t = r.back / "scan.tif"
+    old = t.read_bytes()
+    _killed(tmp_path, "jxl_tiff_decoder", where, r.jxl, r.back, "--workers", "1", "--overwrite")
+    assert t.read_bytes() == old and len(r.jxls("scan")) == 2
+    t.unlink()
+    _killed(tmp_path, "jxl_tiff_decoder", where, r.jxl, r.back, "--workers", "1")
+    assert not t.exists()
+    assert r.decode() == 0, r.dec_out[-3000:]
+    assert not r.differences("scan")
+
+
+@needs_tools
+def test_an_encode_killed_before_the_mark(tmp_path):
+    """No JXL without its mark carries the final name; the TIFF stays."""
+    r = Round(tmp_path, {"scan": tiff([page("Canon", "blob")], high=True)})
+    _killed(tmp_path, "jxl_tiff_encoder", "before_the_mark", r.src, r.jxl, "--distance", "0",
+            "--delete-source", *ENC)
+    assert (r.src / "scan.tif").exists() and not r.jxls("scan")
+    r.archive()
+    assert (r.src / "scan.tif").exists()
+    assert [t for t in relation(r.jxls("scan")[0]) if t.startswith(LEFT)]
+
+
+@needs_tools
+@pytest.mark.parametrize("where", ["exif_out", "exif_back"])
+def test_a_restamp_killed_with_the_exif_out(tmp_path, where):
+    r = Round(tmp_path, {"scan": tiff([page("Canon", "lsi1")])})
+    assert r.archive(delete=False) == 0
+    j = r.jxls("scan")[0]
+    before = j.read_bytes()
+    _renamed(r)
+    _killed(tmp_path, "jxl_tiff_encoder", where, r.src, r.jxl, "--distance", "0",
+            "--restamp-moved", *ENC)
+    assert j.read_bytes() == before
+    assert r.archive("--restamp-moved", delete=False) == 0, r.out[-3000:]
+    assert exif_box(j) and jxl_note(j, tmp_path) == LSI1
+    assert r.jxls("scan") == [j]

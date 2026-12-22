@@ -7,16 +7,18 @@ such a note for that camera's directory and refuses every write.
 
 The first half is the plan's table of what must be exact; the second the notes
 that may hold offsets, whose answer must not change."""
+import json
 import struct
 import subprocess
+import sys
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from _r129_helpers import (BLOB, FIXTURES, LSI1, TEXT, Round, camera_note, dated, exif_box,
-                           jxl_note, load, needs_tools, note_bytes, notes_of, page, run,
-                           tags_of, tiff)
+from _r129_helpers import (BLOB, FIXTURES, HOSTILE, LSI1, SCRIPTS, TEXT, Round, camera_note,
+                           dated, env, exif_box, jxl_note, load, needs_tools, note_bytes,
+                           notes_of, page, relation, run, tags_of, tiff, tiff_differences)
 
 GOOD = (None, "EPSON", "Olympus")          # ExifTool gets to its LSI1 rule
 BAD = ("Canon", "Nikon", "Minolta")        # it reads the note as a directory first
@@ -491,3 +493,50 @@ def test_a_real_scan_with_a_camera_s_make(tmp_path, scan):
     assert not (r.src / "scan.tif").exists(), r.out[-3000:]
     assert r.decode() == 0, r.dec_out[-3000:]
     assert not r.differences("scan")
+
+
+# ------------------------------------------------ photo-backup's way: --serve
+
+@needs_tools
+def test_a_serve_process_gives_what_single_calls_give(tmp_path):
+    """The encoder and the decoder kept open, as photo-backup runs them: the
+    plain notes, a note left out of the JXL and one left out of the TIFF, each
+    job's answer its own -- nothing said in one job is left for the next."""
+    files = {"plain": tiff([page("Canon", "lsi1"), page(thumb=True)], high=True),
+             "left_out": tiff([page("Canon", "blob")], high=True),
+             "later_page": tiff([page("Canon"), page("Canon", "blob")], w=24, h=16),
+             "text": tiff([page("Nikon"), page("Nikon", "text")])}
+    r = Round(tmp_path, files)
+    order = ["plain", "left_out", "later_page", "text", "plain", "later_page"]
+
+    def serve(script, options, jobs):
+        for _in, out in jobs:
+            out.mkdir(parents=True)
+        p = subprocess.run(
+            [sys.executable, str(SCRIPTS / f"{script}.py"), "--serve", *options],
+            input="".join(json.dumps({"id": str(i), "input": str(a), "output": str(b)}) + "\n"
+                          for i, (a, b) in enumerate(jobs)).encode("ascii"),
+            capture_output=True, timeout=600, env=env(tmp_path))
+        out = [json.loads(x) for x in p.stdout.decode("ascii").splitlines() if x.strip()]
+        assert out[0]["serve"] == 1
+        return out[1:len(jobs) + 1]
+    jxl, back = tmp_path / HOSTILE / "s_jxl", tmp_path / HOSTILE / "s_back"
+    got = serve("jxl_tiff_encoder", ("--mode", "0", "--distance", "0", "--effort", "1",
+                                     "--workers", "1"),
+                [(r.src / f"{n}.tif", jxl / f"{i}_{n}") for i, n in enumerate(order)])
+    assert [a["exit"] for a in got] == [0] * 6, got
+    assert [bool(a["not_perfect"]) for a in got] == [n == "left_out" for n in order]
+    for i, n in enumerate(order):
+        marks = [t for j in sorted((jxl / f"{i}_{n}").glob("*.jxl")) for t in relation(j)
+                 if "leftout" in t]
+        assert len(marks) == (n == "left_out"), (n, marks)
+    got = serve("jxl_tiff_decoder", ("--mode", "0", "--workers", "1", "--depth-policy",
+                                     "preserve_original", "--no-preview"),
+                [(jxl / f"{i}_{n}", back / f"{i}_{n}") for i, n in enumerate(order)])
+    assert [a["exit"] for a in got] == [0] * 6, got
+    assert [bool(a["not_perfect"]) for a in got] == [n == "later_page" for n in order]
+    for i, n in enumerate(order):
+        (t,) = (back / f"{i}_{n}").glob("*.tif")
+        diffs = tiff_differences(r.keep / f"{n}.tif", t)
+        assert bool(diffs) == (n in ("left_out", "later_page")), (n, diffs)
+        assert all(" 37500: " in d for d in diffs), diffs
