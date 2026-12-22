@@ -3395,14 +3395,18 @@ def _icc_has_native_form(icc: bytes, grey: bool) -> bool:
     own space? Probed on a 16x16 image (cjxl -d 1, then djxl's
     --icc_out/--orig_icc_out) and cached per profile. False means cjxl would
     store it as an ICC blob, which djxl (and cjxl reading it back) returns as
-    LINEAR sRGB. Any failure reads False: the caller then encodes the pixels
-    tagged sRGB with the profile in XMP (the encoder's "skip"), which the
-    toolkit always decodes correctly."""
+    LINEAR sRGB: the caller then encodes the pixels tagged sRGB with the
+    profile in XMP (the encoder's "skip"), which the toolkit always decodes
+    correctly. So does a profile cjxl or djxl fails on, when the same picture
+    goes through without it. A probe that could not run (round 130, #1137: a
+    full temp disk, a timeout) is no answer: RuntimeError, that file's error,
+    and nothing is remembered -- one such failure used to label every later
+    master of the run sRGB."""
     key = (hashlib.sha256(icc).hexdigest(), bool(grey))
     hit = _native_icc_cache.get(key)
     if hit is not None:
         return hit
-    native = False
+    native = ran = False
     try:
         with tempfile.TemporaryDirectory(dir=TEMP_DIR) as tmp:
             tmp = Path(tmp)
@@ -3414,9 +3418,21 @@ def _icc_has_native_form(icc: bytes, grey: bool) -> bool:
                 icc_args, out_icc, orig_icc = _djxl_icc_args(tmp)
                 r = _run_captured(["djxl", str(jxl), str(dec)] + icc_args, CJXL_TIMEOUT)
                 if r.returncode == 0:
+                    ran = True
                     native = _decoded_in_original_space(out_icc, orig_icc) is True
-    except Exception:
-        native = False
+            if not ran:
+                png.write_bytes(_png_without_colour_chunks(png.read_bytes()))
+                jxl.unlink(missing_ok=True)
+                r = _run_captured([_get_cjxl_cmd() or "cjxl", str(png), str(jxl),
+                                   "-d", "1", "--effort", "1"], CJXL_TIMEOUT)
+                ran = r.returncode == 0 and _run_captured(
+                    ["djxl", str(jxl), str(dec)], CJXL_TIMEOUT).returncode == 0
+    except Exception as e:
+        raise RuntimeError(f"the test of its colour profile could not run ({e}): run "
+                           f"again") from e
+    if not ran:
+        raise RuntimeError("the test of its colour profile could not run (cjxl or djxl failed "
+                           "on a picture of 16 x 16 pixels: a full temp disk?): run again")
     _native_icc_cache[key] = native
     return native
 
