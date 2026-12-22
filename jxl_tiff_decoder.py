@@ -5872,29 +5872,42 @@ def _patch_plain_notes(tiff_path, plans) -> str:
     changed, read back, undone on any failure), their tags read from the TIFF
     at this moment, never taken from the plan: ExifTool's write may have
     changed them (an orientation reset). The pointers are left out:
-    _tiff_patch_page makes them. The TIFF was closed after that write, and
-    another program may hold it by now: waited for (_wait_while_held), before
-    the first read. None, or what failed (the TIFF then has the pages before
-    it patched and is thrown away)."""
-    if any(pl.get("plain") is not None for pl in plans.values()):
+    _tiff_patch_page makes them.
+    Round 130 (#1133): and set right what ExifTool's copy of page 0's camera
+    note does to the later pages: it lands in the EXIF of every one of them. A
+    page without a note loses it again, one with a note of its own gets that
+    one back, moved with its offsets (plan["maker_note"]).
+    The TIFF was closed after ExifTool's write, and another program may hold
+    it by now: waited for (_wait_while_held), before the first read. None, or
+    what failed (the TIFF then has the pages before it patched and is thrown
+    away)."""
+    copied = (plans.get(0) or {}).get("mn0") is not None
+    if any(pl.get("plain") is not None or (copied and p) for p, pl in plans.items()):
         held = _wait_while_held(tiff_path)
         if held:
             return held
     for page, plan in sorted(plans.items()):
         t = plan.get("plain")
-        if t is None:
+        if t is None and not (copied and page):
             continue
         try:
             bo, dirs = _common._exif_dirs(tiff_path, page)
+            if t is not None:
+                note, note_bo = (t.type, t.count, bytes(t.value), t.offset), bo
+            else:
+                there = dirs["ExifIFD"].get(_common._VERIFY_MAKER_NOTE)
+                note, note_bo = plan["maker_note"], plan["src_bo"]
+                if there is None or (note is not None and _common._maker_note_relocated(
+                        plan["mn"], there)):
+                    continue
             subdirs = {n: {c: (x.type, x.count, x.value) for c, x in dirs[n].items()
                            if c not in _common._VERIFY_EXIF_POINTERS
                            and c != _common._VERIFY_MAKER_NOTE}
                        for n in ("ExifIFD", "GPS", "Interop")}
             if any(v[2] is None for d in subdirs.values() for v in d.values()):
                 return f"page {page}: an EXIF tag is too large to be written again"
-            _common._tiff_patch_page(tiff_path, page, subdirs=subdirs,
-                                     maker_note=(t.type, t.count, bytes(t.value), t.offset),
-                                     src_bo=bo)
+            _common._tiff_patch_page(tiff_path, page, subdirs=subdirs, maker_note=note,
+                                     src_bo=note_bo)
         except (_common._RawTiffError, OSError) as e:
             return f"page {page}: {e}"
     return None
