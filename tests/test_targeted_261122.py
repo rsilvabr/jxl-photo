@@ -165,7 +165,9 @@ def test_f1_adopt_does_not_stamp_another_photo(tmp_path, case):
     assert "jxlphoto-src" not in _relation(m)
     log = " ".join((r.stdout + r.stderr).split())
     if case == "tripod frame":      # closer than the floor: the capture time decides
-        assert "another photo: its DateTimeOriginal" in log, log[-2000:]
+        # (round 130: before the adopt scan, in the rule for every run)
+        assert "it was taken 2025:01:18 10:00:01, the photo in DSC_0001.jxl 2025:01:18 " \
+               "10:00:00: another photo of the same name" in log, log[-2000:]
     else:
         assert "dB floor" in log, log[-2000:]
 
@@ -823,7 +825,7 @@ def test_f1_no_adopt_scan_still_refuses_another_capture_time(tmp_path):
     log = " ".join((r.stdout + r.stderr).split())
     assert tif.exists(), log[-3000:]
     assert m.read_bytes() == before
-    assert "another photo: its DateTimeOriginal" in log, log[-3000:]
+    assert "10:00:00: another photo of the same name" in log, log[-3000:]     # round 130
 
 
 # --- after the second review of rc7 (R1, R2, the --from-jxl colour case, lossless S4) ---
