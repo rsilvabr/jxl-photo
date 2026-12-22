@@ -4510,14 +4510,14 @@ def _dry_run_encoder_list(all_items) -> None:
             logger.debug(f"  dry run list: {Path(t).name} page {page_idx}: {e}")
 
 
-def _note_skipped_leftout(all_items) -> None:
+def _note_skipped_leftout(all_items, said=None) -> None:
     """Round 126 fix pass (B2 of the round's check): for every output this
     run will skip as up to date (_would_skip, the same answer convert_one
     gives), the jxlphoto-leftout marks it carries, read in Python from its
     plain XMP box (_xmp_leftout_marks, as the transcoder does: one open, no
     ExifTool), go on the list -- a dry run's too. A class the planning found
     already keeps its reason; a JXL whose box cannot be read adds nothing
-    (cannot tell)."""
+    (cannot tell). `said`: what _refuse_another_photo read of them already."""
     seen = set()
     for t, j, *_ in all_items:
         key = os.path.normcase(str(j))
@@ -4529,7 +4529,8 @@ def _note_skipped_leftout(all_items) -> None:
                 continue
         except Exception:
             continue
-        marks, why = _common._read_leftout_marks(j)
+        s = (said or {}).get(key)
+        marks, why = _common._read_leftout_marks(j) if s is None else (s.marks, s.why)
         if why:
             # Fix pass 2 (m2): a damaged master never stops the run.
             _note_not_perfect(t, _common.NP_UNVERIFIED, f"the jxlphoto-leftout marks of its "
@@ -9814,6 +9815,57 @@ def _refuse_decodes_over_master(all_items, failed_files):
     return all_items, failures, len(refused)
 
 
+def _refuse_another_photo(all_items, restamped, workers):
+    """Round 130 (#1128): an existing JXL of ANOTHER photo is neither "up to
+    date" nor written over, whatever the flags, in a dry run too
+    (_common._find_other_photos: the rules). Returns (the items left, how many
+    TIFFs were refused, {output: what its boxes say, _JxlSays})."""
+    said, cases = {}, []
+    for t, j, page_idx, *_rest in all_items:
+        if _path_state(j) == _PATH_PRESENT:
+            cases.append(_common._OutputCase(str(t), t, j, _would_skip(t, j), page_idx))
+
+    def says(c):
+        key = os.path.normcase(str(c.out))
+        if key not in said:
+            said[key] = _common._jxl_says(c.out)
+        return said[key]
+
+    def my_pixels(c):
+        with tifffile.TiffFile(str(c.src)) as tif:
+            return _page_array_strict(tif, c.data)
+
+    def its_pixels(c):
+        with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
+            return _decode_jxl_for_verify(c.out, Path(tmp))
+
+    def twin(c, s):
+        # .tif for .tiff is a renamed file, never another kind.
+        e = _common._record_names_twin(s.srcs, c.src, (".jpg", ".jpeg", ".png"))
+        if e:
+            return f"its record says it was made from {Path(c.src).with_suffix(e).name}"
+        # A JPEG archive carries no record: asked only then.
+        return ("it is a lossless JPEG archive (jbrd): it holds a JPEG, not this TIFF"
+                if not s.srcs and _jbrd_box_state(c.out) else None)
+
+    other, elsewhere = _common._find_other_photos(
+        _G, cases, lambda c: _common._picture_moments(c.src), says,
+        scene=lambda c: _common._other_scene_why(lambda: my_pixels(c), lambda: its_pixels(c)),
+        twin=twin, restamped=restamped, workers=workers)
+    if elsewhere:
+        logger.info(f"{elsewhere} TIFF(s) have an up-to-date JXL that records another folder: "
+                    f"a renamed or moved folder, or another photo of the same name. "
+                    f"--restamp-moved compares the bytes and settles it")
+    _common._say_other_photos(
+        _G, other, "NOT ARCHIVED: {n} TIFF(s) whose JXL name is taken by another photo. "
+        "Nothing was written over and nothing was deleted.",
+        "Give the TIFF another name, or move that JXL to another folder.",
+        "The same photo, its time changed in the TIFF: run this folder once with --overwrite in "
+        "place of --sync. Changed in the JXL: change it in the TIFF too (--overwrite would put "
+        "the old time back).")
+    return [it for it in all_items if str(it[0]) not in other], len(other), said
+
+
 def _guard_existing_outputs(args, all_items, _restamped, failed_files):
     """The guard over outputs that already exist (provenance, overwrite, the
     strict guard of a run that collapses folders), moved out of main()
@@ -10304,13 +10356,16 @@ def main():
     # a reduced copy of the very JXL it would be written over.
     all_items, _reduced_failures, _reduced_refused = _refuse_decodes_over_master(
         all_items, failed_files)
+    # Round 130: nor a JXL that holds another photo of the same name.
+    all_items, _other_photos, _said = _refuse_another_photo(
+        all_items, _restamped, args.workers)
     all_items, provenance_blocked, provenance_failures, provenance_to_stamp = _guard_existing_outputs(args, all_items, _restamped, failed_files)
     # Round 126 fix pass (B2): an up-to-date master that carries
     # jxlphoto-leftout stays on the list (a finding only its encode saw, the
     # EXIF tags its block cannot hold, is not found again by the planning).
     # After the guard (fix pass 2, m4): an output it refused is another
     # TIFF's, and its mark is not this TIFF's.
-    _note_skipped_leftout(all_items)
+    _note_skipped_leftout(all_items, _said)
 
     _counter["total"] = len(all_items)
 
@@ -10440,6 +10495,7 @@ def main():
                 "Thumbnails excluded": _thumbnails_dropped["pages"],
                 "Multipage pages ignored": _multipage_ignored["pages"],
                 _common.SUMMARY_REFUSED_COPY: _reduced_refused,
+                _common.SUMMARY_OTHER_PHOTO: _other_photos,
                 "Records restamped (moved folder)": len(_restamped),
             },
             failures=failed_files,
@@ -10607,6 +10663,10 @@ def main():
         logger.info("  -> Up to date: JXL is newer than or equal to TIFF")
     else:
         logger.info(f"Done: {ok} OK | {overwritten} overwrites | {skipped} skipped | {err} errors")
+    if _other_photos:
+        logger.warning(f"Not archived, the JXL name is another photo's: {_other_photos} TIFF(s) "
+                       f"(named above; so in every run until one of the two files is moved or "
+                       f"renamed)")
 
     # Loudest line in the block, and last: on a batch that ran for hours the
     # reason it stopped must not be buried above the per-file scrollback.
@@ -10729,6 +10789,7 @@ def main():
             _common.SUMMARY_KEPT: _delete_stats["kept"],
             _common.SUMMARY_REFUSED: len(provenance_blocked),
             _common.SUMMARY_REFUSED_COPY: _reduced_refused,
+            _common.SUMMARY_OTHER_PHOTO: _other_photos,
             "Records restamped (moved folder)": len(_restamped),
         },
         failures=failed_files,
@@ -10748,7 +10809,7 @@ def main():
         sys.exit(2)
 
     # Non-zero exit when any file failed so wrappers/automation can detect it.
-    if err > 0 or _swap_refusals:
+    if err > 0 or _other_photos or _swap_refusals:
         sys.exit(1)
 
 if __name__ == "__main__":

@@ -1898,7 +1898,8 @@ def _abort_on_duplicate_outputs(g, pairs):
         if len(dupes) > 10:
             g.logger.error(f"... and {len(dupes) - 10} more")
         g.logger.error("Aborting: multiple inputs map to the same output file. "
-                       "Rename inputs, pick another mode/folder, or split the run to avoid silent overwrites.")
+                       "Rename inputs, or pick a mode that keeps the folders (3 or 8). Do not split "
+                       "the run into the same folder: the second photo finds the name taken.")
         g.logger.error("  Hint: marker-anchored modes (6/7) drop ONE folder level under the marker, "
                        "so nested marker folders (X/X/photo.tif and X/photo.tif) and same-named files "
                        "in sibling recipe folders both collapse onto the same .jxl name.")
@@ -2156,7 +2157,11 @@ def _absolute_io(args) -> None:
 
 def _source_path_id(src_path) -> str:
     """Stable id for a source's LOCATION. Free to compute."""
-    norm = os.path.normcase(os.path.abspath(str(src_path)))
+    return _norm_path_id(os.path.normcase(os.path.abspath(str(src_path))))
+
+
+def _norm_path_id(norm) -> str:
+    """_source_path_id of a path that is absolute and in normcase already."""
     return hashlib.sha256(norm.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
@@ -4714,11 +4719,15 @@ def _xmp_leftout_marks_walk(path):
     few reads); [] when there are none, None when the box is compressed
     (cannot tell: nothing is listed). A file whose boxes cannot be read
     raises _MarksUnreadable (round 127, m2)."""
-    data = _jxl_plain_xmp(path)
-    if data is None:
+    return _leftout_marks_in(_jxl_plain_xmp(path))
+
+
+def _leftout_marks_in(xmp):
+    """_xmp_leftout_marks_walk's answer for the packet `xmp` -- pure."""
+    if xmp is None:
         return None
     return sorted(set(m.decode("utf-8", "replace") for m in re.findall(
-        rb"jxlphoto-leftout:[a-z]+:[a-z0-9-]*", data)))
+        rb"jxlphoto-leftout:[a-z]+:[a-z0-9-]*", xmp)))
 
 
 def _jxl_plain_xmp(path):
@@ -4726,6 +4735,33 @@ def _jxl_plain_xmp(path):
     has none (a bare codestream too), None when that box is compressed or
     over 16 MB (cannot tell). A file whose boxes cannot be read raises
     _MarksUnreadable."""
+    _exif, xmp, why = _jxl_plain_boxes(path, exif=False)
+    if why:
+        raise _MarksUnreadable(why)
+    return xmp
+
+
+def _jxl_plain_boxes(path, exif=True):
+    """(the first Exif box's payload, the first XMP box's bytes, why) of a
+    JXL, read in Python in one open. The payload is None without `exif`, when
+    there is no such box and when it is compressed or over 16 MB; the XMP is
+    _jxl_plain_xmp's answer. `why`: plain words when the boxes cannot be read
+    up to the XMP (it is None then); damage behind it only ends the look for
+    the EXIF."""
+    want = (b"xml ", b"Exif") if exif else (b"xml ",)
+    found = {}
+    try:
+        _jxl_plain_boxes_walk(path, want, found)
+    except _MarksUnreadable as e:
+        if b"xml " not in found:
+            return found.get(b"Exif"), None, str(e)
+    return found.get(b"Exif"), found.get(b"xml ", b""), None
+
+
+def _jxl_plain_boxes_walk(path, want, found):
+    """_jxl_plain_boxes' reading: fills `found` {type: bytes, or None for a
+    box that is compressed or too large} until every type of `want` is there
+    or the file ends."""
     try:
         with open(path, "rb") as f:
             total = os.fstat(f.fileno()).st_size
@@ -4733,14 +4769,14 @@ def _jxl_plain_xmp(path):
             if not head:
                 raise _MarksUnreadable("the file is empty")
             if head[:2] == b"\xff\x0a":
-                return b""                  # a bare codestream: no box holds a mark
+                return                      # a bare codestream: no box holds a mark
             if head[:4] != b"\x00\x00\x00\x0c" or head[4:8] != b"JXL ":
                 raise _MarksUnreadable("the file is not a JXL (no JXL signature)")
             f.seek(0)
-            while True:
+            while any(w not in found for w in want):
                 at = f.tell()
                 if at == total:
-                    return b""
+                    return
                 hdr = f.read(8)
                 if len(hdr) < 8:
                     raise _MarksUnreadable("a box of the file is cut short")
@@ -4757,31 +4793,307 @@ def _jxl_plain_xmp(path):
                 if size and at + size > total:
                     raise _MarksUnreadable("a box of the file runs past its end (the file "
                                            "is cut short, or a box size is damaged)")
-                if typ == b"xml ":
+                if typ in want and typ not in found:
                     # size 0: the last box, to the end of the file (ISO BMFF).
-                    if size - hlen > 16 * 1024 * 1024:
-                        return None
-                    data = f.read(16 * 1024 * 1024 + 1) if size == 0 else f.read(size - hlen)
-                    if len(data) > 16 * 1024 * 1024:
-                        return None
-                    if size and len(data) < size - hlen:
-                        raise _MarksUnreadable("a box of the file is cut short")
-                    return data
-                if typ == b"brob":
+                    found[typ] = None
+                    if size - hlen <= 16 * 1024 * 1024:
+                        data = (f.read(16 * 1024 * 1024 + 1) if size == 0
+                                else f.read(size - hlen))
+                        if size and len(data) < size - hlen:
+                            del found[typ]
+                            raise _MarksUnreadable("a box of the file is cut short")
+                        if len(data) <= 16 * 1024 * 1024:
+                            found[typ] = data
+                elif typ == b"brob":
                     inner = f.read(4)
                     if len(inner) < 4:
                         raise _MarksUnreadable("a box of the file is cut short")
-                    if inner == b"xml ":
-                        return None
-                    if size == 0:
-                        return b""              # the last box (m2: it looped for ever)
-                    f.seek(size - hlen - 4, 1)
-                    continue
+                    if inner in want:
+                        found.setdefault(inner, None)
                 if size == 0:
-                    return b""                  # the last box, to the end of the file
-                f.seek(size - hlen, 1)
+                    return                      # the last box, to the end of the file
+                f.seek(at + size)
     except OSError as e:
         raise _MarksUnreadable(f"the file cannot be read ({e.strerror or e})")
+
+
+# === Is this output this photo's? (round 130) ===
+#
+# A name and a date say nothing about the photo: rolls that start again at
+# 0001, a second camera body, a counter past 9999. Until round 130 a run took
+# the file that carries the output's name for this photo's: "up to date", or,
+# with a newer date, written over -- after a run that deletes, the only copy
+# of the other photo. Two witnesses are cheap, both read in Python: the moment
+# the picture was taken (EXIF, raw) and the output's own record (jxlphoto-src).
+# Two different moments are another photo or a clock that was corrected; the
+# same moment proves nothing, and what cannot be read is no witness, never a
+# verdict. What each script does with the answers is its
+# _refuse_another_photo.
+
+_MOMENT_RE = re.compile(r"(?!0000)\d{4}:\d\d:\d\d \d\d:\d\d:\d\d")
+# What an output says of itself (_jxl_says): its moment, the ids of its
+# jxlphoto-src, its jxlphoto-leftout marks and why they could not be read
+# (_read_leftout_marks' two answers).
+_JxlSays = collections.namedtuple("_JxlSays", "moment srcs marks why")
+
+
+def _moment_in(exif_ifd):
+    """(DateTimeOriginal, SubSecTimeOriginal or None) of an ExifIFD
+    {code: _RawTag}, or None: none, blank, or not a date."""
+    def text(code):
+        t = exif_ifd.get(code)
+        if t is None or t.value is None:
+            return ""
+        return bytes(t.value).split(b"\0")[0].decode("ascii", "replace").strip()
+    when, sub = text(36867), text(37521)
+    if not _MOMENT_RE.fullmatch(when):
+        return None
+    return when, (sub if re.fullmatch(r"[0-9]+", sub) else None)
+
+
+def _picture_moments(path) -> list:
+    """Every moment (_moment_in) a TIFF (each page's), JPEG, PNG or JXL
+    names, read raw; [] when it names none (a scan) or cannot be read here.
+    Every page of a TIFF: older versions gave the JXL of one page the EXIF of
+    another."""
+    try:
+        if _file_kind(path) != "tiff":
+            dirs = [_exif_dirs(str(path), 0, None)[1]["ExifIFD"]]
+        else:
+            raw = _raw_tiff(path)
+            at = []
+            for page in raw.pages:
+                t = page.tags.get(34665)
+                where = _raw_numbers(t, raw.byteorder) if t is not None else None
+                if where and int(where[0]) not in at:
+                    at.append(int(where[0]))
+            if not at:
+                return []
+            with open(path, "rb") as f:
+                dirs = [_raw_ifd(f, raw.byteorder, raw.bigtiff, a, 0, raw.file_size,
+                                 check_next=False, allow_empty=True).tags for a in at]
+        return [m for m in map(_moment_in, dirs) if m is not None]
+    except Exception:           # no witness, whatever the reason
+        return []
+
+
+def _other_moment(mine, theirs) -> bool:
+    """Was the picture of moment `theirs` (or None) taken at none of the
+    moments `mine` ([] = not known)? Only a clear yes: both sides name one;
+    the fraction of a second counts only when both have it (14 is 140)."""
+    def differ(a, b):
+        if a[0] != b[0]:
+            return True
+        return bool(a[1] and b[1]) and float("0." + a[1]) != float("0." + b[1])
+    return bool(mine) and theirs is not None and all(differ(m, theirs) for m in mine)
+
+
+def _moment_words(m) -> str:
+    return m[0] + (f".{m[1]}" if m[1] else "")
+
+
+def _jxl_says(path):
+    """The _JxlSays of a JXL, from its plain Exif and XMP boxes in one open;
+    nothing for a box that is not there or is compressed."""
+    try:
+        exif, xmp, why = _jxl_plain_boxes(path)
+    except Exception:           # as _read_leftout_marks: never stop a run
+        exif, xmp, why = None, None, "a box of the file is damaged"
+    moment = None
+    if exif is not None and len(exif) >= 4:
+        try:
+            moment = _moment_in(_exif_blob_dirs(
+                exif[4 + struct.unpack(">I", exif[:4])[0]:])[1]["ExifIFD"])
+        except Exception:
+            moment = None
+    srcs = tuple(m.decode("ascii")
+                 for m in re.findall(rb"jxlphoto-src:([0-9a-f]{16})", xmp or b""))
+    return _JxlSays(moment, srcs, _leftout_marks_in(xmp), why)
+
+
+def _record_names_path(ids, path) -> bool:
+    """Do the recorded ids name this path, or the same path on another drive
+    letter (a disk that got another letter)?"""
+    norm = os.path.normcase(os.path.abspath(str(path)))
+    if _norm_path_id(norm) in ids:
+        return True
+    return (len(norm) > 2 and norm[1] == ":"
+            and any(_norm_path_id(c + norm[1:]) in ids for c in "abcdefghijklmnopqrstuvwxyz"))
+
+
+def _record_names_twin(ids, path, endings):
+    """The ending of `endings` with which the recorded ids name this very
+    path (foto.jpg for foto.tif), or None."""
+    for e in endings:
+        if _record_names_path(ids, Path(path).with_suffix(e)):
+            return e
+    return None
+
+
+_SCENE_SIDE = 192               # _scene_correlation's small copies, in points
+# Below it two pictures do not show the same scene. Measured (round 130, 114
+# real TIFFs): the same photo with a hard contrast 0.52, with other tones,
+# in black and white or at half the size 0.70 and more; 1,252 pairs of
+# different photos 0.19 at most, but for the same frame twice (0.87 and more).
+_SAME_SCENE_MIN = 0.30
+
+
+def _scene_copy(x):
+    """The small grey copy _scene_correlation compares: at 16 bits, its longer
+    side _SCENE_SIDE to twice that many points."""
+    import numpy as np
+    x = np.asarray(x)
+    if x.ndim == 3:
+        x = x[..., :3] if x.shape[-1] >= 3 else x[..., :1]
+    else:
+        x = x[..., None]
+    h, w = x.shape[:2]
+    k = max(1, max(h, w) // _SCENE_SIDE)
+    out = np.zeros((h // k, w // k))
+    for i in range(h // k):
+        r = x[i * k:(i + 1) * k, :w // k * k].astype(np.float64).mean(axis=(0, 2))
+        out[i] = r.reshape(w // k, k).mean(axis=1)
+    return out * (257.0 if x.dtype == np.uint8 else 1.0)
+
+
+def _scene_correlation(a, b):
+    """Do two pictures (their _scene_copy) show the same scene in the same
+    place, whatever was done to their tones and colours? Each point against
+    its neighbourhood, then the correlation: -1 to 1, or None when their
+    shapes differ (cropped or turned, or another photo)."""
+    import numpy as np
+
+    def box(x, r=4):
+        p = np.pad(x, r + 1, mode="edge").cumsum(0).cumsum(1)
+        n = 2 * r + 1
+        return (p[n:, n:] - p[:-n, n:] - p[n:, :-n] + p[:-n, :-n])[:x.shape[0],
+                                                                   :x.shape[1]] / n ** 2
+
+    def detail(x):
+        d = x - box(x)
+        d = d / (np.sqrt(np.maximum(box(d * d), 0)) + 131.0)
+        return d - d.mean()
+
+    if 0 in a.shape or 0 in b.shape:
+        return None                         # a strip narrower than one point
+    if a.shape != b.shape:
+        if abs(a.shape[1] / a.shape[0] / (b.shape[1] / b.shape[0]) - 1) > 0.02:
+            return None
+        yi = np.minimum((np.arange(a.shape[0]) + .5) * b.shape[0] / a.shape[0],
+                        b.shape[0] - 1).astype(int)
+        xi = np.minimum((np.arange(a.shape[1]) + .5) * b.shape[1] / a.shape[1],
+                        b.shape[1] - 1).astype(int)
+        b = b[yi][:, xi]
+    x, y = detail(a), detail(b)
+    return float((x * y).sum() / max(1e-9, np.sqrt((x * x).sum() * (y * y).sum())))
+
+
+def _other_scene_why(read_mine, read_theirs):
+    """Why the pictures two functions read are not the same scene, or None.
+    Pictures that cannot be read are a reason too: nothing then shows that
+    the file about to be written over is this photo's."""
+    try:
+        mine = _scene_copy(read_mine())         # one whole picture in memory at a time
+        like = _scene_correlation(mine, _scene_copy(read_theirs()))
+    except Exception as e:
+        return f"their pictures could not be compared ({e})"
+    if like is None:
+        return "their pictures have another shape"
+    return None if like >= _SAME_SCENE_MIN else "their pictures show another scene"
+
+
+# One output that is there: `key` its source as the caller counts it (a TIFF
+# of three pages gives three cases of one key), `src`, `out`, `skip` whether
+# the run would call it up to date, `data` the caller's own.
+_OutputCase = collections.namedtuple("_OutputCase", "key src out skip data")
+_SCENE_THREADS = 4
+_CLOCK_WORDS = "the time of one of the two was changed since"
+
+
+def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped=(),
+                       workers=1):
+    """Which existing outputs hold ANOTHER photo than the source the run
+    pairs them with (round 130). Returns ({key: (output, why)}, how many
+    sources have an up-to-date output that records another path).
+
+    1. Two different moments (`moments(case)`, a list, against
+       `says(case).moment`) and the run would skip it: another photo of the
+       same name, or a time that was changed since, in one of the two: which
+       one, nothing here can tell.
+    2. Two different moments and the run would write over it: refused only
+       when the pictures show another scene (`scene(case)` -> why or None);
+       a corrected clock is no other photo. No `scene`: not asked.
+    3. A skip that is certainly made from another file (`twin(case, says)` ->
+       why or None).
+    Everything else stays as it was: what cannot be told is no verdict. A skip
+    whose record names another path (a renamed folder, or another photo) is
+    only counted; `restamped`: outputs whose record this run has mended."""
+    other, todo, elsewhere, mine = {}, [], set(), {}
+    for c in cases:
+        if c.key in other:
+            continue
+        s = says(c)
+        if c.key not in mine:
+            mine[c.key] = moments(c)
+        if _other_moment(mine[c.key], s.moment):
+            when = (f"it was taken {_moment_words(mine[c.key][0])}, the photo in "
+                    f"{Path(c.out).name} {_moment_words(s.moment)}")
+            if c.skip:
+                other[c.key] = (c.out, f"{when}: another photo of the same name, or {_CLOCK_WORDS}")
+            elif scene is not None:
+                todo.append((c, when))
+            continue
+        if not c.skip or c.out in restamped:
+            continue
+        why = twin(c, s) if twin is not None else None
+        if why:
+            other[c.key] = (c.out, why)
+        elif s.srcs and not _record_names_path(s.srcs, c.src):
+            elsewhere.add(c.key)
+
+    todo = [(c, when) for c, when in todo if c.key not in other]
+    if todo:
+        g.logger.info(f"{len(todo)} file(s) name another capture time than the output they "
+                      f"would replace: comparing the pictures...")
+        prog = g._batch_read_state("Same picture?", len(todo))
+        with g.ThreadPoolExecutor(max(1, min(_SCENE_THREADS, workers, len(todo)))) as pool:
+            futures = {pool.submit(scene, c): (c, when) for c, when in todo}
+            try:
+                for done, fut in enumerate(_as_completed(futures), 1):
+                    c, when = futures[fut]
+                    why = fut.result()
+                    if why:
+                        other.setdefault(c.key, (c.out, f"{when}, and {why}: another photo of "
+                                                        f"the same name"))
+                    g._batch_read_tick(prog, done)
+            except BaseException:       # a Ctrl+C in the planning stops at once
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+    return other, len(elsewhere - set(other))
+
+
+def _say_other_photos(g, other, head, advice, clock_advice) -> None:
+    """The lines of a run whose _find_other_photos found `other`, each photo
+    on the run's list of imperfect outputs under the safety rules (never sent
+    anywhere by --on-imperfect). `clock_advice`: the line for a changed time,
+    said only where that can be the reason. The run counts them under a name
+    of their own (SUMMARY_OTHER_PHOTO), not among its errors, and ends with 1:
+    each stays so until one of the two files is moved or renamed."""
+    if not other:
+        return
+    g.logger.error(head.format(n=len(other)))
+    for key in sorted(other)[:10]:
+        g.logger.error(f"    {key}")
+        g.logger.error(f"      -> {other[key][0]} ({other[key][1]})")
+    if len(other) > 10:
+        g.logger.error(f"    ... and {len(other) - 10} more")
+    g.logger.error(f"  {advice}")
+    if any(why.endswith(_CLOCK_WORDS) for _out, why in other.values()):
+        g.logger.error(f"  {clock_advice}")
+    for key in sorted(other):
+        out, why = other[key]
+        _note_not_perfect(g, key, NP_SAFETY, f"refused: {out} is there, and {why}",
+                          action="not converted")
 
 
 # === Sending the original to the destination (round 127) ===
@@ -10547,6 +10859,8 @@ SUMMARY_REFUSED = "Refused (output belongs to another source)"
 # Round 128 (#1111): not one of the keys popped by name; the wizard shows it
 # in its general line.
 SUMMARY_REFUSED_COPY = "Refused (a reduced copy of its own JXL)"
+# Round 130: the same.
+SUMMARY_OTHER_PHOTO = "Refused (the output name is another photo's)"
 
 # MIME types named in the xmpMM:History entry (_history_args).
 _HISTORY_MIME = {".tif": "image/tiff", ".tiff": "image/tiff",

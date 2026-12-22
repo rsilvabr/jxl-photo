@@ -420,6 +420,16 @@ def cp(src, dst):
     return dst
 
 
+def cp_again(other, own, dst):
+    """The photo `own` exported again with other pixels, as the tests stand it
+    in: the picture of `other` with own's capture time (since round 130 two
+    different times are two photos, and the second is refused)."""
+    cp(other, dst)
+    exif(["-q", "-overwrite_original", "-tagsfromfile", own, "-ExifIFD:DateTimeOriginal",
+          "-ExifIFD:SubSecTimeOriginal", dst])
+    return Path(dst)
+
+
 def raw_rgb16_bytes(png):
     """A PNG's pixels as raw little-endian 16-bit RGB, read from stdin: on the
     command line ImageMagick would glob '[ ]' and expand '%' in the path."""
@@ -871,7 +881,7 @@ def overwrite_guard_checks(A1, A2):
     rc, _ = run("og1_encode", [ENC, B / "og1"] + FAST8)
     (B / "og1" / "2024-05 Viagem").rename(B / "og1" / "2024-05 Kyoto")
     g = B / "og1" / "2024-05 Kyoto"
-    cp(A2, g / "a.tif")                       # re-exported, other pixels
+    cp_again(A2, A1, g / "a.tif")             # re-exported, other pixels
     touch(g / "a.tif", 60)
     jxl = g / "a.jxl"
     rc, out = run("og1_refused", [ENC, B / "og1"] + FAST8 + ["--sync"])
@@ -914,11 +924,28 @@ def overwrite_guard_checks(A1, A2):
           and _count_history(jxl) == hist_before
           and not list(g.glob("*.tmp")), f"rc={rc}")
 
-    cp(A2, g / "a.tif")                       # re-exported after the restamp
+    cp_again(A2, A1, g / "a.tif")             # re-exported after the restamp
     touch(g / "a.tif", 60)
     rc, out = run("og2_sync", [ENC, B / "og2"] + FAST8 + ["--sync"])
     check("after restamp, a re-export syncs without a refusal",
           rc == 0 and "REFUSING" not in out, f"rc={rc}")
+
+    # (c) round 130 (#1128): the first photo's TIFF went, another photo is
+    # saved under its name: the JXL is its only copy. Newer, then older.
+    g = B / "og3"
+    cp(A1, g / "a.tif")
+    rc, _ = run("og3_archive", [ENC, g] + FAST8 + ["--delete-source", "--delete-confirm-off"])
+    ok = rc == 0 and not (g / "a.tif").exists()
+    kept, seen = md5(g / "a.jxl"), []
+    for when in (60, -9999):
+        cp(A2, g / "a.tif")
+        touch(g / "a.tif", when)
+        rc, out = run(f"og3_other_{when}", [ENC, g] + FAST8 + [
+            "--sync", "--delete-source", "--delete-skipped", "--delete-confirm-off"])
+        seen.append((rc, "NOT ARCHIVED: 1" in out, (g / "a.tif").exists(),
+                     md5(g / "a.jxl") == kept))
+    check("another photo at the path of an archived and deleted one: refused, both files kept",
+          ok and seen == [(1, True, True, True)] * 2, str(seen))
 
 
 def copy_over_master_checks(A1):
@@ -1366,7 +1393,7 @@ def wrapper_checks(A1, A2):
 
     # A re-export of one photo: its master and both derivatives follow, the
     # other photo's files stay as they are.
-    cp(A2, a)
+    cp_again(A2, A1, a)
     touch(a, 0)          # now: newer than its master, never in the future
     for n in names[:3]:
         preset(f"wr3_{n.split()[0].lower()}", n)
@@ -1504,7 +1531,7 @@ def interaction_checks(A1, A2):
     g = root / "2024-05 京都 [Kyoto]"
     keep, edit = g / "keep.jxl", g / "edit.jxl"
     k_mtime, k_hist = keep.stat().st_mtime_ns, _count_history(keep)
-    cp(A2, g / "edit.tif")
+    cp_again(A2, A1, g / "edit.tif")
     touch(g / "edit.tif", 60)
     e_md5 = md5(edit)
     rc, out = run("ix_restamp_sync", [ENC, root] + FAST8 + ["--restamp-then-sync"])
