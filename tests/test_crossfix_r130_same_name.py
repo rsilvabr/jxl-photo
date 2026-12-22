@@ -258,6 +258,54 @@ def test_c3_a_scan_cropped_since(tmp_path):
     assert f.sync(*DELETE) == 0 and not f.tif.exists()
 
 
+def _damage(jxl):
+    """Its picture data changed: djxl refuses it, its boxes are whole."""
+    b = bytearray(jxl.read_bytes())
+    at = b.rindex(b"jxlc") if b"jxlc" in b else b.rindex(b"jxlp")
+    b[at + 40:at + 400] = b"\x55" * 360
+    jxl.write_bytes(bytes(b))
+    return bytes(b)
+
+
+def _grain(seed, level=.5):
+    """An empty frame: nothing but grain."""
+    return np.clip(level + np.random.default_rng(seed).normal(0, .003, (160, 240, 3)), 0, 1)
+
+
+@needs_tools
+def test_c3_what_cannot_be_told_goes_on(tmp_path):
+    """Two frames with nothing in them, and an old JXL nobody can decode: no
+    certain answer, so as before. A frame with a picture against an empty one
+    is certain."""
+    d = tmp_path / HOSTILE / "a"
+    for name in ("grain", "flat", "broken", "loss"):
+        write_tiff(d / f"{name}.tif", scene(1) if name in ("broken", "loss") else _grain(1))
+    assert run(tmp_path, "jxl_tiff_encoder", d, *SYNC, *DELETE, *FAST)[0] == 0
+    assert not list(d.glob("*.tif"))
+    _damage(d / "broken.jxl")
+    write_tiff(d / "grain.tif", _grain(2, .6), date=60)
+    write_tiff(d / "flat.tif", np.full((160, 240, 3), .3), date=60)
+    write_tiff(d / "loss.tif", _grain(3), date=60)
+    write_tiff(d / "broken.tif", 2, date=60)
+    rc, out = encode(tmp_path, d, *SYNC, *DELETE)
+    assert rc == 1 and refused_photos(out) == [str(d / "loss.tif")], out[-3000:]
+    assert sorted(p.name for p in d.glob("*.tif")) == ["loss.tif"]
+
+
+@needs_tools
+def test_c3_a_file_of_another_path_is_the_guard_s_as_before(tmp_path):
+    """A run that deletes: refused by its record, in the words it had."""
+    lib, out = tmp_path / HOSTILE / "lib", tmp_path / HOSTILE / "all"
+    write_tiff(lib / "roll A" / "0001.tif", 1)
+    write_tiff(lib / "roll B" / "0001.tif", 2, date=60)
+    go = ("--mode", "2", "--sync", *DELETE)
+    assert encode(tmp_path, lib / "roll A", out, *go)[0] == 0
+    rc, text = run(tmp_path, "jxl_tiff_encoder", lib / "roll B", out, *go, *FAST)
+    assert rc == 1 and "REFUSING 1 file(s)" in text and REFUSED not in text, text[-3000:]
+    assert "comparing the pictures" not in text
+    assert holds(out / "0001.jxl") == 1 and (lib / "roll B" / "0001.tif").exists()
+
+
 @needs_tools
 def test_c4_a_scan_without_a_time_is_open(tmp_path):
     """Nothing in the file tells the two scans apart: as before (documented),
@@ -385,13 +433,10 @@ def test_h1_the_jxl_of_a_jpeg_beside_the_tiff(tmp_path, how, ending):
 @needs_tools
 def test_h2_a_jxl_that_cannot_be_decoded(tmp_path):
     f = Folder(tmp_path, taken=A)
-    b = bytearray(f.jxl.read_bytes())
-    at = b.rindex(b"jxlc") if b"jxlc" in b else b.rindex(b"jxlp")
-    b[at + 40:at + 400] = b"\x55" * 360
-    f.jxl.write_bytes(bytes(b))
+    b = _damage(f.jxl)
     write_tiff(f.tif, 2, taken=B, date=60)
     assert f.sync() == 1 and "could not be compared" in f.out, f.out[-3000:]
-    assert f.jxl.read_bytes() == bytes(b) and f.tif.exists()
+    assert f.jxl.read_bytes() == b and f.tif.exists()
 
 
 # ------------------------------------------------ what is no witness, and the rest
@@ -488,6 +533,15 @@ def test_the_same_scene():
     assert like(p[0], np.rot90(p[0])) is None
     assert like(p[0], np.zeros_like(p[0])) < 0.3
     assert like(np.zeros((1, 4000, 3), np.uint16), p[0]) is None
+    # What holds nothing to tell it by gives no certain answer.
+    flat, grain = np.full_like(p[0], 20000), np.round(_grain(1) * 65535).astype(np.uint16)
+    why = com._other_scene_why
+    assert why(lambda: p[0], lambda: p[0]) == (None, True)
+    assert why(lambda: p[0], lambda: p[1]) == ("their pictures show another scene", True)
+    assert why(lambda: p[0], lambda: flat)[1] and why(lambda: grain, lambda: p[0])[1]
+    for a, b in ((flat, flat), (grain, flat), (grain, np.round(_grain(2) * 65535))):
+        assert why(lambda: a, lambda: b) == ("their pictures hold too little to compare", False)
+    assert why(lambda: p[0], lambda: 1 / 0)[1] is False
 
 
 def test_the_boxes_of_a_jxl_in_one_open(tmp_path):

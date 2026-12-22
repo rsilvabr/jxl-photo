@@ -4889,6 +4889,20 @@ def _other_moment(mine, theirs) -> bool:
     return bool(mine) and theirs is not None and all(differ(m, theirs) for m in mine)
 
 
+def _image_says(path):
+    """The _JxlSays of a TIFF, JPEG or PNG an output is: its first moment, and
+    for a TIFF the ids of the jxlphoto-src in its XMP."""
+    m, srcs = _picture_moments(path), ()
+    try:
+        if _file_kind(path) == "tiff":
+            t = _raw_tiff(path).pages[0].tags.get(700)
+            srcs = tuple(x.decode("ascii") for x in re.findall(
+                rb"jxlphoto-src:([0-9a-f]{16})", bytes(t.value) if t is not None else b""))
+    except Exception:           # no witness
+        srcs = ()
+    return _JxlSays(m[0] if m else None, srcs, None, None)
+
+
 def _moment_words(m) -> str:
     return m[0] + (f".{m[1]}" if m[1] else "")
 
@@ -4937,6 +4951,10 @@ _SCENE_SIDE = 192               # _scene_correlation's small copies, in points
 # in black and white or at half the size 0.70 and more; 1,252 pairs of
 # different photos 0.19 at most, but for the same frame twice (0.87 and more).
 _SAME_SCENE_MIN = 0.30
+# The detail a small copy needs to say anything (rms against its
+# neighbourhood, at 16 bits): of 114 real TIFFs one holds 381, all others
+# 1,408 and more; an empty frame with grain, or a flat one, stays below.
+_SCENE_MIN_DETAIL = 300.0
 
 
 def _scene_copy(x):
@@ -4957,18 +4975,27 @@ def _scene_copy(x):
     return out * (257.0 if x.dtype == np.uint8 else 1.0)
 
 
+def _near_mean(x, r=4):
+    """Each point's mean over the 2r+1 points around it, both ways."""
+    import numpy as np
+    p = np.pad(x, r + 1, mode="edge").cumsum(0).cumsum(1)
+    n = 2 * r + 1
+    return (p[n:, n:] - p[:-n, n:] - p[n:, :-n] + p[:-n, :-n])[:x.shape[0], :x.shape[1]] / n ** 2
+
+
+def _holds_a_scene(x) -> bool:
+    """Is there anything in a _scene_copy to tell it by? Not in a flat frame,
+    nor in one that is grain alone."""
+    return bool(x.size) and float(((x - _near_mean(x)) ** 2).mean()) ** 0.5 >= _SCENE_MIN_DETAIL
+
+
 def _scene_correlation(a, b):
     """Do two pictures (their _scene_copy) show the same scene in the same
     place, whatever was done to their tones and colours? Each point against
     its neighbourhood, then the correlation: -1 to 1, or None when their
     shapes differ (cropped or turned, or another photo)."""
     import numpy as np
-
-    def box(x, r=4):
-        p = np.pad(x, r + 1, mode="edge").cumsum(0).cumsum(1)
-        n = 2 * r + 1
-        return (p[n:, n:] - p[:-n, n:] - p[n:, :-n] + p[:-n, :-n])[:x.shape[0],
-                                                                   :x.shape[1]] / n ** 2
+    box = _near_mean
 
     def detail(x):
         d = x - box(x)
@@ -4997,17 +5024,23 @@ def _jxl_picture(g, path):
 
 
 def _other_scene_why(read_mine, read_theirs):
-    """Why the pictures two functions read are not the same scene, or None.
-    Pictures that cannot be read are a reason too: nothing then shows that
-    the file about to be written over is this photo's."""
+    """(why the pictures two functions read are not the same scene, or None;
+    whether that is certain). Pictures that cannot be read, or that both hold
+    nothing to tell them by, are a reason too, not a certain one: nothing then
+    shows that the file about to be written over is this photo's."""
     try:
         mine = _scene_copy(read_mine())         # one whole picture in memory at a time
-        like = _scene_correlation(mine, _scene_copy(read_theirs()))
+        theirs = _scene_copy(read_theirs())
+        like = _scene_correlation(mine, theirs)
+        something = _holds_a_scene(mine) or _holds_a_scene(theirs)
     except Exception as e:
-        return f"their pictures could not be compared ({e})"
+        return f"their pictures could not be compared ({e})", False
     if like is None:
-        return "their pictures have another shape"
-    return None if like >= _SAME_SCENE_MIN else "their pictures show another scene"
+        return "their pictures have another shape", True
+    if like >= _SAME_SCENE_MIN:
+        return None, True
+    return (("their pictures show another scene", True) if something else
+            ("their pictures hold too little to compare", False))
 
 
 # One output that is there: `key` its source as the caller counts it (a TIFF
@@ -5019,7 +5052,7 @@ _CLOCK_WORDS = "the time of one of the two was changed since"
 
 
 def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped=(),
-                       workers=1, deleting=False):
+                       workers=1, deleting=False, names=None):
     """Which existing outputs hold ANOTHER photo than the source the run
     pairs them with (round 130). Returns ({key: (output, why)}, how many
     sources have an up-to-date output that records another path).
@@ -5029,15 +5062,19 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
        same name, or a time that was changed since, in one of the two: which
        one, nothing here can tell.
     2. Two different moments and the run would write over it: refused only
-       when the pictures show another scene (`scene(case)` -> why or None);
-       a corrected clock is no other photo. No `scene`: not asked. In a run
-       that deletes its sources (`deleting`) the same where neither of the two
-       names a time (scans): the output can be the only copy of the older one.
+       when the pictures show another scene (`scene(case)`, an
+       _other_scene_why); a corrected clock is no other photo. No `scene`: not
+       asked. In a run that deletes its sources (`deleting`) the same where
+       neither of the two names a time (scans): the output can be the only
+       copy of the older one. There only a certain answer refuses, and only an
+       output whose record names this very source, or none, is asked
+       (`names(case, says)`): the overwrite guard refuses the others.
     3. A skip that is certainly made from another file (`twin(case, says)` ->
        why or None).
     Everything else stays as it was: what cannot be told is no verdict. A skip
     whose record names another path (a renamed folder, or another photo) is
     only counted; `restamped`: outputs whose record this run has mended."""
+    names = names or (lambda c, s: not s.srcs or _record_names_path(s.srcs, c.src))
     other, todo, elsewhere, mine = {}, [], set(), {}
     for c in cases:
         if c.key in other:
@@ -5051,10 +5088,11 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
             if c.skip:
                 other[c.key] = (c.out, f"{when}: another photo of the same name, or {_CLOCK_WORDS}")
             elif scene is not None:
-                todo.append((c, when))
+                todo.append((c, when, False))
             continue
-        if deleting and scene is not None and not c.skip and not mine[c.key] and s.moment is None:
-            todo.append((c, "neither names a capture time"))
+        if (deleting and scene is not None and not c.skip and not mine[c.key]
+                and s.moment is None and names(c, s)):
+            todo.append((c, "neither names a capture time", True))
             continue
         if not c.skip or c.out in restamped:
             continue
@@ -5064,18 +5102,19 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
         elif s.srcs and not _record_names_path(s.srcs, c.src):
             elsewhere.add(c.key)
 
-    todo = [(c, when) for c, when in todo if c.key not in other]
+    todo = [t for t in todo if t[0].key not in other]
     if todo:
         g.logger.info(f"{len(todo)} file(s) name another capture time than the output they "
-                      f"would replace{', or none' if deleting else ''}: comparing the pictures...")
+                      f"would replace{', or both none' if deleting else ''}: comparing the "
+                      f"pictures...")
         prog = g._batch_read_state("Same picture?", len(todo))
         with g.ThreadPoolExecutor(max(1, min(_SCENE_THREADS, workers, len(todo)))) as pool:
-            futures = {pool.submit(scene, c): (c, when) for c, when in todo}
+            futures = {pool.submit(scene, t[0]): t for t in todo}
             try:
                 for done, fut in enumerate(_as_completed(futures), 1):
-                    c, when = futures[fut]
-                    why = fut.result()
-                    if why:
+                    c, when, if_certain = futures[fut]
+                    why, certain = fut.result()
+                    if why and (certain or not if_certain):
                         other.setdefault(c.key, (c.out, f"{when}, and {why}: another photo of "
                                                         f"the same name, or this one cropped, "
                                                         f"straightened or corrected for the lens "

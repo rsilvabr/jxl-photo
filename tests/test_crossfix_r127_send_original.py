@@ -113,17 +113,13 @@ def _snapshot(root, lists=True):
 
 def _tiff(path, extratags=(), seed=1, pages=1, photometric="rgb"):
     """A small photo-like 16-bit TIFF (a gradient plus grain: noise alone is
-    below the pixel check's floor at a lossy distance). Another `seed` is the
-    same photo with other grain, a new export: it needs something in it that
-    stays (round 130, #1130: a deleting run compares the pictures of two
-    files that name no time)."""
+    below the pixel check's floor at a lossy distance)."""
     rng = np.random.default_rng(seed)
     path.parent.mkdir(parents=True, exist_ok=True)
     y, x = np.mgrid[0:48, 0:64]
     with tifffile.TiffWriter(path) as w:
         for i in range(pages):
             base = np.stack([x * 900 + 2000, y * 1200 + 3000, (x + y) * 500 + 1000], -1)
-            base = base * 0.8 + 5000 * (1 + np.sin(x / 3) * np.cos(y / 4))[..., None]
             img = np.clip(base + rng.normal(0, 300, base.shape) + i * 500, 0,
                           65535).astype(np.uint16)
             w.write(img, photometric=photometric, extratags=list(extratags), metadata=None)

@@ -3519,16 +3519,13 @@ def _refuse_another_photo(tasks, workers):
         found = (_common._jxl_says(e[0]).moment for e in c.data)
         return [m for m in found if m is not None]
 
-    def its(c):
-        m = _common._picture_moments(c.out)
-        return _common._JxlSays(m[0] if m else None, (), None, None)
-
     def its_pixels(c):
         with tifffile.TiffFile(str(c.out)) as tif:
             return _page_array_strict(tif, 0)
 
     other, _n = _common._find_other_photos(
-        _G, cases, moments, its, workers=workers, deleting=DELETE_SOURCE,
+        _G, cases, moments, lambda c: _common._image_says(c.out), workers=workers,
+        deleting=DELETE_SOURCE,
         scene=lambda c: _common._other_scene_why(
             lambda: _common._jxl_picture(_G, c.data[0][0]), lambda: its_pixels(c)))
     if other and OVERWRITE is not True:

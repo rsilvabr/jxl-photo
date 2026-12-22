@@ -23,6 +23,7 @@ def scene(seed, h=160, w=240, ch=3):
     rng = np.random.default_rng(seed)
     y, x = np.mgrid[0:h, 0:w].astype(float)
     a = np.stack([np.sin(x / (9 + seed % 7 + 3 * c) + seed) + np.cos(y / (13 - 2 * c) + c + 2 * seed)
+                  + .4 * np.sin(x / (2 + seed * .37) + seed) * np.cos(y / (2.6 + seed * .21))
                   for c in range(ch)], -1)
     a = (a - a.min()) / (a.max() - a.min()) * .85 + .07 + rng.normal(0, .004, a.shape)
     return np.clip(a, 0, 1)

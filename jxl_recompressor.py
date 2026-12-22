@@ -2612,6 +2612,7 @@ def _refuse_another_photo(items, workers):
     other, _n = _common._find_other_photos(
         _G, cases, moment_of, lambda c: _common._jxl_says(c.out), workers=workers,
         deleting=DELETE_SOURCE,
+        names=lambda c, s: not s.srcs or s.srcs == _common._jxl_says(c.src).srcs,
         scene=None if DERIVATIVE else lambda c: _common._other_scene_why(
             lambda: _common._jxl_picture(_G, c.src), lambda: _common._jxl_picture(_G, c.out)))
     _common._say_other_photos(

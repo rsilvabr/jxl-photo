@@ -5546,11 +5546,8 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
         m = _common._jxl_says(c.src).moment
         return [m] if m else []
 
-    def its(c):
-        m = _common._picture_moments(c.out)
-        return _common._JxlSays(m[0] if m else None, (), None, None)
-
-    copies, _n = _common._find_other_photos(_G, decode, moment_of, its)
+    copies, _n = _common._find_other_photos(_G, decode, moment_of,
+                                            lambda c: _common._image_says(c.out))
     _common._say_other_photos(
         _G, copies, "NOT CONVERTED: {n} JXL(s) whose JPEG or PNG is another photo's. Nothing was "
         "written over and nothing was deleted.",

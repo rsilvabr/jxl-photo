@@ -98,8 +98,7 @@ def _summary(out):
 
 def _tiff(path, seed=1, extra=(), pages=1):
     """A small photo-like 16-bit TIFF (a gradient plus grain); every seed of
-    one kind gives the same size, and is the same photo with other grain: a
-    new export (round 130, #1130: a deleting run looks whether it is)."""
+    one kind gives the same size."""
     rng = np.random.default_rng(seed)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -108,7 +107,6 @@ def _tiff(path, seed=1, extra=(), pages=1):
     with tifffile.TiffWriter(path) as w:
         for i in range(pages):
             base = np.stack([x * 900 + 2000, y * 1200 + 3000, (x + y) * 500 + 1000], -1)
-            base = base * 0.8 + 5000 * (1 + np.sin(x / 3) * np.cos(y / 4))[..., None]
             img = np.clip(base + rng.normal(0, 300, base.shape) + i * 400, 0,
                           65535).astype(np.uint16)
             w.write(img, photometric="rgb", extratags=tags, metadata=None)
