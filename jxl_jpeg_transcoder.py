@@ -466,6 +466,30 @@ def _refuse_if_source_changed(src, final_path) -> None:
         raise RuntimeError(f"REFUSING to replace {Path(final_path).name}: {why}")
 
 
+_stat_identity = _common._stat_identity
+
+
+def _refuse_if_changed_while_encoded(src, at_read) -> None:
+    """Raise when the JPEG or PNG `src` is no longer the file its encode began
+    with (`at_read`, its _stat_identity before the first read): #699's rule
+    for the transcoder (#1114). Its JXL would hold the old version with a newer
+    date, and every later sync would read it as up to date. One that is gone
+    passes: its JXL may be the only copy now (_warn_if_source_gone)."""
+    now = _stat_identity(src)
+    if at_read is not None and now is not None and now != at_read:
+        raise _NPFailure(NP_ENVIRONMENT,
+                         "the source changed while it was being encoded (saved again or "
+                         "re-exported?): this JXL would hold the old version — run again to "
+                         "archive the new one")
+
+
+def _warn_if_source_gone(src, at_read) -> None:
+    """Said once per file, when its JXL is done."""
+    if at_read is not None and _stat_identity(src) is None:
+        logger.warning(f"  >The source disappeared while it was being encoded; its JXL is "
+                       f"kept | {Path(src).name}")
+
+
 def _swap_into_place(*a, **k): return _common._swap_into_place(_G, *a, **k)
 
 
@@ -3459,6 +3483,7 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
         pass
 
     try:
+        _at_read = _stat_identity(src_path)     # #1114: before the first read
         src_md5 = md5_of_file(src_path) if STORE_MD5 else None
 
         # Determine if this is an encode (JPEG -> JXL) or decode (JXL -> JPEG)
@@ -3520,6 +3545,8 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
         if not _verify_file_integrity(write_path):
             raise RuntimeError("tool returned 0 but the output failed the integrity check")
 
+        # #1114: before the checksum lines -- with staging they are filed here.
+        _refuse_if_changed_while_encoded(src_path, _at_read)
         if src_md5:
             # Also record the JXL's OWN md5 under the suffixed key. The plain
             # entry binds the db to the SOURCE's bytes; this one binds it to
@@ -3540,6 +3567,7 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
             # verified, complete file. A failure raises into the except
             # handler, which deletes the temp.
             _refuse_if_source_changed(src_path, final_path)     # A-017
+            _refuse_if_changed_while_encoded(src_path, _at_read)
             _swap_into_place(write_path, final_path)
             # The lines only AFTER the swap (#556). Filed first, they named a
             # file the swap had not replaced yet: a run stopped in between
@@ -3548,6 +3576,7 @@ def encode_one_transcode(src_path: Path, write_path: Path, final_path: Path,
             # run adopts it by reconstruction.
             if src_md5:
                 _file_checksum_lines(final_path, src_md5, jxl_md5)
+        _warn_if_source_gone(src_path, _at_read)
 
         n, total = next_count()
         label = "RECONVERT" if overwritten else "OK"
@@ -6335,6 +6364,7 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
 
     try:
         write_path.parent.mkdir(parents=True, exist_ok=True)
+        _at_read = _stat_identity(src_path)     # #1114: before the first read
 
         # Build cjxl command
         cmd = (["cjxl", str(src_path), str(write_path), "--effort", str(effort), "-d", str(distance)]
@@ -6450,6 +6480,9 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         # well-formed file).
         if not _verify_file_integrity(write_path):
             raise RuntimeError("cjxl returned 0 but the output failed the integrity check")
+        # #1114: before the metadata and pixel checks, whose verdict on a
+        # source saved again would name another cause.
+        _refuse_if_changed_while_encoded(src_path, _at_read)
 
         # A d=0 --force-convert JPEG yields a jbrd container, which by design
         # carries NO XMP markers (they break djxl --reconstruct_jpeg): its
@@ -6492,6 +6525,8 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             # remembered for this run's delete gate (_pixel_verdict).
             _px_why = _converted_pixels_keep_reason(src_path, write_path, any_name=True)
             if _px_why and _px_why.startswith(_NOT_THE_PICTURE.split("{")[0]):
+                # Saved again since the check above: that is the cause.
+                _refuse_if_changed_while_encoded(src_path, _at_read)
                 _where = _set_failed_output_aside(write_path, final=final_path)
                 output_dirty = False
                 _note_not_perfect(src_path, NP_PIXELS, _px_why[len("KEEP ("):-1],
@@ -6517,10 +6552,12 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
 
         if _promote_local:
             _refuse_if_source_changed(src_path, final_path)     # A-017
+            _refuse_if_changed_while_encoded(src_path, _at_read)
             _swap_into_place(write_path, final_path)
             if jbrd_lines:
                 # After the swap, never before it (#556; see encode_one_transcode).
                 _file_checksum_lines(final_path, src_md5, jxl_md5)
+        _warn_if_source_gone(src_path, _at_read)
 
         n, total = next_count()
         label = "RECONVERT" if overwritten else "OK"

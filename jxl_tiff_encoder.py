@@ -5499,14 +5499,7 @@ def _lossy_psnr_floor(*a, **k): return _common._lossy_psnr_floor(_G, *a, **k)
 _NO_VERDICT = ("could not verify", "the check itself failed", "source page ")
 
 
-def _stat_identity(path):
-    """(size, mtime_ns) of the file at `path` now, or None when it cannot be
-    read (gone)."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return (st.st_size, st.st_mtime_ns)
+_stat_identity = _common._stat_identity
 
 
 def _is_verdict(detail) -> bool:
