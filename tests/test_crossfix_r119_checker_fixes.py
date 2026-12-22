@@ -109,7 +109,7 @@ def _fake_readings(monkeypatch, c, src, dst):
 def test_B_1_a_rebuilt_page_0_note_read_alike_passes(monkeypatch):
     dec = _dec()
     c = dec._common
-    a = Tag(7, 40, b"A" * 40, 300, 40)
+    a = Tag(7, 40, b"\x01" + b"A" * 39, 300, 40)
     b = Tag(7, 36, b"B" * 36, 900, 36)
     _fake_tiff_note(monkeypatch, c, b)
     same = {"MakerNotes:Sony:Quality": "2", "MakerNotes:Sony:PreviewImageStart": "1",
@@ -148,7 +148,7 @@ def test_B_1_the_same_bytes_pointing_outside_stay_an_error(monkeypatch):
 def test_B_1_a_later_page_s_rebuilt_note_is_not_judged_by_a_reading(monkeypatch):
     dec = _dec()
     c = dec._common
-    a = Tag(7, 40, b"A" * 40, 300, 40)
+    a = Tag(7, 40, b"\x01" + b"A" * 39, 300, 40)
     _fake_tiff_note(monkeypatch, c, Tag(7, 36, b"B" * 36, 900, 36))
     _fake_readings(monkeypatch, c, {}, {})
     assert dec._maker_notes_landed("t.tif", _plans(a, page=1))

@@ -122,7 +122,7 @@ def test_M_1_a_rebuilt_note_is_still_judged_by_the_reading(monkeypatch):
     the reading decides as in round 119."""
     dec = _dec()
     c = dec._common
-    a = Tag(7, 40, b"A" * 40, 300, 40)
+    a = Tag(7, 40, b"\x01" + b"A" * 39, 300, 40)
     _fake_tiff_note(monkeypatch, c, Tag(7, 36, b"B" * 36, 900, 36))
     same = {"MakerNotes:Olympus:Quality": "2"}
     _fake_readings(monkeypatch, c, same, dict(same))
