@@ -1,9 +1,9 @@
-"""Round 128 (2.31.3-dev1), #1111 and #1117: a copy made from a JXL
+"""Round 128 (2.31.3-dev1), #1111, #1112 and #1117: a copy made from a JXL
 that holds less than it (8 bits, no profile, another profile, a lost maker
 note) never replaces that JXL, whatever the mode, the flags or the guard's
 setting; an honest file still goes through. One test per state of the round's
 tables, end to end with REAL cjxl, djxl and exiftool in a hostile folder, then
-the rule function alone.
+the rule function alone, then the mark a --none TIFF carries.
 
 The states marked "changed" in STATES fail against v2.31.2
 (JXLPHOTO_SCRIPTS_UNDER_TEST=<a git archive of it>)."""
@@ -400,6 +400,22 @@ def decoded_from_a_backup_copy(c):
     return j, b
 
 
+@state("kept", 1)
+def none_decode_of_a_recompressed_copy(c):
+    t, j = c.master()
+    x = c.d / "small"
+    x.mkdir()
+    h.run(c.tmp, "jxl_recompressor", c.d, x, "--mode", "0", "--distance", "1", "--workers", "1",
+          "--no-preflight")
+    h.tag(x / j.name, "-XMP-dc:Creator=x")
+    b = j.read_bytes()
+    c.dec("--none", d=x)
+    shutil.move(x / t.name, t)
+    h.dated(t, 30)
+    c.enc("--sync")
+    return j, b
+
+
 # --- work folders, on purpose ---
 def _work_folder(opt, token=None):
     """A reduced decode in a folder of its own, archived there, edited, synced."""
@@ -451,6 +467,7 @@ def _on_purpose(opt, token=None):
 
 STATES["on_purpose_depth8"] = (_on_purpose(["--depth", "8"]), "replaced", 0)
 # Known: refused at each later edit, loud, the same way out.
+STATES["on_purpose_none"] = (_on_purpose(["--none"]), "kept", 1)
 STATES["on_purpose_exif"] = (_on_purpose([], "exif"), "kept", 1)
 
 
@@ -752,3 +769,149 @@ def test_the_restamp_never_advises_to_delete_a_master(tmp_path):
     assert "move the old JXL to another folder" in c.log
     assert "delete the old JXL by hand" not in c.log
     assert "2 content differs" in c.log
+
+
+# --- #1112: the mark of a --none TIFF ---
+def _none_mark(j):
+    dec = h.load("jxl_tiff_decoder")
+    js = j if isinstance(j, list) else [j]
+    return f"jxlphoto-reduced:none:{dec._source_path_id(js[0])}:{dec._file_content_id(js)}"
+
+
+def _raw_exif(tiff, page=0):
+    """The page's EXIF as ExifTool reads it, without where it sits."""
+    v = h.read(tiff, "-EXIF:all", "-MakerNotes:all", "-ICC_Profile:all", "-n")
+    return {k: x for k, x in v.items() if not any(
+        w in k for w in ("Offset", "ByteCounts", "SourceFile", "PreviewImage", "Padding",
+                         "ApplicationNotes", "JpgFromRaw", "OtherImage", "ThumbnailImage",
+                         "FillOrder", "Predictor"))}
+
+
+@needs_tools
+@pytest.mark.parametrize("opt", [[], ["--depth", "8"]])
+@pytest.mark.parametrize("exif", [True, False])
+def test_a_none_tiff_carries_one_mark_and_nothing_else(tmp_path, opt, exif):
+    c = Case(tmp_path)
+    t, j = c.master(xmp=exif)
+    c.dec("--none", *opt)
+    assert h.relation(t) == [_none_mark(j)]
+    with tifffile.TiffFile(t) as tf:
+        assert len(tf.pages) == 1
+        page = tf.pages[0]
+        assert page.tags.get(34675) is None and len(bytes(page.tags[700].value)) < 600
+        a = page.asarray()
+    want = h.picture(1)
+    assert (np.array_equal(a, want) if not opt else
+            a.dtype == np.uint8 and np.abs(a.astype(int) * 257 - want).max() < 300)
+    got = h.read(t, "-XMP:all", "-IFD0:Make", "-ExifIFD:DateTimeOriginal")
+    assert sorted(k for k in got if k.startswith("XMP")) == ["XMP-dc:Relation"]
+    assert got.get("IFD0:Make") == ("Nikon" if exif else None)
+    v = h.subprocess.run(["exiftool", "-validate", "-warning", "-a", "-charset", "filename=utf8",
+                          "-@", "-"], input=f"{t}\n", text=True, encoding="utf-8",
+                         capture_output=True).stdout
+    assert "XMP" not in v and "Relation" not in v, v
+
+
+@needs_tools
+def test_a_none_tiff_of_two_pages_is_marked_on_the_first(tmp_path):
+    c = Case(tmp_path)
+    t = c.d / f"{NAME}.tif"
+    with tifffile.TiffWriter(t, byteorder=">") as w:
+        for s in (1, 2):
+            w.write(h.picture(s), photometric="rgb", iccprofile=ICC, metadata=None, software="")
+    c.enc("--delete-source")
+    js = sorted(c.d.glob("*.jxl"))
+    assert len(js) == 2 and not t.exists()
+    c.dec("--none")
+    with tifffile.TiffFile(t) as tf:
+        assert _none_mark(js).encode() in bytes(tf.pages[0].tags[700].value)
+        assert tf.pages[1].tags.get(700) is None
+        for s in (1, 2):
+            assert np.array_equal(tf.pages[s - 1].asarray(), h.picture(s))
+
+
+@needs_tools
+@pytest.mark.skipif(not (h.FIXTURES / "TIFF_camera_thumb").is_dir(),
+                    reason="needs the owner's fixtures (JXLPHOTO_FIXTURES)")
+def test_the_mark_survives_a_real_maker_note(tmp_path):
+    """ExifTool rewrites such a TIFF after the mark is in it."""
+    src = min((p for p in (h.FIXTURES / "TIFF_camera_thumb").glob("*.tif")),
+              key=lambda p: p.stat().st_size)
+    c = Case(tmp_path)
+    t = c.d / f"{NAME}.tif"
+    shutil.copyfile(src, t)
+    before = _raw_exif(t)
+    assert any(k.startswith("Nikon") or "MakerNote" in k for k in before)
+    c.enc("--delete-source")
+    j = t.with_suffix(".jxl")
+    js = [j] + sorted(p for p in c.d.glob("*.jxl") if p != j)
+    c.dec("--none")
+    assert h.relation(t) == [_none_mark(js)], (js, c.log[-2000:])
+    after = _raw_exif(t)
+    lost = {k for k in before if k not in after and not k.startswith(("ICC", "IFD1"))}
+    assert not lost, sorted(lost)[:20]
+
+
+@needs_tools
+def test_a_none_tiff_is_still_an_original_to_the_decoder(tmp_path):
+    """Refused by a sync, replaced with --overwrite, as before."""
+    c = Case(tmp_path)
+    t, j = c.master()
+    c.dec("--none")
+    b = t.read_bytes()
+    h.dated(j, 60)
+    rc, log = h.run(c.tmp, "jxl_tiff_decoder", c.d, "--mode", "8", "--none")
+    assert t.read_bytes() == b and "original" in log.lower(), log[-2000:]
+    c.dec("--none", "--depth", "8", "--overwrite")
+    assert t.read_bytes() != b and h.relation(t) == [_none_mark(j)]
+
+
+@needs_tools
+def test_a_none_tiff_archived_elsewhere_carries_no_mark_and_no_origin(tmp_path):
+    c = Case(tmp_path)
+    t, j = c.master()
+    c.dec("--none")
+    w = c.d / "work"
+    w.mkdir()
+    shutil.move(t, w / t.name)
+    assert c.enc(d=w) == 0, c.log[-2000:]
+    rel = h.relation(w / j.name)
+    assert not [r for r in rel if r.startswith(("jxlphoto-reduced", "jxlphoto-origin"))], rel
+
+
+@needs_tools
+def test_a_mark_that_did_not_arrive_is_the_file_s_error(tmp_path, monkeypatch):
+    c = Case(tmp_path)
+    t, j = c.master()
+    monkeypatch.setenv("JXLPHOTO_LOG_DIR", str(tmp_path / "logs"))
+    dec = h.load("jxl_tiff_decoder")
+    monkeypatch.setattr(dec, "_none_mark_there", lambda p: False)
+    monkeypatch.setattr("sys.argv", ["jxl_tiff_decoder.py", str(c.d), "--mode", "8", "--none"])
+    with pytest.raises(SystemExit) as e:
+        dec.main()
+    assert e.value.code == 1 and not t.exists() and j.exists()
+
+
+def test_the_mark_without_the_content_id(monkeypatch):
+    """The JXL's bytes cannot be hashed: a mark with its path only."""
+    dec = h.load("jxl_tiff_decoder")
+
+    def broken(p):
+        raise OSError("sharing violation")
+    monkeypatch.setattr(dec, "_file_content_id", broken)
+    p = dec._none_mark_packet(["E:/x/a.jxl"])
+    assert f"jxlphoto-reduced:none:{dec._source_path_id('E:/x/a.jxl')}<".encode() in p
+
+
+@needs_tools
+@pytest.mark.parametrize("opt, codes", [([], []), (["--depth", "8"], ["depth8"]),
+                                        (["--basic"], None)])
+def test_the_other_decodes_carry_no_none_mark(tmp_path, opt, codes):
+    c = Case(tmp_path)
+    t, j = c.master()
+    c.dec(*opt)
+    rel = [r for r in h.relation(t) if r.startswith("jxlphoto-reduced:")]
+    assert not [r for r in rel if "none" in r]
+    if codes is not None:
+        assert rel == [f"jxlphoto-reduced:{x}" for x in codes]
+    assert any(r.startswith("jxlphoto-src:") for r in h.relation(t))

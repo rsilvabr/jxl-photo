@@ -834,10 +834,12 @@ REDUCED_PREFIX = "jxlphoto-reduced:"
 # A2B-only profile: the colours are an approximation), target-icc (converted
 # to another profile), exif (round 119: a tag of the page's EXIF block the
 # TIFF page could not take -- a maker note whose offsets cannot follow it, a
-# 64-bit type). The TIFF keeps its jxlphoto-src/srcsum (it is still
+# 64-bit type), none (--none, round 128: _none_mark_packet, the one mark such
+# a TIFF carries). The TIFF keeps its jxlphoto-src/srcsum (it is still
 # this decoder's output: the sync is unchanged), but a later --delete-skipped
-# never deletes the JXL on its strength. The encoder drops it from a master.
-REDUCED_CODES = ("depth8", "matrix", "basic", "a2b", "target-icc", "exif")
+# never deletes the JXL on its strength, and the encoder never writes it over
+# that JXL (#1111). The encoder drops it from a master.
+REDUCED_CODES = ("depth8", "matrix", "basic", "a2b", "target-icc", "exif", "none")
 
 DEPTH_FLAG = "jxlphoto-depth:"
 # Must match the encoder's DEPTH_XMP_PREFIX. Carries the original BitsPerSample
@@ -4005,6 +4007,13 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                         kwargs['extratags'] = (list(kwargs.get('extratags', ()))
                                                + _page_ifd[(page_idx, is_thumb)])
 
+                    if strategy == 'none' and i == 0:
+                        # #1112: with the pixels, so it costs no ExifTool run
+                        # and ExifTool adds nothing of its own.
+                        _packet = _none_mark_packet([e[0] for e in page_entries])
+                        kwargs['extratags'] = (list(kwargs.get('extratags', ()))
+                                               + [(700, 1, len(_packet), _packet, True)])
+
                     _preview = _preview_icc = None
                     if _want_preview and i == 0:
                         # ICC: the page's own; a page whose ICC was INHERITED
@@ -4143,6 +4152,11 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     meta_ok = False
                     logger.error(f"  METADATA COPY FAILED (the camera's maker note: "
                                  f"{_mn_problem}) | {main_jxl.name}")
+
+            if meta_ok and strategy == 'none' and not _none_mark_there(write_path):
+                meta_ok = False
+                logger.error(f" METADATA COPY FAILED (None mode: the mark that says the TIFF "
+                             f"is a reduced copy did not arrive) | {main_jxl.name}")
 
             # Validate EVERY successful output, not just mode-8 delete gates:
             # a tool returning 0 does not guarantee a well-formed file (disk
@@ -5920,6 +5934,36 @@ def _mark_reduced(jxl_path, code: str) -> None:
     _reduced_codes.setdefault(os.path.normcase(str(jxl_path)), set()).add(code)
 
 
+def _none_mark_packet(sources) -> bytes:
+    """The XMP packet of a --none TIFF (#1112): one dc:Relation item and
+    nothing else, "jxlphoto-reduced:none:<path id>:<content id>" -- the ids
+    jxlphoto-src and jxlphoto-srcsum carry elsewhere (_provenance_marker_args).
+    Never as jxlphoto-src: the TIFF would then be taken for this decoder's own
+    output, and it has no pixel record to see an edit by."""
+    token = f"{REDUCED_PREFIX}none:{_source_path_id(sources[0])}"
+    try:
+        token += ":" + _file_content_id(sources)
+    except OSError:
+        pass                    # never fail a conversion over a mark
+    return ("<?xpacket begin='\ufeff' id='W5M0MpCehiHzreSzNTczkc9d'?>\n"
+            "<x:xmpmeta xmlns:x='adobe:ns:meta/'>"
+            "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
+            "<rdf:Description rdf:about='' xmlns:dc='http://purl.org/dc/elements/1.1/'>"
+            f"<dc:relation><rdf:Bag><rdf:li>{token}</rdf:li></rdf:Bag></dc:relation>"
+            "</rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end='w'?>").encode("utf-8")
+
+
+def _none_mark_there(tiff_path) -> bool:
+    """Does the TIFF carry the mark of _none_mark_packet? False when it cannot
+    be read."""
+    try:
+        with tifffile.TiffFile(str(tiff_path)) as tif:
+            tag = tif.pages[0].tags.get(700)
+            return tag is not None and (REDUCED_PREFIX + "none:").encode() in bytes(tag.value)
+    except Exception:
+        return False
+
+
 def _group_reduced_codes(page_entries, strategy, target_icc_path) -> list:
     """The jxlphoto-reduced codes of the TIFF of this group, sorted: those
     this run recorded for its JXLs (_mark_reduced), plus matrix / target-icc
@@ -6439,7 +6483,8 @@ Examples:
     parser.add_argument("--basic", action="store_true", dest="force_basic",
                       help="Force Basic mode (djxl auto + native ICC from JXL)")
     parser.add_argument("--none", action="store_true", dest="force_none",
-                      help="Force None mode (djxl auto, no ICC handling)")
+                      help="Force None mode (djxl auto, no ICC handling): no profile, no "
+                           "XMP, only a mark that the TIFF is a reduced copy")
 
     # ICC options
     parser.add_argument("--target-icc", type=str, default=None,
@@ -7023,7 +7068,8 @@ def main():
     # sees collisions inside THIS run; in the collapsing modes an output written
     # by an earlier run can belong to different sources entirely, and
     # overwriting it while deleting the new sources destroys the earlier photo.
-    # None mode writes EXIF only, no XMP — the v1.6.0 minimal-output contract —
+    # None mode writes EXIF only, no XMP but the reduced-copy mark (#1112) — the
+    # v1.6.0 minimal-output contract —
     # and the provenance marker lives in XMP, so copy_metadata (which writes it)
     # is skipped entirely. Honouring the contract is right; being quiet about
     # the consequence is not.
@@ -7039,8 +7085,8 @@ def main():
             args.input.parent if args.input.is_file() else args.input)):
         logger.warning(
             "--none writes NO provenance marker (it keeps the minimal-metadata "
-            "contract, and the marker is XMP): these TIFFs will carry no record of "
-            "which JXLs made them. In modes 2/4/5/6/7 — and in mode 0 with an output "
+            "contract, and the marker is XMP), only a mark that the TIFF is a reduced "
+            "copy: no record that proves which JXLs made them. In modes 2/4/5/6/7 — and in mode 0 with an output "
             "folder — a later run with --delete-source "
             "will REFUSE every one of them, and this script has no way to adopt them "
             "after the fact — the encoder's --provenance adopt has no counterpart here. "
