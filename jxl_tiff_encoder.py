@@ -6313,9 +6313,19 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
             # (_MetadataMismatch, this page's error: the handler removes the
             # output); one the route reports holds the TIFF (the gate).
             if not STRIP_METADATA:
-                _metadata_check(tiff_path, write_path, "tiff->jxl",
-                                pairs=[(tiff_path, write_path, page_idx, 0)],
-                                name=final_path.name)
+                try:
+                    _metadata_check(tiff_path, write_path, "tiff->jxl",
+                                    pairs=[(tiff_path, write_path, page_idx, 0)],
+                                    name=final_path.name)
+                except _common._MetadataMismatch as e:
+                    # #1116: a TIFF saved again since its pages were read (a new
+                    # page, layers): that is the cause, not a bug to report.
+                    if _source_changed_since_read(tiff_path):
+                        raise _NPFailure(
+                            NP_ENVIRONMENT, "the TIFF changed after this run looked at it "
+                            "(saved again or re-exported?) and this JXL does not hold its new "
+                            "version: run again") from e
+                    raise
 
             # --verify-roundtrip without a deletion (_VERIFY_EACH_PAGE, v2.31.0),
             # or with one for a TIFF MASTER_MAX_DISTANCE keeps (_verify_page_here):
@@ -7231,7 +7241,8 @@ def process_group(group_items: list, workers: int, mode: int = 0):
                 _PAGE_CHANNELS.get((os.path.normcase(str(t[0])), t[3]), 3)
                 for t in tasks)))
     for _t in tasks:
-        _record_source_identity(_t[0])      # X2: before anything reads it
+        # X2, #1116: recorded at planning already; the first record wins.
+        _record_source_identity(_t[0])
     # V1: as many cjxl at once as workers, each with its share of the threads.
     with _cjxl_threads_while(min(workers, len(tasks))), \
             ThreadPoolExecutor(max_workers=workers) as ex:
@@ -10065,6 +10076,10 @@ def main():
     analyze_errors = 0
     multipage_skipped = 0
 
+    # #1116: before the analysis reads the first TIFF; cleared after it, a file
+    # saved in between was recorded as the one this run had read.
+    _source_identity.clear()
+
     def _plan_one(t: Path):
         """Resolve the output path and page list for one TIFF. Thread-safe:
         touches only locals plus the lock-protected discard counters."""
@@ -10075,6 +10090,7 @@ def main():
             return ("skipped_by_mode", None)  # e.g. outside _EXPORT
         # Round 126: the folder of this TIFF's list line, whatever happens.
         _note_handled([(t, main_jxl)])
+        _record_source_identity(t)      # #1116: before its pages are read
 
         try:
             items = convert_multipage(t, main_jxl.parent, args.mode)
@@ -10454,7 +10470,6 @@ def main():
     err = (analyze_errors + len(_reduced_failures) + len(provenance_failures)
            + len(_restamp_failures) + len(unreadable_files))
     _reset_abort()  # a fresh run must not inherit a previous one's latch
-    _source_identity.clear()
 
     # ONE pool for the whole run. Feeding it folder by folder meant a folder with
     # fewer files than --workers could never fill the pool, and every folder

@@ -2,13 +2,18 @@
 
 #1114, the transcoder: a JPEG or PNG saved during its encode was archived in
 its old version with a newer date, exit 0, and every later sync called it up
-to date. REAL cjxl, djxl and
+to date. #1116, the encoder: a TIFF saved again between the page analysis and
+its conversion, now with SubIFD images, was deleted. REAL cjxl, djxl and
 ExifTool; the runs are in this process, with a hook that saves the file at the
 moment the test is about. Every test whose name is not in SAME fails against
 v2.31.2 (JXLPHOTO_SCRIPTS_UNDER_TEST)."""
+import os
+import shutil
+
 import imagecodecs
 import numpy as np
 import pytest
+import tifffile
 
 import _r128_helpers as h
 from _r128_helpers import HOSTILE, NAME, needs_tools
@@ -218,3 +223,109 @@ def test_saved_after_its_encode_before_staging_is_left(place, tmp_path, monkeypa
     assert j.stat().st_mtime < p.stat().st_mtime
     rc, log = _main(tr, monkeypatch, capsys, *opts, "--sync")
     assert "SKIP (up to date)" not in log
+
+
+# --- #1116: the encoder ---
+def _tiff(p, kind):
+    a = h.picture(1)
+    with tifffile.TiffWriter(p) as w:
+        if kind == "page":
+            w.write(a, photometric="rgb")
+            w.write(h.picture(9), photometric="rgb")
+        elif kind == "layers":
+            w.write(a, photometric="rgb",
+                    extratags=[(37724, 7, 4000, b"8BIMLayr" + b"x" * 3992, True)])
+        elif kind == "subifd":
+            w.write(a, photometric="rgb", subifds=1)
+            w.write(h.picture(9), photometric="rgb")
+        else:
+            w.write(h.picture(7) if kind == "pixels" else a, photometric="rgb")
+
+
+def _saved_after_the_analysis(place, monkeypatch, capsys, kind, *flags, delete=True):
+    """A run whose TIFF is saved again while it asks about the delete."""
+    enc = h.load("jxl_tiff_encoder")
+    t = place / f"{NAME}.tif"
+    _tiff(t, "plain")
+    h.dated(t, -9999)
+
+    def save(*a, **k):
+        if kind != "nothing":
+            _tiff(t, kind)
+        return True
+    with monkeypatch.context() as m:
+        m.setattr(enc, "confirm_deletion_tiff", save)
+        if not delete:      # no question to answer: at the plan's last step
+            real = enc._log_master_limit_plan
+            m.setattr(enc, "_log_master_limit_plan", lambda *a: (save(), real(*a))[1])
+        rc, log = _main(enc, monkeypatch, capsys, place, "--mode", "8", "--distance", "0",
+                        "--workers", "2", "--no-preflight", "--effort", "1", *flags,
+                        *(["--delete-source"] if delete else []))
+    return enc, t, rc, log
+
+
+@needs_tools
+def test_now_with_subifd_images(place, monkeypatch, capsys):
+    _e, t, rc, log = _saved_after_the_analysis(place, monkeypatch, capsys, "subifd")
+    assert t.exists(), log[-3000:]
+    assert "changed since this run read it" in log
+
+
+@needs_tools
+def test_now_with_other_pixels(place, monkeypatch, capsys):
+    enc, t, rc, log = _saved_after_the_analysis(place, monkeypatch, capsys, "pixels")
+    assert t.exists() and "changed since this run read it" in log, log[-3000:]
+    # Its JXL holds the new version: the next run deletes it.
+    h.dated(t, -60)
+    monkeypatch.setattr(enc, "confirm_deletion_tiff", lambda *a: True)
+    rc, log = _main(enc, monkeypatch, capsys, place, "--mode", "8", "--distance", "0",
+                    "--workers", "1", "--no-preflight", "--effort", "1", "--delete-source",
+                    "--delete-skipped")
+    assert rc == 0 and not t.exists(), log[-3000:]
+
+
+@needs_tools
+@pytest.mark.parametrize("kind", ["page", "layers"])
+def test_now_with_a_page_or_layers(place, monkeypatch, capsys, kind):
+    """Kept before too; the message names the cause now."""
+    _e, t, rc, log = _saved_after_the_analysis(place, monkeypatch, capsys, kind)
+    assert rc == 1 and t.exists(), log[-3000:]
+    assert "the TIFF changed after this run looked at it" in log and "run again" in log
+    assert "please report" not in log
+
+
+@needs_tools
+def test_nothing_changed(place, monkeypatch, capsys):
+    """SAME."""
+    _e, t, rc, log = _saved_after_the_analysis(place, monkeypatch, capsys, "nothing")
+    assert rc == 0 and not t.exists(), log[-3000:]
+
+
+@needs_tools
+def test_without_a_delete_the_new_version_is_archived(place, monkeypatch, capsys):
+    """SAME (#699's S8)."""
+    _e, t, rc, log = _saved_after_the_analysis(place, monkeypatch, capsys, "pixels", delete=False)
+    assert rc == 0 and t.exists(), log[-3000:]
+    got = imagecodecs.jpegxl_decode(t.with_suffix(".jxl").read_bytes())
+    assert np.array_equal(got, h.picture(7))
+
+
+@needs_tools
+def test_a_second_run_in_the_process_does_not_see_the_first_one_s_dates(place, tmp_path,
+                                                                        monkeypatch, capsys):
+    """--serve runs main() again and again: a TIFF rewritten between two jobs
+    is judged by the second job's own look at it."""
+    enc = h.load("jxl_tiff_encoder")
+    t = place / f"{NAME}.tif"
+    opts = [place, "--mode", "8", "--distance", "0", "--workers", "1", "--no-preflight",
+            "--effort", "1"]
+    _tiff(t, "plain")
+    h.dated(t, -9999)
+    rc, log = _main(enc, monkeypatch, capsys, *opts)
+    assert rc == 0, log[-3000:]
+    _tiff(t, "pixels")
+    h.dated(t, 30)
+    monkeypatch.setattr(enc, "confirm_deletion_tiff", lambda *a: True)
+    rc, log = _main(enc, monkeypatch, capsys, *opts, "--sync", "--delete-source")
+    assert rc == 0 and not t.exists(), log[-3000:]
+    assert os.path.exists(t.with_suffix(".jxl")) and shutil.which("cjxl")
