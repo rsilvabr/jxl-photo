@@ -3437,6 +3437,17 @@ def _write_exif_block(plan, target, name):
         _record_unarchived(plan["src"], f"a camera maker note that could not be written with "
                                         f"its inner offsets right, left out of {name} ({why})",
                            keys=(("MakerNotes", "*"), ("ExifIFD", "37500")))
+        # Round 129 (#1121): this is known only now, after the page's marks
+        # went in: the jxlphoto-leftout mark (photo-backup's JP-25) follows --
+        # the EXIF holds no maker note any more, so ExifTool writes -- and the
+        # block goes last again. "-=" first: a mark that is there already (an
+        # earlier page found it) stays one.
+        toks = _leftout_tokens_for(plan["src"])
+        _run_exiftool_writes([
+            (["-overwrite_original"] + [f"-XMP-dc:Relation{op}{t}" for t in toks
+                                        for op in ("-=", "+=")] + [str(target)],
+             "exiftool left-out mark write failed: ", 200),
+            block(plan["raw_blob"])], EXIFTOOL_TIMEOUT)
         return
     where = ("at its own offset, as in the TIFF" if plan["raw_placement"] == "original"
              else "it holds no offset that depends on its place")
