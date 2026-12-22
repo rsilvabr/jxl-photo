@@ -34,6 +34,12 @@ differently:
   by its picture before one replaces another; `--undated-other-scene replace`
   goes back to writing over, and names each one
   ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
+  Two everyday cases meet it:
+  - **a capture time corrected in files that keep their date** (film scans dated
+    again, say): one run with `--overwrite` for that folder, then `--sync` as
+    always. A time added to scans that had none is not refused;
+  - **a numbered series exported again under other numbers** (`Event_001...`, one
+    photo added in front): move the old JXLs of that folder away first.
 - **The check of a lossy page looks at its worst part too**, up to distance 0.25:
   a partly wrong JXL keeps its TIFF (exit 1).
 - **A TIFF whose camera maker note ExifTool cannot read is never deleted**, nor

@@ -195,7 +195,11 @@
   (`_undated_applies`), `last_undated_other_scene` in the session and presets,
   never in a task's memory. Refused ones are
   `SUMMARY_OTHER_PHOTO` + the `not_perfect` list (NP_SAFETY: never sent), not
-  errors nor `failures`, and exit 1. A copy follows its master: no `scene`.
+  errors nor `failures`, and exit 1. A copy follows its master: no `scene`,
+  but where the run deletes the master (JXL to 16-bit PNG) it is asked like the
+  others (#1139). The twin's rule never speaks of a source this toolkit made
+  (any `jxlphoto-` mark, #1138): its export, resized copy or decode lies
+  beside the master, and after a renamed folder their records differ.
   Records that name another folder are only counted, never compared (decided
   2026-12-23: a moved library must stay quiet and fast)
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts

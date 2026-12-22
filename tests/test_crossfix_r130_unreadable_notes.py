@@ -1,10 +1,13 @@
 """Round 130 (2.31.3-dev4), #1134: a TIFF whose camera maker note ExifTool
 cannot read is kept. Its JXL holds the note as stored, but a TIFF comes back
 from it with --exiftool-ignore-minor only, or not at all."""
+import subprocess
+
 import pytest
 
 from _r129_helpers import (FIXTURES, Round, jxl_note, needs_tools, notes_of, own, page, relation,
                            tiff)
+from _r130_helpers import DELETE, FAST, OLD, run, set_date, write_tiff
 
 MARK = "jxlphoto-leftout:metadata:maker-note-unreadable"
 MAKES = ("EPSON", "Canon", None)
@@ -63,6 +66,29 @@ def test_a_note_on_a_later_page_is_the_decoder_s(tmp_path):
     r = Round(tmp_path, {"scan": tiff([page("EPSON"), page("EPSON", "blob")], w=24, h=16)})
     assert r.archive() == 0 and not (r.src / "scan.tif").exists(), r.out[-3000:]
     assert r.decode() == 0 and "Not carried into the TIFF" in r.dec_out
+
+
+RICOH = FIXTURES / "JPEG_varied" / "ricoh_caplio__R0010107.JPG"
+
+
+@needs_tools
+@pytest.mark.skipif(not RICOH.exists(), reason="the owner's photos")
+def test_a_note_exiftool_repairs_decodes_where_the_docs_say(tmp_path):
+    """known_issues.md: a real Ricoh note, written into a TIFF by ExifTool. The
+    TIFF is deleted; its JXL decodes in a folder without a % in its path."""
+    d = tmp_path / "旅 [v1]" / "a"
+    t = write_tiff(d / "scan.tif", 1)
+    r = subprocess.run(["exiftool", "-q", "-m", "-overwrite_original", "-charset",
+                        "filename=utf8", "-tagsfromfile", str(RICOH), "-all:all", "-unsafe",
+                        "-makernotes", "-@", "-"], input=f"{t}\n", text=True, encoding="utf-8",
+                       capture_output=True)
+    assert r.returncode == 0, r.stderr
+    set_date(t, OLD)
+    rc, out = run(tmp_path, "jxl_tiff_encoder", d, "--mode", "8", "--distance", "0.1", *DELETE,
+                  *FAST)
+    assert rc == 0 and not t.exists() and MARK not in relation(d / "scan.jxl"), out[-3000:]
+    rc, out = run(tmp_path, "jxl_tiff_decoder", d, d / "back", "--mode", "2")
+    assert rc == 0 and (d / "back" / "scan.tif").exists(), out[-3000:]
 
 
 @needs_tools

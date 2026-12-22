@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.3-dev5](#v2313-dev5) | 2026-12-23 | Development version, not published (tag only). What the check of v2.31.3-dev4 found: the toolkit's own exports beside their masters are no "other photo" (#1138), a PNG that is the only copy is not written over (#1139); undated photos of another scene are refused or, on request, replaced (`--undated-other-scene`, #1130) |
 | [v2.31.3-dev4](#v2313-dev4) | 2026-12-23 | Development version, not published (tag only). Another photo under the name of an existing output is refused, where it was called up to date or written over the older one (#1128–#1130); the pixel check asks for the worst part of the picture (#1131); a camera's maker note beside an EXIF on a later page comes back, and a TIFF whose note ExifTool cannot read is kept (#1133, #1134); three rare findings (#1135–#1137) and two minors of round 129 (#1126, #1127). |
 | [v2.31.3-dev3](#v2313-dev3) | 2026-12-22 | Development version, not published (tag only). SilverFast's maker note, and one that is plain text, is carried byte for byte whatever camera the scan names (#1118, #1119); what a decode leaves out never stops it (#1120); a note left out is marked in its JXL (#1121); a restamp leaves the EXIF as it is (#1122); the recompressor never replaces a master by a smaller copy of it (#1123); setup never installs a Python (#1124); a long Motion Photo is said as what it is (#1125) |
 | [v2.31.3-dev2](#v2313-dev2) | 2026-12-22 | Development version, not published (tag only). A `--depth 8` decode saved again at 16 bits is refused over its master too (#1111); the refusal says what the JXL holds, and names a TIFF the encoder does not convert as such |
@@ -206,6 +207,26 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 
 ---
 
+## v2.31.3-dev5
+
+**Not published: a development version** (2026-12-23), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.3-dev5` in
+its `xmpMM:History`. What the check of v2.31.3-dev4 found, and one choice.
+
+- **Undated photos are a choice** (#1130):
+  `--undated-other-scene {refuse,replace}`, `UNDATED_OTHER_SCENE` in the four
+  scripts, "Undated photos" in the wizard's review. Refuse is the default;
+  replace writes over the older photo's output and names each one. Also asked
+  now when only one of the two files names a capture time.
+- **A JPEG, PNG or TIFF this toolkit made** may lie beside its master again:
+  dev4 called it another photo (#1138).
+- **A 16-bit PNG made in a run that deletes its JXL** is not written over by
+  another photo of the same name (#1139).
+- The documentation says what else counts as another picture (turned, mirrored,
+  scanned again), and what to do with a renumbered series and corrected times.
+
+---
+
 ## v2.31.3-dev4
 
 **Not published: a development version** (2026-12-23), tagged in git with
@@ -221,11 +242,6 @@ its `xmpMM:History`.
   corrected clock goes through, another scene is refused, exit 1, both files
   kept. A JXL made from `foto.jpg` is not `foto.tif`'s. In a run that deletes,
   scans without a time are compared by their picture (#1130).
-- **Undated photos are a choice** (#1130; added after the tag `v2.31.3-dev4`):
-  `--undated-other-scene {refuse,replace}`, `UNDATED_OTHER_SCENE` in the four
-  scripts, "Undated photos" in the wizard's review. Refuse is the default;
-  replace writes over the older photo's output and names each one. Also asked
-  now when only one of the two files names a capture time.
 - Up-to-date JXLs that record another folder are counted in one line;
   `--restamp-moved` settles them. Refused photos are counted under a name of
   their own in the summary.

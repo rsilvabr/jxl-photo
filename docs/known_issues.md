@@ -64,6 +64,21 @@ second photo. A dry run of v2.31.3 over a folder lists the photos that are there
 and have no JXL of their own, when they name another capture time than it.
 **What to do:** nothing brings the first photo back but a backup. v2.31.3 refuses
 the second one ([another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name)).
+**Still so in v2.31.3:** two photos with the very same capture time under one
+name (two rolls dated by a rule, two cameras in the same second): the newer one
+replaces the older one's output. Keep each roll and each camera in its own folder.
+
+### A rare maker note under a folder with a `%` in its name: no TIFF from the decode — still so in v2.31.3
+
+**What:** ExifTool repairs a few maker notes a little whenever it copies them (seen
+with a Ricoh Caplio's). For a path with a `%` the decoder copies the metadata in
+two steps, the note is repaired twice, and the decoder calls it damaged: `the
+maker note has the JXL's size but bytes other than its moved offsets differ`,
+exit 1, no TIFF.
+**The JXL is whole, and nothing is deleted.** Other cameras' notes are not
+concerned.
+**What to do:** move or copy the JXL to a folder without a `%` in its path, or
+rename the folder, and decode it there.
 
 ### A TIFF with a camera's maker note that no decode brings back — v2.31.1 and v2.31.2 (#1133, #1134)
 

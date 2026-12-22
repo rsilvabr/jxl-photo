@@ -69,10 +69,11 @@ A copy made from a JXL sits where the original was, and encoding it would leave 
 **`NOT ARCHIVED: N TIFF(s) whose JXL name is taken by another photo`** (also `NOT CONVERTED`, `NOT DECODED`).
 The output that is there names another capture time than your file, or was made from another kind of file. Both files stay, nothing is deleted. It is one of these:
 - **Another photo of the same name** (a roll that starts again at 0001, a second body, a TIFF saved where an older one was archived and deleted). Give your file another name, or move the old output to another folder.
-- **The same photo, its time changed in the TIFF** (a corrected clock, the old file date kept): run that folder once with `--overwrite` in place of `--sync`. If it was cropped, straightened or corrected for the lens as well, move the old JXL to another folder instead.
+- **A numbered series exported again under other numbers** (`Event_001`, `Event_002`, one photo added in front): every name now holds its neighbour. Move the old JXLs of that folder to another one first, then run; delete them when the new ones are there.
+- **The same photo, its time changed or corrected in the TIFF** (a corrected clock, a roll dated again, the old file date kept): run that folder once with `--overwrite` in place of `--sync`. If it was cropped, straightened, turned, corrected for the lens or scanned again as well, move the old JXL to another folder instead.
 - **The same photo, its time changed in the JXL:** change it in the TIFF too. `--overwrite` would put the old time back.
 - **A JPEG or PNG of the same shot** was converted first (`foto.jpg` beside `foto.tif`): rename one of the two.
-- **Scans** (the line says `names no capture time` or `neither names a capture time`): the run deletes its sources, and the two pictures are not the same scene. Give the file another name, or move the old output. The same scan cropped since: move the old output. Only if the older photo may go: `--undated-other-scene replace`.
+- **Scans** (the line says `names no capture time` or `neither names a capture time`): the run deletes its sources, and the two pictures are not the same scene. Give the file another name, or move the old output. The same scan cropped or turned since, or the same frame scanned again with the film a little elsewhere: move the old output. Only if the older photo may go: `--undated-other-scene replace`.
 - **A copy** (an sRGB JXL, a JPEG or PNG export) whose master's time was changed with its date kept: `--overwrite` makes the copy again.
 
 This stays so at every run, with exit code 1, until one of the two files is moved or renamed; it is counted under its own name in the summary, not among the errors ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).

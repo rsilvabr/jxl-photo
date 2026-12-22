@@ -47,7 +47,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.3-dev4"
+TOOLKIT_VERSION = "2.31.3-dev5"
 
 
 class Script:
@@ -5144,7 +5144,8 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
                             c.key not in other or other[c.key].undated and not undated):
                         other[c.key] = _OtherPhoto(
                             c.out, f"{when}, and {why}: another photo of the same name, or this "
-                                   f"one cropped, straightened or corrected for the lens since",
+                                   f"one cropped, turned, corrected for the lens or scanned "
+                                   f"again since",
                             undated)
                     g._batch_read_tick(prog, done)
             except BaseException:       # a Ctrl+C in the planning stops at once

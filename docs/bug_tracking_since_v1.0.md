@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1138.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1140.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-130 — another photo under an existing name, and the worst part of a picture](#round-130--another-photo-under-an-existing-name-and-the-worst-part-of-a-picture-2026-12-23) | 2026-12-23 | v2.31.3-dev4 (not published) | #1126–#1137 (12) |
+| [Round-130 — another photo under an existing name, and the worst part of a picture](#round-130--another-photo-under-an-existing-name-and-the-worst-part-of-a-picture-2026-12-23) | 2026-12-23 | v2.31.3-dev5 (not published) | #1126–#1139 (14) |
 | [Round-129 — SilverFast's maker note carried as bytes, and seven neighbours](#round-129--silverfasts-maker-note-carried-as-bytes-and-seven-neighbours-2026-12-22) | 2026-12-22 | v2.31.3-dev3 (not published) | #1118–#1125 (8) |
 | [Round-128 — a copy never replaces its master, and photos saved during a run](#round-128--a-copy-never-replaces-its-master-and-photos-saved-during-a-run-2026-12-22) | 2026-12-22 | v2.31.3-dev1, v2.31.3-dev2 (not published) | #1111–#1117 (7) |
 | [Round-setup — the setup's ExifTool download](#round-setup--the-setups-exiftool-download-2026-12-20) | 2026-12-20 | v2.31.2 | #1110 (1) |
@@ -161,7 +161,8 @@ versions but #1126 and #1127, whose cause is round 129. Regression tests:
 `tests/test_crossfix_r130_minors.py`, `..._same_name.py`,
 `..._same_name_others.py`, `..._worst_part.py`, `..._camera_notes.py`,
 `..._unreadable_notes.py`, `..._hidden_rows.py`, `..._false_sbit.py`,
-`..._colour_probe.py`.
+`..._colour_probe.py`. The round's check found #1138 and #1139 (#1138 was
+new in v2.31.3-dev4): `..._own_products.py`.
 
 | # | Severity | What was wrong | Fix |
 |---|---|---|---|
@@ -177,6 +178,8 @@ versions but #1126 and #1127, whose cause is round 129. Regression tests:
 | 1135 | low | TIFF encoder: rows of picture below the last one the header names (an uncompressed strip that is too long) were lost, and the TIFF deleted | `_hidden_rows`: a picture left out, the TIFF kept. Padding is no picture |
 | 1136 | low | Transcoder: a PNG whose `sBIT` says 8 over real 16-bit samples became an 8-bit JXL at distance 0, and the PNG was deleted | The check asks whether the pixels hold more than the chunk says |
 | 1137 | low | Recompressor: one failed test of a colour profile (a full temp disk) was kept as "no native form", and every later master of that profile came out labelled sRGB | "No" needs the same picture to go through without the profile; else that file's error, nothing remembered |
+| 1138 | medium | Transcoder, v2.31.3-dev4 only: a JPEG or PNG the toolkit had exported beside its master was "another photo" (the JXL's record names `foto.tif`), exit 1 at every run: the same command twice was enough. The encoder said the same of a TIFF decoded beside the JXL of a JPEG | A source that carries this toolkit's own mark is no photo of its own: that rule does not speak of it |
+| 1139 | medium | Transcoder: JXL to 16-bit PNG with `--delete-source`, a name used again: the PNG, by then the only copy, was written over, exit 0 | In a run that deletes the JXL its PNG is asked like every other output (#1129, #1130) |
 
 ## Round-129 — SilverFast's maker note carried as bytes, and seven neighbours (2026-12-22)
 
