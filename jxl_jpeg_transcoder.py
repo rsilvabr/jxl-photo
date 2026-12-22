@@ -26,6 +26,7 @@ import os
 import sys
 import shutil
 import base64
+import html
 import logging
 import tempfile
 import threading
@@ -5114,6 +5115,63 @@ def _damaged_output_why(out) -> Optional[str]:
     return None
 
 
+def _export_over_master_why(src, out, info):
+    """Why the JPEG/PNG `src` must not be converted over the existing JXL
+    `out`, because it is an export made from a JXL, or None (#804, #1113).
+    `info`: the JXL's marks (_read_source_markers_batch). Neither --overwrite
+    nor the guard's setting lifts it; both filters ask it, for a pair that
+    would be written. The source's XMP is read in Python, its headers only.
+
+      * a resized, sharpened or colour-converted export (jxlphoto-derived)
+        never replaces a JXL, unless that JXL was itself made from this very
+        file and the same recipe (it keeps the label, a master never has one):
+        the export made again in a work folder;
+      * a plain export (jxlphoto-src) never replaces the JXL it names, by path
+        or by content, nor one whose record names another picture (reached
+        with the overwrite guard off only).
+    A source whose XMP cannot be read for it is "cannot tell": refused when
+    the JXL carries no marker of this source either."""
+    mine = _provenance_ok(info, src, PROVENANCE_CHECK)
+    derived = _image_xmp_mentions(src, DERIVED_XMP_PREFIX.encode("ascii"))
+    if derived is None:
+        return None if mine else ("cannot tell whether this source is an export of that JXL "
+                                  "(its XMP could not be read) — left as it is")
+    if derived:
+        own_label = info.get("derived")
+        if own_label and mine and own_label in _derived_labels_of(src):
+            return None
+        return ("this source is a resized, sharpened or colour-converted copy made from a "
+                "JXL (jxlphoto-derived): converting it would replace that JXL with the "
+                "smaller copy — never done, even with --overwrite")
+    if not _image_xmp_mentions(src, SRC_PREFIX.encode("ascii")):
+        return None             # the user's own file
+    back = (((info.get("src") or info.get("srcsum")) and not mine)
+            or _image_xmp_mentions(src, (SRC_PREFIX + _source_path_id(out)).encode("ascii")))
+    if not back:
+        try:
+            back = _image_xmp_mentions(
+                src, (SRCSUM_PREFIX + _file_content_id(out)).encode("ascii"))
+        except OSError:
+            back = True         # cannot tell
+    if back:
+        return ("this source is an export OF that JXL (its jxlphoto-src names it): "
+                "converting it would replace the master with a re-encode of its "
+                "own export — never done, even with --overwrite")
+    return None
+
+
+def _derived_labels_of(src) -> list:
+    """The recipes a JPEG/PNG's XMP names (jxlphoto-derived:<recipe>), whole:
+    "q9" is not "q92"."""
+    labels = []
+
+    def collect(data):
+        labels.extend(html.unescape(m.decode("utf-8", "replace")).strip() for m in re.findall(
+            re.escape(DERIVED_XMP_PREFIX.encode("ascii")) + rb"([^<]*)", data))
+    _image_xmp_find(src, collect)
+    return labels
+
+
 def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False,
                               explicit_overwrite=False, lossless_route=False):
     """The half of _provenance_filter that runs when this run does NOT delete
@@ -5142,9 +5200,8 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
         (`lossless_route`: JPEG -> JXL transcode) a .jxl without a jbrd box
         is never this route's output: refused. On the convert route (JPEG/PNG
         -> JXL re-encode) a .jxl without the toolkit's marker is replaced only
-        with --overwrite (`explicit_overwrite`), and never when the SOURCE's
-        own jxlphoto-src names that .jxl (the export of a master coming back
-        over it).
+        with --overwrite (`explicit_overwrite`), and never when the SOURCE is
+        an export made from a JXL (_export_over_master_why).
     A hash that cannot be computed is a refusal (fail closed).
 
     would_write(src, out) -> bool is the run's own should_process; without it
@@ -5264,21 +5321,9 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
                    "master. Convert into another folder, or re-run with --overwrite "
                    "to replace it anyway")
         if not why and _convert_route and not decode_lossless:
-            # A-005: the source is an export OF this JXL (its own jxlphoto-src
-            # names the output's path): converting it would replace the master
-            # with a re-encode of its own export. Refused even with
-            # --overwrite. A source whose XMP cannot be read for it in Python
-            # is "cannot tell": refused when the output carries no marker of
-            # this source either.
-            _back = _image_xmp_mentions(
-                src, (SRC_PREFIX + _source_path_id(out)).encode("ascii"))
-            if _back:
-                why = ("this source is an export OF that JXL (its jxlphoto-src names it): "
-                       "converting it would replace the master with a re-encode of its "
-                       "own export — never done, even with --overwrite")
-            elif _back is None and not _provenance_ok(info, src, PROVENANCE_CHECK):
-                why = ("cannot tell whether this source is an export of that JXL (its "
-                       "XMP could not be read) — left as it is")
+            # A-005, #1113: the source is an export made from a JXL: refused
+            # even with --overwrite and with the guard off.
+            why = _export_over_master_why(src, out, info)
         if why:
             refused.append((src, out, _damaged_output_why(out) or why))
     if lineless and dry_run:
@@ -5462,9 +5507,15 @@ def _provenance_filter_inner(pairs, mode, decode_lossless, output_arg, source_ro
             else:
                 info = marks.get(str(out)) or {"src": None, "srcsum": None}
                 if _provenance_ok(info, src, PROVENANCE_CHECK):
-                    kept.append((src, out))
-                    continue
-                if info.get("unread"):
+                    # #1113: its own JXL, but the source may be an export that
+                    # came back to the original's name.
+                    why = (_export_over_master_why(src, out, info)
+                           if out.suffix.lower() == ".jxl" and src.suffix.lower() not in JXL_EXTS
+                           and (would_write is None or would_write(src, out)) else None)
+                    if not why:
+                        kept.append((src, out))
+                        continue
+                elif info.get("unread"):
                     why = ("its provenance markers could not be read (the exiftool "
                            "batch failed or stalled, or its XMP could not be parsed) — re-run once exiftool reads "
                            "the folder again")

@@ -337,6 +337,7 @@ _DECIDERS = {
                                "decode_one_transcode", "decode_to_image",
                                "_move_dest_from_staging", "_damaged_output_why",
                                "_foreign_overwrite_filter", "_provenance_filter",
+                               "_export_over_master_why",
                                "_plan_would_delete_source", "_check_derivative_targets",
                                "_existing_jpeg_twin", "_archives_onto_their_jpeg",
                                "_existing_output_or_error", "_delete_transcoded_sources",
