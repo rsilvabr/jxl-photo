@@ -12406,6 +12406,21 @@ for _route in _REPORTED:
         "(zeroed or damaged), and ExifTool reads nothing of it: nothing tells what it "
         "held", "if_note_not_printim"))
 del _route, _old
+# Round 129 (#1120): what the decoder says it does not carry into a TIFF ("Not carried
+# into the TIFF", _note_exif_left_out: a later page's maker note whose offsets
+# cannot be proven to follow it, a type a classic TIFF does not hold, a
+# pointer's code inside an EXIF directory): the JXL is kept and the TIFF is a
+# reduced decode ("exif"), as before round 124 made every loss without a rule
+# the group's error -- such a group could not be decoded at all. The same loss
+# in a page the decoder did not name stays unexpected (the test).
+for _group in ("IFD0", "ExifIFD", "GPS", "Interop", "MakerNotes"):
+    _old = _REPORTED["jxl->tiff"].get((_group, "*"))
+    _REPORTED["jxl->tiff"][(_group, "*")] = (
+        "the decoder says it does not carry it into the TIFF (\"Not carried into the "
+        "TIFF\"): the JXL is kept",
+        "if_not_carried") if _old is None else (
+        _old[0], (_old[1] if isinstance(_old[1], tuple) else (_old[1],)) + ("if_not_carried",))
+del _group, _old
 _REPORTED["tiff->jxl"][("pages", "ignored")] = (
     "--multipage-mode ignore archives the first page only: the TIFF's other pages are "
     "not in the JXL", "if_lost")
@@ -16081,11 +16096,13 @@ def _metadata_verdicts(g, route, diffs, dst=None, src=None):
     (group, key), then (group, "*"), then ("XMP-*", "*") for an XMP group.
     reported holds (page, group, key, kind, reason). `src`: the source,
     for "if_not_carried" (the encoder's _unarchived_content_sources: a TIFF
-    whose content it said it does not carry, round 124)."""
+    whose content it said it does not carry, round 124; the decoder's for a
+    group, round 129)."""
     rules = _REPORTED.get(route, {})
     # N-5 of round 124's check: only what the encoder NAMED in its "Not
     # carried" line (_unarchived_content_keys: (group, key), "*" = the
-    # group) -- another loss on the same TIFF stays unexpected.
+    # group) -- another loss on the same TIFF stays unexpected. The decoder
+    # names the page too (round 129): (page, group, key).
     carried_not = ((_script_get(g, "_unarchived_content_keys") or {}).get(
         os.path.normcase(str(src)), set()) if src is not None else set())
     # _origin_unread_of's test, read through _script_get: the decoder has no
@@ -16120,7 +16137,8 @@ def _metadata_verdicts(g, route, diffs, dst=None, src=None):
                 "if_over_box_limit": kind == "lost" and str(detail).startswith(_OVER_BOX_LIMIT),
                 "if_source_exif_unread": kind == "unread" and source_exif_unread,
                 "if_not_carried": kind in ("lost", "bytes") and bool(
-                    {(group, str(key)), (group, "*")} & carried_not),
+                    {(group, str(key)), (group, "*"), (page, group, str(key))}
+                    & carried_not),
                 "if_exif_by_tag": exif_by_tag and kind in ("lost", "changed", "added"),
                 "if_exif_by_tag_unread": exif_by_tag and kind == "unread",
                 "if_origin_unread": origin_unread and kind == "lost",

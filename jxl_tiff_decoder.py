@@ -421,7 +421,13 @@ _NOT_PERFECT_LAST = []
 _NOT_PERFECT_WHAT = "TIFF"
 _METADATA_UNEXPECTED_FILES = set()
 _SERVE_LOG = None
+# Round 129 (#1120): what a group's decode said it leaves out of the TIFF
+# ({normcase main JXL: {(the TIFF's page, group, key)}}, _note_exif_left_out),
+# for the metadata check's "if_not_carried": the same loss on a page the
+# decoder did not name stays unexpected. Run state, cleared per run.
+_unarchived_content_keys = {}
 _SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
+                      "_unarchived_content_keys",             # round 129: per run
                       "_content_id_cache", "_JXLINFO_CACHE",
                       "_JXLINFO_NOTES",     # its notes once per JOB, as a call (#711)
                       "_written_outputs",   # A-015: per run
@@ -4087,8 +4093,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                 meta_ok = False
                 logger.error(f"  METADATA COPY FAILED (the EXIF of each page could not be "
                              f"written into the TIFF: {_patch_problem}) | {main_jxl.name}")
-            for _plan in _patch_plans.values():
-                _note_exif_left_out(_plan["jxl"], _plan)
+            for _fp, _plan in _patch_plans.items():
+                _note_exif_left_out(_plan["jxl"], _plan, main_jxl, _fp)
             _plan0 = _patch_plans.get(0)
             _raw0 = (_plan0 is not None and not _patch_problem and not _plan0.get("rebuilt")
                      and os.path.normcase(str(_plan0["jxl"])) == os.path.normcase(str(main_jxl)))
@@ -5908,12 +5914,18 @@ def _maker_note_readings_problem(jxl_path, tiff_path, same_bytes=False):
                                                same_bytes=same_bytes)
 
 
-def _note_exif_left_out(jxl_path, plan) -> None:
+def _note_exif_left_out(jxl_path, plan, main_jxl=None, page=0) -> None:
     """One WARNING per page for the EXIF tags its TIFF page could not take;
     the decode is then not a full copy ("exif": --delete-skipped keeps the
-    JXL)."""
+    JXL). What it names is recorded for the metadata check of the group
+    (`main_jxl`'s) under the TIFF's `page` (_unarchived_content_keys, #1120):
+    a loss said here is reported, never the group's error."""
     if not plan["left_out"]:
         return
+    _unarchived_content_keys.setdefault(
+        os.path.normcase(str(main_jxl or jxl_path)), set()).update(
+            {(page, "MakerNotes" if c == 37500 else d, str(c))
+             for d, c, _w in plan["left_out"]})
     what = ", ".join(f"{d} {c} ({why})" for d, c, why in plan["left_out"][:4])
     more = len(plan["left_out"]) - 4
     _mark_degraded(jxl_path, f"EXIF tags not carried: {what}", "exif")
@@ -6185,6 +6197,7 @@ def collect_multipage_groups(jxls: list) -> dict:
     _page_ifd_unread.clear()
     _dropped_pages_by_jxl.clear()
     _exif_inherited_jxls.clear()
+    _unarchived_content_keys.clear()
     _codesum_tokens_by_jxl.clear()
     _CODESUM_NONE.clear()
     _METADATA_LEFT_OUT.clear()
