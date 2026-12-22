@@ -130,7 +130,7 @@ Many phone JPEGs carry more than one picture:
 | A phone's own APP segments, a JUMBF/C2PA block, a comment | kept | not carried; the run names them, and a delete keeps the JPEG |
 | Other data after the picture | kept, with the same limit | not carried; a delete keeps the JPEG |
 
-**The limit for what follows the picture is 4,260,096 bytes (about 4.26 MB)**, all of it together (a gain map, the video, any other data). It is the largest number the JXL format has room for, the same in every version of libjxl. A longer video, which is common, cannot be archived: the run says so for the file (`not supported`), exits 1, and the JPEG stays as it is, also with `--delete-source`. With `--on-imperfect complete` its original is sent into the JXL's folder. Taking the video out of the photo with the phone's own app makes it an ordinary JPEG.
+**The limit for what follows the picture is 4,260,096 bytes (about 4.26 MB)**, all of it together (a gain map, the video, any other data). It is the largest number the JXL format has room for, the same in every version of libjxl. A longer video, which is common, cannot be archived: the run says so for the file (`not supported`), exits 1, and the JPEG stays as it is, also with `--delete-source`. With `--on-imperfect complete` its original is sent into the JXL's folder.
 
 The file's content decides, not its name: a JPEG named `.png` is judged as a JPEG, and one that cannot be read is kept. JXL has a place for a gain map, but cjxl and djxl cannot write or apply one yet ([a JPEG with an HDR gain map](behavior_and_limitations.md#a-jpeg-with-an-hdr-gain-map-converted-lossy-to-jxl)). For phone photos, the lossless archive is the safe choice.
 

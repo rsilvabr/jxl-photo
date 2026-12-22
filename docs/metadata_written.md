@@ -24,8 +24,10 @@ GPS) and writes it whole, so every tag keeps its type, count and bytes, the
 tags ExifTool does not know included, and nothing is added (no invented
 `ColorSpace`, `ExifVersion` or `YCbCrPositioning`). Only the image's layout
 tags (strips, tiles, compression, sizes) and the tags carried as
-`jxlphoto-tifftag` tokens are left out of it. The maker note is copied by
-ExifTool, which moves it and corrects its offsets; a maker note ExifTool
+`jxlphoto-tifftag` tokens are left out of it. SilverFast's maker note and one
+that is plain text hold no offset and are part of the block, byte for byte.
+Any other maker note is copied by ExifTool, which moves it and corrects its
+offsets; a maker note ExifTool
 cannot copy cleanly goes in as the TIFF stores it, at its own place, or is
 left out when it cannot sit there (log lines `Maker note as stored`, `Not
 carried`). A tag the block cannot hold (a value over 1 MiB, a 64-bit or IFD
@@ -414,12 +416,13 @@ which has the details.
     gate keep the TIFF of such a master; keep the TIFF yourself before you
     strip a master this way. Versions before 2.31.1 read neither the box nor the mark (see
     [known issues](known_issues.md)).
-14. **`jxlphoto-leftout`.** One token per thing the conversion knew, before
-    it wrote the JXL, that the JXL does not hold: `picture:` for part of
+14. **`jxlphoto-leftout`.** One token per thing the conversion found the JXL
+    does not hold: `picture:` for part of
     the picture (`photoshop-layers`, `pages`, `subifd-images`,
     `subifd-unchecked`, `gain-map`, `motion-photo`, `data-after-picture`),
     `metadata:` for the rest (`tifftag-51169`, `photoshop-resources`,
-    `dng-private-data`, `com-comment`, an APP segment, a PNG chunk). The
+    `dng-private-data`, `com-comment`, an APP segment, a PNG chunk, a maker
+    note that could not be written with its offsets right). The
     source of such a JXL is never deleted by its conversion, and the JXL is
     on the run's list of imperfect outputs
     ([the list](guide_delete_safely.md#the-list-of-imperfect-outputs)); the

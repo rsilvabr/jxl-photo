@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1118.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1126.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-129 — SilverFast's maker note carried as bytes, and seven neighbours](#round-129--silverfasts-maker-note-carried-as-bytes-and-seven-neighbours-2026-12-22) | 2026-12-22 | v2.31.3-dev3 (not published) | #1118–#1125 (8) |
 | [Round-128 — a copy never replaces its master, and photos saved during a run](#round-128--a-copy-never-replaces-its-master-and-photos-saved-during-a-run-2026-12-22) | 2026-12-22 | v2.31.3-dev1, v2.31.3-dev2 (not published) | #1111–#1117 (7) |
 | [Round-setup — the setup's ExifTool download](#round-setup--the-setups-exiftool-download-2026-12-20) | 2026-12-20 | v2.31.2 | #1110 (1) |
 | [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published), v2.31.2 | #1104–#1109 (6) |
@@ -149,6 +150,26 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-129 — SilverFast's maker note carried as bytes, and seven neighbours (2026-12-22)
+
+Found by round 128's check on a scan film-metadata-injector had written a
+camera into (#1118, #1119), by the plan of its fix (#1120 to #1122), by round
+128 itself (#1123, #1124) and by the check of the documentation (#1125); all
+of them in published versions. Regression tests:
+`tests/test_crossfix_r129_plain_maker_note.py`, `..._neighbours.py`,
+`..._recompress_smaller.py`, `..._motion_photo.py`, `test_setup_tools.py`.
+
+| # | Severity | What was wrong | Fix |
+|---|---|---|---|
+| 1118 | medium | TIFF encoder: SilverFast's maker note (`LSI1`) in a TIFF whose Make is Canon, Nikon, Minolta, Sony or Hasselblad: ExifTool chooses how to read a note by the Make first, read a camera's directory ("Bad format (15) for MakerNotes entry 0") and would not copy it. Past 60 KiB in the file it was left out ("Not carried", the TIFF kept), in a BigTIFF under any Make; before that it was carried with a warning | `_maker_note_plain`: a note whose format holds no offset (`LSI1`, or text from end to end) goes into the EXIF block as it is, without ExifTool. The metadata check wants the same bytes |
+| 1119 | medium | TIFF decoder: the same note under such a Make failed the decode ("METADATA COPY FAILED") without `--exiftool-ignore-minor`: with it in the TIFF, ExifTool refuses every later write | `_patch_plain_notes`: the note goes into its page after ExifTool's last write, read back; ExifTool never sees it in the TIFF |
+| 1120 | medium | TIFF decoder: a later page's maker note whose offsets cannot be proven to follow it is left out with a warning, as documented; since round 124 the metadata check called that loss unexpected, so the group could not be decoded at all, flag or not | What `_note_exif_left_out` names is recorded by page and reported (`if_not_carried`); the same loss on a page it did not name stays the error |
+| 1121 | low | TIFF encoder: a maker note left out is found in the EXIF write, after the page's marks: its JXL had no `jxlphoto-leftout` mark (one page), or some pages had it | One more ExifTool command writes the mark, once, then the block goes last again |
+| 1122 | low | `--restamp-moved` and the adopt stamp failed on a master whose maker note ExifTool cannot read ("RESTAMP FAILED"; the master untouched), and ExifTool laid the EXIF out again on every other one with a note | The Exif box is taken out for the XMP edit and put back byte for byte, then compared |
+| 1123 | medium | Recompressor: an 8-bit or `--none` decode, or an 8-bit export, of a master that lives in its output folder, archived where the master had been, was recompressed over it, exit 0 (mode 3, or a mode that collapses folders with a delete) | `_holds_less_why`: the marks of the two JXLs (bits, origin, profile, integrity record). Refused, exit 1, whatever the flags |
+| 1124 | low | `jxl_photo.py setup`, and `setup --check`, asked `py` which Python it starts: on a PC with Python's install manager and no runtime of its own, that downloads and installs one | That one call forbids it (`PYTHON_MANAGER_AUTOMATIC_INSTALL=false`) |
+| 1125 | low | Transcoder: a JPEG with more than 4,260,096 bytes after its picture (a Motion Photo with a long video) cannot be a lossless archive, a limit of the JXL format. The run ended with an error and kept the JPEG, but listed it as an environment error, so `--on-imperfect complete` did not send it; the lossy route advised `--force-transcode`; the guides said the archive keeps "a Motion Photo's video" | Not supported, from the JPEG's own bytes; the four messages and the guides say the limit |
 
 ## Round-128 — a copy never replaces its master, and photos saved during a run (2026-12-22)
 

@@ -43,6 +43,42 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### SilverFast's maker note left out, or a scan that needs a flag to come back — before v2.31.3 (#1118, #1119)
+
+**What:** SilverFast writes a small maker note of its own into its scans.
+When a program has put the camera's name into such a TIFF
+(film-metadata-injector's `camera_make`, say), and that name is Canon, Nikon,
+Minolta, Sony or Hasselblad, ExifTool takes the note for that camera's. Then:
+- a note that sits past the first 60 KB of the TIFF (a large profile or XMP
+  before it is enough) did not reach the JXL. The run said so (`Not carried`) and kept the TIFF, with
+  `--delete-source` too, but the JXL itself has no mark of it;
+- one that sits before that is in the JXL whole, and only the decode failed:
+  `METADATA COPY FAILED`, no TIFF without `--exiftool-ignore-minor`.
+  v2.31.3 decodes the same JXL without the flag;
+- a note on a later page is in the JXL, but the pages could not be decoded at
+  all, whatever the name. v2.31.3 decodes them.
+
+The picture and everything else of the file are right in every case.
+**Which files:** scans archived after a camera's name was written into them.
+A scan as SilverFast saves it was never affected.
+**How to tell the JXLs without the note:** a JXL that has it makes ExifTool
+warn, so it is not listed; a scan that never had one is listed too (harmless).
+In `cmd`:
+
+```
+exiftool -r -ext jxl -if "$Software =~ /SilverFast/ and $Make =~ /^(Canon|Nikon|Minolta|Konica|Sony|Hasselblad)/i and not $Warning" -p "$Directory/$FileName" "D:\Photos"
+```
+
+In PowerShell:
+
+```
+exiftool -r -ext jxl -if '$Software =~ /SilverFast/ and $Make =~ /^(Canon|Nikon|Minolta|Konica|Sony|Hasselblad)/i and not $Warning' -p '$Directory/$FileName' 'D:\Photos'
+```
+
+**What to do:** the TIFFs are still there: encode those folders again with
+`--overwrite`; the new JXLs hold the note, and a deleting run then lets the
+TIFFs go. The other two kinds need nothing.
+
 ### A master replaced by a smaller copy made from it — before v2.31.3 (#1111, #1113)
 
 **What:** a TIFF decoded from a JXL with less than it holds (`--depth 8`,
@@ -51,9 +87,12 @@ original TIFF was, was taken by the next TIFF → JXL run for a newer version
 of the photo and encoded over that JXL, exit 0. A resized or converted JPEG or
 PNG export beside its JXL did the same in the transcoder. The JXL is then the
 smaller copy, and the picture it held is gone.
+The recompressor did it one step later (#1123): with the masters in its own
+output folder, a copy archived where the master had been was recompressed over
+it.
 **Which files:** masters in modes 0, 4 and 8, or in any folder where the copy
 took the original's place, when an encoding run followed the decode over the
-same folders.
+same folders. The first command below finds the recompressor's 8-bit ones too.
 **How to tell:** four commands, each lists candidates. As printed they are for
 `cmd`; in PowerShell they would answer "0 image files read" with no error, so
 use the four at the end.

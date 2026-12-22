@@ -1970,6 +1970,49 @@ def _lsi_xmp(path):
     return out
 
 
+def maker_note_checks(folder):
+    """Round 129 (#1118, #1119): a SilverFast scan with its maker note (LSI1)
+    that names a camera, as film-metadata-injector leaves it (Make and Model
+    in the raw TIFF, the note untouched): archived with a delete, decoded,
+    every EXIF tag as stored and every pixel back, without a word and without
+    --exiftool-ignore-minor."""
+    section("SilverFast's maker note under a camera's Make")
+    src = next((p for p in sorted(folder.glob("*konica400-4.tif"))), None)
+    if src is None:
+        print("(no *konica400-4.tif in TIFF_scans_varied/)")
+        return
+    sys.path.insert(0, str(REPO))
+    import jxl_photo_common as _c
+    e, keep = B / "mn", B / "mn_keep" / "scan [1].tif"
+    cp(src, keep)
+    _c._tiff_patch_page(str(keep), 0, set_tags={271: (2, 6, b"Canon\0"), 272: (2, 5, b"AE-1\0")})
+    t = e / "scan [1].tif"
+    cp(keep, t)
+    rc1, out1 = run("mn_archive", [ENC, e, "--mode", "8", "--distance", "0", "--effort", "1",
+                                   "--no-preflight", "--delete-source", "--delete-confirm-off"])
+    gone = not t.exists()
+    rc2, out2 = run("mn_decode", [DEC, e, "--mode", "8"])
+
+    def stored(path):
+        bo, dirs = _c._exif_dirs(str(path), 0)
+        return {(d, c): (v.type, v.count, _c._raw_canonical(v.type, v.value, bo))
+                for d, tags in dirs.items() for c, v in tags.items()
+                if not (d == "IFD0" and (c in _c._TIFF_STRUCTURAL_TAGS or c in (700, 34675)))
+                and c not in _c._VERIFY_EXIF_POINTERS}
+    same = pixels = note = False
+    if t.exists():
+        a, b = stored(keep), stored(t)
+        same, note = a == b, b.get(("ExifIFD", 37500), (0, 0, b""))[2][:5] == b"LSI1\0"
+        with tifffile.TiffFile(keep) as x, tifffile.TiffFile(t) as y:
+            pixels = np.array_equal(x.pages[0].asarray(), y.pages[0].asarray())
+    said = [w for w in ("Maker note as stored", "Not carried", "COPY FAILED", "UNCHECKED")
+            if w in out1 + out2]
+    check("a SilverFast scan that names a Canon: archived with a delete, decoded, every EXIF "
+          "tag, the maker note and the pixels back",
+          (rc1, rc2, gone, same, note, pixels, said) == (0, 0, True, True, True, True, []),
+          f"rc={rc1},{rc2} deleted={gone} tags={same} note={note} pixels={pixels} {said}")
+
+
 def silverfast_checks(folder):
     """<fixtures>/silverfast_xmp: original SilverFast scans (image, thumbnail,
     IR; SilverFast's own XMP namespace LSI/ and its private TIFF tags), the
@@ -3752,6 +3795,7 @@ def main():
                 ("TIFF16_varied", varied_checks, "varied-export"),
                 ("TIFF_scans_varied", scan_checks, "varied-scan"),
                 ("JPEG_varied", jpeg_checks, "varied-JPEG"),
+                ("TIFF_scans_varied", maker_note_checks, "maker-note"),
                 ("silverfast_xmp", silverfast_checks, "SilverFast-original"),
                 ("TIFF_tagless", tagless_checks, "tagless-camera-TIFF"),
                 ("TIFF_camera_thumb", camera_thumb_checks, "camera-thumbnail-TIFF"),

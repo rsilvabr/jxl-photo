@@ -56,8 +56,18 @@
   order, offsets relocated; types 13/16/17/18 and values over
   `_RAW_EXIF_TAG_MAX` go to `left_out` = `Not carried` + the delete keeps
   the TIFF, `_record_unarchived`), written with `-api NoMandatory=1
-  -Exif<=<tmp>/src.exif.bin` (`_exif_block_plan`, `_write_exif_block`). The
-  maker note is copied AFTER the block by ExifTool (SavePath
+  -Exif<=<tmp>/src.exif.bin` (`_exif_block_plan`, `_write_exif_block`). **A
+  plain maker note never goes through ExifTool** (round 129, #1118, #1119):
+  `_maker_note_plain` (common) is True for two kinds only, SilverFast's
+  (`LSI1\0`) and text from end to end, whose FORMAT holds no offset (a new
+  kind needs that proof, read byte by byte on real notes: the bytes of any
+  other may point into the file). It is in the block from the start, at any
+  place; the decoder writes it into its page after ExifTool's LAST write
+  (`_patch_plain_notes`, before `_maker_notes_landed`): ExifTool picks a
+  note's reader by the Make first, takes SilverFast's under Canon, Nikon,
+  Minolta, Sony or Hasselblad for a directory and refuses every write of a
+  TIFF or JXL that holds it. The metadata check wants its exact bytes. Any
+  other maker note is copied AFTER the block by ExifTool (SavePath
   `TIFF-IFD<n>-ExifIFD:MakerNotes`; a `%` path reads the SAME way through a
   hard link -- else a copy -- of the TIFF with a plain name in the page's
   temp folder, `_maker_note_source`: the checker's B-1, its MIE container
@@ -69,7 +79,8 @@
   the block stays a JPEG APP1's size), else anywhere only when
   `_maker_note_inner_pointers` proves no offset inside it depends on its
   place (its own TIFF header, Fuji's), else LEFT OUT (`Not carried`, the
-  TIFF held) -- never a note whose offsets point outside it. These EXIF
+  TIFF held; the `jxlphoto-leftout` mark goes in with one more command, then
+  the block last again, #1121) -- never a note whose offsets point outside it. These EXIF
   writes run LAST, after every other ExifTool write: once a JXL's EXIF holds
   a maker note ExifTool cannot parse, it refuses every later write
   ("[minor] Maker notes could not be parsed" -- dev18 made such a TIFF an
@@ -150,12 +161,12 @@
   `_OWN_KEYS`), or R6 takes it for the user's. A `--depth 8` decode saved again
   at 16 bits is judged by its mark where it names the JXL (`saved16`), else
   by its bits. The refusal is an error, exit
-  1 (one line at the function's end makes it a warning). **Known, not closed:**
-  the recompressor can still put a smaller copy over the master in its own
-  output folder (archive with a delete; decode or export back at 8 bits;
-  recompress in mode 3 with `--delete-source`, which moves the master to
-  `JXL_recompressed\`; encode the 8-bit copy, whose place is free; recompress
-  again with the delete: exit 0 each time). A source's identity
+  1 (one line at the function's end makes it a warning). The recompressor has
+  the same rule for its own output folder (#1123: `_holds_less_why`, judged by
+  the two JXLs' marks, in `_foreign_overwrite_refusals` and in `main()`'s
+  strict loop, only for a pair the run would write). Not told apart there: a
+  JPEG export archived in the place of a master made from a JPEG, and a JXL
+  made from an 8-bit `--none` TIFF of v2.31.2 or older. A source's identity
   (`_record_source_identity`) is taken in `_plan_one`, before its pages are
   read (#1116)
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts
@@ -196,7 +207,8 @@
   when the block lacks them (tifffile's 1/1), appends GPS, Interop and
   ExifIFD (a later page's maker note moved with its offsets,
   `_maker_note_moved`, else left out: WARNING `Not carried into the TIFF`,
-  `jxlphoto-reduced:exif`, the JXL kept), changes the pointer LAST, reads
+  `jxlphoto-reduced:exif`, the JXL kept; what is named there is reported, not
+  the group's error: `_unarchived_content_keys`, by page, #1120), changes the pointer LAST, reads
   everything back (`_verify_patched`: other pages untouched, even offsets,
   every value) and puts the file back on any failure (`_patch_undo`); a
   failed patch is METADATA COPY FAILED. Classic TIFF only, under
@@ -1223,8 +1235,10 @@ changes first.
   and edited-TIFF refusals, the derivative own-output check or any delete
   gate. The encoder's `--restamp-moved` and the adopt stamp rewrite a
   master only through `_rewrite_master_relation` (temp + reorder +
-  integrity + read-back + mtime kept + `_changed_since` + os.replace) and
-  write no History. Every in-place edit that swaps a worked-on copy over the
+  integrity + read-back + mtime kept + `_changed_since` + os.replace; the
+  Exif box of a master with a maker note is out of the file during ExifTool's
+  XMP edit and back byte for byte after it, `_drop_exif_boxes` /
+  `_put_boxes_back`, #1122) and write no History. Every in-place edit that swaps a worked-on copy over the
   original (that one, the thumbnail refresh, `--repair-jbrd`) checks
   `_changed_since` (parity-pinned) right before the swap (#559), like the
   in-place recompression checks `_source_changed_since_read`. **And every one
@@ -1951,7 +1965,10 @@ changes first.
   its XMP) and any data after the picture that no MPF index explains
   (`_jpeg_trailer_keep_reason`, #748; `_jpeg_main_eoi_end` finds where the
   main image ends) — complete JPEG images there are a camera's previews,
-  copies like an MPO's (`_tail_is_jpeg_previews`, the owner's call) —, and
+  copies like an MPO's (`_tail_is_jpeg_previews`, the owner's call) —, and a
+  lossless archive takes at most `_JBRD_TAIL_MAX` (4,260,096) bytes after the
+  picture, the format's own limit (#1125: class F on the lossless route, and
+  no message advises `--force-transcode` then), and
   `_copy_metadata` drops the GCamera Motion Photo XMP. `_jpeg_gain_map` reads the JPEG's APP1/APP2 segments
   itself (no exiftool run; the whole file only behind an MPF index) and
   raises OSError = "cannot tell" = keep. Whether the source IS a JPEG is

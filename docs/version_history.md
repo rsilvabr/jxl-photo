@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.3-dev3](#v2313-dev3) | 2026-12-22 | Development version, not published (tag only). SilverFast's maker note, and one that is plain text, is carried byte for byte whatever camera the scan names (#1118, #1119); what a decode leaves out never stops it (#1120); a note left out is marked in its JXL (#1121); a restamp leaves the EXIF as it is (#1122); the recompressor never replaces a master by a smaller copy of it (#1123); setup never installs a Python (#1124); a long Motion Photo is said as what it is (#1125) |
 | [v2.31.3-dev2](#v2313-dev2) | 2026-12-22 | Development version, not published (tag only). A `--depth 8` decode saved again at 16 bits is refused over its master too (#1111); the refusal says what the JXL holds, and names a TIFF the encoder does not convert as such |
 | [v2.31.3-dev1](#v2313-dev1) | 2026-12-22 | Development version, not published (tag only). A copy made from a JXL that holds less than it never replaces that JXL, in the encoder (#1111) and in the transcoder (#1113); a `--none` TIFF carries one mark (#1112); a photo saved again while the run reads it (#1114, #1116); an in-place replacement is on the disk before the original goes (#1115); the words of `--restamp-moved` (#1117) |
 | **[v2.31.2](#v2312)** | 2026-12-20 | Against v2.31.1: the same files from the same command lines; every photo that did not become a perfect JXL is named, with its reason (end of the run, `--summary-json`, the wizard's summary, `jxlphoto_not_perfect.txt`, a mark in the JXL); on request, its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`, TIFFs, in a run that deletes); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused; `--run-preset` exits 2 for a preset it refuses; a TIFF with layers and DNG private data converts again; the encode record names the distance cjxl really encoded at; everything in the 8 development versions (#1014–#1109) |
@@ -203,6 +204,35 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.3-dev3
+
+**Not published: a development version** (2026-12-22), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.3-dev3` in
+its `xmpMM:History`.
+
+- SilverFast's maker note (`LSI1`, 130 bytes of scan settings) and a maker
+  note that is plain text hold no offset, so they are carried as bytes: the
+  encoder puts them into the EXIF block itself (#1118), the decoder into the
+  TIFF after ExifTool's last write (#1119). In a scan that names a camera
+  (Canon, Nikon, Minolta...) ExifTool took the note for that camera's: it was
+  left out of the JXL or failed the decode. Every other maker note goes the
+  way it went.
+- The decoder: a tag it says it cannot carry into the TIFF (a later page's
+  maker note whose offsets cannot follow it) no longer makes the whole group
+  an error; the JXL is kept, as documented (#1120).
+- The encoder: a maker note left out is marked in the JXL (#1121).
+- `--restamp-moved` and the adopt stamp leave the EXIF of a master with a
+  maker note byte for byte as it is; they failed where ExifTool cannot read
+  the note (#1122).
+- The recompressor refuses a JXL that is a smaller copy of the master it
+  would replace (8 bits of a 16-bit picture, or without its profile) (#1123).
+- `jxl_photo.py setup`: its question to `py` never makes Python's install
+  manager install a Python (#1124).
+- The transcoder: a JPEG with more than 4,260,096 bytes after its picture (a
+  Motion Photo with a long video) is listed as not supported, so
+  `--on-imperfect complete` sends its original, and the lossy route no longer
+  advises a lossless one that cannot work (#1125). The guides say the limit.
 
 ## v2.31.3-dev2
 

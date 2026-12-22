@@ -31,6 +31,18 @@ differently:
   that file (exit 1); the next run archives the new version.
 - **A volume that cannot flush a file to the disk**: nothing is replaced in
   place there (exit 1, the original stays).
+- **The recompressor refuses a JXL that is a smaller copy of the master it
+  would replace** in its output folder (made from an 8-bit or `--none` decode,
+  or an 8-bit export of that master): exit 1, both files stay.
+- **Scans with SilverFast's maker note and a camera's name** archive whole and
+  silently, and decode without `--exiftool-ignore-minor`. A JXL this version
+  makes of one needs this version (or the flag) to become a TIFF again.
+  JXLs made earlier: [known issues](known_issues.md#silverfasts-maker-note-left-out-or-a-scan-that-needs-a-flag-to-come-back--before-v2313-1118-1119).
+- **A Motion Photo with more than 4.26 MB after its picture** is listed as
+  `unsupported`, not `environment`, by a lossless run, and
+  `--on-imperfect complete` now sends its original
+  ([phone photos](guide_jpeg_archive.md#phone-photos)). It was and is an
+  error, and the JPEG stays.
 
 ## v2.31.2 (from v2.31.1): what an existing command line does differently
 
