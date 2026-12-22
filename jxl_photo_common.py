@@ -9703,7 +9703,9 @@ def _read_source_markers_batch(g, outputs: list) -> dict:
     whole tokens] (round 115; _codesum_tokens_of reads it). In the same way,
     only for a file that carries the mark (round 128): 'depth' (the recorded
     BitsPerSample), 'icc' (True: its profile is recorded) and 'derived' (the
-    recipe of the derivative it is, or was made from).
+    recipe of the derivative it is, or was made from); round 129: 'origin'
+    (jxlphoto-origin) and 'png_depth' (the bit depth of the PNG it was made
+    from, its jxlphoto-pngchunks: such a JXL records no BitsPerSample).
 
     A file whose markers cannot be read comes back with both None, which the
     caller treats as "cannot prove anything": fail closed. It ALSO carries
@@ -9748,6 +9750,12 @@ def _read_source_markers_batch(g, outputs: list) -> dict:
                     info["icc"] = True
                 elif token.startswith(DERIVED_MARK_PREFIX):
                     info["derived"] = token[len(DERIVED_MARK_PREFIX):]
+                elif token.startswith(ORIGIN_PREFIX):
+                    info["origin"] = token[len(ORIGIN_PREFIX):]
+                elif token.startswith(PNGCHUNKS_PREFIX):
+                    _m = re.match(r"d(\d+)c", token[len(PNGCHUNKS_PREFIX):])
+                    if _m:
+                        info["png_depth"] = int(_m.group(1))
                 elif token.startswith(CODESUM_PREFIX):
                     # Round 115: the integrity record, for _codesum_problem
                     # (a key only a file that carries one has).

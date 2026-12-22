@@ -5532,6 +5532,41 @@ def _jbrd_overwrite_refusal(it) -> Optional[str]:
             "folder")
 
 
+def _holds_less_why(out_info, src_info):
+    """Round 129 (#1123): why a re-encode of the source JXL must not replace
+    the output, a JXL of the same photo: the source is a copy that holds less
+    (archived, recompressed into another folder, decoded or exported at 8
+    bits, that copy archived beside it, recompressed again). Judged by the
+    marks of the two (_read_source_markers_batch), nothing more is read. A
+    picture of its own records an origin of its own depth (a new 8-bit export:
+    tiff8, png8, jpeg); one made from a decode or an export of a JXL keeps the
+    first one's (tiff16, png16) or, after --none, has none, and then an
+    integrity record tells it from an old master. An output with no recorded
+    depth counts as 16 bits. None = go on."""
+    if out_info.get("derived"):
+        return None
+    origin = src_info.get("origin")
+    if origin is not None and not origin.endswith("16"):
+        return None
+    if origin is None and "codesum" not in src_info:
+        return None              # an old master, before jxlphoto-origin: as today
+    less = []
+    d_src = src_info.get("depth") or src_info.get("png_depth")
+    d_out = out_info.get("depth") or out_info.get("png_depth") or 16
+    if d_src is not None and d_src < d_out:
+        less.append(f"{d_src} bits per sample, {d_out} in the existing output")
+    if origin is None and out_info.get("icc") and not src_info.get("icc"):
+        less.append("no colour profile")
+    return ("; ".join(less)) or None
+
+
+def _smaller_copy_reason(less) -> str:
+    """The refusal of _holds_less_why's `less`."""
+    return (f"this JXL is a smaller copy of the existing output ({less}): it was made "
+            f"from a reduced decode or export of it, and replacing it would lose the "
+            f"master -- move one of the two to another folder")
+
+
 def _foreign_overwrite_refusals(items):
     """[(item, reason)] for every item this run is about to OVERWRITE onto an
     existing output whose provenance markers name a DIFFERENT origin.
@@ -5550,6 +5585,9 @@ def _foreign_overwrite_refusals(items):
     (X-A of the 2026-11-03 audit: the batch failed or stalled, so "cannot
     tell" — it may be another photo's archive); --no-overwrite-guard turns
     that refusal into a warning, like the marker one.
+
+    A source that is a smaller copy of the output it would replace is refused
+    too (_holds_less_why, #1123), whatever the flags.
     """
     targets = [it for it in items
                if not it["in_place"]
@@ -5585,6 +5623,10 @@ def _foreign_overwrite_refusals(items):
                     "exiftool batch failed or stalled, or its XMP could not be parsed), so nothing proves it is not "
                     "another photo's archive — re-run once exiftool reads the folder "
                     "again")))
+            continue
+        less = None if DERIVATIVE else _holds_less_why(out_info, src_info)
+        if less:
+            refused.append((it, _smaller_copy_reason(less)))
             continue
         if not _markers_match(out_info, src_info, PROVENANCE_CHECK):
             if not OVERWRITE_GUARD:
@@ -7581,10 +7623,14 @@ def main():
             for it in existing:
                 out_info = marker_info[str(it["final"])]
                 src_info = marker_info[str(it["src"])]
-                if _markers_match(out_info, src_info, PROVENANCE_CHECK):
+                less = (None if DERIVATIVE or _would_skip(it["src"], it["final"])
+                        else _holds_less_why(out_info, src_info))
+                if less is None and _markers_match(out_info, src_info, PROVENANCE_CHECK):
                     continue
                 refused.append(it)
-                if out_info.get("unread") or src_info.get("unread"):
+                if less:
+                    reason = _smaller_copy_reason(less)
+                elif out_info.get("unread") or src_info.get("unread"):
                     reason = ("the provenance markers could not be read (the exiftool "
                               "batch failed or stalled, or its XMP could not be parsed) — cannot prove the existing "
                               "output is this photo's archive; refusing to overwrite "
