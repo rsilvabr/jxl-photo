@@ -6,7 +6,7 @@ smaller copy take the master's place. One test per state of the round's table,
 end to end with REAL cjxl, djxl, ExifTool (and ImageMagick for a resize) in a
 hostile folder.
 
-The states of CHANGED fail against v2.31.2 (JXLPHOTO_SCRIPTS_UNDER_TEST)."""
+The states marked `changed` fail against v2.31.2 (JXLPHOTO_SCRIPTS_UNDER_TEST)."""
 import shutil
 
 import imagecodecs
@@ -72,10 +72,10 @@ def state(name, want, rc, changed=True):
 
 def _smaller_copy(fmt, recipe, *flags, auto=False):
     def f(c):
-        s, j = c.master()
+        # The master of a PNG, or of a JPEG: the export takes its very name.
+        s, j = c.master(name=f"{NAME}{'.png' if fmt == 'png' else '.jpg'}")
         b = j.read_bytes()
         c.export(c.d, fmt, *recipe)
-        s = j.with_suffix(".png" if fmt == "png" else ".jpg")
         assert s.exists(), c.log[-3000:]
         h.dated(s, 30)
         if auto:
@@ -90,8 +90,6 @@ def _smaller_copy(fmt, recipe, *flags, auto=False):
 for _f in ("png", "jpeg"):
     for _rn, _r in {"resized": RESIZED, "srgb": ["--to-srgb"]}.items():
         for _w in ("--sync", "--overwrite"):
-            if _rn == "srgb" and _f == "jpeg":
-                continue
             state(f"{_rn}_{_f}_convert{_w}", "kept", 1)(_smaller_copy(_f, _r, _w))
 
 
@@ -110,6 +108,9 @@ def _auto(flag):
 
 state("resized_png_auto--sync", "kept", 1)(_auto("--sync"))
 state("resized_png_auto--overwrite", "kept", 1)(_auto("--overwrite"))
+# The whole folder, its JXL beside the PNG: what a user gives auto mode.
+state("resized_png_auto_folder--sync", "kept", 1)(
+    _smaller_copy("png", RESIZED, "--sync", auto=True))
 
 
 @state("plain_8bit_png_mode2_delete", "kept", 1)

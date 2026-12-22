@@ -11,6 +11,27 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v2.31.3 (from v2.31.2): a copy made from a JXL is refused in its place
+
+Nothing to do for most libraries. What an existing command line may do
+differently:
+
+- **A TIFF, JPEG or PNG that is a smaller copy of the JXL it would replace is
+  refused** (exit 1; the JXL and the copy both stay), where it was converted
+  over it: a `--depth 8` or `--none` decode, or a resized export, left beside
+  the master. A scheduled sync says so at every run until the copy is moved,
+  renamed or deleted
+  ([what is refused, what goes through](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it)).
+  Whether an earlier version replaced one of your masters that way:
+  [known issues](known_issues.md#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113).
+- **The decoder's `--none` writes one mark** in the TIFF's XMP: that it is a
+  reduced copy, and of which JXL. The picture, the EXIF and the missing
+  profile are as before.
+- **A JPEG or PNG saved again while the transcoder encodes it** is an error of
+  that file (exit 1); the next run archives the new version.
+- **A volume that cannot flush a file to the disk**: nothing is replaced in
+  place there (exit 1, the original stays).
+
 ## v2.31.2 (from v2.31.1): what an existing command line does differently
 
 Nothing to do for most libraries. A command line, a preset or a manifest of

@@ -53,7 +53,7 @@ SCRIPT_OF = {b[0]: b[1] + ".py" for b in BACKENDS}
 SCRIPT_OF[WIZARD[0]] = WIZARD[1] + ".py"
 
 # Assigned in the settings block but not settings (plan, section 8.2).
-NOT_SETTINGS = {"GUARD_DOC_URL", "ERROR_SUFFIX", "MAGICK_AVAILABLE", "REDUCED_CODES"}
+NOT_SETTINGS = {"GUARD_DOC_URL", "COPY_DOC_URL", "ERROR_SUFFIX", "MAGICK_AVAILABLE", "REDUCED_CODES"}
 _MARKER_NAME = re.compile(r"_(PREFIX|FLAG|MARKER)$")
 _UPPER = re.compile(r"[A-Z][A-Z0-9_]*")
 # argparse's own option, in every parser.

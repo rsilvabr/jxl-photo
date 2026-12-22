@@ -9569,7 +9569,8 @@ def _master_holds_more(jxl_path, page, info, facts) -> list:
         m in bytes(p) for p in packets
         for m in (b"jxlphoto-tifftag:33723:", b"jxlphoto-tifftag:34377:",
                   _common.TAGBOX_PREFIX.encode("ascii")))
-    names = _common._user_xmp_of(packets, iptc)
+    # Without their prefix: "dc:Title" in the list of errors reads as a path.
+    names = [n.split(":", 1)[-1] for n in _common._user_xmp_of(packets, iptc)]
     if names:
         more.append("XMP (" + ", ".join(names[:5]) + (", ..." if len(names) > 5 else "") + ")")
     return more

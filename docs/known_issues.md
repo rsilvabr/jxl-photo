@@ -5,8 +5,9 @@ stopped a run, refused a file or printed something wrong. For each one: which
 versions wrote such files, how to tell, and what to do. Everything else that
 was fixed is in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md).
 
-Only four of these could cost the pixels of a master made from a TIFF, and
-each took an unusual setup (`--provenance adopt` over archives older than
+Only six of these could cost the pixels of a master, and most took an
+unusual setup (a reduced copy left beside its master, then an ordinary run,
+#1111 for a TIFF, #1113 for a JPEG or PNG; `--provenance adopt` over archives older than
 v2.0.0, #732, or over a JPEG archive named like the TIFF's output, #799; a
 16-bit PNG export retouched in place, then a deleting export run with
 `--delete-skipped`, #747; a reduced decode to TIFF, then a deleting decode
@@ -41,6 +42,48 @@ the original JPEG byte for byte, so the toolkit never writes into it) and a
 verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
+
+### A master replaced by a smaller copy made from it — before v2.31.3 (#1111, #1113)
+
+**What:** a TIFF decoded from a JXL with less than it holds (`--depth 8`,
+`--none`, `--matrix`, `--basic` with another profile) and left where the
+original TIFF was, was taken by the next TIFF → JXL run for a newer version
+of the photo and encoded over that JXL, exit 0. A resized or converted JPEG or
+PNG export beside its JXL did the same in the transcoder. The JXL is then the
+smaller copy, and the picture it held is gone.
+**Which files:** masters in modes 0, 4 and 8, or in any folder where the copy
+took the original's place, when an encoding run followed the decode over the
+same folders.
+**How to tell** (in `cmd`; each command lists candidates):
+
+An 8-bit master of a 16-bit picture:
+
+```
+exiftool -r -ext jxl -if "$Relation =~ /jxlphoto-depth:8\b/ and $Relation =~ /jxlphoto-origin:(tiff16|png16)/ and $Relation !~ /jxlphoto-(thumb|derived)/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+A JXL made from an export of a JXL:
+
+```
+exiftool -r -ext jxl -if "$HistoryParameters =~ /from image\/jxl to image\/(png|jpeg)/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+Every master made from a decoded TIFF, good retouches included, to look
+through for a `--basic` or `--matrix` decode:
+
+```
+exiftool -r -ext jxl -if "$HistoryParameters =~ /jxl_tiff_decoder/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+One replaced by a `--none` decode has no sign of its own: it is among the
+masters without a recorded profile, beside scans that never had one:
+
+```
+exiftool -r -ext jxl -if "$HistoryParameters =~ /jxl_tiff_encoder/ and $Relation !~ /jxlphoto-iccprofile/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+**What to do:** restore the master from a backup, or encode the original TIFF
+again if it still exists; the smaller JXL holds nothing more to recover.
 
 ### An encode record that names a distance cjxl could not encode — before v2.31.2 (#1018)
 

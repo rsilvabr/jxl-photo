@@ -239,7 +239,8 @@ def bare_scan_whose_jxl_got_a_title(c):
     h.tag(t, "-DateTimeOriginal=1998:05:01 10:00:00")
     h.dated(t, 30)
     c.enc("--sync")
-    assert "the JXL holds XMP (dc:Subject, dc:Title)" in c.log, c.log[-3000:]
+    assert "the JXL holds XMP (Subject, Title)" in c.log, c.log[-3000:]
+    assert "the JXL holds XMP (Subject, Title)" in h.summary(c.log)["failures"][0]["reason"]
     assert "a TIFF that never got what the JXL has" in c.log
     return j, b
 
@@ -486,6 +487,32 @@ def mode4_with_a_delete(c):
     return j, b
 
 
+def _adopt(*opt):
+    """The strict guard with --provenance adopt, over a master without a
+    record: the smaller copy is neither compared nor stamped into it."""
+    def f(c):
+        t = _tif(c.d / "a" / f"{NAME}.tif")
+        o = c.d / "o"
+        c.enc(d=c.d / "a", mode="2", out=[o])
+        j = o / f"{NAME}.jxl"
+        t.unlink()
+        c.dec(*opt, d=o, mode="0", out=[c.d / "a"])
+        h.tag(j, *[f"-XMP-dc:Relation-={r}" for r in h.relation(j)
+                   if r.startswith(("jxlphoto-src:", "jxlphoto-srcsum:"))])
+        h.dated(j, -500)
+        b = j.read_bytes()
+        h.dated(t, 30)
+        c.enc("--sync", "--delete-source", "--provenance", "adopt", d=c.d / "a", mode="2",
+              out=[o])
+        assert t.exists()
+        return j, b
+    return f
+
+
+STATES["adopt_depth8"] = (_adopt("--depth", "8"), "kept", 1)
+STATES["adopt_none"] = (_adopt("--none"), "kept", 1)
+
+
 @state("kept", 1)
 def two_pages_one_newer(c):
     t = c.d / f"{NAME}.tif"
@@ -689,7 +716,7 @@ def test_a_bare_tiff_is_decoded_only_when_its_jxl_holds_more(tmp_path, monkeypat
     assert why() is None and not asked
     h.tag(j, "-XMP-dc:Title=Beach")
     got = why()
-    assert asked and "could not be compared (could not verify" in got and "dc:Title" in got
+    assert asked and "could not be compared (could not verify" in got and "(Title)" in got
 
 
 # --- the rule function alone, every code ---

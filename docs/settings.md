@@ -167,7 +167,7 @@ How the ICC profile travels and how a decode or a copy converts colour.
 | `CLEANUP_XMP_ICC_MARKER` | `--no-icc-cleanup` | D | `True` | Remove the ICC copy from the TIFF's XMP after the profile is restored (`--no-icc-cleanup` keeps it) | overlay | [decoder settings](README_jxl_tiff_decoder.md#settings) |
 | `USE_MATRIX_MODE` | `--matrix` | D | `False` | Decode with the Matrix mode (linear decode plus LittleCMS) | script | [decoder options](README_jxl_tiff_decoder.md#options) |
 | `FORCE_BASIC_MODE` | `--basic` | D | `False` | Decode with the Basic mode (the ICC profile from the JXL itself) | script | [decoder options](README_jxl_tiff_decoder.md#options) |
-| `FORCE_NONE_MODE` | `--none` | D | `False` | Decode with the None mode (no ICC handling) | script | [decoder options](README_jxl_tiff_decoder.md#options) |
+| `FORCE_NONE_MODE` | `--none` | D | `False` | Decode with the None mode (no ICC handling; EXIF only, and one mark that the TIFF is a reduced copy) | script | [decoder options](README_jxl_tiff_decoder.md#options) |
 | — | `--target-icc` | D | — | Convert the TIFF to another profile: a file path or `sRGB` | flag | [decoder options](README_jxl_tiff_decoder.md#options) |
 | — | `--icc-profile` | T | — | Convert a JPEG or PNG made from a JXL to a profile (`sRGB`, `AdobeRGB` or a file); needs ImageMagick | flag | [colour conversion](guide_copies.md#colour-conversion) |
 | — | `--to-srgb` | T | off | Shortcut for `--icc-profile sRGB` | flag | [colour conversion](guide_copies.md#colour-conversion) |

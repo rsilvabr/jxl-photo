@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1111.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1118.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-128 — a copy never replaces its master, and photos saved during a run](#round-128--a-copy-never-replaces-its-master-and-photos-saved-during-a-run-2026-12-22) | 2026-12-22 | v2.31.3-dev1 (not published) | #1111–#1117 (7) |
 | [Round-setup — the setup's ExifTool download](#round-setup--the-setups-exiftool-download-2026-12-20) | 2026-12-20 | v2.31.2 | #1110 (1) |
 | [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published), v2.31.2 | #1104–#1109 (6) |
 | [Round-M2 — the minors of round M1, and the wizard asks copy or move](#round-m2--the-minors-of-round-m1-and-the-wizard-asks-copy-or-move-2026-12-19) | 2026-12-19 | v2.31.2-dev7 (not published), v2.31.2 | #1100–#1103 (4) |
@@ -148,6 +149,24 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-128 — a copy never replaces its master, and photos saved during a run (2026-12-22)
+
+Found by the review of the whole v2.31.2 set (Opus) and by the plan of its
+fixes; all of them in published versions. Regression tests:
+`tests/test_crossfix_r128_master_not_replaced.py`, `..._export_over_master.py`,
+`..._changed_during_run.py`, `..._flush_in_place.py` (real codecs and
+ExifTool, in a hostile folder; one test per state).
+
+| # | Severity | What was wrong | Fix |
+|---|---|---|---|
+| 1111 | high | TIFF encoder: a reduced decode (`--depth 8`, `--none`, `--basic` or `--matrix` with another profile, a lost maker note) left beside its master was encoded over it by the next run, exit 0, in every mode where the decode lands on the original's path, `--delete-source` included: the 16-bit picture was gone. The decoder's gate knew such a TIFF is no proof (#801), the encoder did not | `_refuse_decodes_over_master`, right before the guards: the TIFF's marks and bits (`_tiff_marks`, headers), the JXL's record, and for a TIFF with neither XMP nor a profile, whose JXL holds more, the picture. Refused whatever the flags, dry run too: exit 1, both files stay |
+| 1112 | medium | JXL → TIFF: a `--none` TIFF carried nothing that said it holds less than its JXL, so no later run could tell | One mark in the XMP of its first page, `jxlphoto-reduced:none:<path id>:<content id>`, written with the pixels and read back |
+| 1113 | high | Transcoder: #804's rule (an export never comes back over its JXL) held for a plain export in one place only: a resized or colour-converted export, auto mode, a deleting run in a mode that collapses folders and a renamed folder with the guard off replaced the master | `_export_over_master_why`, one rule asked by both filters |
+| 1114 | medium | Transcoder: a JPEG or PNG saved again while cjxl read it was archived in its old version with a newer date, exit 0, and every later sync called it up to date | The source is compared with what the encode began to read, before the checksum lines and before the swap: the file's error, no JXL |
+| 1115 | low | In-place rewrites (the recompressor's replace and group swap, the thumbnail refresh, the restamp and adopt stamp, `--repair-jbrd` and its layout repair) put the new file in the place of the only copy while it could still be in the cache only: a power cut in that second could cost it | `_flush_to_disk` before each replace; in a group, every page before the first one. A flush that fails keeps the original |
+| 1116 | low | TIFF encoder: a TIFF saved again between the page analysis and its conversion, now with SubIFD images, was deleted: its identity was recorded when the conversion started. One that gained a page or layers was kept, with "a bug of the toolkit: please report it" | The identity is recorded before its pages are read; the error names the re-save |
+| 1117 | low | `--restamp-moved` advised to delete by hand the JXL whose TIFF does not match it; for a TIFF decoded from that JXL, that is the master | Such a TIFF is listed apart ("the JXL is the master: keep it"); for the others: move the old JXL away, delete it once the new one is made |
 
 ## Round-setup — the setup's ExifTool download (2026-12-20)
 

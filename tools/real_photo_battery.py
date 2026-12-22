@@ -921,6 +921,46 @@ def overwrite_guard_checks(A1, A2):
           rc == 0 and "REFUSING" not in out, f"rc={rc}")
 
 
+def copy_over_master_checks(A1):
+    section("A copy made from a JXL never replaces it")
+    import numpy as np
+    import tifffile
+    g = B / "copy" / "2024-05 Viagem"
+    t, j = g / "a [1].tif", g / "a [1].jxl"
+    FAST8 = ["--mode", "8", "--distance", "0", "--effort", "1", "--no-preflight"]
+    cp(A1, t)
+    touch(t, -9999)
+    rc, _ = run("copy_archive", [ENC, g] + FAST8 + ["--delete-source", "--delete-confirm-off"])
+    ok = rc == 0 and j.exists() and not t.exists()
+    master, seen = md5(j), []
+    # Round 128 (#1111): the smaller copy beside its master, then a plain sync.
+    for name, flags in (("depth8", ["--depth", "8"]), ("none", ["--none"])):
+        rc1, _ = run(f"copy_{name}_decode", [DEC, g, "--mode", "8"] + flags)
+        touch(t, 30)
+        rc2, out = run(f"copy_{name}_sync", [ENC, g] + FAST8 + ["--sync"])
+        seen.append((name, rc1, rc2, md5(j) == master, t.exists()))
+        ok = (ok and (rc1, rc2) == (0, 1) and md5(j) == master and t.exists()
+              and "a reduced copy of the JXL it would replace" in out)
+        t.unlink()
+    # The honest side: a full decode, retouched in a program that keeps the
+    # XMP and the profile, goes back over it.
+    rc1, _ = run("copy_full_decode", [DEC, g, "--mode", "8"])
+    with tifffile.TiffFile(t) as tf:
+        page = tf.pages[0]
+        a, icc, xmp = page.asarray(), bytes(page.tags[34675].value), bytes(page.tags[700].value)
+    a = a.copy()
+    a[:200] //= 2
+    tifffile.imwrite(t, a.astype(np.uint16), photometric="rgb", iccprofile=icc, metadata=None,
+                     software="", extratags=[(700, 1, len(xmp), xmp, True)])
+    touch(t, 30)
+    rc2, out = run("copy_retouched_sync", [ENC, g] + FAST8 + ["--sync"])
+    seen.append(("retouched", rc1, rc2, md5(j) == master, t.exists()))
+    check("--depth 8 and --none decodes beside their master: refused (exit 1), the master "
+          "unchanged; a 16-bit decode retouched replaces it",
+          ok and (rc1, rc2) == (0, 0) and md5(j) != master and "REFUSING" not in out,
+          f"(name, decode, sync, master the same, TIFF there): {seen}")
+
+
 def memory_cap_checks(A1, pool_jxl):
     section("Worker memory cap")
     with tifffile.TiffFile(A1) as _t:
@@ -3697,6 +3737,7 @@ def main():
             print("\n(no multi-page scan in raw_scan/: multi-page and in-place checks skipped)")
         plan += [(recompressor_foreign_check, (A1, A3, pool_jxl), "par"),
                  (overwrite_guard_checks, (A1, A2), "par"),
+                 (copy_over_master_checks, (A1,), "par"),
                  (memory_cap_checks, (A1, pool_jxl), "alone"),
                  (derivative_rederive_checks, (A1, pool_jxl), "par"),
                  (fast_colour_checks, (A1, A2, A3, pool_jxl, args.fixtures), "par"),

@@ -339,11 +339,15 @@ which has the details.
     stored as a lossy ICC blob: the colours are an approximation),
     `target-icc` (converted to another profile), `exif` (a later page's
     EXIF tag, its maker note, could not come back: said per file as
-    `Not carried into the TIFF`). The TIFF keeps its
+    `Not carried into the TIFF`), `none` (`--none`). The TIFF keeps its
     `src`/`srcsum` (it is still the decoder's output), but a later
-    `--delete-skipped` never deletes the JXL on its strength. Reveals nothing
+    `--delete-skipped` never deletes the JXL on its strength, and the encoder
+    never writes the TIFF over that JXL. Reveals nothing
     beyond the option used. Replaced by the next decode; the encoder never
     carries it into a master made from that TIFF.
+    A `--none` TIFF has no `src`/`srcsum`: its one mark holds both ids,
+    `jxlphoto-reduced:none:<src>:<srcsum>`, those of the JXL it was decoded
+    from, and it is the only XMP in the file.
 11. **`jxlphoto-codesum`.** The first 32 hex digits of a SHA-256 of the JXL's
     codestream: the whole file when it has no container, else its `jxlc` box
     or its `jxlp` boxes joined (without their index). Metadata and the order
@@ -559,8 +563,8 @@ master had, its EXIF in the master's byte order, except:
 All of the cases above gain no `xmpMM:History` entry either, for the same
 reason: the jbrd container and the bit-exact JPEG come back byte for byte, a
 verbatim copy's bytes are the source's, and `--strip` writes no XMP. The
-decoder's ICC strategy `none` (`--none`) writes no XMP to the TIFF, so no
-History entry there too.
+decoder's ICC strategy `none` (`--none`) writes no XMP to the TIFF but the
+mark that it is a reduced copy (note 10), so no History entry there too.
 
 ## What these fields reveal
 

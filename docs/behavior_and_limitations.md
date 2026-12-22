@@ -107,6 +107,23 @@ The encoder's default mode 0 leaves `photo.tif` and `photo.jxl` side by side, an
 
 The same goes for a decode you **edited** after decoding it (Photoshop keeps the marker): each decode records its pixels, and one whose pixels changed is refused like a master ([a decode you edited](README_jxl_tiff_decoder.md#a-decode-you-edited-afterwards-is-not-decoded-over)). The JPEG and PNG files the transcoder exports from a JXL follow the same rule: an export edited afterwards is refused by `--sync` and by a changed recipe, and `--overwrite` replaces it with a warning ([an export you edited](README_jxl_jpeg_transcoder.md#an-export-you-edited-is-not-written-over)).
 
+### A copy made from a JXL never replaces it
+
+A TIFF, JPEG or PNG made from a JXL often holds less than it: 8 bits, another profile or none, a smaller size, a maker note that did not fit. When such a copy sits where the original was, the next TIFF → JXL or JPEG/PNG → JXL run would encode it over that JXL, and the smaller copy would be the only one left. That is refused: the JXL stays, the copy stays, the other files are converted, and the run ends with exit code 1. `--overwrite`, `--sync`, `--no-overwrite-guard`, `--provenance` and a delete do not change it, and a dry run says it too.
+
+- **TIFFs (encoder):** a decode with `--depth 8`, `--none`, `--matrix` or `--basic` with another profile than the master's, one whose colours are an approximation, one that lost a maker note, also after you edited it; a decode another program turned into 8 bits; the decode of a float or deeper-than-16-bit JXL of another program; and a TIFF with no profile and no XMP whose picture is the JXL's while the JXL holds more (a `--none` decode of v2.31.2 or older, or a TIFF that never got the title or the profile the JXL has; the message says what the JXL holds).
+- **JPEGs and PNGs (transcoder):** a plain export never replaces the JXL it names, and a resized, sharpened or colour-converted one never replaces a master.
+
+**What to do with a refused file:**
+
+- You only needed the copy for another program: delete it, or keep it in another folder.
+- You edited it and want the edit archived: rename it, and it gets a JXL of its own that follows its later edits; or decode again at full quality and edit that one.
+- You really want it in the master's place: move that JXL to another folder first.
+
+**What goes through as before:** a full decode you retouched, resized or cropped; a new export, at any depth; an original put back from a backup; a scan without a profile whose EXIF you corrected; a reduced copy worked on in a folder of its own, with its own JXL. An unedited full decode beside a **lossy** master is encoded over it by the next sync, in every mode: one more lossy generation, so keep such decodes in another folder.
+
+A program that saves the copy without its XMP removes the marks. It is then recognised only when it has no profile either and its picture is unchanged.
+
 ### Renamed folders and the overwrite guard
 
 Every output records the full path of the file that made it (`jxlphoto-src`) and a hash of its bytes (`jxlphoto-srcsum`). Before overwriting an existing output, every run checks that record: one made from another path is refused. That protects the only copy of a photo when an earlier run deleted its source and a different photo with the same name now lands on the same output.
@@ -117,20 +134,20 @@ A renamed or moved folder changes the path. Renaming alone breaks nothing: the n
 
 - **You sync, and you rename or move folders anywhere on the path to the photo** (an event folder, a year folder, a drive letter), and you never delete sources with the toolkit: turn the guard off. Command line `--no-overwrite-guard`, `OVERWRITE_GUARD = False` at the top of the script (default: `True`), or "Overwrite guard: off" in the wizard (saved in the preset). Each overwrite it would have refused is logged.
 - **You keep your folder names stable** (typical with Lightroom, whose catalog tracks folders by path): keep the default.
-- **You keep the guard on but renamed a folder:** before re-editing any photo in it, run the encoder once with `--restamp-moved` on that folder (menu 5 of `jxl_photo.py`: dry run first). It rewrites the path record of every master whose TIFF is unchanged, in seconds, without re-encoding (file dates kept, so derivative runs do not redo them). Masters whose TIFF was already edited are listed: delete those old JXLs by hand (the TIFF is kept) and sync again.
+- **You keep the guard on but renamed a folder:** before re-editing any photo in it, run the encoder once with `--restamp-moved` on that folder (menu 5 of `jxl_photo.py`: dry run first). It rewrites the path record of every master whose TIFF is unchanged, in seconds, without re-encoding (file dates kept, so derivative runs do not redo them). Masters whose TIFF was already edited are listed: move those old JXLs to another folder and sync again, and delete them only once the new ones are made. A JXL whose TIFF was decoded from a JXL is listed apart: that JXL is the master, keep it.
 - **A scheduled sync can do this on every run:** `--restamp-then-sync` restamps the unchanged masters first and then syncs in the same pass (opt-in; it reads the record of every existing master, and it is refused with any deletion).
 
 **Never with deletion:** `--no-overwrite-guard` together with `--delete-source` is refused (exit 2).
 
 **When the record cannot be read** (ExifTool's planning read failed or stalled, a very busy disk or a file locked by another program; or the file's XMP packet is damaged and ExifTool cannot parse it): the existing output is refused too, with "its provenance markers could not be read", in every script. Re-run once the disk is quiet. With the guard off it is overwritten with a warning, like a record naming another path. "Cannot tell" is never taken for "no record".
 
-**Still protected with the guard off:** a lossless JPEG archive (`jbrd`) of a different JPEG, an original TIFF master or an edited decode, and a file a derivative run did not write.
+**Still protected with the guard off:** a lossless JPEG archive (`jbrd`) of a different JPEG, an original TIFF master or an edited decode, a file a derivative run did not write, and a JXL that [a copy made from it](#a-copy-made-from-a-jxl-never-replaces-it) would replace.
 
 **A lossy JXL to JPEG/PNG run with `--sync`** refuses to replace a JPEG or PNG that carries no `jxlphoto-src` marker: every JPEG or PNG this decode writes carries one, so a marker-less file is not a file the tool converted (typically the camera's own JPEG beside the master). `--overwrite` replaces it; `--no-overwrite-guard` does not lift the refusal.
 
 **Two runs writing one folder at once:** each output is replaced only if it is still what the run found when it planned; a file another run wrote there meanwhile is left alone, this run's source is kept and the run ends with exit code 1 (encoder, JPEG transcoder, recompressor).
 
-**Before deleting a source, every script flushes the output to the disk.** An output it cannot flush keeps its source with a `KEEP` line, a read-only file included (an archive you protected, under `--delete-skipped`).
+**Before deleting a source, every script flushes the output to the disk.** An output it cannot flush keeps its source with a `KEEP` line, a read-only file included (an archive you protected, under `--delete-skipped`). A file rewritten in place (the recompressor, the thumbnail refresh, the restamp, `--repair-jbrd`) is flushed before it replaces the original; on a volume that cannot flush, nothing is replaced in place.
 
 ## What a JXL cannot hold
 
@@ -181,7 +198,7 @@ A decode to TIFF (16-bit integers, first frame) or to a 16-bit PNG is not a full
 
 ### A reduced decode never deletes its master, in a later run either
 
-A TIFF decoded at `--depth 8` from a 16-bit master, through `--matrix` (with or without `--target-icc`), with `--basic` attaching another profile than the master's, converted from a lossy ICC blob of a scanner profile (an approximation), or with a later page's maker note left out (`Not carried into the TIFF`), is not a copy of the master. The run that writes it keeps the JXL, and the TIFF says so (`jxlphoto-reduced:<what>` in its XMP), so a later `--delete-source --delete-skipped` keeps the JXL too (`KEPT ... is a reduced decode`). TIFFs written by v2.31.0 or older are recognised by their content: a page shallower than the JXL's recorded depth, a scanner profile over a lossy ICC blob, an embedded profile other than the one the JXL carries (or none). Decode again without the option, with `--overwrite`, to delete the JXL.
+A TIFF decoded at `--depth 8` from a 16-bit master, through `--matrix` (with or without `--target-icc`), with `--basic` attaching another profile than the master's, converted from a lossy ICC blob of a scanner profile (an approximation), or with a later page's maker note left out (`Not carried into the TIFF`), is not a copy of the master. The run that writes it keeps the JXL, and the TIFF says so (`jxlphoto-reduced:<what>` in its XMP), so a later `--delete-source --delete-skipped` keeps the JXL too (`KEPT ... is a reduced decode`). TIFFs written by v2.31.0 or older are recognised by their content: a page shallower than the JXL's recorded depth, a scanner profile over a lossy ICC blob, an embedded profile other than the one the JXL carries (or none). Decode again without the option, with `--overwrite`, to delete the JXL. Nor does the encoder ever write such a TIFF over its master: [a copy made from a JXL never replaces it](#a-copy-made-from-a-jxl-never-replaces-it).
 
 ### A JXL → 16-bit PNG keeps a page of a multi-page TIFF and a scan with infrared
 
@@ -201,7 +218,7 @@ If the finished output cannot be moved from the staging folder to its destinatio
 
 ### A file changed during a run is never deleted or written over on an older judgement
 
-A delete gate judges a source and its output, and acts later: after the whole run, on a big batch. Right before it deletes, every gate asks again whether the file it judged is still that file. A source re-exported or saved over meanwhile, or an output saved over (a TIFF cropped in an editor), keeps the source (`KEEP` / `KEPT`). The transcoder refuses to replace a JPEG's archive when that JPEG changed after the run planned it (the next run judges the new version), and `--provenance adopt` does not stamp a TIFF that changed after it was compared.
+A delete gate judges a source and its output, and acts later: after the whole run, on a big batch. Right before it deletes, every gate asks again whether the file it judged is still that file. A source re-exported or saved over meanwhile, or an output saved over (a TIFF cropped in an editor), keeps the source (`KEEP` / `KEPT`). The transcoder refuses to replace a JPEG's archive when that JPEG changed after the run planned it (the next run judges the new version), a photo saved again while it is being encoded is an error of that file, with no JXL, and the next run archives the new version, and `--provenance adopt` does not stamp a TIFF that changed after it was compared.
 
 ## Windows, paths and Python
 

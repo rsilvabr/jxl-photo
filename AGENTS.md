@@ -137,7 +137,20 @@
   metadata" conflicts with Delete originals, and `_metadata_gate_why` keeps
   a TIFF under it). `_note_unarchivable_content` records EVERY finding of
   every page (round 125, m2): one finding only made a second loss the
-  file's error
+  file's error. **A TIFF that is a reduced copy of the JXL it would replace is
+  never encoded over it** (round 128, #1111: `_refuse_decodes_over_master`,
+  right before `_guard_existing_outputs`, for every mode, flag and dry run;
+  the rules R1-R6 in `_decode_over_master_why`): judged from the TIFF's
+  headers (`_tiff_marks`: marks, bits, profile) and the JXLs' marks; only a
+  TIFF with neither XMP nor a profile whose JXL HOLDS MORE
+  (`_master_holds_more`, asked first: a bare scan whose EXIF was corrected
+  goes through, never decoded for it) is compared by its picture (R6, the
+  `--none` decodes of v2.31.2 and older). A new mark or a new XMP property the
+  encoder writes into a master must be known to `_user_xmp_of` (common,
+  `_OWN_KEYS`), or R6 takes it for the user's. The refusal is an error, exit
+  1 (one line at the function's end makes it a warning). A source's identity
+  (`_record_source_identity`) is taken in `_plan_one`, before its pages are
+  read (#1116)
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts
   `--exclude-folders` (same semantics as the encoder's). Smart sync never
   overwrites a TIFF that lacks its own `jxlphoto-src` marker (an original
@@ -151,6 +164,10 @@
   `_mark_reduced`, `copy_metadata(reduced=)`), and `--delete-skipped` keeps
   the JXL behind such a TIFF — also one written before the token, by its
   depth, A2B profile or embedded profile (`_skipped_tiff_reduced`, #801).
+  A `--none` TIFF carries ONE mark, `jxlphoto-reduced:none:<src>:<srcsum>`
+  (`_none_mark_packet`, round 128, #1112: written with the pixels, read back
+  by `_none_mark_there`), never `jxlphoto-src`: with that it would be this
+  decoder's own output, and it has no pixel record to see an edit by.
   An existing TIFF is judged when
   its group's decode starts; the fresh decode replaces it (locally or out of
   staging) only if it is still the file judged (`_output_changed_since_judged`,
@@ -217,8 +234,13 @@
   by its checksum line, a box that cannot be read refused), the lossless
   route never writes over a `.jxl` without a jbrd box, and the convert route
   replaces a `.jxl` without `jxlphoto-src` only with `--overwrite` typed and
-  never when the source's own `jxlphoto-src` names it (`lossless_route=`,
-  `_image_xmp_mentions`, #804); the encode delete gate proves bit-exact
+  never when the source is an export made from a JXL (`lossless_route=`,
+  `_export_over_master_why`, #804, #1113: one rule, asked by
+  `_foreign_overwrite_filter` AND by the strict part of
+  `_provenance_filter_inner`; a derivative replaces only a JXL with its own
+  whole `jxlphoto-derived` label); both routes refuse a source saved again
+  since they began to read it (`_refuse_if_changed_while_encoded`, #1114:
+  before the checksum lines and before the swap); the encode delete gate proves bit-exact
   recovery with a real reconstruction before unlinking a JPEG; the lossless
   encode accepts only a JXL WITH a jbrd box — without one it is an error for
   the file (#654: cjxl reads by content, and a PNG named `.jpg` came out as a
@@ -983,7 +1005,9 @@ changes first.
     passes when the verifier stops seeing. Never remove a mark because the
     count changed for another reason.
   - **Known blind spots at 2.31.1-dev24** (after round 124; remove
-    each here when closed): not compared at all: IFD1, SubIFDs (330), a
+    each here when closed): not compared at all: IFD1, SubIFDs (330; the
+    encoder's page analysis is the ONLY thing that covers SubIFD images, so a
+    TIFF must be the file that analysis read, #1116), a
     JXL's other boxes (`jumb`, `uuid`, `jhgm`), and whether an export's IPTC
     fields really reached its XMP; a maker note ExifTool REBUILT (another
     size) is judged by ExifTool's reading of both: its unknown tags and
@@ -1196,7 +1220,13 @@ changes first.
   write no History. Every in-place edit that swaps a worked-on copy over the
   original (that one, the thumbnail refresh, `--repair-jbrd`) checks
   `_changed_since` (parity-pinned) right before the swap (#559), like the
-  in-place recompression checks `_source_changed_since_read`.
+  in-place recompression checks `_source_changed_since_read`. **And every one
+  of them flushes the new file first** (`_flush_to_disk`, round 128, #1115; a
+  new in-place rewrite joins `_IN_PLACE` of
+  `tests/test_crossfix_r128_flush_in_place.py`): what replaces the only copy
+  is on the disk, not in the cache; a flush that fails keeps the original;
+  a group flushes every page before its first swap; the repairs flush before
+  their `checksums.md5` lines.
 - **Explorer thumbnail box (v2.16.0, `EXPLORER_THUMBNAIL`)**: a 768 px sRGB
   JPEG in an ISO BMFF `uuid` box (UUID `4e0b4016-f51c-473d-9669-bc35aebe3c16`,
   payload `jxlphoto-thumbnail:v1:<bytes>:<fnv>\n` + JPEG) placed before the

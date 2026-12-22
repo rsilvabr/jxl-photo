@@ -60,7 +60,7 @@ The settings at the top of the script, with their defaults. Three ways to change
 | `CLEANUP_XMP_ICC_MARKER` | `--no-icc-cleanup` | `True` | Remove the JXL's copy of the ICC profile from the TIFF's XMP once the profile is attached as the TIFF's own. The flag keeps the copy | overlay |
 | `USE_MATRIX_MODE` | `--matrix` | `False` | Decode with the Matrix mode (linear decode plus LittleCMS) | script |
 | `FORCE_BASIC_MODE` | `--basic` | `False` | Decode with the Basic mode: the profile djxl writes, not the one in the XMP | script |
-| `FORCE_NONE_MODE` | `--none` | `False` | Decode with the None mode: no colour profile, EXIF only | script |
+| `FORCE_NONE_MODE` | `--none` | `False` | Decode with the None mode: no colour profile, EXIF only, and one mark that the TIFF is a reduced copy | script |
 | `EXIFTOOL_IGNORE_MINOR` | `--exiftool-ignore-minor` | `False` | Run ExifTool with `-m` so a JXL whose maker notes it cannot parse still decodes. Refused with a delete | script |
 
 ### Multi-page TIFFs and thumbnails
@@ -151,7 +151,7 @@ py jxl_tiff_decoder.py <input> [output] [options]
 |---|---|---|
 | `--matrix` | off | Matrix mode: linear decode, then a LittleCMS transform to the profile in the XMP (or to `--target-icc`) ([Decode modes](#decode-modes)) |
 | `--basic` | off | Basic mode: attach the profile djxl writes, ignore the XMP's |
-| `--none` | off | None mode: no profile, EXIF only. Refused with `--delete-source` (exit 2) |
+| `--none` | off | None mode: no profile, EXIF only, and one mark that the TIFF is a reduced copy. Refused with `--delete-source` (exit 2) |
 | `--target-icc PATH` | none | With `--matrix`: convert to this profile, a file path or `sRGB`. Without `--matrix` the run stops with exit 2 |
 | `--no-icc-cleanup` | cleanup on | Keep the JXL's copy of the profile in the TIFF's XMP (`jxlphoto-iccprofile`; `ICC:<base64>` in `CreatorTool` for JXLs written by v2.18.1 or older) |
 
@@ -242,7 +242,7 @@ The decoder picks one of four ways to decode, from what the JXL carries and from
 |---|---|---|---|
 | **Roundtrip** | the JXL has the original ICC in its XMP (the default for the encoder's files) | djxl's decode plus the original profile from the XMP | files from `jxl_tiff_encoder.py`: the TIFF has the original profile |
 | **Basic** | no profile in the XMP (the default), or `--basic` | djxl's decode plus the profile djxl writes | any other JXL |
-| **None** | `--none` | djxl's decode, no profile, EXIF only | web JXLs and sRGB workflows |
+| **None** | `--none` | djxl's decode, no profile, EXIF only (and a mark that it is a reduced copy) | web JXLs and sRGB workflows |
 | **Matrix** | `--matrix` | linear decode, LittleCMS transform to a target profile | colour-space conversion |
 
 ### Roundtrip
@@ -257,7 +257,7 @@ For a JXL with no profile in the XMP: the decoder attaches the profile djxl gene
 
 ### None
 
-`--none`: djxl's decode and nothing else. No profile (a viewer assumes sRGB), no XMP, no IPTC, no provenance marker and no JPEG preview; only the EXIF is copied. Use it for consumer JXLs that carry no profile. Because it writes no marker, a later run with `--delete-source` refuses these TIFFs in the modes that drop folder structure, and this script cannot add the marker afterwards.
+`--none`: djxl's decode and the EXIF. No profile (a viewer assumes sRGB), no XMP of the photo, no provenance marker and no JPEG preview; the private TIFF tags and the IPTC block a master of the encoder carries come back. The TIFF carries one mark (`jxlphoto-reduced:none`): that it is a reduced copy, and of which JXL. The encoder never writes it over that JXL ([why](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it)). Use it for consumer JXLs that carry no profile. Because that mark is not a provenance marker, a later run with `--delete-source` refuses these TIFFs in the modes that drop folder structure, and this script cannot add the marker afterwards.
 
 ### Matrix
 
@@ -286,7 +286,7 @@ The marker must also name **these** JXLs. A TIFF decoded from a different `photo
 - Refusals are listed at the end of the run and reported to the wrapper (`Refused (existing TIFF is an original master)`). The exit code is unchanged: refusing is the intended, safe outcome. The summary also counts the original masters (`Refused (2): original TIFFs without this tool's marker — kept as they are`).
 - `--dry-run` previews them (`would REFUSE`) and still exits 0.
 - To decode such a folder, write somewhere else (`--mode 1`, `--mode 3`, an output folder), or pass `--overwrite` (without `--sync`) if replacing those TIFFs is what you want. Never together with `--delete-source`: **a run that deletes refuses an original master even with `--overwrite`** (`KEEP (refusing to overwrite …)`), and its JXL stays.
-- TIFFs written in None mode carry no XMP, hence no marker, so re-decoding over them also needs `--overwrite`. So do TIFFs decoded by v1.9.0 or older.
+- TIFFs written in None mode carry no provenance marker (only the mark that they are reduced copies), so re-decoding over them also needs `--overwrite`. So do TIFFs decoded by v1.9.0 or older.
 
 ### A decode you edited afterwards is not decoded over
 
@@ -342,7 +342,7 @@ Each page of the TIFF gets the metadata its own JXL holds; ExifTool then writes 
 - **IPTC and private TIFF tags** come back from the encoder's `jxlphoto-tifftag` marks ([below](#private-tiff-tags-and-the-iptc-block)).
 - **A thumbnail page the decoder rebuilds** (one the encoder left out) has no JXL and gets no tag of its own, not even a resolution.
 - **A JXL made from a rotated JPEG** carries its orientation in the codestream, so djxl already turns the pixels: the TIFF's EXIF `Orientation` is set to 1 and XMP `tiff:Orientation` is removed, and the TIFF is upright. A TIFF → JXL → TIFF chain keeps the TIFF's own `Orientation`.
-- **None mode** writes the EXIF only (the same block, page by page).
+- **None mode** writes the EXIF (the same block, page by page), the private tags and the IPTC block, and one XMP value, the mark that the TIFF is a reduced copy.
 
 A failed copy is not silent. ExifTool's exit code is checked; a corrupt tag or a failed write is logged as `METADATA COPY FAILED` and counts as a file error. The new TIFF is discarded, never promoted to its final name, and with `--delete-source` the JXL stays: it may hold the only copy of that metadata. Maker notes that ExifTool cannot parse are such a failure, unless `--exiftool-ignore-minor` is given; JPEG and PNG outputs of the same JXL need no such option.
 
