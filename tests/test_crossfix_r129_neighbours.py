@@ -12,7 +12,7 @@ import time
 import pytest
 
 from _r129_helpers import (ENC, HOSTILE, LSI1, SCRIPTS, Round, env, exif_box, jxl_note, load,
-                           needs_tools, notes_of, page, relation, tag, tiff)
+                           needs_tools, notes_of, own, page, relation, tag, tiff)
 
 LEFT = "jxlphoto-leftout:metadata:a-camera-maker-note"
 
@@ -63,7 +63,7 @@ def test_the_same_loss_on_a_page_the_decoder_did_not_name(tmp_path, monkeypatch)
     r = Round(tmp_path, {"scan": tiff([page("Canon"), page("Canon", "blob"),
                                        page("Canon", "blob")], w=24, h=16)})
     assert r.archive() == 0, r.out[-3000:]
-    dec = load("jxl_tiff_decoder")
+    dec = own("jxl_tiff_decoder")
     real = dec._page_patch_plan
     silent = []
 
@@ -208,7 +208,7 @@ def test_a_restamp_with_a_brob_exif_a_tag_box_and_a_thumbnail(tmp_path):
         out += whole
     j.write_bytes(out)
     try:
-        com._exif_blob_of(load("jxl_tiff_encoder")._G, str(j), "jxl")
+        com._exif_blob_of(own("jxl_tiff_encoder")._G, str(j), "jxl")
     except com._RawTiffError:
         pytest.skip("this ExifTool reads no brob box")
     before = boxes(j)
@@ -227,7 +227,7 @@ def test_an_exif_a_restamp_changed_is_never_put_in_place(tmp_path, monkeypatch, 
     p = page("Canon", exif=True) if kind == "none" else page("Canon", "lsi1")
     r = Round(tmp_path, {"a": tiff([p])})
     assert r.archive(delete=False) == 0
-    enc, (j,) = load("jxl_tiff_encoder"), r.jxls("a")
+    enc, (j,) = own("jxl_tiff_encoder"), r.jxls("a")
     before, com = j.read_bytes(), enc._common
     real = com._ordered_box_parts
 
@@ -252,7 +252,7 @@ def test_a_restamp_of_a_master_without_an_exif_box(tmp_path):
     """Nothing before, nothing after: equal. A bare codestream holds none."""
     r = Round(tmp_path, {"a": tiff([page("Canon", exif=True)])})
     assert r.archive(delete=False) == 0
-    enc, (j,) = load("jxl_tiff_encoder"), r.jxls("a")
+    enc, (j,) = own("jxl_tiff_encoder"), r.jxls("a")
     com = enc._common
     com._drop_exif_boxes(j)
     old = [t for t in relation(j) if t.startswith("jxlphoto-src:")][0]
@@ -270,7 +270,7 @@ def test_a_restamp_of_a_master_without_an_exif_box(tmp_path):
 def test_a_put_back_that_fails_leaves_the_master(tmp_path, monkeypatch, how):
     r = Round(tmp_path, {"a": tiff([page("Canon", "lsi1")])})
     assert r.archive(delete=False) == 0
-    enc, (j,) = load("jxl_tiff_encoder"), r.jxls("a")
+    enc, (j,) = own("jxl_tiff_encoder"), r.jxls("a")
     com, before = enc._common, j.read_bytes()
     real = com._put_boxes_back
 

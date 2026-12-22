@@ -5152,6 +5152,7 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
     try:
         st = jxl_path.stat()
         shutil.copy2(str(jxl_path), str(tmp))
+        _before = _common._exif_boxes_of(tmp)      # the copy's: the master may change
         # Round 129 (#1122): only the XMP changes here. With a maker note in
         # the EXIF ExifTool lays the block out again, and refuses the write
         # when it cannot read the note (SilverFast's under a camera's Make):
@@ -5171,7 +5172,7 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
         else:
             reorder_jxl_boxes(tmp)
         # Whichever way it went, the Exif box is the master's, byte for byte.
-        if _common._exif_boxes_of(tmp) != _common._exif_boxes_of(jxl_path):
+        if _common._exif_boxes_of(tmp) != _before:
             return "the EXIF did not come back as it was"
         if not _verify_jxl_integrity(tmp):
             return "the rewritten file failed the JXL integrity check"

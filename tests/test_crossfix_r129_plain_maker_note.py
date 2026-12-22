@@ -19,7 +19,7 @@ from PIL import Image
 
 from _r129_helpers import (BLOB, FIXTURES, HOSTILE, LSI1, REPO, SCRIPTS, TEXT, Round, camera_note,
                            dated, env, exif_box, jxl_note, load, needs_tools, note_bytes,
-                           notes_of, page, relation, run, tags_of, tiff, tiff_differences)
+                           notes_of, own, page, relation, run, tags_of, tiff, tiff_differences)
 
 GOOD = (None, "EPSON", "Olympus")          # ExifTool gets to its LSI1 rule
 BAD = ("Canon", "Nikon", "Minolta")        # it reads the note as a directory first
@@ -224,7 +224,7 @@ def test_a_note_that_did_not_arrive_is_the_file_s_error(tmp_path, monkeypatch, h
     kept."""
     r = Round(tmp_path, {"one": tiff([page("Canon", "lsi1")])})
     assert r.archive() == 0
-    dec, j = load("jxl_tiff_decoder"), r.jxls("one")[0]
+    dec, j = own("jxl_tiff_decoder"), r.jxls("one")[0]
     out = tmp_path / "one.tif"
     out.write_bytes(b"what was there")
     monkeypatch.setattr(dec, "OVERWRITE", True)

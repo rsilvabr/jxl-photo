@@ -2,14 +2,32 @@
 maker note at any place, made by a writer of their own, and a reader of their
 own to compare them tag by tag -- neither is the toolkit's. The scripts run as
 the user runs them (_r128_helpers), in a hostile folder."""
+import importlib.util
 import random
 import struct
+import sys
+import uuid
 
 import numpy as np
 import tifffile
 
 from _r128_helpers import (FIXTURES, HOSTILE, REPO, SCRIPTS, dated, env, load, needs_tools,  # noqa: F401
                            relation, run, tag)
+
+
+def own(name):
+    """The script `name` as a module nobody else has: load()'s is shared, and
+    a run another test made in it leaves its options there (--none)."""
+    spec = importlib.util.spec_from_file_location(f"r129_{name}_{uuid.uuid4().hex}",
+                                                  str(SCRIPTS / f"{name}.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    return mod
+
 
 _SZ = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 9: 4, 10: 8, 13: 4, 16: 8}
 
