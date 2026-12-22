@@ -95,6 +95,7 @@ These are never read from the settings file: you choose them for a run, with the
 |---|---|---|---|---|
 | `OVERWRITE` | `--overwrite`, `--sync` | `"smart"` | `False` skips an existing TIFF, `True` overwrites it, `"smart"` redoes it only when the JXL is newer (what `--sync` says). `--overwrite` sets `True` | **safety** |
 | `OVERWRITE_GUARD` | `--no-overwrite-guard` | `True` | Refuse to overwrite a TIFF whose marker names other JXLs. Refused together with `--delete-source` | **safety** |
+| `UNDATED_OTHER_SCENE` | `--undated-other-scene` | `"refuse"` | In a run that deletes: an existing output that shows another scene, where it or its source names no capture time. `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)) | **safety** |
 | `PROVENANCE_CHECK` | `--provenance` | `"path"` | How an existing TIFF is matched to its JXLs: by recorded location (`"path"`) or also by content (`"content"`) | **safety** |
 | `DELETE_SOURCE` | `--delete-source` | `False` | Delete each JXL after its TIFF is written and verified, in every mode; irreversible | **safety** |
 | `DELETE_SKIPPED` | `--delete-skipped` | `False` | With a delete: also delete the JXLs whose TIFF already exists and proves itself | **safety** |
@@ -144,6 +145,7 @@ py jxl_tiff_decoder.py <input> [output] [options]
 | `--overwrite` | off | Always overwrite an existing TIFF, including an original master the default sync refuses. Not in a run that deletes ([original masters](#original-tiff-masters-are-never-overwritten)), and never an original the encoder copied beside its JXL (`jxlphoto_sent_originals.txt` names it: [the complete destination](guide_complete_destination.md)) |
 | `--provenance path\|content` | `path` | How an existing TIFF is matched to the JXLs it would replace or vouch for, in every mode. `path` compares the recorded location (free; a moved folder reads as another source). `content` also accepts matching bytes, so it survives moved folders, and reads every source. A mismatch is never overwritten. This script has NO `adopt` (the encoder has one): a TIFF written with `--none`, or before these marks existed, carries no record that can be added afterwards; use a mode that keeps the folder structure (0, 1, 3 or 8) for those |
 | `--no-overwrite-guard` | guard on | Overwrite a TIFF whose marker names other JXLs (a renamed or moved folder) instead of refusing, with a log line per file. For libraries whose JXLs are never deleted. Refused with `--delete-source` (exit 2). The original-master and edited-decode refusals stay. [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
+| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source`, and only where the file or the existing output names no capture time (scans): the two pictures are compared, and another scene is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
 
 ### Colour
 

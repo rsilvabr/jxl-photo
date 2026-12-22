@@ -29,10 +29,10 @@ Each script checks every value again when it starts (type, range, the allowed ch
 
 ## Safety settings
 
-The settings marked **safety** are never read from the settings file. A file left in your user folder must not be able to switch off the protection of every later run, in every script, without anyone choosing that for the run. They are chosen per run, with the flag, or by a deliberate edit of the script. If the file names one anyway, the script ignores it and logs a warning. The same 22 names are protected in all four scripts (a name a script does not have does nothing there):
+The settings marked **safety** are never read from the settings file. A file left in your user folder must not be able to switch off the protection of every later run, in every script, without anyone choosing that for the run. They are chosen per run, with the flag, or by a deliberate edit of the script. If the file names one anyway, the script ignores it and logs a warning. The same 23 names are protected in all four scripts (a name a script does not have does nothing there):
 
 - **Deleting:** `DELETE_SOURCE`, `DELETE_SKIPPED`, `DELETE_CONFIRM`, `DELETE_SOURCE_REQUIRE_MD5`, `STORE_MD5`.
-- **Guards on existing outputs:** `OVERWRITE`, `OVERWRITE_GUARD`, `PROVENANCE_CHECK`, `ADOPT_SCAN`, `ADOPT_MIN_PSNR`, `ALLOW_INCOMPLETE_GROUPS`.
+- **Guards on existing outputs:** `OVERWRITE`, `OVERWRITE_GUARD`, `UNDATED_OTHER_SCENE`, `PROVENANCE_CHECK`, `ADOPT_SCAN`, `ADOPT_MIN_PSNR`, `ALLOW_INCOMPLETE_GROUPS`.
 - **Verification:** `VERIFY_ROUNDTRIP`, `VERIFY_LOSSY_MIN_MEAN_RATIO`, `VERIFY_LOSSY_MIN_PSNR`, `MASTER_MAX_DISTANCE`.
 - **What is written or repaired:** `STRIP_METADATA`, `EMBED_ICC_IN_JXL`, `AUTO_REPAIR_JBRD`.
 - **The recompressor's policies against a lossy re-encode:** `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY`, `KEEP_SMALLER`.
@@ -113,6 +113,7 @@ What a script does with an output that already exists, and the recompressor's po
 | — | `--sync` | E D T R | off | Redo only outputs that are older than their source | flag | [what a re-run redoes](behavior_and_limitations.md#what-a-re-run-redoes) |
 | — | `--overwrite` | T W | off | T: overwrite existing outputs (the transcoder skips them by default). W: with `--run-preset`, overwrite instead of syncing | flag | [what a re-run redoes](behavior_and_limitations.md#what-a-re-run-redoes) |
 | `OVERWRITE_GUARD` | `--no-overwrite-guard` | E D T R | `True` | Refuse to overwrite an output whose marker names another source (a renamed or moved folder reads that way too) | **safety** | [the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
+| `UNDATED_OTHER_SCENE` | `--undated-other-scene` | E D T R | `"refuse"` | In a run that deletes: an existing output that shows another scene, where it or its source names no capture time (scans). `"refuse"` keeps both files (exit 1), `"replace"` writes over the older one and names it in the log | **safety** | [another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name) |
 | `PROVENANCE_CHECK` | `--provenance` | E D T R | `"path"` | How an existing output is matched to its source: `"path"` (recorded location), `"content"` (or the bytes: survives moved folders); the encoder also has `"adopt"` | **safety** | [the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
 | `ADOPT_SCAN` | `--no-adopt-scan` | E | `True` | With `adopt`, prove an unmarked archive against its TIFF before stamping it (`--no-adopt-scan` trusts the pairing) | **safety** | [the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
 | `ADOPT_MIN_PSNR` | — | E | `35.0` | With `adopt`, the dB a lossy unmarked archive must reach against its TIFF (a lossless one must match exactly) | **safety** | [encoder settings](README_jxl_tiff_encoder.md#settings) |

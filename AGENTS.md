@@ -182,10 +182,18 @@
   a record that names the same path with another KIND of ending, or a jbrd
   box, is a twin's (never .tif/.tiff, .jpg/.jpeg or a change of case). No
   witness (blank, compressed, unreadable) is no verdict. `deleting=True` also
-  compares the pictures where neither names a time (#1130): only a certain
-  answer refuses there (not two frames that hold no scene, `_holds_a_scene`,
-  nor an output nobody can decode), and only an output whose record names this
-  source or none is asked, the guard refuses the others. Refused ones are
+  compares the pictures where one of the two names no time, or neither
+  (#1130): only a certain answer counts there (not two frames that hold no
+  scene, `_holds_a_scene`, nor an output nobody can decode), and only an
+  output whose record names this source or none is asked, the guard refuses
+  the others. What comes of it is the owner's choice (2026-12-23):
+  `UNDATED_OTHER_SCENE` / `--undated-other-scene`, "refuse" by default,
+  "replace" = written over, every one named in a WARNING (`_say_other_photos`
+  returns what is left refused). A safety setting, and it never touches two
+  different times (`_OtherPhoto.undated`; of a TIFF's pages those come first).
+  The wizard: the review's "Undated photos" row, only with a delete
+  (`_undated_applies`), `last_undated_other_scene` in the session and presets,
+  never in a task's memory. Refused ones are
   `SUMMARY_OTHER_PHOTO` + the `not_perfect` list (NP_SAFETY: never sent), not
   errors nor `failures`, and exit 1. A copy follows its master: no `scene`.
   Records that name another folder are only counted, never compared (decided

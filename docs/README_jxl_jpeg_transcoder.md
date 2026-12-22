@@ -79,6 +79,7 @@ The settings at the top of the script. A flag wins over a setting for one run; t
 | `STORE_MD5` | `True` | `--no-md5` | **safety** | Write each archived JPEG's MD5, and the JXL's own, to `checksums.md5` |
 | `PROVENANCE_CHECK` | `"path"` | `--provenance` | **safety** | How an existing output is matched to its source: `"path"` or `"content"`; this script has no `adopt` |
 | `OVERWRITE_GUARD` | `True` | `--no-overwrite-guard` | **safety** | Refuse to overwrite an output whose marker names another source |
+| `UNDATED_OTHER_SCENE` | `"refuse"` | `--undated-other-scene` | **safety** | A JPEG or PNG converted by its pixels, in a run that deletes: an existing JXL that shows another scene, where it or its source names no capture time. `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)). Not the lossless route: its checksum refuses any other JPEG |
 | `AUTO_REPAIR_JBRD` | `False` | `--auto-repair-jbrd` | **safety** | When a JXL no longer rebuilds its JPEG, decode from a repaired copy; the JXL is never changed |
 
 ### Folders and names
@@ -155,6 +156,7 @@ py jxl_jpeg_transcoder.py <input> [output] [options]
 | `--clean-staging` | off | First delete leftovers of earlier runs from the staging folder: only files this tool wrote, never a subfolder, nothing touched in the last hour; nothing while another run uses the folder; never in a dry run |
 | `--provenance` | `PROVENANCE_CHECK` (`path`) | `path` compares the recorded location, `content` also accepts the same source bytes. Applies when an existing output is about to be overwritten or a source deleted (details below). **There is NO `adopt` here:** an output written before the markers existed carries no record, and the lossy directions cannot prove after the fact which source made it, so such outputs are refused in modes 2, 4, 5, 6 and 7 with a delete; use a mode that keeps the folder structure (0, 1, 3 or 8) for them |
 | `--no-overwrite-guard` | off (guard on) | Overwrite an output whose marker names another source, logging each; for libraries whose folders get renamed and whose sources are never deleted. Refused with `--delete-source` (exit 2). Still refused: a JPEG archive of another JPEG, a recovered JPEG that does not match its line. [Why](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
+| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source` and `--force-convert` (or auto mode's PNGs), and only where the file or the existing output names no capture time (scans): the two pictures are compared, and another scene is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
 
 ### Colour, resize and sharpening
 

@@ -77,6 +77,7 @@ Each takes `ask`, `copy`, `skip` or `convert` (`JBRD_POLICY` has no `ask`). Mean
 |---|---|---|---|---|
 | `OVERWRITE` | `--overwrite`, `--sync` | `"smart"` | Existing outputs: `False` skips them, `True` redoes all, `"smart"` redoes those older than their source. `--overwrite` sets `True`, `--sync` sets `"smart"`. In-place modes never skip | **safety** |
 | `OVERWRITE_GUARD` | `--no-overwrite-guard` | `True` | Refuse to overwrite an output whose marker names another source; a renamed or moved folder reads that way too. With `--delete-source` the run exits 2 | **safety** |
+| `UNDATED_OTHER_SCENE` | `--undated-other-scene` | `"refuse"` | In a run that deletes: an existing output that shows another scene, where it or its source names no capture time. `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)) | **safety** |
 | `EXIFTOOL_IGNORE_MINOR` | `--exiftool-ignore-minor` | `False` | Run ExifTool with `-m` so a JXL whose maker notes it cannot parse is recompressed in the rare case where ExifTool itself must edit its EXIF. Refused with a delete and in place | script |
 | `PROVENANCE_CHECK` | `--provenance` | `"path"` | How an existing output is matched to its source: `"path"` (recorded location) or `"content"` (also the bytes: survives moved folders) | **safety** |
 | `DELETE_SOURCE` | `--delete-source` | `False` | Delete each source after a verified output; irreversible | **safety** |
@@ -206,6 +207,7 @@ py jxl_recompressor.py <input> [output] [options]
 | `--delete-confirm-off` | off | Skip the interactive confirmation (the wizard asks its own and passes this) |
 | `--provenance path\|content` | `path` | How an existing output is matched to its source |
 | `--no-overwrite-guard` | off | Overwrite an existing output whose marker names a different source, with a log line per file. Refused with `--delete-source` (exit 2) |
+| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source`, and only where the file or the existing output names no capture time (scans): the two pictures are compared, and another scene is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
 | `--exiftool-ignore-minor` | off | Run ExifTool with `-m`. Needed only when ExifTool itself must edit the EXIF (the log says `EXIF edited by ExifTool after the block`: an EXIF block that would no longer fit a JPEG once edited, or that cannot be edited in place) and the maker notes are of a kind it cannot parse; the note is then carried over as it is, unchecked (`METADATA WRITTEN UNCHECKED (-m)`). By default such a file is an error and no output is written. Refused with `--delete-source` and in place (exit 2) |
 
 ## Output modes

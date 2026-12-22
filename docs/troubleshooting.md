@@ -72,6 +72,7 @@ The output that is there names another capture time than your file, or was made 
 - **The same photo, its time changed in the TIFF** (a corrected clock, the old file date kept): run that folder once with `--overwrite` in place of `--sync`. If it was cropped, straightened or corrected for the lens as well, move the old JXL to another folder instead.
 - **The same photo, its time changed in the JXL:** change it in the TIFF too. `--overwrite` would put the old time back.
 - **A JPEG or PNG of the same shot** was converted first (`foto.jpg` beside `foto.tif`): rename one of the two.
+- **Scans** (the line says `names no capture time` or `neither names a capture time`): the run deletes its sources, and the two pictures are not the same scene. Give the file another name, or move the old output. The same scan cropped since: move the old output. Only if the older photo may go: `--undated-other-scene replace`.
 - **A copy** (an sRGB JXL, a JPEG or PNG export) whose master's time was changed with its date kept: `--overwrite` makes the copy again.
 
 This stays so at every run, with exit code 1, until one of the two files is moved or renamed; it is counted under its own name in the summary, not among the errors ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).

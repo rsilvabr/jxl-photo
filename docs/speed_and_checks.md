@@ -116,9 +116,9 @@ These are the settings marked **safety** in [settings and options](settings.md#s
 - Cost: one ExifTool reading of both files on the kept-open ExifTool and a read of the EXIF directories in Python: 0.04 to 0.12 s per output (measured 2026-12-08), 0.45 s for the first file of a run. A JXL whose ICC profile lives only in its codestream (made from a camera JPEG with a profile of its own, or a JPEG archive) adds one decode of that file to read the profile back.
 - If you could: an output that lost a camera's maker note, a caption or the colour profile would let its source be deleted.
 
-**Guards on existing outputs** (E D T R): `OVERWRITE_GUARD`, `PROVENANCE_CHECK`.
-- Off: `--no-overwrite-guard` and `--provenance` exist, but they are not speed options.
-- Cost: one batch read while planning; a re-run of 8 up-to-date masters with the guard off was within noise (under 0.5 s).
+**Guards on existing outputs** (E D T R): `OVERWRITE_GUARD`, `UNDATED_OTHER_SCENE`, `PROVENANCE_CHECK`.
+- Off: `--no-overwrite-guard`, `--undated-other-scene` and `--provenance` exist, but they are not speed options.
+- Cost: one batch read while planning; a re-run of 8 up-to-date masters with the guard off was within noise (under 0.5 s). In a run that deletes, a changed file without a capture time (or whose output has none) is read once more, and its output decoded, to compare the pictures; `replace` compares them too, to name what it writes over.
 - If you do: `--no-overwrite-guard` with `--delete-source` exits with 2.
 
 **Thresholds and policies**: `VERIFY_LOSSY_MIN_PSNR`, `VERIFY_LOSSY_MIN_MEAN_RATIO` (E T R) (the encoder and the recompressor ask 32 dB up to distance 0.1, 25 up to 0.25, 22 up to 0.5 and 20 above; the transcoder asks 25 dB, or 18 dB above distance 1; up to distance 0.25 the worst part of the picture is asked too), `ADOPT_MIN_PSNR`, `MASTER_MAX_DISTANCE` (E), and the recompressor's `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY`, `KEEP_SMALLER`. None of them changes the time. The thresholds decide what counts as the same picture and which TIFFs a JXL may replace; the policies decide what happens to a file a lossy re-encode would worsen, and have their own flags.

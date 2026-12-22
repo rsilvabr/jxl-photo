@@ -30,8 +30,10 @@ differently:
   `foto.tif`. A corrected clock can be the reason too. Each such file is a photo
   without a JXL of its own, or one whose JXL has another time than it; a dry run
   lists them ([what to do](troubleshooting.md#a-file-was-refused)). In a run
-  that deletes, scans without a time are compared by their picture before one
-  replaces another ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
+  that deletes, a file or an output without a capture time (a scan) is compared
+  by its picture before one replaces another; `--undated-other-scene replace`
+  goes back to writing over, and names each one
+  ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
 - **The check of a lossy page looks at its worst part too**, up to distance 0.25:
   a partly wrong JXL keeps its TIFF (exit 1).
 - **A TIFF whose camera maker note ExifTool cannot read is never deleted**, nor

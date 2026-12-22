@@ -221,6 +221,11 @@ its `xmpMM:History`.
   corrected clock goes through, another scene is refused, exit 1, both files
   kept. A JXL made from `foto.jpg` is not `foto.tif`'s. In a run that deletes,
   scans without a time are compared by their picture (#1130).
+- **Undated photos are a choice** (#1130; added after the tag `v2.31.3-dev4`):
+  `--undated-other-scene {refuse,replace}`, `UNDATED_OTHER_SCENE` in the four
+  scripts, "Undated photos" in the wizard's review. Refuse is the default;
+  replace writes over the older photo's output and names each one. Also asked
+  now when only one of the two files names a capture time.
 - Up-to-date JXLs that record another folder are counted in one line;
   `--restamp-moved` settles them. Refused photos are counted under a name of
   their own in the summary.

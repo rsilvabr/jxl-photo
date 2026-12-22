@@ -86,6 +86,7 @@ The mode decides where the JXL lands: [Output modes](#output-modes) below, and i
 |---|---|---|---|---|
 | `OVERWRITE` | `--overwrite`, `--sync` | `"smart"` | Existing JXLs: `False` skips them, `True` overwrites, `"smart"` redoes only those older than their TIFF (the same as `--sync`). `--overwrite` sets `True` | **safety** |
 | `OVERWRITE_GUARD` | `--no-overwrite-guard` | `True` | Refuse to overwrite an output whose marker names another source. A renamed or moved folder reads that way too | **safety** |
+| `UNDATED_OTHER_SCENE` | `--undated-other-scene` | `"refuse"` | In a run that deletes: an existing output that shows another scene, where it or its source names no capture time. `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)) | **safety** |
 | `PROVENANCE_CHECK` | `--provenance` | `"path"` | How an existing output is matched to its source: `"path"`, `"content"` or `"adopt"` | **safety** |
 | `ADOPT_SCAN` | `--no-adopt-scan` | `True` | With `adopt`: prove an unmarked archive against its TIFF before stamping it | **safety** |
 | `ADOPT_MIN_PSNR` | none | `35.0` | With `adopt`: the dB a lossy unmarked archive must reach against its TIFF (a lossless one must match exactly) | **safety** |
@@ -210,6 +211,7 @@ py jxl_tiff_encoder.py <input> [output] [options]
 | `--sync` | off | Redo only TIFFs newer than their JXL. Wins over `--overwrite`. The default run does the same |
 | `--provenance path\|content\|adopt` | `PROVENANCE_CHECK` (path) | How an existing output is matched to its source. Detail below |
 | `--no-overwrite-guard` | off | Overwrite an output whose marker names another source, with a log line per file. Refused with `--delete-source` (exit 2) |
+| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source`, and only where the file or the existing output names no capture time (scans): the two pictures are compared, and another scene is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
 | `--no-adopt-scan` | off | With `--provenance adopt`: skip the check and trust the pairing |
 | `--restamp-moved` | off | Only fix the recorded source path of masters whose folder was renamed or moved. Encodes nothing |
 | `--restamp-then-sync` | off | `--restamp-moved`, then carry on as `--sync` in the same run |
