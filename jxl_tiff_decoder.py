@@ -965,6 +965,17 @@ OVERWRITE_GUARD = True
 # run's own outputs. Details: docs/behavior_and_limitations.md, "Renamed
 # folders and the overwrite guard".
 
+UNDATED_OTHER_SCENE = "refuse"
+# Only in a run that deletes its sources, and only where the file or the
+# output it would write over names no capture time (film scans): the two
+# pictures are compared, because that output can be the only copy of an older
+# photo. The same scene goes on, whatever its tones or size. Another scene:
+# "refuse"  - nothing is written, both files stay, the run ends with exit 1.
+# "replace" - the older one is written over; the log names each (WARNING).
+# Two different capture times are refused with either. Per run:
+# --undated-other-scene. Not taken from the settings overlay. Details:
+# docs/behavior_and_limitations.md, "Another photo of the same name".
+
 EXIFTOOL_IGNORE_MINOR = False
 # What to do when exiftool refuses to write a TIFF over an error it calls
 # "minor" - in practice maker notes it cannot parse (an old phone's JPEG,
@@ -1123,7 +1134,8 @@ _SETTINGS_OVERLAY_FILE = ".jxl_script_settings.json"
 _SETTINGS_OVERLAY_ENV = "JXLPHOTO_SETTINGS"
 _OVERLAY_SAFETY_SETTINGS = frozenset({
     "DELETE_SOURCE", "DELETE_CONFIRM", "DELETE_SKIPPED", "DELETE_SOURCE_REQUIRE_MD5",
-    "STORE_MD5", "OVERWRITE_GUARD", "VERIFY_ROUNDTRIP", "VERIFY_LOSSY_MIN_MEAN_RATIO",
+    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "VERIFY_ROUNDTRIP",
+    "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
     "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL",
@@ -3529,10 +3541,10 @@ def _refuse_another_photo(tasks, workers):
         scene=lambda c: _common._other_scene_why(
             lambda: _common._jxl_picture(_G, c.data[0][0]), lambda: its_pixels(c)))
     if other and OVERWRITE is not True:
-        marks = _read_source_markers_batch(sorted({out for out, _why in other.values()}))
-        other = {k: v for k, v in other.items()
-                 if any((marks.get(str(v[0])) or {}).get(m) for m in ("src", "srcsum"))}
-    _common._say_other_photos(
+        marks = _read_source_markers_batch(sorted({o.out for o in other.values()}))
+        other = {k: o for k, o in other.items()
+                 if any((marks.get(str(o.out)) or {}).get(m) for m in ("src", "srcsum"))}
+    other = _common._say_other_photos(
         _G, other, "NOT DECODED: {n} JXL(s) whose TIFF name is taken by another photo. Nothing "
         "was written over and nothing was deleted.",
         "Give one of the two another name, or decode into another folder.",
@@ -6543,7 +6555,8 @@ def collect_multipage_groups(jxls: list) -> dict:
 # is a config change, not a leak, and must survive a later run with no flag.)
 _RUN_ASSIGNABLE = (
     "OVERWRITE", "DELETE_SOURCE", "DELETE_SKIPPED", "ALLOW_INCOMPLETE_GROUPS",
-    "PROVENANCE_CHECK", "OVERWRITE_GUARD", "DELETE_CONFIRM", "EXPORT_JXL_SUBFOLDER", "DEPTH_POLICY",
+    "PROVENANCE_CHECK", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "DELETE_CONFIRM",
+    "EXPORT_JXL_SUBFOLDER", "DEPTH_POLICY",
     "USE_MATRIX_MODE", "FORCE_BASIC_MODE", "FORCE_NONE_MODE",
     "CLEANUP_XMP_ICC_MARKER", "DJXL_OUTPUT_DEPTH", "TIFF_COMPRESSION",
     "TEMP2_DIR", "EXPORT_MARKER", "EXCLUDE_FOLDERS", "ADD_JPEG_PREVIEW",
@@ -6688,6 +6701,14 @@ Examples:
                              "overwrite is logged. For libraries whose sources are "
                              "never deleted; refused together with --delete-source. "
                              "Same as OVERWRITE_GUARD = False.")
+    parser.add_argument("--undated-other-scene", choices=["refuse", "replace"], default=None,
+                        help="Only in a run that deletes its sources, and only where the "
+                             "file or the output it would write over names no capture "
+                             "time (scans): the two pictures are compared. When they show "
+                             "another scene, refuse (default) keeps both files and the "
+                             "run ends with exit code 1; replace writes over the older "
+                             "one and names it in the log. Two different capture times "
+                             "are refused with either. Same as UNDATED_OTHER_SCENE.")
     parser.add_argument("--exiftool-ignore-minor", action="store_true",
                         help="Decode a JXL whose maker notes exiftool cannot parse "
                              "(an old phone's JPEG, say): by default such a file is an "
@@ -6843,6 +6864,7 @@ def _configure_run(parser, args, _pre_run_globals):
         PROVENANCE_CHECK = args.provenance
     if args.no_overwrite_guard:
         OVERWRITE_GUARD = False
+    _common._set_undated(_G, parser, args)
     if args.exiftool_ignore_minor:
         EXIFTOOL_IGNORE_MINOR = True
     if args.delete_confirm_off:
@@ -7134,6 +7156,7 @@ def main():
     if not OVERWRITE_GUARD:
         logger.warning("Overwrite guard OFF: an existing output made from another "
                        "source path is overwritten (and logged) instead of refused.")
+    _common._log_undated(_G)
 
     # Collect files
     single_file, jxls, output_root = _find_sources(args)

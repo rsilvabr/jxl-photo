@@ -721,6 +721,17 @@ OVERWRITE_GUARD = True
 # run's own outputs. Details: docs/behavior_and_limitations.md, "Renamed
 # folders and the overwrite guard".
 
+UNDATED_OTHER_SCENE = "refuse"
+# Only in a run that deletes its sources, and only where the file or the
+# output it would write over names no capture time (film scans): the two
+# pictures are compared, because that output can be the only copy of an older
+# photo. The same scene goes on, whatever its tones or size. Another scene:
+# "refuse"  - nothing is written, both files stay, the run ends with exit 1.
+# "replace" - the older one is written over; the log names each (WARNING).
+# Two different capture times are refused with either. Per run:
+# --undated-other-scene. Not taken from the settings overlay. Details:
+# docs/behavior_and_limitations.md, "Another photo of the same name".
+
 ON_IMPERFECT = "list"
 # What to do with a JPEG or PNG that does not become a perfect JXL (since
 # v2.31.2; --on-imperfect sets it for one run). "list" names it (the end of
@@ -2041,7 +2052,8 @@ _SETTINGS_OVERLAY_FILE = ".jxl_script_settings.json"
 _SETTINGS_OVERLAY_ENV = "JXLPHOTO_SETTINGS"
 _OVERLAY_SAFETY_SETTINGS = frozenset({
     "DELETE_SOURCE", "DELETE_CONFIRM", "DELETE_SKIPPED", "DELETE_SOURCE_REQUIRE_MD5",
-    "STORE_MD5", "OVERWRITE_GUARD", "VERIFY_ROUNDTRIP", "VERIFY_LOSSY_MIN_MEAN_RATIO",
+    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "VERIFY_ROUNDTRIP",
+    "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
     "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL",
@@ -5531,7 +5543,7 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
     if elsewhere:
         logger.info(f"{elsewhere} file(s) have an up-to-date JXL that records another folder: a "
                     f"renamed or moved folder, or another photo of the same name")
-    _common._say_other_photos(
+    other = _common._say_other_photos(
         _G, other, "NOT ARCHIVED: {n} file(s) whose JXL name is taken by another photo. Nothing "
         "was written over and nothing was deleted.",
         "Give the file another name, or move that JXL to another folder.",
@@ -5548,7 +5560,7 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
 
     copies, _n = _common._find_other_photos(_G, decode, moment_of,
                                             lambda c: _common._image_says(c.out))
-    _common._say_other_photos(
+    copies = _common._say_other_photos(
         _G, copies, "NOT CONVERTED: {n} JXL(s) whose JPEG or PNG is another photo's. Nothing was "
         "written over and nothing was deleted.",
         "Give one of the two another name, or move that JPEG or PNG to another folder.",
@@ -10867,6 +10879,8 @@ def cmd_convert(args, from_jxl: bool = True):
     if not OVERWRITE_GUARD:
         logger.warning("Overwrite guard OFF: an existing output made from another "
                        "source path is overwritten (and logged) instead of refused.")
+    if direction == "to_jxl":
+        _common._log_undated(_G)
     logger.info(f"Files found: {len(files)}")
 
     # Build pairs (the direction follows each file: JXLs are decoded, the
@@ -11573,6 +11587,8 @@ def cmd_auto(args):
     if not OVERWRITE_GUARD:
         logger.warning("Overwrite guard OFF: an existing output made from another "
                        "source path is overwritten (and logged) instead of refused.")
+    if png_files:                       # the JPEGs go lossless: not asked
+        _common._log_undated(_G)
 
     # JPEG does not support 16-bit. Switch format to PNG before any group is
     # processed so that staging files and final paths use the correct extension.
@@ -12291,6 +12307,14 @@ Examples:
                              "overwrite is logged. For libraries whose sources are "
                              "never deleted; refused together with --delete-source. "
                              "Same as OVERWRITE_GUARD = False.")
+    parser.add_argument("--undated-other-scene", choices=["refuse", "replace"], default=None,
+                        help="Only in a run that deletes its sources, and only where the "
+                             "file or the output it would write over names no capture "
+                             "time (scans): the two pictures are compared. When they show "
+                             "another scene, refuse (default) keeps both files and the "
+                             "run ends with exit code 1; replace writes over the older "
+                             "one and names it in the log. Two different capture times "
+                             "are refused with either. Same as UNDATED_OTHER_SCENE.")
     parser.add_argument("--delete-skipped", action="store_true",
                         help="[with --delete-source] Also delete sources whose output "
                              "ALREADY EXISTS (reported as SKIP), so an archive interrupted "
@@ -12437,6 +12461,7 @@ _RUN_DEFAULTS = {
     "DELETE_SKIPPED": DELETE_SKIPPED,
     "PROVENANCE_CHECK": PROVENANCE_CHECK,
     "OVERWRITE_GUARD": OVERWRITE_GUARD,
+    "UNDATED_OTHER_SCENE": UNDATED_OTHER_SCENE,
     "STORE_MD5": STORE_MD5,
     "TEMP2_DIR": TEMP2_DIR,
 }
@@ -12602,6 +12627,7 @@ def _configure_run(parser, args):
         PROVENANCE_CHECK = args.provenance
     if args.no_overwrite_guard:
         OVERWRITE_GUARD = False
+    _common._set_undated(_G, parser, args)
     # AFTER both flags are applied: checked before --no-overwrite-guard was
     # read, the combination slipped through and a JPEG was converted and
     # deleted with the guard off (review 261013).

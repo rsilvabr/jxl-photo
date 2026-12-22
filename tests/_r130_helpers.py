@@ -29,6 +29,10 @@ def scene(seed, h=160, w=240, ch=3):
     return np.clip(a, 0, 1)
 
 
+def _photo(seed_or_scene):
+    return scene(seed_or_scene) if isinstance(seed_or_scene, int) else seed_or_scene
+
+
 def pixels(a, bits=16):
     return (a * (2 ** bits - 1)).round().astype(np.uint16 if bits > 8 else np.uint8)
 
@@ -42,7 +46,7 @@ def set_date(path, date):
 
 def write_tiff(path, seed_or_scene, taken=None, date=OLD, bits=16, compression=None, sub=None):
     """A TIFF of one photo."""
-    a = scene(seed_or_scene) if isinstance(seed_or_scene, int) else seed_or_scene
+    a = _photo(seed_or_scene)
     path.parent.mkdir(parents=True, exist_ok=True)
     tifffile.imwrite(str(path), pixels(a, bits), photometric="rgb", software="Capture One",
                      metadata=None, compression=compression)
@@ -56,7 +60,7 @@ def write_tiff(path, seed_or_scene, taken=None, date=OLD, bits=16, compression=N
 def write_jpeg(path, seed, taken=None, date=OLD):
     from PIL import Image
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(pixels(scene(seed), 8)).save(path, quality=92)
+    Image.fromarray(pixels(_photo(seed), 8)).save(path, quality=92)
     if taken:
         tag(path, f"-ExifIFD:DateTimeOriginal={taken}")
     set_date(path, date)
@@ -66,7 +70,7 @@ def write_jpeg(path, seed, taken=None, date=OLD):
 def write_png(path, seed, taken=None, date=OLD, bits=16):
     import imagecodecs
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(imagecodecs.png_encode(pixels(scene(seed), bits)))
+    path.write_bytes(imagecodecs.png_encode(pixels(_photo(seed), bits)))
     if taken:
         tag(path, f"-ExifIFD:DateTimeOriginal={taken}")
     set_date(path, date)

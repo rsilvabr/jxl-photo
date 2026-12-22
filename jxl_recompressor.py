@@ -803,6 +803,17 @@ OVERWRITE_GUARD = True
 # run's own outputs. Details: docs/behavior_and_limitations.md, "Renamed
 # folders and the overwrite guard".
 
+UNDATED_OTHER_SCENE = "refuse"
+# Only in a run that deletes its sources, and only where the file or the
+# output it would write over names no capture time (film scans): the two
+# pictures are compared, because that output can be the only copy of an older
+# photo. The same scene goes on, whatever its tones or size. Another scene:
+# "refuse"  - nothing is written, both files stay, the run ends with exit 1.
+# "replace" - the older one is written over; the log names each (WARNING).
+# Two different capture times are refused with either. Per run:
+# --undated-other-scene. Not taken from the settings overlay. Details:
+# docs/behavior_and_limitations.md, "Another photo of the same name".
+
 EXIFTOOL_IGNORE_MINOR = False
 # What to do when exiftool refuses to write a recompressed JXL over an error
 # it calls "minor" - in practice maker notes it cannot parse (the source's
@@ -867,7 +878,8 @@ _SETTINGS_OVERLAY_FILE = ".jxl_script_settings.json"
 _SETTINGS_OVERLAY_ENV = "JXLPHOTO_SETTINGS"
 _OVERLAY_SAFETY_SETTINGS = frozenset({
     "DELETE_SOURCE", "DELETE_CONFIRM", "DELETE_SKIPPED", "DELETE_SOURCE_REQUIRE_MD5",
-    "STORE_MD5", "OVERWRITE_GUARD", "VERIFY_ROUNDTRIP", "VERIFY_LOSSY_MIN_MEAN_RATIO",
+    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "VERIFY_ROUNDTRIP",
+    "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
     "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL",
@@ -1050,6 +1062,7 @@ _RUN_DEFAULTS = {
     "CJXL_BUFFERING": CJXL_BUFFERING,
     "PROVENANCE_CHECK": PROVENANCE_CHECK,
     "OVERWRITE_GUARD": OVERWRITE_GUARD,
+    "UNDATED_OTHER_SCENE": UNDATED_OTHER_SCENE,
     "TEMP2_DIR": TEMP2_DIR,
     "REDERIVE_ON_LOWER_EFFORT": REDERIVE_ON_LOWER_EFFORT,
     # --output-icc only assigns it when the flag is given: without the reset a
@@ -2615,7 +2628,7 @@ def _refuse_another_photo(items, workers):
         names=lambda c, s: not s.srcs or s.srcs == _common._jxl_says(c.src).srcs,
         scene=None if DERIVATIVE else lambda c: _common._other_scene_why(
             lambda: _common._jxl_picture(_G, c.src), lambda: _common._jxl_picture(_G, c.out)))
-    _common._say_other_photos(
+    other = _common._say_other_photos(
         _G, other, "NOT CONVERTED: {n} JXL(s) whose output name is taken by another photo. "
         "Nothing was written over and nothing was deleted.",
         "Give one of the two another name, or move the output to another folder.",
@@ -6702,6 +6715,14 @@ def build_parser():
                              "overwrite is logged. For libraries whose sources are "
                              "never deleted; refused together with --delete-source. "
                              "Same as OVERWRITE_GUARD = False.")
+    parser.add_argument("--undated-other-scene", choices=["refuse", "replace"], default=None,
+                        help="Only in a run that deletes its sources, and only where the "
+                             "file or the output it would write over names no capture "
+                             "time (scans): the two pictures are compared. When they show "
+                             "another scene, refuse (default) keeps both files and the "
+                             "run ends with exit code 1; replace writes over the older "
+                             "one and names it in the log. Two different capture times "
+                             "are refused with either. Same as UNDATED_OTHER_SCENE.")
     parser.add_argument("--staging", type=str, default=None,
                         help="Staging directory (fast SSD); overrides the TEMP2_DIR setting")
     parser.add_argument("--clean-staging", action="store_true",
@@ -6801,6 +6822,7 @@ def _configure_run(parser, args):
         PROVENANCE_CHECK = args.provenance
     if args.no_overwrite_guard:
         OVERWRITE_GUARD = False
+    _common._set_undated(_G, parser, args)
     if args.export_marker is not None:
         # `is not None`, mirroring --export-subfolder: `if args.export_marker:`
         # treated --export-marker "" (an explicit "export NOTHING here") as
@@ -7247,6 +7269,7 @@ def main():
     if not OVERWRITE_GUARD:
         logger.warning("Overwrite guard OFF: an existing output made from another "
                        "source path is overwritten (and logged) instead of refused.")
+    _common._log_undated(_G)
     if DERIVATIVE:
         logger.info(f"Derivative: {_DERIVED_LABEL} | resize: "
                     f"{_resize_label(RESIZE_MODE, RESIZE_VALUE, ALLOW_UPSCALE) or 'none'}"

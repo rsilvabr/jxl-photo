@@ -1181,6 +1181,17 @@ OVERWRITE_GUARD = True
 # run's own outputs. Details: docs/behavior_and_limitations.md, "Renamed
 # folders and the overwrite guard".
 
+UNDATED_OTHER_SCENE = "refuse"
+# Only in a run that deletes its sources, and only where the file or the
+# output it would write over names no capture time (film scans): the two
+# pictures are compared, because that output can be the only copy of an older
+# photo. The same scene goes on, whatever its tones or size. Another scene:
+# "refuse"  - nothing is written, both files stay, the run ends with exit 1.
+# "replace" - the older one is written over; the log names each (WARNING).
+# Two different capture times are refused with either. Per run:
+# --undated-other-scene. Not taken from the settings overlay. Details:
+# docs/behavior_and_limitations.md, "Another photo of the same name".
+
 
 # ─────────────────────────────────────────────
 # USER SETTINGS - MODES CONFIGURATION
@@ -1320,7 +1331,8 @@ _SETTINGS_OVERLAY_FILE = ".jxl_script_settings.json"
 _SETTINGS_OVERLAY_ENV = "JXLPHOTO_SETTINGS"
 _OVERLAY_SAFETY_SETTINGS = frozenset({
     "DELETE_SOURCE", "DELETE_CONFIRM", "DELETE_SKIPPED", "DELETE_SOURCE_REQUIRE_MD5",
-    "STORE_MD5", "OVERWRITE_GUARD", "VERIFY_ROUNDTRIP", "VERIFY_LOSSY_MIN_MEAN_RATIO",
+    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "VERIFY_ROUNDTRIP",
+    "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
     "AUTO_REPAIR_JBRD", "EMBED_ICC_IN_JXL",
@@ -1508,6 +1520,7 @@ _RUN_DEFAULTS = {
     "DELETE_SKIPPED": DELETE_SKIPPED,
     "PROVENANCE_CHECK": PROVENANCE_CHECK,
     "OVERWRITE_GUARD": OVERWRITE_GUARD,
+    "UNDATED_OTHER_SCENE": UNDATED_OTHER_SCENE,
     "ADOPT_SCAN": ADOPT_SCAN,
     "EXPORT_TIFF_SUBFOLDER": EXPORT_TIFF_SUBFOLDER,
     "EXPORT_JXL_FOLDER": EXPORT_JXL_FOLDER,
@@ -8823,6 +8836,14 @@ def build_parser():
                              "overwrite is logged. For libraries whose sources are "
                              "never deleted; refused together with --delete-source. "
                              "Same as OVERWRITE_GUARD = False.")
+    parser.add_argument("--undated-other-scene", choices=["refuse", "replace"], default=None,
+                        help="Only in a run that deletes its sources, and only where the "
+                             "file or the output it would write over names no capture "
+                             "time (scans): the two pictures are compared. When they show "
+                             "another scene, refuse (default) keeps both files and the "
+                             "run ends with exit code 1; replace writes over the older "
+                             "one and names it in the log. Two different capture times "
+                             "are refused with either. Same as UNDATED_OTHER_SCENE.")
     parser.add_argument("--restamp-moved", action="store_true",
                         help="Only fix the provenance record of masters whose folder "
                              "was renamed or moved: for each existing output whose "
@@ -9119,6 +9140,7 @@ def _configure_run(parser, args):
         PROVENANCE_CHECK = args.provenance
     if args.no_overwrite_guard:
         OVERWRITE_GUARD = False
+    _common._set_undated(_G, parser, args)
     if args.move_originals:
         # Round M1: refused before anything starts, each refusal naming it.
         if args.restamp_moved:
@@ -9935,7 +9957,7 @@ def _refuse_another_photo(all_items, restamped, workers):
         logger.info(f"{elsewhere} TIFF(s) have an up-to-date JXL that records another folder: "
                     f"a renamed or moved folder, or another photo of the same name. "
                     f"--restamp-moved compares the bytes and settles it")
-    _common._say_other_photos(
+    other = _common._say_other_photos(
         _G, other, "NOT ARCHIVED: {n} TIFF(s) whose JXL name is taken by another photo. "
         "Nothing was written over and nothing was deleted.",
         "Give the TIFF another name, or move that JXL to another folder.",
@@ -10249,6 +10271,7 @@ def main():
     if not OVERWRITE_GUARD:
         logger.warning("Overwrite guard OFF: an existing output made from another "
                        "source path is overwritten (and logged) instead of refused.")
+    _common._log_undated(_G)
 
     # Collect input files
     # Modes 0 and 1 accept a single file OR a directory

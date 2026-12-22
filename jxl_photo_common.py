@@ -5047,6 +5047,9 @@ def _other_scene_why(read_mine, read_theirs):
 # of three pages gives three cases of one key), `src`, `out`, `skip` whether
 # the run would call it up to date, `data` the caller's own.
 _OutputCase = collections.namedtuple("_OutputCase", "key src out skip data")
+# An output that holds another photo: `undated` = told by the pictures alone,
+# one of the two files names no capture time (UNDATED_OTHER_SCENE decides).
+_OtherPhoto = collections.namedtuple("_OtherPhoto", "out why undated")
 _SCENE_THREADS = 4
 _CLOCK_WORDS = "the time of one of the two was changed since"
 
@@ -5054,8 +5057,8 @@ _CLOCK_WORDS = "the time of one of the two was changed since"
 def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped=(),
                        workers=1, deleting=False, names=None):
     """Which existing outputs hold ANOTHER photo than the source the run
-    pairs them with (round 130). Returns ({key: (output, why)}, how many
-    sources have an up-to-date output that records another path).
+    pairs them with (round 130). Returns ({key: _OtherPhoto}, how many sources
+    have an up-to-date output that records another path).
 
     1. Two different moments (`moments(case)`, a list, against
        `says(case).moment`) and the run would skip it: another photo of the
@@ -5065,10 +5068,12 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
        when the pictures show another scene (`scene(case)`, an
        _other_scene_why); a corrected clock is no other photo. No `scene`: not
        asked. In a run that deletes its sources (`deleting`) the same where
-       neither of the two names a time (scans): the output can be the only
-       copy of the older one. There only a certain answer refuses, and only an
-       output whose record names this very source, or none, is asked
-       (`names(case, says)`): the overwrite guard refuses the others.
+       one of the two names no time, or both (scans): the output can be the
+       only copy of the older one. There only a certain answer counts
+       (`undated`: UNDATED_OTHER_SCENE says what comes of it,
+       _say_other_photos), and only an output whose record names this very
+       source, or none, is asked (`names(case, says)`): the overwrite guard
+       refuses the others.
     3. A skip that is certainly made from another file (`twin(case, says)` ->
        why or None).
     Everything else stays as it was: what cannot be told is no verdict. A skip
@@ -5086,39 +5091,48 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
             when = (f"it was taken {_moment_words(mine[c.key][0])}, the photo in "
                     f"{Path(c.out).name} {_moment_words(s.moment)}")
             if c.skip:
-                other[c.key] = (c.out, f"{when}: another photo of the same name, or {_CLOCK_WORDS}")
+                other[c.key] = _OtherPhoto(
+                    c.out, f"{when}: another photo of the same name, or {_CLOCK_WORDS}", False)
             elif scene is not None:
                 todo.append((c, when, False))
             continue
-        if (deleting and scene is not None and not c.skip and not mine[c.key]
-                and s.moment is None and names(c, s)):
-            todo.append((c, "neither names a capture time", True))
+        if (deleting and scene is not None and not c.skip
+                and (not mine[c.key] or s.moment is None) and names(c, s)):
+            theirs = f"the photo in {Path(c.out).name}"
+            todo.append((c, (
+                f"it was taken {_moment_words(mine[c.key][0])}, {theirs} names no capture time"
+                if mine[c.key] else
+                f"it names no capture time, {theirs} was taken {_moment_words(s.moment)}"
+                if s.moment is not None else "neither names a capture time"), True))
             continue
         if not c.skip or c.out in restamped:
             continue
         why = twin(c, s) if twin is not None else None
         if why:
-            other[c.key] = (c.out, why)
+            other[c.key] = _OtherPhoto(c.out, why, False)
         elif s.srcs and not _record_names_path(s.srcs, c.src):
             elsewhere.add(c.key)
 
     todo = [t for t in todo if t[0].key not in other]
     if todo:
         g.logger.info(f"{len(todo)} file(s) name another capture time than the output they "
-                      f"would replace{', or both none' if deleting else ''}: comparing the "
-                      f"pictures...")
+                      f"would replace{', or one of the two names none' if deleting else ''}: "
+                      f"comparing the pictures...")
         prog = g._batch_read_state("Same picture?", len(todo))
         with g.ThreadPoolExecutor(max(1, min(_SCENE_THREADS, workers, len(todo)))) as pool:
             futures = {pool.submit(scene, t[0]): t for t in todo}
             try:
                 for done, fut in enumerate(_as_completed(futures), 1):
-                    c, when, if_certain = futures[fut]
+                    c, when, undated = futures[fut]
                     why, certain = fut.result()
-                    if why and (certain or not if_certain):
-                        other.setdefault(c.key, (c.out, f"{when}, and {why}: another photo of "
-                                                        f"the same name, or this one cropped, "
-                                                        f"straightened or corrected for the lens "
-                                                        f"since"))
+                    # Pages of one TIFF: two different times come first, no
+                    # choice of the user's writes over that one.
+                    if why and (certain or not undated) and (
+                            c.key not in other or other[c.key].undated and not undated):
+                        other[c.key] = _OtherPhoto(
+                            c.out, f"{when}, and {why}: another photo of the same name, or this "
+                                   f"one cropped, straightened or corrected for the lens since",
+                            undated)
                     g._batch_read_tick(prog, done)
             except BaseException:       # a Ctrl+C in the planning stops at once
                 pool.shutdown(wait=False, cancel_futures=True)
@@ -5126,28 +5140,66 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
     return other, len(elsewhere - set(other))
 
 
-def _say_other_photos(g, other, head, advice, clock_advice) -> None:
-    """The lines of a run whose _find_other_photos found `other`, each photo
-    on the run's list of imperfect outputs under the safety rules (never sent
-    anywhere by --on-imperfect). `clock_advice`: the line for a changed time,
-    said only where that can be the reason. The run counts them under a name
-    of their own (SUMMARY_OTHER_PHOTO), not among its errors, and ends with 1:
-    each stays so until one of the two files is moved or renamed."""
+def _say_other_photos(g, other, head, advice, clock_advice) -> dict:
+    """The lines of a run whose _find_other_photos found `other`, and what it
+    refuses of them. UNDATED_OTHER_SCENE = "replace" lets the `undated` ones
+    through: each is named, all of them, for its output's older photo is gone
+    afterwards. The refused ones are on the run's list of imperfect outputs
+    under the safety rules (never sent anywhere by --on-imperfect).
+    `clock_advice`: the line for a changed time, said only where that can be
+    the reason. The run counts them under a name of their own
+    (SUMMARY_OTHER_PHOTO), not among its errors, and ends with 1: each stays
+    so until one of the two files is moved or renamed."""
+    if g.UNDATED_OTHER_SCENE == "replace":
+        gone = {k: o for k, o in other.items() if o.undated}
+        other = {k: o for k, o in other.items() if not o.undated}
+        if gone:
+            g.logger.warning(f"TO BE WRITTEN OVER (--undated-other-scene replace): {len(gone)} "
+                             f"existing output(s) that hold another scene. One whose file is "
+                             f"refused or fails below stays as it is.")
+        for key in sorted(gone):
+            g.logger.warning(f"    written over: {gone[key].out}")
+            g.logger.warning(f"      <- {key} ({gone[key].why})")
     if not other:
-        return
+        return other
     g.logger.error(head.format(n=len(other)))
     for key in sorted(other)[:10]:
         g.logger.error(f"    {key}")
-        g.logger.error(f"      -> {other[key][0]} ({other[key][1]})")
+        g.logger.error(f"      -> {other[key].out} ({other[key].why})")
     if len(other) > 10:
         g.logger.error(f"    ... and {len(other) - 10} more")
     g.logger.error(f"  {advice}")
-    if any(why.endswith(_CLOCK_WORDS) for _out, why in other.values()):
+    if any(o.why.endswith(_CLOCK_WORDS) for o in other.values()):
         g.logger.error(f"  {clock_advice}")
+    if any(o.undated for o in other.values()):
+        g.logger.error("  Only if the photo that is there may go: --undated-other-scene replace "
+                       "writes over it (where one of the two files names no capture time).")
     for key in sorted(other):
-        out, why = other[key]
-        _note_not_perfect(g, key, NP_SAFETY, f"refused: {out} is there, and {why}",
+        _note_not_perfect(g, key, NP_SAFETY,
+                          f"refused: {other[key].out} is there, and {other[key].why}",
                           action="not converted")
+    return other
+
+
+UNDATED_CHOICES = ("refuse", "replace")
+
+
+def _set_undated(g, parser, args) -> None:
+    """The run's UNDATED_OTHER_SCENE: the flag, else the script's own value,
+    which must be one of the two words (exit 2)."""
+    if args.undated_other_scene is not None:
+        g.UNDATED_OTHER_SCENE = args.undated_other_scene
+    if g.UNDATED_OTHER_SCENE not in UNDATED_CHOICES:
+        parser.error(f"UNDATED_OTHER_SCENE = {g.UNDATED_OTHER_SCENE!r}: use 'refuse' or "
+                     f"'replace'")
+
+
+def _log_undated(g) -> None:
+    """One line at the start of a run where "replace" can write over a photo."""
+    if g.UNDATED_OTHER_SCENE == "replace" and g.DELETE_SOURCE:
+        g.logger.warning("Undated photos: an existing output that shows another scene is written "
+                         "over (and named), not refused, where it or its source names no "
+                         "capture time.")
 
 
 # === Sending the original to the destination (round 127) ===
