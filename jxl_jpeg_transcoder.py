@@ -12944,7 +12944,7 @@ def main():
 
     if _OTHER_PHOTOS:
         logger.warning(f"Refused, the output's name is another photo's: {len(_OTHER_PHOTOS)} "
-                       f"file(s) (named above; so in every run until one of the two files is "
+                       f"file(s) (each one is listed; so at every run until one of the two is "
                        f"moved or renamed)")
         _run_summary["extras"][_common.SUMMARY_OTHER_PHOTO] = len(_OTHER_PHOTOS)
 

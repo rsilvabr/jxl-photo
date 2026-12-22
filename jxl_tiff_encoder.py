@@ -10744,7 +10744,7 @@ def main():
         logger.info(f"Done: {ok} OK | {overwritten} overwrites | {skipped} skipped | {err} errors")
     if _other_photos:
         logger.warning(f"Not archived, the JXL name is another photo's: {_other_photos} TIFF(s) "
-                       f"(named above; so in every run until one of the two files is moved or "
+                       f"(each one is listed; so at every run until one of the two is moved or "
                        f"renamed)")
 
     # Loudest line in the block, and last: on a batch that ran for hours the

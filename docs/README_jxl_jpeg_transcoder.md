@@ -75,7 +75,7 @@ The settings at the top of the script. A flag wins over a setting for one run; t
 | `DELETE_CONFIRM` | `True` | `--delete-confirm-off` | **safety** | Ask before deleting; the flag is for programs that already asked |
 | `DELETE_SOURCE_REQUIRE_MD5` | `True` | none | **safety** | JPEG to JXL: delete a JPEG only when its `checksums.md5` line exists. `False` relies on the reconstruction alone; the recovery direction always needs the line |
 | `VERIFY_LOSSY_MIN_MEAN_RATIO` | `0.7` | none | **safety** | JPEG or PNG to a lossy JXL, before the source is deleted: the JXL's decoded mean over the source's must stay within this factor in both directions |
-| `VERIFY_LOSSY_MIN_PSNR` | `25.0` | none | **safety** | The same check: the lowest PSNR in dB that still counts as the same picture, at any distance (the encoder's floor by distance does not apply here). A lossless JXL must give the same pixels |
+| `VERIFY_LOSSY_MIN_PSNR` | `25.0` | none | **safety** | The same check: the lowest PSNR in dB that still counts as the same picture; above distance 1 it is 18 dB at most (the encoder's floor by distance does not apply here). A lossless JXL must give the same pixels |
 | `STORE_MD5` | `True` | `--no-md5` | **safety** | Write each archived JPEG's MD5, and the JXL's own, to `checksums.md5` |
 | `PROVENANCE_CHECK` | `"path"` | `--provenance` | **safety** | How an existing output is matched to its source: `"path"` or `"content"`; this script has no `adopt` |
 | `OVERWRITE_GUARD` | `True` | `--no-overwrite-guard` | **safety** | Refuse to overwrite an output whose marker names another source |

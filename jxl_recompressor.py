@@ -8048,7 +8048,7 @@ def main():
     logger.info(done_line)
     if other_photos:
         logger.warning(f"Refused, the output's name is another photo's: {len(other_photos)} "
-                       f"JXL(s) (named above; so in every run until one of the two files is "
+                       f"JXL(s) (each one is listed; so at every run until one of the two is "
                        f"moved or renamed)")
     if _COLOUR_ROUTES["python"] or _COLOUR_ROUTES["magick"]:
         logger.info(f"Colour conversion: {_COLOUR_ROUTES['python']} in Python, "

@@ -59,7 +59,7 @@ class Folder:
     def refused(self, photo=1):
         assert REFUSED in self.out, self.out[-3000:]
         assert refused_photos(self.out) == [str(self.tif)]
-        assert "0 errors" in self.out and "until one of the two files is moved" in self.out
+        assert "0 errors" in self.out and "until one of the two is moved" in self.out
         assert self.tif.exists() and holds(self.jxl) == photo
         return True
 

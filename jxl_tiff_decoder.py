@@ -7724,7 +7724,7 @@ def main():
         logger.info(f"Done: {ok} OK | {overwritten} overwrites | {skipped} skipped | {err} errors")
     if _other_photos:
         logger.warning(f"Refused, the TIFF's name is another photo's: {_other_photos} JXL(s) "
-                       f"(named above; so in every run until one of the two files is moved or "
+                       f"(each one is listed; so at every run until one of the two is moved or "
                        f"renamed)")
     # P-37 (the owner's call, 2.31.1-dev12): the original TIFFs a run refused
     # are said in the summary — kept, and not an error of the run: the exit
