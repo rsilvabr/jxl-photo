@@ -5135,6 +5135,9 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
         if _changed_since(jxl_path, st):
             return ("the master changed while its record was being rewritten (another "
                     "run?) — left untouched")
+        # #1115: on the disk before the only copy goes, not only in the cache.
+        if not _flush_to_disk(tmp):
+            return "the rewritten file could not be flushed to the disk — left untouched"
         os.replace(str(tmp), str(jxl_path))
         _refresh_planned_output(jxl_path)
         return None

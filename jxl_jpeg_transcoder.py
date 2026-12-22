@@ -4130,6 +4130,11 @@ def _repair_one_jbrd(jxl_path: Path, dry_run: bool):
         if _changed_since(jxl_path, st):
             return "broken", ("the file changed while it was being repaired (another "
                               "run?) — left untouched; run --repair-jbrd again")
+        # #1115: on the disk before the only copy goes, and before the lines
+        # below name its bytes (A-086).
+        if not _flush_to_disk(tmp):
+            return "broken", ("the repaired copy could not be flushed to the disk — the file "
+                              "was left as it was; run --repair-jbrd again")
         # The archive keeps its date, like the relayout (#580): exiftool
         # stamped the copy with "now", and a sync run compares this mtime
         # with its source's.
@@ -4324,6 +4329,9 @@ def _relayout_one_jbrd(jxl_path: Path, dry_run: bool, problem: str):
             return "failed", f"{problem}: {detail}; the file was left untouched"
         if dry_run:
             return "would_relay", problem
+        if not _flush_to_disk(tmp):         # #1115, as the repair
+            return "failed", (f"{problem}: the rewritten copy could not be flushed to the "
+                              f"disk — left untouched")
         os.utime(str(tmp), ns=(st.st_atime_ns, st.st_mtime_ns))
         if _changed_since(jxl_path, st):
             return "failed", (f"{problem}: the file changed meanwhile (another run?) "

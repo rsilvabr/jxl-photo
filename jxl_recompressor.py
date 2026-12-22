@@ -270,6 +270,12 @@ def _swap_into_place(*a, **k): return _common._swap_into_place(_G, *a, **k)
 def _flush_to_disk(*a, **k): return _common._flush_to_disk(_G, *a, **k)
 
 
+# #1115: an in-place replacement is on the disk before the only copy goes, not
+# only in the cache (#617's rule for the delete gates).
+_NOT_FLUSHED_IN_PLACE = ("the re-encode could not be flushed to the disk before it replaced "
+                         "the only copy — the original stays")
+
+
 # --verify-roundtrip was typed for this run (set by _configure_run each run).
 # The setting VERIFY_ROUNDTRIP alone checks only what deletes or replaces
 # (_verify_wanted, the owner's decision #1).
@@ -4819,6 +4825,23 @@ def process_group(items, workers: int):
             logger.error(f"  REPLACE REFUSED, source kept | {final_path.name} | {_cs_own}")
             _note_not_perfect(final_path, NP_SAFETY, f"  REPLACE REFUSED, source kept | {final_path.name} | {_cs_own}", action="original kept")
             return
+
+        def _refuse_not_flushed(new):
+            """#1115: said like the other refusals; `new` is removed."""
+            try:
+                new.unlink()
+            except OSError:
+                pass
+            results[src_str] = ("error", str(final_path))
+            _error_details[src_str] = _NOT_FLUSHED_IN_PLACE
+            _said = (f"  REPLACE REFUSED, source kept | {final_path.name} | "
+                     f"{_NOT_FLUSHED_IN_PLACE}")
+            logger.error(_said)
+            _note_not_perfect(final_path, NP_SAFETY, _said, action="original kept")
+
+        if not staging_used and not _flush_to_disk(it["write"]):
+            _refuse_not_flushed(it["write"])
+            return
         if staging_used:
             # Same .tmp rule as the in-place write temps: if the promotion
             # fails the temp stays behind (deliberately, see below) and must
@@ -4866,6 +4889,9 @@ def process_group(items, workers: int):
                     except OSError:
                         pass
                     results[src_str] = ("error", str(final_path))
+                    return
+                if not _flush_to_disk(dest_tmp):
+                    _refuse_not_flushed(dest_tmp)
                     return
                 try:
                     os.replace(str(dest_tmp), str(final_path))
@@ -5008,8 +5034,8 @@ def process_group(items, workers: int):
         1) Each verified re-encode into its destination folder (#572's check
            for a copy out of staging: size, MD5, integrity) — nothing replaced.
         2) Right before the swap, every page must still be the file this run
-           read (#559) and its marks must have been read (#753): else the
-           group is held.
+           read (#559) and its marks must have been read (#753), and every
+           re-encode must be on the disk (#1115): else the group is held.
         3) Page by page, with Ctrl+C held (_run_with_ctrl_c_held): the original
            keeps a second name, <name>.<id>.jxlphoto-swap — a hard link, so
            the page's own name never goes missing (a rename where a volume
@@ -5099,6 +5125,9 @@ def process_group(items, workers: int):
                     _cs_own = _cs_own and f"the tag box: {_cs_own}"
                 if _cs_own:
                     failed[str(it["src"])] = _cs_own
+                elif not _flush_to_disk(_new):
+                    # #1115: every page, before the first one is swapped.
+                    failed[str(it["src"])] = _NOT_FLUSHED_IN_PLACE
         if failed:
             _held(failed)
             return
@@ -6359,6 +6388,9 @@ def _refresh_one_thumbnail(jxl_path: Path, dry_run: bool):
             if _changed_since(jxl_path, st):
                 return "error", ("the file changed while its thumbnail was being made "
                                  "(another run?) — left untouched")
+            if not _flush_to_disk(tmp):         # #1115
+                return "error", ("the edited copy could not be flushed to the disk — file "
+                                 "left untouched")
             os.replace(str(tmp), str(jxl_path))
         except Exception as e:
             return "error", str(e)
