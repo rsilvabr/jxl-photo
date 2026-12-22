@@ -13070,34 +13070,45 @@ def _exif_edits_of(args):
     return edits, other
 
 
-def _drop_exif_boxes(path) -> None:
+def _drop_exif_boxes(path) -> list:
     """Round 120: take every Exif box (plain, or a brob holding one) out of
     the JXL cjxl just wrote -- its copy of the source's, which the source's
     own block replaces -- through a temp and os.replace (_write_box_parts).
     A bare codestream holds none; boxes that cannot be walked to the end of
     the file are the file's error. (The recompressor's convert_one; round
-    121: the transcoder's lossy JPEG/PNG -> JXL.)"""
+    121: the transcoder's lossy JPEG/PNG -> JXL.) Returns the boxes taken
+    out, [(type, header, payload)], [] for none (round 129:
+    _put_boxes_back)."""
     path = Path(path)
     with open(path, "rb") as f:
         end = f.seek(0, 2)
         f.seek(0)
         if f.read(2) == b"\xff\x0a":
-            return
+            return []
         boxes = _jxl_boxes(f, end)
         if not boxes or boxes[-1][1] + boxes[-1][3] != end:
             raise RuntimeError("the new JXL's boxes could not be read to the end of the "
                                "file (to take cjxl's copy of the EXIF out)")
-        parts, dropped = [], False
+        parts, dropped = [], []
         for typ, pos, hdr, size in boxes:
             f.seek(pos)
             header = f.read(hdr)
             payload = f.read(size - hdr)
             if typ == b"Exif" or (typ == b"brob" and payload[:4] == b"Exif"):
-                dropped = True
+                dropped.append((typ, header, payload))
                 continue
             parts.append((typ, header, payload))
     if dropped:
         _write_box_parts(path, parts)
+    return dropped
+
+
+def _put_boxes_back(path, taken) -> None:
+    """Round 129 (#1122): the boxes _drop_exif_boxes took out, byte for byte,
+    back in `path`, every box in the order every output gets
+    (_ordered_box_parts, as reorder_jxl_boxes)."""
+    _write_box_parts(path, _ordered_box_parts(
+        _box_list(Path(path).read_bytes()) + list(taken)))
 
 
 def _jpeg_app_segments(path):

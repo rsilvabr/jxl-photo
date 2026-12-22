@@ -5131,7 +5131,8 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
 
     A temp copy beside it gets the edit, the box reorder (exiftool appends its
     boxes after the codestream — IrfanView would lose the EXIF) and the
-    integrity check; the jxlphoto-src read back must be `expect_src`. Then the
+    integrity check; an EXIF with a maker note is out of it during the edit
+    and back after it, byte for byte (#1122); the jxlphoto-src read back must be `expect_src`. Then the
     master's own mtime is restored on the temp and it replaces the master with
     an atomic same-folder os.replace. Keeping the mtime matters: derivative
     runs (--sync) re-derive every master that looks newer."""
@@ -5150,11 +5151,27 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
     try:
         st = jxl_path.stat()
         shutil.copy2(str(jxl_path), str(tmp))
+        # Round 129 (#1122): only the XMP changes here. With a maker note in
+        # the EXIF ExifTool lays the block out again, and refuses the write
+        # when it cannot read the note (SilverFast's under a camera's Make):
+        # the Exif box is taken out for the write and put back byte for byte.
+        try:
+            _note = _common._VERIFY_MAKER_NOTE in _common._exif_dirs(
+                str(jxl_path), 0, _G)[1]["ExifIFD"]
+        except _common._RawTiffError:
+            _note = False                    # not read raw: ExifTool's way, as before
+        _exif = _common._drop_exif_boxes(tmp) if _note else []
         r = _run_exiftool_argfile(["-overwrite_original"] + list(arg_lines) + [str(tmp)],
                                   timeout=EXIFTOOL_TIMEOUT)
         if r.returncode != 0:
             return f"exiftool: {_stderr_tail(r.stderr)}"
-        reorder_jxl_boxes(tmp)
+        if _exif:
+            _common._put_boxes_back(tmp, _exif)
+            if (_common._exif_blob_of(_G, str(tmp), "jxl")
+                    != _common._exif_blob_of(_G, str(jxl_path), "jxl")):
+                return "the EXIF did not come back as it was"
+        else:
+            reorder_jxl_boxes(tmp)
         if not _verify_jxl_integrity(tmp):
             return "the rewritten file failed the JXL integrity check"
         got = (_read_source_markers_batch([tmp]).get(str(tmp)) or {}).get("src")
