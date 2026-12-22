@@ -4302,6 +4302,34 @@ def _note_subifd_images(tif, tiff_path) -> None:
                 f"NOT be deleted")
 
 
+def _hidden_rows(tif, page) -> bool:
+    """Round 130 (#1135): does an uncompressed strip of the page hold picture
+    below its last row -- a row or more beyond what the header says, which no
+    reader shows and the JXL lacks? Padding is no picture: a few bytes, or
+    bytes that are all the same. Tiles always hold whole tiles; what a
+    compressed strip holds is not looked at (docs)."""
+    counts, offsets = page.tags.get(279), page.tags.get(273)
+    if int(page.compression) != 1 or page.is_tiled or counts is None or offsets is None:
+        return False
+    if int(page.photometric) == 6 or int(page.planarconfig) == 2:
+        return False                        # subsampled; not converted at all
+    counts, offsets = (v if isinstance(v, (tuple, list)) else (v,)
+                       for v in (counts.value, offsets.value))
+    bits = page.bitspersample
+    bits = sum(bits) if isinstance(bits, (tuple, list)) else int(bits) * int(page.samplesperpixel)
+    row = -(-int(page.imagewidth) * bits // 8)
+    height = int(page.imagelength)
+    per_strip = max(1, min(int(page.rowsperstrip or height), height))
+    for i, (at, count) in enumerate(zip(offsets, counts)):
+        need = row * min(per_strip, height - i * per_strip)
+        if need > 0 and count >= need + row:
+            tif.filehandle.seek(int(at) + need)
+            rest = tif.filehandle.read(int(count) - need)
+            if rest.strip(rest[:1]):
+                return True
+    return False
+
+
 def _note_unarchivable_content(tif, tiff_path) -> None:
     """#620: record a TIFF whose layers (Photoshop, tag 37724) or oversized
     private tag (Affinity Photo's document) do not reach the JXL, so no
@@ -4333,6 +4361,9 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
 
     try:
         for page in tif.pages:
+            if _hidden_rows(tif, page):
+                _add("rows of picture below the last one its header names",
+                     kind="picture", slug="hidden-rows")
             if page.tags.get(_LAYERS_TAG) is not None:
                 _add("Photoshop layers (TIFF tag 37724)",
                      (("IFD0", str(_LAYERS_TAG)), ("tifftag", str(_LAYERS_TAG))),
