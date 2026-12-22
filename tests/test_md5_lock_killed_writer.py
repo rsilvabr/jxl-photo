@@ -77,6 +77,10 @@ if role == "hold":
     class _Held:
         def __enter__(self):
             Path(str(db) + f".{tag}.ready").write_text("1")
+            if len(sys.argv) > 6:       # not before the waiter asked for the lock
+                until = time.monotonic() + 90
+                while not Path(sys.argv[6]).exists() and time.monotonic() < until:
+                    time.sleep(0.01)
             time.sleep(secs)
 
         def __exit__(self, *a):
@@ -89,6 +93,7 @@ if role == "hold":
 elif role == "append":
     db, timeout, text = Path(sys.argv[3]), float(sys.argv[4]), sys.argv[5]
     tr._MD5_LOCK_TIMEOUT_S = timeout
+    Path(str(db) + ".asked").write_text("1")
     t0 = time.monotonic()
     ok = tr._append_checksum_line(db, text + "\n")
     took = time.monotonic() - t0
@@ -242,10 +247,12 @@ def test_a_killed_writers_lock_is_taken_over(folder, helper):
 
 
 def test_a_live_writers_lock_is_never_taken(folder, helper):
-    """Guard test (passes on the pre-fix code too): a holder alive for 4 s is
-    waited for, never taken over."""
+    """Guard test (passes on the pre-fix code too): a live holder is waited
+    for, never taken over. The holder keeps the lock for 4 s counted from the
+    moment the waiter asked for it: counted from its own start, the seconds
+    the waiter's process needs to import the scripts were taken off the wait."""
     db = folder / "checksums.md5"
-    holder = _spawn(helper, "hold", db, "L", 4)
+    holder = _spawn(helper, "hold", db, "L", 4, str(db) + ".asked")
     try:
         _wait_for(Path(str(db) + ".L.ready"))
         res = _run(helper, "append", db, 30, "5678  waiter.jxl")

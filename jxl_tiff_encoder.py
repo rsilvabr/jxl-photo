@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3-dev1"
+TOOLKIT_VERSION = "2.31.3-dev2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -9526,8 +9526,10 @@ def _tiff_marks(tiff_path, pages) -> dict:
     """What a TIFF says about where it comes from, from its headers (round
     128, no ExifTool): "tokens" (the toolkit's marks in the XMP of page 0),
     "xmp" (has it any XMP), "iptc" (an IPTC or Photoshop block), and for each
-    page of `pages` its "bits" and whether a profile describes it ("icc": its
-    own or page 0's). Raises when the TIFF cannot be read."""
+    page of `pages` its "bits", whether a profile describes it ("icc": its
+    own or page 0's) and whether the encoder converts such a page at all
+    ("unsupported": _page_unsupported's message, else None). Raises when the
+    TIFF cannot be read."""
     with _tifffile_strict(), tifffile.TiffFile(str(tiff_path)) as tif:
         first, raw = tif.pages[0], b""
         tag = first.tags.get(700)
@@ -9535,16 +9537,17 @@ def _tiff_marks(tiff_path, pages) -> dict:
             tif.filehandle.seek(tag.valueoffset)
             raw = tif.filehandle.read(int(tag.valuebytecount))
         icc0 = first.tags.get(34675) is not None
-        bits, icc = {}, {}
+        bits, icc, unsupported = {}, {}, {}
         for p in pages:
             page = tif.pages[p]
             b = page.bitspersample
             bits[p] = int(min(b) if isinstance(b, (tuple, list)) else b)
             icc[p] = icc0 or page.tags.get(34675) is not None
+            unsupported[p] = (_page_unsupported(page, dtype=True) or (None, None))[1]
         return {"tokens": _TOOLKIT_TOKEN_RE.findall(raw.replace(b"\0", b"").decode("latin-1")),
                 "xmp": bool(raw.strip(b"\0 \t\r\n")),
                 "iptc": any(first.tags.get(c) is not None for c in (33723, 34377)),
-                "bits": bits, "icc": icc}
+                "bits": bits, "icc": icc, "unsupported": unsupported}
 
 
 def _master_holds_more(jxl_path, page, info, facts) -> list:
@@ -9616,12 +9619,20 @@ def _decode_over_master_why(t, over, planned, facts, marks):
     if codes:
         lost_icc = "none" in codes and any(                                     # R2
             i.get("icc") and not icc[p] for _j, p, i in infos)
-        if not (shallow or lost_icc                                             # R1
+        # A --depth 8 decode saved again at 16 bits has 256 levels for ever:
+        # its mark decides, not its bits, where the TIFF names this JXL and
+        # the JXL records more than 8. In a folder of its own it names
+        # another one and goes through.
+        saved16 = "depth8" in codes and names and any(                          # R1
+            (i.get("depth") or _DEPTH_NOT_RECORDED) > 8 for _j, _p, i in infos)
+        if not (shallow or saved16 or lost_icc                                  # R1, R2
                 or (set(codes) - {"depth8"} and (names or not own))):           # R3
             return None
         what = f"the TIFF is a reduced decode ({', '.join(codes)}) of "
         if names:
-            return what + "this JXL"
+            return what + "this JXL" + (
+                ", saved again at 16 bits: it still holds 8 bits of the picture"
+                if saved16 and not shallow else "")
         if shallow:
             _j, p, d = shallow[0]
             return (what + f"a JXL and holds {bits[p]} bits where this JXL "
@@ -9653,7 +9664,12 @@ def _old_none_decode_why(t, infos, facts):
     v2.31.2 or older is one (it carries no mark), and so is a TIFF that lost
     what its JXL still has. The headers first: a JXL that holds nothing more
     than the TIFF (a scan without a profile, its EXIF corrected) loses nothing
-    and is never decoded for this. Another picture is a new export."""
+    and is never decoded for this. Another picture is a new export. A TIFF of
+    a kind the encoder does not convert (IrfanView saves a grey scan in
+    palette colour) replaces nothing: its conversion says so itself."""
+    infos = [x for x in infos if not facts["unsupported"][x[1]]]
+    if not infos:
+        return None
     more = []
     for j, p, i in infos:
         more += [m for m in _master_holds_more(j, p, i, facts) if m not in more]
@@ -9662,7 +9678,7 @@ def _old_none_decode_why(t, infos, facts):
     sums = {i.get("srcsum") for _j, _p, i in infos}
     if None in sums or sums == {_file_content_id(t)}:
         return None             # the very file this JXL was made from
-    unread = None
+    unread, same = None, True
     for j, p, _i in infos:
         ok, detail = (_verify_roundtrip_page(t, p, j, 0.0) if facts["bits"][p] == 16 else
                       _verify_roundtrip_page(t, p, j, 1.0, min_psnr=_SAME_PICTURE_8BIT_PSNR))
@@ -9670,11 +9686,17 @@ def _old_none_decode_why(t, infos, facts):
             if _is_verdict(detail):
                 return None     # another picture
             unread = unread or detail
+        # The 8-bit comparison has a limit, which a few retouched spots pass:
+        # "the same" is said only of pixels that are.
+        elif not (detail == "pixel-identical" or "PSNR inf" in detail):
+            same = False
     return ("the TIFF has no colour profile and no XMP, the JXL holds "
             + " and ".join(more) + ", and "
             + (f"the two pictures could not be compared ({unread})" if unread else
                "their picture is the same (a --none decode of an older version, or a TIFF "
-               "that never got what the JXL has)"))
+               "that never got what the JXL has)" if same else
+               "their pictures are nearly the same (a --none decode of an older version, a "
+               "TIFF that never got what the JXL has, or a small retouch)"))
 
 
 def _refuse_decodes_over_master(all_items, failed_files):
@@ -9713,7 +9735,7 @@ def _refuse_decodes_over_master(all_items, failed_files):
                 refused[key] = (over[key][0][0], why)
     if not refused:
         return all_items, [], 0
-    logger.error(f"REFUSING {len(refused)} file(s): each TIFF is a reduced copy of the JXL it "
+    logger.error(f"REFUSING {len(refused)} file(s): each TIFF holds less than the JXL it "
                  f"would replace. The JXL is the master, and it stays as it is.")
     for key in sorted(refused)[:10]:
         logger.error(f"    {key}")

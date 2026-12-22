@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.3-dev2](#v2313-dev2) | 2026-12-22 | Development version, not published (tag only). A `--depth 8` decode saved again at 16 bits is refused over its master too (#1111); the refusal says what the JXL holds, and names a TIFF the encoder does not convert as such |
 | [v2.31.3-dev1](#v2313-dev1) | 2026-12-22 | Development version, not published (tag only). A copy made from a JXL that holds less than it never replaces that JXL, in the encoder (#1111) and in the transcoder (#1113); a `--none` TIFF carries one mark (#1112); a photo saved again while the run reads it (#1114, #1116); an in-place replacement is on the disk before the original goes (#1115); the words of `--restamp-moved` (#1117) |
 | **[v2.31.2](#v2312)** | 2026-12-20 | Against v2.31.1: the same files from the same command lines; every photo that did not become a perfect JXL is named, with its reason (end of the run, `--summary-json`, the wizard's summary, `jxlphoto_not_perfect.txt`, a mark in the JXL); on request, its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`, TIFFs, in a run that deletes); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused; `--run-preset` exits 2 for a preset it refuses; a TIFF with layers and DNG private data converts again; the encode record names the distance cjxl really encoded at; everything in the 8 development versions (#1014–#1109) |
 | [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104); elsewhere than on Windows the last compare of a move also compares the change time (#1105); the battery's move checks expect the read-only fixture to stay; the wizard never says MOVED for a run whose expert flags send nothing (#1106); one WARNING for a source a moving run keeps, and no untrue hint (#1107); --move-originals refused where no original is sent (#1108); the words of the no-djxl refusal and of a held photo (#1109); the review's words and its tour; upgrading.md says what changes from v2.31.1 |
@@ -202,6 +203,27 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.3-dev2
+
+**Not published: a development version** (2026-12-22), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.3-dev2` in
+its `xmpMM:History`. The points of dev1's check.
+
+- The TIFF encoder: a `--depth 8` decode saved again as a 16-bit TIFF by a
+  program that keeps its XMP is refused over its master like the 8-bit one:
+  its mark decides where the TIFF names that JXL and the JXL records more than
+  8 bits (#1111). In a folder of its own, or renamed, it goes through with its
+  own JXL as before.
+- The words of that refusal: "each TIFF holds less than the JXL it would
+  replace", and what the JXL has that the TIFF lacks. "The same picture" is
+  said only of identical pixels; one that is nearly the same can be a small
+  retouch, and the way to archive it is named. A TIFF of a kind the encoder
+  does not convert (IrfanView saves a grey scan in palette colour) gets the
+  error that says so, as in v2.31.2.
+- known_issues.md: the commands that find replaced masters for PowerShell too.
+- The test of a live writer's lock (`checksums.md5`) no longer depends on how
+  long a process takes to start.
 
 ## v2.31.3-dev1
 

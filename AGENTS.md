@@ -147,8 +147,15 @@
   goes through, never decoded for it) is compared by its picture (R6, the
   `--none` decodes of v2.31.2 and older). A new mark or a new XMP property the
   encoder writes into a master must be known to `_user_xmp_of` (common,
-  `_OWN_KEYS`), or R6 takes it for the user's. The refusal is an error, exit
-  1 (one line at the function's end makes it a warning). A source's identity
+  `_OWN_KEYS`), or R6 takes it for the user's. A `--depth 8` decode saved again
+  at 16 bits is judged by its mark where it names the JXL (`saved16`), else
+  by its bits. The refusal is an error, exit
+  1 (one line at the function's end makes it a warning). **Known, not closed:**
+  the recompressor can still put a smaller copy over the master in its own
+  output folder (archive with a delete; decode or export back at 8 bits;
+  recompress in mode 3 with `--delete-source`, which moves the master to
+  `JXL_recompressed\`; encode the 8-bit copy, whose place is free; recompress
+  again with the delete: exit 0 each time). A source's identity
   (`_record_source_identity`) is taken in `_plan_one`, before its pages are
   read (#1116)
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts

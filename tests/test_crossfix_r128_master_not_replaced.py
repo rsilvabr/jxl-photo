@@ -472,6 +472,190 @@ STATES["on_purpose_none"] = (_on_purpose(["--none"]), "kept", 1)
 STATES["on_purpose_exif"] = (_on_purpose([], "exif"), "kept", 1)
 
 
+# --- a --depth 8 decode saved again at 16 bits, its mark kept ---
+def _as16(t):
+    """As an editor's "16 bits per channel" does: 256 levels in 16 bits."""
+    _edit(t, lambda a: a.astype(np.uint16) * 257)
+
+
+def _saved16(*flags, dist="0", mode="8", change=None, edit=False):
+    def f(c):
+        if mode == "4":
+            t = _tif(c.d / "TIFF" / f"{NAME}.tif")
+            (c.d / "JXL").mkdir()
+            c.enc("--delete-source", mode="4")
+            j = c.d / "JXL" / f"{NAME}.jxl"
+            assert j.exists() and not t.exists(), c.log[-3000:]
+        else:
+            t, j = c.master(dist=dist)
+        c.dec("--depth", "8", mode=mode)
+        _as16(t)
+        if edit:
+            _edit(t)
+        if change:
+            change(c, t, j)
+            h.dated(j, -500)
+        b = j.read_bytes()
+        c.enc(*flags, dist=dist, mode=mode)
+        assert t.exists() and "saved again at 16 bits" in c.log, c.log[-3000:]
+        return j, b
+    return f
+
+
+for _n, _a in {"sync": ["--sync"], "default": [], "overwrite": ["--overwrite"],
+               "guard_off": ["--overwrite", "--no-overwrite-guard"],
+               "delete": ["--sync", "--delete-source", "--delete-skipped"]}.items():
+    STATES["saved16_" + _n] = (_saved16(*_a), "kept", 1)
+STATES["saved16_lossy"] = (_saved16("--sync", dist="0.05"), "kept", 1)
+STATES["saved16_edited"] = (_saved16("--sync", edit=True), "kept", 1)
+STATES["saved16_mode4_delete"] = (_saved16("--sync", "--delete-source", mode="4"), "kept", 1)
+STATES["saved16_master_title_since"] = (
+    _saved16("--sync", change=lambda c, t, j: h.tag(j, "-XMP-dc:Creator=x")), "kept", 1)
+
+
+@state("kept", 1)
+def saved16_from_a_backup_copy(c):
+    """Decoded from a copy of the master elsewhere: named by its bytes."""
+    t, j = c.master()
+    x = c.d / "bak"
+    x.mkdir()
+    shutil.copy2(j, x / j.name)
+    b = j.read_bytes()
+    c.dec("--depth", "8", d=x)
+    shutil.move(x / t.name, t)
+    _as16(t)
+    c.enc("--sync")
+    return j, b
+
+
+@state("kept", 1)
+def saved16_folder_renamed_guard_off(c):
+    a, z = c.d / "2025", c.d / "2025 [final]"
+    t, j = c.master(a)
+    c.dec("--depth", "8", d=a)
+    _as16(t)
+    a.rename(z)
+    j = z / j.name
+    b = j.read_bytes()
+    c.enc("--sync", "--no-overwrite-guard", d=z)
+    assert "saved again at 16 bits" in c.log
+    return j, b
+
+
+@state("kept", 0)
+def saved16_renamed(c):
+    """Renamed, it gets a JXL of its own, which takes its later edits."""
+    t, j = c.master()
+    b = j.read_bytes()
+    c.dec("--depth", "8")
+    t2 = t.with_name("写真 edit.tif")
+    t.rename(t2)
+    _as16(t2)
+    c.enc("--sync")
+    j2 = t2.with_suffix(".jxl")
+    b2 = j2.read_bytes()
+    _edit(t2)
+    h.dated(j2, 0)
+    c.enc("--sync")
+    assert j2.read_bytes() != b2
+    return j, b
+
+
+def _saved16_work_folder(first8, flag):
+    """A folder of its own. `first8`: archived at 8 bits, then saved at 16."""
+    def f(c):
+        t, j = c.master()
+        w = c.d / "work"
+        w.mkdir()
+        c.dec("--depth", "8")
+        t2 = w / t.name
+        shutil.move(t, t2)
+        if not first8:
+            _as16(t2)
+        h.dated(t2, -99)
+        c.enc(d=w)
+        j2 = w / j.name
+        for i in range(3):              # edited again and again
+            if first8 and i == 1:
+                _as16(t2)
+            b = j2.read_bytes()
+            _edit(t2)
+            h.dated(j2, 0)
+            assert c.enc(flag, d=w) == 0, c.log[-3000:]
+            assert j2.read_bytes() != b
+        return j2, b
+    return f
+
+
+for _n, _a in {"sync": "--sync", "overwrite": "--overwrite"}.items():
+    STATES["saved16_work_folder_" + _n] = (_saved16_work_folder(False, _a), "replaced", 0)
+    STATES["saved16_work_folder_8bit_first_" + _n] = (
+        _saved16_work_folder(True, _a), "replaced", 0)
+
+
+def _saved16_on_purpose(first8):
+    """The master moved away, the copy archived in its place, then edited."""
+    def f(c):
+        t, j = c.master()
+        c.dec("--depth", "8")
+        if not first8:
+            _as16(t)
+        h.dated(t, -99)
+        j.unlink()
+        assert c.enc() == 0, c.log[-3000:]
+        b = j.read_bytes()
+        if first8:
+            _as16(t)
+        _edit(t)
+        c.enc("--sync")
+        return j, b
+    return f
+
+
+# Its JXL records 8 bits: nothing to lose.
+STATES["saved16_on_purpose_archived_at_8"] = (_saved16_on_purpose(True), "replaced", 0)
+# Its JXL records 16: not told from the master. Known, loud, as for --none.
+STATES["saved16_on_purpose_archived_at_16"] = (_saved16_on_purpose(False), "kept", 1)
+
+
+@state("replaced", 0)
+def full_copy_of_an_8bit_master_saved_at_16(c):
+    """--depth 8 of an 8-bit master cuts nothing and carries no mark."""
+    t, j = c.master(a=(h.picture(1) >> 8).astype(np.uint8))
+    b = j.read_bytes()
+    c.dec("--depth", "8")
+    _as16(t)
+    c.enc("--sync")
+    return j, b
+
+
+# --- the words of R6 ---
+def _bare8(how):
+    """A 16-bit photo saved at 8 bits with no XMP and no profile, as IrfanView
+    does, over the original."""
+    def f(c):
+        t = _tif(c.d / f"{NAME}.tif", h.picture(1, 600, 900))
+        c.enc()
+        j = t.with_suffix(".jxl")
+        b = j.read_bytes()
+        a = (h.picture(1, 600, 900) >> 8).astype(np.uint8)
+        if how == "retouched":          # a dust spot cloned out: over 50 dB
+            a[100:108, 100:108] = a[100:108, 140:148]
+        tifffile.imwrite(t, a, photometric="rgb", metadata=None, software="")
+        h.dated(t, 30)
+        c.enc("--sync")
+        assert "their pictures are nearly the same" in c.log and "small retouch" in c.log
+        assert "picture is the same" not in c.log
+        assert "a colour profile and 16 bits (the TIFF has 8) and XMP (" in c.log
+        assert "rename the TIFF" in c.log
+        return j, b
+    return f
+
+
+STATES["bare_8bit_copy_words"] = (_bare8("copy"), "kept", 1)
+STATES["bare_8bit_small_retouch_words"] = (_bare8("retouched"), "kept", 1)
+
+
 # --- modes, pages, other programs ---
 @state("kept", 1)
 def mode4_with_a_delete(c):
@@ -607,7 +791,7 @@ def two_files_one_refused(c):
 
 
 # States v2.31.2 already handles so (they must not change).
-SAME_AS_2312 = {"reduced_decode_edited_and_renamed", "original_put_back_with_a_new_date",
+SAME_AS_2312 = {"reduced_decode_edited_and_renamed", "saved16_renamed", "original_put_back_with_a_new_date",
                 "folder_renamed_guard_on", "reduced_decode_older_than_its_jxl"}
 CHANGED = sorted(n for n, (_f, want, _rc) in STATES.items()
                  if want == "kept" and n not in SAME_AS_2312)
@@ -622,7 +806,7 @@ def test_state(tmp_path, name):
     got = "kept" if j.exists() and j.read_bytes() == before else "replaced"
     assert (got, c.rc) == (want, rc), c.log[-4000:]
     if name in CHANGED:
-        assert "REFUSING 1 file(s): each TIFF is a reduced copy" in c.log
+        assert "REFUSING 1 file(s): each TIFF holds less than the JXL" in c.log
         assert "#a-copy-made-from-a-jxl-never-replaces-it" in c.log
 
 
@@ -656,7 +840,7 @@ def test_the_dry_run_says_the_same_and_ends_with_0(tmp_path, opt):
     b = j.read_bytes()
     c.dec(*opt)
     c.enc("--sync", "--dry-run")
-    assert c.rc == 0 and "REFUSING 1 file(s): each TIFF is a reduced copy" in c.log
+    assert c.rc == 0 and "REFUSING 1 file(s): each TIFF holds less than the JXL" in c.log
     s = h.summary(c.log)
     assert s["errors"] == 1 and s["ok"] == 0 and j.read_bytes() == b and t.exists()
 
@@ -719,6 +903,31 @@ def test_a_bare_tiff_is_decoded_only_when_its_jxl_holds_more(tmp_path, monkeypat
     assert asked and "could not be compared (could not verify" in got and "(Title)" in got
 
 
+@needs_tools
+@pytest.mark.parametrize("flags", [["--sync"], ["--overwrite", "--no-overwrite-guard"],
+                                   ["--sync", "--delete-source"]])
+def test_a_kind_the_encoder_does_not_convert_is_named_as_such(tmp_path, flags):
+    """A grey scan saved by IrfanView comes back in palette colour: the run
+    names that, never "the same picture"; both files stay, exit 1."""
+    c = Case(tmp_path)
+    t = c.d / f"{NAME}.tif"
+    grey = h.picture(1)[..., 0]
+    tifffile.imwrite(t, grey, photometric="minisblack", metadata=None, software="")
+    h.tag(t, "-XMP-dc:Title=orig")
+    h.dated(t, -9999)
+    assert c.enc() == 0, c.log[-3000:]
+    j = t.with_suffix(".jxl")
+    b = j.read_bytes()
+    ramp = np.linspace(0, 65535, 256).astype(np.uint16)
+    tifffile.imwrite(t, (grey >> 8).astype(np.uint8), photometric="palette",
+                     colormap=np.stack([ramp] * 3), metadata=None, software="")
+    h.dated(t, 30)
+    assert c.enc(*flags) == 1
+    assert "Palette-color TIFFs are not supported. Convert to RGB first" in c.log, c.log[-3000:]
+    assert "holds less than the JXL" not in c.log and "picture is the same" not in c.log
+    assert j.read_bytes() == b and t.exists()
+
+
 # --- the rule function alone, every code ---
 def _why(monkeypatch, codes=(), src=None, srcsum=None, bits=16, icc=True, info=None, tokens=None):
     enc = h.load("jxl_tiff_encoder")
@@ -736,7 +945,7 @@ def _why(monkeypatch, codes=(), src=None, srcsum=None, bits=16, icc=True, info=N
     if srcsum:
         tk.append("jxlphoto-srcsum:" + srcsum)
     facts = {"tokens": tk + list(tokens or ()), "xmp": True, "iptc": False, "bits": {0: bits},
-             "icc": {0: icc}}
+             "icc": {0: icc}, "unsupported": {0: None}}
     return enc._decode_over_master_why(t, [(j, 0)], [j], facts, marks)
 
 
@@ -760,6 +969,12 @@ def test_depth8_is_judged_by_its_bits(monkeypatch):
     assert "records no bit depth" in _why(monkeypatch, ["depth8"], src="a" * 16, bits=8,
                                           info={"depth": None})
     assert "of this JXL" in _why(monkeypatch, ["depth8"], src="this", bits=8)
+    # Saved again at 16 bits: its mark decides where it names the JXL.
+    assert "saved again at 16 bits" in _why(monkeypatch, ["depth8"], src="this")
+    assert "saved again at 16 bits" in _why(monkeypatch, ["depth8"], src="this",
+                                            info={"depth": None})
+    assert _why(monkeypatch, ["depth8"], src="this", info={"depth": 8}) is None
+    assert _why(monkeypatch, ["depth8"], src="a" * 16, srcsum="b" * 16) is None
 
 
 def test_a_none_decode_without_the_profile_its_own_jxl_has(monkeypatch):

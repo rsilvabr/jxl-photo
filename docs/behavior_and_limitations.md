@@ -111,7 +111,7 @@ The same goes for a decode you **edited** after decoding it (Photoshop keeps the
 
 A TIFF, JPEG or PNG made from a JXL often holds less than it: 8 bits, another profile or none, a smaller size, a maker note that did not fit. When such a copy sits where the original was, the next TIFF → JXL or JPEG/PNG → JXL run would encode it over that JXL, and the smaller copy would be the only one left. That is refused: the JXL stays, the copy stays, the other files are converted, and the run ends with exit code 1. `--overwrite`, `--sync`, `--no-overwrite-guard`, `--provenance` and a delete do not change it, and a dry run says it too.
 
-- **TIFFs (encoder):** a decode with `--depth 8`, `--none`, `--matrix` or `--basic` with another profile than the master's, one whose colours are an approximation, one that lost a maker note, also after you edited it; a decode another program turned into 8 bits; the decode of a float or deeper-than-16-bit JXL of another program; and a TIFF with no profile and no XMP whose picture is the JXL's while the JXL holds more (a `--none` decode of v2.31.2 or older, or a TIFF that never got the title or the profile the JXL has; the message says what the JXL holds).
+- **TIFFs (encoder):** a decode with `--depth 8`, `--none`, `--matrix` or `--basic` with another profile than the master's, one whose colours are an approximation, one that lost a maker note, also after you edited it or saved a `--depth 8` decode again at 16 bits (it still holds 256 levels); a decode another program turned into 8 bits; the decode of a float or deeper-than-16-bit JXL of another program; and a TIFF with no profile and no XMP whose picture is the JXL's, or nearly, while the JXL holds more: a `--none` decode of v2.31.2 or older, a TIFF that never got the title or the profile the JXL has, or a copy saved at 8 bits without either after a small retouch. The message says what the JXL holds.
 - **JPEGs and PNGs (transcoder):** a plain export never replaces the JXL it names, and a resized, sharpened or colour-converted one never replaces a master.
 
 **What to do with a refused file:**
@@ -122,7 +122,7 @@ A TIFF, JPEG or PNG made from a JXL often holds less than it: 8 bits, another pr
 
 **What goes through as before:** a full decode you retouched, resized or cropped; a new export, at any depth; an original put back from a backup; a scan without a profile whose EXIF you corrected; a reduced copy worked on in a folder of its own, with its own JXL. An unedited full decode beside a **lossy** master is encoded over it by the next sync, in every mode: one more lossy generation, so keep such decodes in another folder.
 
-A program that saves the copy without its XMP removes the marks. It is then recognised only when it has no profile either and its picture is unchanged.
+A program that saves the copy without its XMP removes the marks. It is then recognised only when it has no profile either and its picture is unchanged or nearly.
 
 ### Renamed folders and the overwrite guard
 

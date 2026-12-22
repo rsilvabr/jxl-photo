@@ -940,7 +940,7 @@ def copy_over_master_checks(A1):
         rc2, out = run(f"copy_{name}_sync", [ENC, g] + FAST8 + ["--sync"])
         seen.append((name, rc1, rc2, md5(j) == master, t.exists()))
         ok = (ok and (rc1, rc2) == (0, 1) and md5(j) == master and t.exists()
-              and "a reduced copy of the JXL it would replace" in out)
+              and "holds less than the JXL it would replace" in out)
         t.unlink()
     # The honest side: a full decode, retouched in a program that keeps the
     # XMP and the profile, goes back over it.

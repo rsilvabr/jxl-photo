@@ -64,7 +64,7 @@ A refusal protects a file that could be the only copy. The log line says which r
 **"its provenance markers could not be read", or an output that "names another source".**
 Every output records the path of the file that made it. A refusal because of another path usually means the folder was renamed or moved, or a different photo with the same name now lands on that output. The first needs `--restamp-moved` once (menu 5 of `jxl_photo.py`), or the guard off if you never delete with the toolkit; "could not be read" means ExifTool could not read the record (a busy disk, a locked file, a damaged XMP packet): re-run when the disk is quiet. [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard).
 
-**`REFUSING N file(s): each TIFF is a reduced copy of the JXL it would replace`, or `this source is a resized, sharpened or colour-converted copy made from a JXL`.**
+**`REFUSING N file(s): each TIFF holds less than the JXL it would replace`, or `this source is a resized, sharpened or colour-converted copy made from a JXL`.**
 A copy made from a JXL sits where the original was, and encoding it would leave the smaller copy as the only one. The JXL and the copy both stay, the other files are converted, and every run says it again (exit 1) until the copy is moved, renamed or deleted. Only needed it for another program: delete it or keep it in another folder. Edited it: rename it, or decode again at full quality and edit that one. [A copy made from a JXL never replaces it](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it).
 
 **`the source changed while it was being encoded`, `the TIFF changed after this run looked at it`.**

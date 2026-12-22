@@ -54,7 +54,9 @@ smaller copy, and the picture it held is gone.
 **Which files:** masters in modes 0, 4 and 8, or in any folder where the copy
 took the original's place, when an encoding run followed the decode over the
 same folders.
-**How to tell** (in `cmd`; each command lists candidates):
+**How to tell:** four commands, each lists candidates. As printed they are for
+`cmd`; in PowerShell they would answer "0 image files read" with no error, so
+use the four at the end.
 
 An 8-bit master of a 16-bit picture:
 
@@ -80,6 +82,15 @@ masters without a recorded profile, beside scans that never had one:
 
 ```
 exiftool -r -ext jxl -if "$HistoryParameters =~ /jxl_tiff_encoder/ and $Relation !~ /jxlphoto-iccprofile/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+The same four in PowerShell (single quotes):
+
+```
+exiftool -r -ext jxl -if '$Relation =~ /jxlphoto-depth:8\b/ and $Relation =~ /jxlphoto-origin:(tiff16|png16)/ and $Relation !~ /jxlphoto-(thumb|derived)/' -p '$Directory/$FileName' 'D:\Photos'
+exiftool -r -ext jxl -if '$HistoryParameters =~ /from image\/jxl to image\/(png|jpeg)/' -p '$Directory/$FileName' 'D:\Photos'
+exiftool -r -ext jxl -if '$HistoryParameters =~ /jxl_tiff_decoder/' -p '$Directory/$FileName' 'D:\Photos'
+exiftool -r -ext jxl -if '$HistoryParameters =~ /jxl_tiff_encoder/ and $Relation !~ /jxlphoto-iccprofile/' -p '$Directory/$FileName' 'D:\Photos'
 ```
 
 **What to do:** restore the master from a backup, or encode the original TIFF
