@@ -478,7 +478,7 @@ def test_a_note_cut_at_its_end_as_before(tmp_path):
     files = {f"{m}_{h}": tiff([page(m, "cut")], high=h)
              for m in ("EPSON", "Canon") for h in (False, True)}
     r = Round(tmp_path, files)
-    r.archive()
+    assert r.archive() == 0, r.out[-3000:]
     assert sorted(p.stem for p in r.src.glob("*.tif")) == ["Canon_True", "EPSON_True"], r.out
     for m in ("EPSON", "Canon"):
         assert jxl_note(r.jxls(f"{m}_False")[0], tmp_path) \

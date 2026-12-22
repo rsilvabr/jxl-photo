@@ -21,7 +21,7 @@ Requirements:
 import subprocess, os, tempfile, threading, logging, sys, shutil, re, struct, uuid, io, json, hashlib
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-import time  # noqa: F401 (tests reach the clock through the script: mod.time, AGENTS.md)
+import time
 import argparse
 import numpy as np
 from PIL import Image
@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3-dev3"
+TOOLKIT_VERSION = "2.31.3-dev4"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -5771,6 +5771,31 @@ def _page_patch_plan(jxl_path, block, page_no, samples, first_block):
     return plan
 
 
+# Round 130 (#1126): how long, in seconds, the decoder waits for its own new
+# TIFF while another program (a virus scanner, an indexer, a viewer) holds it.
+_HELD_WAIT = 2.0
+
+
+def _wait_while_held(path) -> str:
+    """None as soon as the new TIFF can be opened for writing, else why it
+    cannot: another program still holds it after _HELD_WAIT seconds (a try
+    every 0.1 s), or it is gone (never waited for). Nothing is written here:
+    the caller writes once, after it, and a write that fails half-way is
+    never tried again."""
+    end = time.monotonic() + _HELD_WAIT
+    while True:
+        try:
+            with open(path, "r+b"):
+                return None
+        except (FileNotFoundError, NotADirectoryError):
+            return "the new TIFF is gone: another program moved or deleted it"
+        except OSError as e:
+            if time.monotonic() >= end:
+                return (f"another program holds the new TIFF ({e.strerror or e}); nothing "
+                        f"was lost, run again")
+        time.sleep(0.1)
+
+
 def _patch_tiff_pages(tiff_path, plans) -> str:
     """Apply each page's _page_patch_plan to the TIFF ({file page: plan}),
     page by page. A maker note in another byte order than the TIFF's is left
@@ -5803,8 +5828,14 @@ def _patch_plain_notes(tiff_path, plans) -> str:
     changed, read back, undone on any failure), their tags read from the TIFF
     at this moment, never taken from the plan: ExifTool's write may have
     changed them (an orientation reset). The pointers are left out:
-    _tiff_patch_page makes them. None, or what failed (the TIFF then has the
-    pages before it patched and is thrown away)."""
+    _tiff_patch_page makes them. The TIFF was closed after that write, and
+    another program may hold it by now: waited for (_wait_while_held), before
+    the first read. None, or what failed (the TIFF then has the pages before
+    it patched and is thrown away)."""
+    if any(pl.get("plain") is not None for pl in plans.values()):
+        held = _wait_while_held(tiff_path)
+        if held:
+            return held
     for page, plan in sorted(plans.items()):
         t = plan.get("plain")
         if t is None:

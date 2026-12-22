@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.3-dev3"
+TOOLKIT_VERSION = "2.31.3-dev4"
 
 
 class Script:
@@ -13309,7 +13309,7 @@ def _exif_dirs(path, page=0, g=None):
     anything that cannot be read (fail closed)."""
     empty = {"IFD0": {}, "ExifIFD": {}, "GPS": {}, "Interop": {}}
     try:
-        kind = _file_kind(path)
+        kind, why = _file_kind_why(path)
         if kind == "tiff":
             raw = _raw_tiff(path)
             if page >= len(raw.pages):
@@ -13318,7 +13318,7 @@ def _exif_dirs(path, page=0, g=None):
                 return raw.byteorder, _exif_subdirs(f, raw.byteorder, raw.bigtiff,
                                                     raw.pages[page].tags, raw.file_size)
         if kind is None:
-            raise _RawTiffError("not a TIFF, JPEG, PNG or JXL")
+            raise _RawTiffError(why)            # cannot be opened, or none of the four
         blob = _exif_blob_of(g, path, kind)
         if blob is None:
             return None, empty

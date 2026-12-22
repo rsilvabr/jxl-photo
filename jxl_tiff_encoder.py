@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3-dev3"
+TOOLKIT_VERSION = "2.31.3-dev4"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -5157,12 +5157,15 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
         # the EXIF ExifTool lays the block out again, and refuses the write
         # when it cannot read the note (SilverFast's under a camera's Make):
         # the Exif box is taken out for the write and put back byte for byte.
+        # So is a compressed one (round 130, #1127: cjxl's own, in a JXL the
+        # toolkit did not make): ExifTool writes it back plain, other bytes.
         try:
-            _note = _common._VERIFY_MAKER_NOTE in _common._exif_dirs(
+            _apart = (_common._VERIFY_MAKER_NOTE in _common._exif_dirs(
                 str(jxl_path), 0, _G)[1]["ExifIFD"]
+                or any(t == b"brob" for t, _p in _before))
         except _common._RawTiffError:
-            _note = False                    # not read raw: ExifTool's way, as before
-        _exif = _common._drop_exif_boxes(tmp) if _note else []
+            _apart = False                   # not read raw: ExifTool's way, as before
+        _exif = _common._drop_exif_boxes(tmp) if _apart else []
         r = _run_exiftool_argfile(["-overwrite_original"] + list(arg_lines) + [str(tmp)],
                                   timeout=EXIFTOOL_TIMEOUT)
         if r.returncode != 0:

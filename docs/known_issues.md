@@ -36,6 +36,10 @@ The part between the slashes is a regular expression on the version:
 `2\.30\.1-rc` is the 2.30.1 test releases. Add `-ext jxl` (or `-ext jpg`) to
 look at one kind of file.
 
+Go into the folder first and type `.` instead of its name: a name with Japanese
+letters typed in the command finds nothing ("No matching files"). In PowerShell
+put the condition and the `-p` in single quotes.
+
 Some files carry no history, and this command cannot find them: everything
 written before v2.13.0, a **lossless JPEG archive** (its JXL must give back
 the original JPEG byte for byte, so the toolkit never writes into it) and a
