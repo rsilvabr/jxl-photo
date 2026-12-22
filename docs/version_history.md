@@ -215,16 +215,16 @@ its `xmpMM:History`.
   note that is plain text hold no offset, so they are carried as bytes: the
   encoder puts them into the EXIF block itself (#1118), the decoder into the
   TIFF after ExifTool's last write (#1119). In a scan that names a camera
-  (Canon, Nikon, Minolta...) ExifTool took the note for that camera's: it was
+  (Canon, Nikon, Minolta, Sigma...) ExifTool took the note for that camera's: it was
   left out of the JXL or failed the decode. Every other maker note goes the
   way it went.
 - The decoder: a tag it says it cannot carry into the TIFF (a later page's
   maker note whose offsets cannot follow it) no longer makes the whole group
   an error; the JXL is kept, as documented (#1120).
 - The encoder: a maker note left out is marked in the JXL (#1121).
-- `--restamp-moved` and the adopt stamp leave the EXIF of a master with a
-  maker note byte for byte as it is; they failed where ExifTool cannot read
-  the note (#1122).
+- `--restamp-moved` and the adopt stamp leave a master's EXIF byte for byte as
+  it is, compared before the master is replaced; with a maker note ExifTool
+  cannot read they failed (#1122).
 - The recompressor refuses a JXL that is a smaller copy of the master it
   would replace (8 bits of a 16-bit picture, or without its profile) (#1123).
 - `jxl_photo.py setup`: its question to `py` never makes Python's install

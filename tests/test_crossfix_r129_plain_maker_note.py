@@ -11,12 +11,13 @@ import json
 import struct
 import subprocess
 import sys
+import zipfile
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from _r129_helpers import (BLOB, FIXTURES, HOSTILE, LSI1, SCRIPTS, TEXT, Round, camera_note,
+from _r129_helpers import (BLOB, FIXTURES, HOSTILE, LSI1, REPO, SCRIPTS, TEXT, Round, camera_note,
                            dated, env, exif_box, jxl_note, load, needs_tools, note_bytes,
                            notes_of, page, relation, run, tags_of, tiff, tiff_differences)
 
@@ -65,6 +66,14 @@ EXACT = {
         "last": tiff([page("Canon"), page(), page("Canon", "lsi1")], high=True),
         "both": tiff([page("Canon", "lsi1"), page("Canon", "lsi1")]),
         "exif0": tiff([page("Canon", exif=True), page("Canon", "lsi1")], high=True)},
+    # ExifTool's copy of page 0's note landed in the later page's EXIF too:
+    # "MakerNotes 37500 added", no TIFF, under any Make (second opinion, 2.3).
+    "a_later_page_with_an_exif_of_its_own": {
+        f"{m}_{t}": tiff([page(m, "lsi1"), page(m, exif=True, thumb=t)], high=True)
+        for m in (None, "EPSON", "Canon") for t in (False, True)},
+    # Names a film photographer writes, on ExifTool's list too.
+    "more_makes": {m.split()[0]: tiff([page(m, "lsi1")], high=True)
+                   for m in ("SIGMA", "Asahi Pentax", "Leica Camera AG", "SONY", "Hasselblad")},
     "two_notes_that_differ": {
         "a": tiff([page("Canon", "lsi1"), page("Canon", "text")]),
         "b": tiff([page("Nikon", "text"), page("Nikon", "lsi1_cut")], high=True)},
@@ -347,6 +356,36 @@ def test_a_jxl_of_v2312_comes_back_without_the_flag(tmp_path):
     assert jxl_note(j, tmp_path) == LSI1
     assert r.decode() == 0, r.dec_out[-3000:]
     assert not r.differences("one")
+
+
+@needs_tools
+def test_an_old_group_whose_pages_all_hold_page_0_s_note(tmp_path):
+    """v2.30.2 gave every page's JXL page 0's EXIF, the note included, without
+    the jxlphoto-exif:inherited mark (its own three JXLs of a 3-page scan, in
+    tests/fixtures). v2.31.2 said "Not carried" and marked the TIFF a reduced
+    copy, which its encoder then refused to archive again; every page has the
+    note all the same."""
+    r = Round(tmp_path, {})
+    r.jxl.mkdir()
+    with zipfile.ZipFile(REPO / "tests/fixtures/r129_v2302_three_pages.zip") as z:
+        z.extractall(r.jxl)
+    js = r.jxls("scan")
+    assert [jxl_note(j, tmp_path) for j in js] == [LSI1] * 3
+    assert not [t for j in js for t in relation(j) if "exif:inherited" in t]
+    assert r.decode() == 0, r.dec_out[-3000:]
+    assert not [w for w in SAID if w in r.dec_out], r.dec_out[-3000:]
+    t = r.back / "scan.tif"
+    assert notes_of(t) == [LSI1] * 3
+    assert not [x for x in relation(t) if "jxlphoto-reduced" in x]
+
+
+@needs_tools
+def test_a_group_with_the_inherited_mark_gets_no_exif_on_its_later_pages(tmp_path):
+    r = _exact(tmp_path, {"scan": tiff([page("Canon", "lsi1"), page(thumb=True), page()])})
+    js = r.jxls("scan")
+    assert ["jxlphoto-exif:inherited" in relation(j) for j in js] == [False, True, True]
+    assert [jxl_note(j, tmp_path) for j in js] == [LSI1] * 3
+    assert [bool(p["ExifIFD"]) for p in tags_of(r.back / "scan.tif")] == [True, False, False]
 
 
 # ------------------------------------------------ the rule alone

@@ -36,7 +36,9 @@ differently:
   or an 8-bit export of that master): exit 1, both files stay.
 - **Scans with SilverFast's maker note and a camera's name** archive whole and
   silently, and decode without `--exiftool-ignore-minor`. A JXL this version
-  makes of one needs this version (or the flag) to become a TIFF again.
+  makes of one needs this version (or the flag) to become a TIFF again. With
+  the note on a later page, or a later page with an EXIF of its own beside a
+  note on the first, v2.31.2 cannot decode the group even with the flag.
   JXLs made earlier: [known issues](known_issues.md#silverfasts-maker-note-left-out-or-a-scan-that-needs-a-flag-to-come-back--before-v2313-1118-1119).
 - **A Motion Photo with more than 4.26 MB after its picture** is listed as
   `unsupported`, not `environment`, by a lossless run, and

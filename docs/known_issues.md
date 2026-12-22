@@ -43,36 +43,60 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A TIFF with a camera's maker note and an EXIF on a later page does not come back — since v2.31.1, not fixed yet
+
+**What:** a TIFF of several pages whose first page has a camera's maker note
+(Canon's kind, Nikon's) and whose later page has an EXIF of its own, without
+a note. It is archived whole, and `--delete-source` can delete it, but the
+JXLs cannot be decoded to a TIFF: `page 1: MakerNotes 37500 added (a maker
+note the source did not have)`, exit 1, with or without
+`--exiftool-ignore-minor`. ExifTool copies the first page's note into the
+later page's EXIF too, and the check refuses that TIFF.
+**The JXLs are whole:** every page, its picture and its EXIF are in them, and
+nothing is deleted by the failed decode. Keep them.
+**Which files:** rare. None was seen from a scanner or a camera: a later page
+of theirs has no EXIF. A TIFF decoded from a multi-page JXL that v2.30.x or
+older made can have one.
+**What to do:** keep the TIFFs of such files for now. Where the TIFF is gone,
+`--no-reconstruct-multipage` decodes every page to a TIFF of its own, note and
+EXIF included. With SilverFast's note instead of a camera's, v2.31.3 decodes
+such a group (next entry).
+
 ### SilverFast's maker note left out, or a scan that needs a flag to come back — before v2.31.3 (#1118, #1119)
 
 **What:** SilverFast writes a small maker note of its own into its scans.
 When a program has put the camera's name into such a TIFF
-(film-metadata-injector's `camera_make`, say), and that name is Canon, Nikon,
-Minolta, Sony or Hasselblad, ExifTool takes the note for that camera's. Then:
+(film-metadata-injector's `camera_make`, say), ExifTool takes the note for that
+camera's under some names: among others Canon, Nikon, Minolta, Sony,
+Hasselblad, Sigma and Asahi (the list is ExifTool's and changes with its
+version). Then:
 - a note that sits past the first 60 KB of the TIFF (a large profile or XMP
-  before it is enough) did not reach the JXL. The run said so (`Not carried`) and kept the TIFF, with
-  `--delete-source` too, but the JXL itself has no mark of it;
+  before it is enough) did not reach the JXL. The run said so (`Not carried`)
+  and kept the TIFF, with `--delete-source` too, but the JXL itself has no mark
+  of it;
 - one that sits before that is in the JXL whole, and only the decode failed:
   `METADATA COPY FAILED`, no TIFF without `--exiftool-ignore-minor`.
   v2.31.3 decodes the same JXL without the flag;
-- a note on a later page is in the JXL, but the pages could not be decoded at
-  all, whatever the name. v2.31.3 decodes them.
+- a note on a later page, or one on the first page of a TIFF whose later page
+  has an EXIF of its own, is in the JXL, but v2.31.1 and v2.31.2 cannot decode
+  such a group at all, whatever the name, with or without the flag. v2.31.3
+  decodes it.
 
 The picture and everything else of the file are right in every case.
 **Which files:** scans archived after a camera's name was written into them.
 A scan as SilverFast saves it was never affected.
-**How to tell the JXLs without the note:** a JXL that has it makes ExifTool
-warn, so it is not listed; a scan that never had one is listed too (harmless).
-In `cmd`:
+**How to tell the JXLs without the note:** in one that has it, ExifTool shows
+the note or warns about it, so it is not listed; a scan that never had one is
+listed too (harmless). In `cmd`:
 
 ```
-exiftool -r -ext jxl -if "$Software =~ /SilverFast/ and $Make =~ /^(Canon|Nikon|Minolta|Konica|Sony|Hasselblad)/i and not $Warning" -p "$Directory/$FileName" "D:\Photos"
+exiftool -r -ext jxl -if "$Software =~ /SilverFast/ and $Make and not $Warning and not $MakerNoteUnknownBinary" -p "$Directory/$FileName" "D:\Photos"
 ```
 
 In PowerShell:
 
 ```
-exiftool -r -ext jxl -if '$Software =~ /SilverFast/ and $Make =~ /^(Canon|Nikon|Minolta|Konica|Sony|Hasselblad)/i and not $Warning' -p '$Directory/$FileName' 'D:\Photos'
+exiftool -r -ext jxl -if '$Software =~ /SilverFast/ and $Make and not $Warning and not $MakerNoteUnknownBinary' -p '$Directory/$FileName' 'D:\Photos'
 ```
 
 **What to do:** the TIFFs are still there: encode those folders again with

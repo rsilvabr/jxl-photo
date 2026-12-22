@@ -65,7 +65,8 @@
   place; the decoder writes it into its page after ExifTool's LAST write
   (`_patch_plain_notes`, before `_maker_notes_landed`): ExifTool picks a
   note's reader by the Make first, takes SilverFast's under Canon, Nikon,
-  Minolta, Sony or Hasselblad for a directory and refuses every write of a
+  Minolta, Sony, Hasselblad, Sigma, Asahi... (ExifTool's list, it changes with
+  its version) for a directory and refuses every write of a
   TIFF or JXL that holds it. The metadata check wants its exact bytes. Any
   other maker note is copied AFTER the block by ExifTool (SavePath
   `TIFF-IFD<n>-ExifIFD:MakerNotes`; a `%` path reads the SAME way through a
@@ -208,7 +209,11 @@
   ExifIFD (a later page's maker note moved with its offsets,
   `_maker_note_moved`, else left out: WARNING `Not carried into the TIFF`,
   `jxlphoto-reduced:exif`, the JXL kept; what is named there is reported, not
-  the group's error: `_unarchived_content_keys`, by page, #1120), changes the pointer LAST, reads
+  the group's error: `_unarchived_content_keys`, by page, #1120; **known, not
+  closed:** a CAMERA's note on page 0 and an EXIF without one on a later page:
+  ExifTool's copy puts page 0's note into that page too, "MakerNotes 37500
+  added", the group cannot be decoded, flag or not, though its TIFF may be
+  gone: `docs/known_issues.md`), changes the pointer LAST, reads
   everything back (`_verify_patched`: other pages untouched, even offsets,
   every value) and puts the file back on any failure (`_patch_undo`); a
   failed patch is METADATA COPY FAILED. Classic TIFF only, under
@@ -1238,7 +1243,8 @@ changes first.
   integrity + read-back + mtime kept + `_changed_since` + os.replace; the
   Exif box of a master with a maker note is out of the file during ExifTool's
   XMP edit and back byte for byte after it, `_drop_exif_boxes` /
-  `_put_boxes_back`, #1122) and write no History. Every in-place edit that swaps a worked-on copy over the
+  `_put_boxes_back`, #1122; and every master's Exif boxes are compared byte
+  for byte before the replace, `_exif_boxes_of`) and write no History. Every in-place edit that swaps a worked-on copy over the
   original (that one, the thumbnail refresh, `--repair-jbrd`) checks
   `_changed_since` (parity-pinned) right before the swap (#559), like the
   in-place recompression checks `_source_changed_since_read`. **And every one

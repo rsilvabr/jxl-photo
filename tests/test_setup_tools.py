@@ -643,7 +643,10 @@ def test_only_the_py_call_forbids_an_install(monkeypatch):
     wp._python_report(run=run, which=lambda name: "py.exe")
     envs = {exe: e for exe, e in seen}
     assert envs[sys.executable] is None and len(seen) == 3
-    assert envs["py.exe"]["PYTHON_MANAGER_AUTOMATIC_INSTALL"] == "false"
+    # The name as Python's documentation gives it for `automatic_install`,
+    # written out here: a misspelt one would do nothing, without a word.
+    assert {k: v for k, v in envs["py.exe"].items() if os.environ.get(k) != v} == {
+        "PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"}
     assert envs["py.exe"]["SOMETHING_ELSE"] == "kept"
     assert "PYTHON_MANAGER_AUTOMATIC_INSTALL" not in os.environ
 

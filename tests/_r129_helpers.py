@@ -8,7 +8,7 @@ import struct
 import numpy as np
 import tifffile
 
-from _r128_helpers import (FIXTURES, HOSTILE, SCRIPTS, dated, env, load, needs_tools,  # noqa: F401
+from _r128_helpers import (FIXTURES, HOSTILE, REPO, SCRIPTS, dated, env, load, needs_tools,  # noqa: F401
                            relation, run, tag)
 
 _SZ = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 9: 4, 10: 8, 13: 4, 16: 8}
