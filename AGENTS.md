@@ -2327,6 +2327,13 @@ changes first.
   bug (XMP markers breaking jbrd reconstruction) and five regressions that
   the whole mocked suite passed. Add a real-codec test for any change that
   touches what exiftool or the codecs write.
+- **Never start `py` or the `python` of WindowsApps with another
+  LOCALAPPDATA** (2026-12-22): Windows' Python install manager finds no
+  runtime there, installs one into it and registers it in
+  `HKCU\Software\Python` in place of the owner's. Conftest takes WindowsApps
+  off the PATH, sets `PYTHON_MANAGER_AUTOMATIC_INSTALL=false` and fails a run
+  that changed the registered Pythons; a script or tool that sets
+  LOCALAPPDATA for a child sets that variable too.
 - When fixing a bug, prove the new regression test **fails against the pre-fix
   code**, not merely that it passes after. Extract the old file rather than
   stashing:

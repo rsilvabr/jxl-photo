@@ -125,7 +125,10 @@ def main() -> int:
                JXLPHOTO_LOG_DIR=str(root / "logs"), JXLPHOTO_NO_UPDATE_CHECK="1",
                PYTHONIOENCODING="utf-8", COLUMNS="110", JXLPHOTO_JXL_THUMB="0",
                JXLPHOTO_SETUP_PATH_STORE=str(_setup_store(root)),
-               LOCALAPPDATA=str(root / "localappdata"))
+               LOCALAPPDATA=str(root / "localappdata"),
+               # `setup` asks `py`: with this LOCALAPPDATA, Windows' Python
+               # install manager would install a runtime there and register it.
+               PYTHON_MANAGER_AUTOMATIC_INSTALL="false")
     env.pop("JXLPHOTO_SETTINGS", None)
     _seed_config(app, home, lib, env)
 

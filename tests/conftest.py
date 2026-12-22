@@ -70,6 +70,16 @@ _TEST_SETUP_DIR = tempfile.mkdtemp(prefix="jxlphoto_test_setup_")
 os.environ["JXLPHOTO_SETUP_PATH_STORE"] = os.path.join(_TEST_SETUP_DIR, "path_store.json")
 _TEST_LOCALAPPDATA = tempfile.mkdtemp(prefix="jxlphoto_test_localappdata_")
 os.environ["LOCALAPPDATA"] = _TEST_LOCALAPPDATA
+# Windows' Python install manager (the `py` and `python` of WindowsApps) keeps
+# its runtimes under %LOCALAPPDATA%\Python: started with the throwaway one it
+# finds none, downloads one there and registers it in HKCU\Software\Python in
+# place of this PC's (found 2026-12-22, from `setup --check`'s question to
+# `py`). No test needs it: its folder leaves the PATH, and should a test reach
+# it by its full path, it may not install.
+os.environ["PATH"] = os.pathsep.join(
+    p for p in os.environ.get("PATH", "").split(os.pathsep)
+    if os.path.basename(p.strip('"').rstrip("\\/")).lower() != "windowsapps")
+os.environ["PYTHON_MANAGER_AUTOMATIC_INSTALL"] = "false"
 # And should a test drop that variable (or build a _PathStore), its write still
 # never reaches the registry: every winreg writer refuses under the suite.
 if os.name == "nt":
@@ -104,7 +114,40 @@ os.environ["JXLPHOTO_THUMBNAIL_TIP"] = ""
 os.environ["JXLPHOTO_JXL_THUMB"] = "0"
 
 
+def _registered_pythons():
+    """{version: its folder} of the Pythons registered for this user (read
+    only; {} elsewhere than on Windows)."""
+    found = {}
+    if os.name != "nt":
+        return found
+    try:
+        with _winreg.OpenKey(_winreg.HKEY_CURRENT_USER, r"Software\Python\PythonCore") as core:
+            for i in range(_winreg.QueryInfoKey(core)[0]):
+                tag = _winreg.EnumKey(core, i)
+                try:
+                    found[tag] = _winreg.QueryValue(core, tag + r"\InstallPath")
+                except OSError:
+                    found[tag] = None
+    except OSError:
+        pass
+    return found
+
+
+def pytest_sessionstart(session):
+    session.config._pythons_before = _registered_pythons()
+
+
 def pytest_sessionfinish(session, exitstatus):
+    # The guard behind the two lines above: a run that changed the Pythons
+    # registered on this PC fails (asked once, by the main process).
+    if not hasattr(session.config, "workerinput"):
+        _before = getattr(session.config, "_pythons_before", None)
+        _after = _registered_pythons()
+        if _before is not None and _after != _before:
+            print(f"\nERROR: the Pythons registered in HKCU\\Software\\Python changed during "
+                  f"this run (a test reached the Python install manager?)\n  before: {_before}"
+                  f"\n  after:  {_after}", file=sys.stderr)
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
     # The scripts' FileHandlers keep their last log open, and Windows cannot
     # delete an open file: close them first or the folder is left behind.
     logging.shutdown()

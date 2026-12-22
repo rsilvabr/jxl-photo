@@ -581,7 +581,10 @@ def test_check_exit_codes(env):
     assert wp._setup_check(env.store, fake_probe, py_ok, "") == 1
 
 
-def test_check_writes_nothing(env, capsys):
+def test_check_writes_nothing(env, capsys, monkeypatch):
+    # Python's own part is not asked here: it starts `py`, and Windows' install
+    # manager, with this test's LOCALAPPDATA, installed a runtime into it.
+    monkeypatch.setattr(wp, "_python_report", py_ok)
     env.set_path(user=list(all_tools(env.root)) + [env.root / "gone"])
     env.cfg.write_text('{"dependencies_checked": true}', encoding="utf-8")
     store_bytes, cfg_bytes = env.store.file.read_bytes(), env.cfg.read_bytes()
@@ -895,6 +898,15 @@ def test_the_suite_never_reaches_the_registry():
     assert isinstance(wp._path_store(), wp._JsonPathStore)
     real = Path(os.path.expanduser("~")) / "AppData" / "Local"
     assert os.path.normcase(os.environ["LOCALAPPDATA"]) != os.path.normcase(str(real))
+
+
+def test_the_suite_never_reaches_the_python_install_manager():
+    """`py` and `python` of WindowsApps, with the suite's LOCALAPPDATA, would
+    install a runtime there and register it in place of this PC's."""
+    for name in ("py", "python", "python3", "pymanager"):
+        found = shutil.which(name)
+        assert not found or "windowsapps" not in os.path.normcase(found), found
+    assert os.environ["PYTHON_MANAGER_AUTOMATIC_INSTALL"] == "false"
 
 
 # --- 14. The review's fixes (261127_Opus_review_setup-tools.md) ----------------------
