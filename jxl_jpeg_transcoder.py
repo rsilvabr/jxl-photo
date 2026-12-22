@@ -9040,6 +9040,17 @@ def _significant_bits_reason(a, b, sbit, src_dtype):
         return _NOT_THE_PICTURE.format("a lossless JXL that does not decode to the same pixels")
     chans = a.shape[-1] if a.ndim >= 3 and a.shape[-1] in (2, 3, 4) else 1
     bits = sig if len(sig) == chans else [min(sig)] * chans
+    # Round 130 (#1136): does the picture hold more than its sBIT says? Samples
+    # of s significant bits, however they are widened (zeros, repetition), are
+    # one stored value per s-bit value.
+    for c, s in enumerate(bits):
+        values = np.flatnonzero(np.bincount(
+            (a[..., c] if chans > 1 else a).ravel(), minlength=65536))
+        if len(values) > len(np.unique(values >> (16 - min(s, 16)))):
+            return _NOT_THE_PICTURE.format(
+                f"the PNG's sBIT chunk names {s} significant bits, its pixels hold more, and "
+                f"cjxl kept only those: write the PNG again without the chunk (magick in.png "
+                f"out.png leaves it out) and convert that one")
     worst = 0
     for c, s in enumerate(bits):
         sa = a[..., c] if chans > 1 else a

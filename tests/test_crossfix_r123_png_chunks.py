@@ -84,12 +84,15 @@ def _chunk(kind, data):
             + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
 
 
-def _png_with(path, extra_before=(), extra_after=(), mode="RGB", seed=3):
+def _png_with(path, extra_before=(), extra_after=(), mode="RGB", seed=3, bits=None):
     """A PNG written by Pillow with the given chunks put in before the first
-    IDAT and before IEND."""
+    IDAT and before IEND. `bits`: the significant bits of each channel (the
+    others are zero)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
     arr = (rng.random((40, 56, 3 if mode == "RGB" else 4)) * 255).astype(np.uint8)
+    if bits:
+        arr &= np.array([256 - (1 << (8 - b)) for b in bits], dtype=np.uint8)
     Image.fromarray(arr, mode).save(path)
     d = path.read_bytes()
     first = d.index(b"IDAT") - 4
@@ -446,7 +449,8 @@ def test_n7_a_png_with_sbit_under_8_comes_back_as_an_8_bit_png_with_its_bkgd(tmp
     root = tmp_path / HOSTILE
     png = _png_with(root / "in" / "sbit [565].png",
                     extra_before=[(b"sBIT", b"\x05\x06\x05"),
-                                  (b"bKGD", b"\x00\x01\x00\x02\x00\x03")])
+                                  (b"bKGD", b"\x00\x01\x00\x02\x00\x03")],
+                    bits=(5, 6, 5))         # a true sBIT (round 130, #1136)
     rc, out = _run(tmp_path, "jxl_jpeg_transcoder.py", png.parent, root / "jxl", "--mode",
                    "0", "--force-convert", "--distance", "0", "--workers", "1")
     assert rc == 0, out[-4000:]
