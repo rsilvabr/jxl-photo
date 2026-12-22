@@ -628,6 +628,45 @@ def test_python_report_and_pip_commands():
     assert calls[1][:2] == [sys.executable, "-c"]
 
 
+def test_only_the_py_call_forbids_an_install(monkeypatch):
+    """#1124: Python's install manager answers a `py` with no runtime by
+    installing one. The one question to `py` carries the variable that forbids
+    it, the other calls get no environment of their own, and this process's
+    is left alone."""
+    monkeypatch.delenv("PYTHON_MANAGER_AUTOMATIC_INSTALL", raising=False)
+    monkeypatch.setenv("SOMETHING_ELSE", "kept")
+    seen = []
+
+    def run(argv, **kw):
+        seen.append((argv[0], kw.get("env")))
+        return _R(0, json.dumps(PY_OK["packages"]) + "\n")
+    wp._python_report(run=run, which=lambda name: "py.exe")
+    envs = {exe: e for exe, e in seen}
+    assert envs[sys.executable] is None and len(seen) == 3
+    assert envs["py.exe"]["PYTHON_MANAGER_AUTOMATIC_INSTALL"] == "false"
+    assert envs["py.exe"]["SOMETHING_ELSE"] == "kept"
+    assert "PYTHON_MANAGER_AUTOMATIC_INSTALL" not in os.environ
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a .cmd stand-in")
+def test_asking_py_never_installs_a_python(tmp_path, monkeypatch):
+    """#1124 with a stand-in that behaves like the install manager without a
+    runtime: it "installs" (makes a file) unless told not to. Never the real
+    `py`: the stand-in's path is handed over."""
+    monkeypatch.delenv("PYTHON_MANAGER_AUTOMATIC_INSTALL", raising=False)
+    mark, py = tmp_path / "installed.txt", tmp_path / "py.cmd"
+    py.write_text('@echo off\r\n'
+                  'if /i "%PYTHON_MANAGER_AUTOMATIC_INSTALL%"=="false" '
+                  '(echo No runtimes are installed 1>&2 & exit /b 1)\r\n'
+                  f'echo x> "{mark}"\r\necho C:\\made\\python.exe\r\n', encoding="ascii",
+                  newline="")
+    report = wp._python_report(which=lambda name: str(py) if name == "py" else None)
+    assert not mark.exists() and report["py_launcher"] is None
+    assert report["packages"].get("numpy")
+    subprocess.run([str(py), "-c", "x"], stdin=subprocess.DEVNULL, capture_output=True)
+    assert mark.exists(), "the stand-in proves nothing"
+
+
 def test_no_pip_offers_ensurepip():
     ran = []
     ui = wp.ScriptedUI({"setup.confirm": False})

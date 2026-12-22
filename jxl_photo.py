@@ -14568,10 +14568,10 @@ def _python_report(run=None, which=None) -> Dict:
            "venv": sys.prefix != sys.base_prefix, "prefix": sys.prefix,
            "pip": None, "packages": {}, "error": None, "py_launcher": None}
 
-    def call(argv, timeout=120):
+    def call(argv, timeout=120, **more):
         try:
             return run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=timeout)
+                       encoding="utf-8", errors="replace", timeout=timeout, **more)
         except (OSError, subprocess.SubprocessError) as e:
             return e
 
@@ -14589,7 +14589,11 @@ def _python_report(run=None, which=None) -> Dict:
         rep["error"] = str(e) or "no answer"
     py = which("py")
     if py:
-        r = call([py, "-c", "import sys; print(sys.executable)"], timeout=30)
+        # #1124: Python's install manager answers a `py` with no runtime
+        # installed by downloading and installing one (its automatic_install,
+        # on by default); setup, and `setup --check` above all, only asks.
+        r = call([py, "-c", "import sys; print(sys.executable)"], timeout=30,
+                 env={**os.environ, "PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"})
         exe = "" if isinstance(r, Exception) else (r.stdout or "").strip()
         try:
             differs = bool(exe) and (os.path.normcase(os.path.realpath(exe))
