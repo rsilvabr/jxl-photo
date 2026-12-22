@@ -2476,7 +2476,7 @@ def _verify_roundtrip_jxl(src_jxl: Path, out_jxl: Path, src_distance,
             return True, "pixel-identical"
         return False, "lossless re-encode did not decode back pixel-identical"
 
-    s_mean, d_mean, mse = _compare_stats(src, dec)
+    s_mean, d_mean, mse, worst = _compare_stats(src, dec)
     ratio = (d_mean / s_mean) if s_mean > 0 else (1.0 if d_mean == 0 else 0.0)
     psnr = float("inf") if mse <= 0 else 10.0 * math.log10((65535.0 ** 2) / mse)
     # Bounded on BOTH sides: a decode that blows out is just as wrong as one
@@ -2491,6 +2491,9 @@ def _verify_roundtrip_jxl(src_jxl: Path, out_jxl: Path, src_distance,
     floor = _lossy_psnr_floor(new_distance)
     if psnr < floor:
         return False, f"{detail} — below the {floor} dB floor"
+    part = _common._wrong_part(worst, new_distance)
+    if part:
+        return False, f"{detail}, but {part}"
     return True, detail
 
 

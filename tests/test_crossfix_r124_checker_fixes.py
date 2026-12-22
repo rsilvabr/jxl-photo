@@ -335,8 +335,9 @@ def test_N_2_the_transcoder_s_floor_is_25_db():
 @needs_tools
 @pytest.mark.parametrize("dist,below", [("2", True), ("0.3", False)])
 def test_N_2_below_the_floor_is_an_error_and_the_source_stays(tmp_path, dist, below):
-    """A JXL this run wrote under 25 dB from its picture: ERROR, exit 1, the
-    source kept and the JXL left as it is; above the floor: deleted."""
+    """A JXL this run wrote under the floor from its picture (25 dB; above
+    distance 1, round 130, 18): ERROR, exit 1, the source kept and the JXL left
+    as it is; above the floor: deleted."""
     import numpy as np
     from PIL import Image
     d = tmp_path / HOSTILE
@@ -359,14 +360,14 @@ def test_N_2_below_the_floor_is_an_error_and_the_source_stays(tmp_path, dist, be
     subprocess.run(["djxl", str(j), str(dec)], capture_output=True, check=True)
     got = np.asarray(Image.open(dec).convert("RGB")).astype(np.float64)
     psnr = 10 * np.log10(255 ** 2 / ((px.astype(np.float64) - got) ** 2).mean())
-    assert (psnr < 25.0) == below, psnr          # the case is on the side it says
+    assert (psnr < (18.0 if below else 25.0)) == below, psnr    # on the side it says
     if below:
         assert rc == 1, log
         assert s.is_file(), log
         # Round 126 (#1022): caught by the check every run makes, before the
         # delete gate.
         assert any(l.split("|")[1].strip() == "ERROR" and "the pixel check failed" in l
-                   and "below the 25.0 dB floor" in l
+                   and "below the 18.0 dB floor" in l
                    for l in log.splitlines() if l.count("|") >= 2), log
     else:
         assert rc == 0, log

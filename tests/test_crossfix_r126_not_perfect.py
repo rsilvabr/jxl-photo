@@ -118,6 +118,13 @@ def _copy_fixtures(dst, names, sub="JPEG_varied", rename=None):
         target = dst / ((rename or {}).get(n, n))
         shutil.copyfile(FIXTURES / sub / n, target)
         os.chmod(target, 0o666)
+        if n == _LOW:
+            # Round 130: that real scan reaches the floor of a far distance
+            # now (18 dB); colour noise does not (11 dB at distance 15).
+            import numpy as np
+            from PIL import Image
+            Image.fromarray(np.random.default_rng(7).integers(
+                0, 256, (160, 200, 3), dtype=np.uint8)).save(target, quality=100, subsampling=0)
     return dst
 
 

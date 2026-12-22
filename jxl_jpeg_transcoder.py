@@ -6652,7 +6652,8 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             # cannot be compared (a lossy ICC profile, a CMYK JPEG, no
             # numpy) is said and listed, never an error. The verdict is
             # remembered for this run's delete gate (_pixel_verdict).
-            _px_why = _converted_pixels_keep_reason(src_path, write_path, any_name=True)
+            _px_why = _converted_pixels_keep_reason(src_path, write_path, any_name=True,
+                                                    distance=distance)
             if _px_why and _px_why.startswith(_NOT_THE_PICTURE.split("{")[0]):
                 # Saved again since the check above: that is the cause.
                 _refuse_if_changed_while_encoded(src_path, _at_read)
@@ -8911,6 +8912,10 @@ _NOT_THE_PICTURE = "KEEP (the JXL is not this picture: {})"
 # The PSNR floor's words: a JXL this run wrote that falls below it is the
 # file's ERROR (the owner's call, round 124's check N-2), not only a KEEP.
 _BELOW_THE_FLOOR = "below the {} dB floor"
+# Round 130 (#1132): above distance 1 the floor only tells another picture (5
+# to 15 dB): a real grainy 8-bit scan reaches 24.6 dB at 3 and 23.8 at 10, and
+# VERIFY_LOSSY_MIN_PSNR (25) called it "not this picture".
+_FAR_FLOOR = 18.0
 _PNG_CANNOT_COMPARE = "KEEP (the PNG could not be compared with its JXL: {})"
 _PNG_NOT_THE_PICTURE = "KEEP (the PNG is not the picture this JXL holds: {})"
 
@@ -9053,7 +9058,8 @@ def _significant_bits_reason(a, b, sbit, src_dtype):
         f"{min(bits)} significant bits the PNG's sBIT gives (off by {worst})")
 
 
-def _converted_pixels_keep_reason(src_path: Path, final_file: Path, any_name: bool = False):
+def _converted_pixels_keep_reason(src_path: Path, final_file: Path, any_name: bool = False,
+                                  distance=None):
     """Round 114 (U-07): why a JPEG or PNG whose JXL is a PIXEL encode (no
     jbrd box) must not be deleted, or None. The JXL is decoded (djxl, in the
     source's own colours) and compared with the source decoded by another
@@ -9066,7 +9072,10 @@ def _converted_pixels_keep_reason(src_path: Path, final_file: Path, any_name: bo
     keeps the source (no numpy/imagecodecs: the owner's decision D-14; a
     CMYK JPEG; a JXL djxl decodes to other colours, a lossy ICC blob).
     `any_name` (round 126): the JXL is the run's temp of a .jxl output
-    (encode_to_jxl's check before the swap), whatever its own name."""
+    (encode_to_jxl's check before the swap), whatever its own name.
+    `distance` (round 130): what it was encoded at, where that is known: a
+    wrong part fails it too (_common._wrong_part), and above 1 the floor of
+    the whole picture is _FAR_FLOOR at most."""
     if final_file is None or (final_file.suffix.lower() != ".jxl" and not any_name):
         return None
     if src_path.suffix.lower() in JXL_EXTS:
@@ -9139,7 +9148,7 @@ def _converted_pixels_keep_reason(src_path: Path, final_file: Path, any_name: bo
             b = b.copy()
             a[clear] = 0
             b[clear] = 0
-    s_mean, d_mean, mse = _pixel_stats(a, b)
+    s_mean, d_mean, mse, worst = _pixel_stats(a, b)
     ratio = (d_mean / s_mean) if s_mean > 0 else (1.0 if d_mean == 0 else 0.0)
     psnr = float("inf") if mse <= 0 else 10.0 * math.log10((65535.0 ** 2) / mse)
     lo = VERIFY_LOSSY_MIN_MEAN_RATIO
@@ -9147,8 +9156,13 @@ def _converted_pixels_keep_reason(src_path: Path, final_file: Path, any_name: bo
     detail = f"mean ratio {ratio:.3f}, PSNR {psnr:.1f} dB"
     if not (lo <= ratio <= hi):
         return _NOT_THE_PICTURE.format(f"{detail} -- brightness is not the source's")
-    if psnr < VERIFY_LOSSY_MIN_PSNR:
-        return _NOT_THE_PICTURE.format(f"{detail} -- " + _BELOW_THE_FLOOR.format(VERIFY_LOSSY_MIN_PSNR))
+    floor = (min(VERIFY_LOSSY_MIN_PSNR, _FAR_FLOOR) if (distance or 0) > 1
+             else VERIFY_LOSSY_MIN_PSNR)
+    if psnr < floor:
+        return _NOT_THE_PICTURE.format(f"{detail} -- " + _BELOW_THE_FLOOR.format(floor))
+    part = _common._wrong_part(worst, distance)
+    if part:
+        return _NOT_THE_PICTURE.format(f"{detail}, but {part}")
     return None
 
 

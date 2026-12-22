@@ -31,6 +31,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -12236,6 +12237,36 @@ def _orient_upright(a, orientation):
 _LOSSY_PSNR_FLOORS = ((0.1, 32.0), (0.25, 25.0), (0.5, 22.0), (1.0, 20.0))
 
 
+# Round 130 (#1131): the same for the worst 64 x 64 tile, so that a small wrong
+# part cannot hide in a good average (a grey 1 % of a photo leaves 45 dB of the
+# whole). Measured on 138 real pages at effort 7, the lowest tile: 38.0 dB at
+# d=0.05, 34.2 at 0.1, 29.8 at 0.25; a part that is missing, grey, shifted or
+# from another place: 0 to 19.3. No floor above 0.25: an honest part full of
+# pixel-sized colour detail (an LED wall, a halftone) gives 18 to 22 dB there,
+# and no number tells the two apart.
+_LOSSY_TILE_FLOORS = ((0.1, 23.0), (0.25, 21.0))
+_TILE = 64
+
+
+def _wrong_part(worst, distance, way_out="--distance 0"):
+    """Words when the worst tile's error `worst` (_pixel_stats) is below the
+    floor of `distance`, else None: also above the last bound and for a
+    distance that is not known. A picture can be right and still fail, on
+    every run: the words say the way out. Never asked where a "no" lets a file
+    go over another one (_decode_over_master_why, the adopt scan)."""
+    try:
+        d = float(distance)
+    except (TypeError, ValueError):
+        return None
+    floor = next((db for bound, db in _LOSSY_TILE_FLOORS if d <= bound + 1e-9), None)
+    db = float("inf") if worst <= 0 else 10.0 * math.log10((65535.0 ** 2) / worst)
+    if floor is None or db >= floor:
+        return None
+    return (f"a part of the picture is not the same (its worst part {db:.1f} dB, below the "
+            f"{floor} dB floor of a part); if the picture is right, encode this file with "
+            f"{way_out}")
+
+
 def _lossy_psnr_floor(g, distance) -> float:
     """The dB floor of a lossy round trip at `distance` (_LOSSY_PSNR_FLOORS,
     never below g.VERIFY_LOSSY_MIN_PSNR)."""
@@ -12253,23 +12284,45 @@ def _lossy_psnr_floor(g, distance) -> float:
 
 
 def _compare_stats(g, src, dec):
-    """(source mean, decoded mean, MSE), accumulated over row blocks."""
+    """(source mean, decoded mean, MSE, MSE of the worst tile), accumulated
+    over row blocks."""
     return _pixel_stats(src, dec, g._VERIFY_CHUNK_ROWS)
 
 
 def _pixel_stats(src, dec, rows=512):
-    """_compare_stats without the script (round 114, the transcoder's gate)."""
+    """_compare_stats without the script (round 114, the transcoder's gate).
+    A tile is _TILE x _TILE pixels, all channels together; the last row and
+    column of tiles take the rest of the picture (64 to 127 pixels), and a
+    picture under 64 is one tile."""
     import numpy as np
     total = src.size
-    s_sum = d_sum = sq = 0.0
-    for y in range(0, src.shape[0], rows):
-        a = src[y:y + rows].astype(np.float64)
-        b = dec[y:y + rows].astype(np.float64)
+    s_sum = d_sum = sq = worst = 0.0
+    if src.ndim == 4:                       # an animation: its frames, one after the other
+        src, dec = (x.reshape((-1,) + x.shape[2:]) for x in (src, dec))
+    h, w = src.shape[:2]
+    ch = total // (h * w)
+    cols = np.arange(0, max(1, w // _TILE) * _TILE, _TILE)
+    widths = np.diff(np.append(cols, w))
+    rows = max(_TILE, rows // _TILE * _TILE)
+    y = 0
+    while y < h:
+        # A rest of its own would be a tile of a few pixels.
+        end = h if h - (y + rows) < _TILE else y + rows
+        a = src[y:end].astype(np.float64)
+        b = dec[y:end].astype(np.float64)
         s_sum += float(a.sum())
         d_sum += float(b.sum())
-        diff = a - b
-        sq += float((diff * diff).sum())
-    return s_sum / total, d_sum / total, sq / total
+        a -= b
+        np.square(a, out=a)
+        n = end - y
+        line = a.reshape(n, w, ch).sum(axis=2) if ch > 1 else a.reshape(n, w)
+        tops = np.arange(0, max(1, n // _TILE) * _TILE, _TILE)
+        tiles = np.add.reduceat(np.add.reduceat(line, tops, axis=0), cols, axis=1)
+        sq += float(tiles.sum())
+        area = np.outer(np.diff(np.append(tops, n)), widths) * ch
+        worst = max(worst, float((tiles / area).max()))
+        y = end
+    return s_sum / total, d_sum / total, sq / total, worst
 
 
 # === The metadata verifier (round 117, U-29; report mode) ===

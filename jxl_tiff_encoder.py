@@ -5568,6 +5568,8 @@ def _verify_roundtrip_page(tiff_path: Path, page_idx: int, jxl_path: Path,
 
     Returns (ok, detail). Any failure to even run the check returns False: this
     gates an irreversible delete, so "could not tell" must mean "keep".
+    Lossy, a wrong part of the picture fails it too (_common._wrong_part, by
+    `distance`; never with `min_psnr`).
     `min_psnr`: the lossy floor (default: the floor of `distance`,
     _lossy_psnr_floor -- round 122, the owner's D-7; the adopt scan passes
     ADOPT_MIN_PSNR).
@@ -5602,7 +5604,7 @@ def _verify_roundtrip_page(tiff_path: Path, page_idx: int, jxl_path: Path,
             return True, "pixel-identical"
         return False, "lossless encode did not decode back pixel-identical"
 
-    s_mean, d_mean, mse = _compare_stats(src, dec)
+    s_mean, d_mean, mse, worst = _compare_stats(src, dec)
     ratio = (d_mean / s_mean) if s_mean > 0 else (1.0 if d_mean == 0 else 0.0)
     psnr = float("inf") if mse <= 0 else 10.0 * math.log10((65535.0 ** 2) / mse)
     # Bounded on BOTH sides: the documented scanner-ICC failure darkens the
@@ -5614,7 +5616,22 @@ def _verify_roundtrip_page(tiff_path: Path, page_idx: int, jxl_path: Path,
         return False, f"{detail} — brightness is not the source's"
     if psnr < floor:
         return False, f"{detail} — below the {floor} dB floor"
+    part = _common._wrong_part(worst, distance, _lossless_flag(tiff_path)) if min_psnr is None else None
+    if part:
+        return False, f"{detail}, but {part}"
     return True, detail
+
+
+def _lossless_flag(tiff_path) -> str:
+    """The flag that encodes this TIFF lossless in a run like this one: a film
+    scan and an 8-bit TIFF can have a distance of their own."""
+    key = os.path.normcase(str(tiff_path))
+    with _SCAN_PLAN_LOCK:
+        eight, plan = key in _EIGHT_BIT_PLAN, _SCAN_PLAN.get(key)
+    if eight:
+        return "--eight-bit-distance 0"
+    return ("--scan-distance 0" if plan and _scan_distance_applies(plan[0])
+            else "--distance 0")
 
 
 def _set_failed_output_aside(*a, **k): return _common._set_failed_output_aside(_G, *a, **k)
