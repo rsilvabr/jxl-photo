@@ -38,7 +38,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3-dev2"
+TOOLKIT_VERSION = "2.31.3-dev3"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -2254,7 +2254,7 @@ def _note_minor_metadata(r, tiff_path, paths=()) -> None:
 
 def copy_metadata(jxl_path, tiff_path, tmp_dir,
                   provenance_sources=None, pixel_sum=None, reduced=None,
-                  raw_exif=False, maker_note=False):
+                  raw_exif=False, maker_note=False, plain_note=False):
     """Copy metadata from JXL to TIFF using exiftool.
 
     provenance_sources: every JXL of the group, in page order. Recorded on
@@ -2275,6 +2275,11 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
     orientation reset of a turned codestream; False (a direct call, or a
     block that could not be read raw) = the EXIF copied tag by tag, as
     before.
+
+    plain_note: page 0's maker note is plain bytes (round 129): it goes into
+    the TIFF after this function's write (_patch_plain_notes, read back
+    there), so what ExifTool says of it in the JXL ("[minor]") is neither a
+    failure nor something written unchecked.
 
     Returns False when the metadata COPY failed. exiftool answers a corrupt
     tag or a failed write with a non-zero exit code, not an exception, so
@@ -2534,7 +2539,8 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
             # What ExifTool said, without the command's paths (A-1: a folder
             # named "[minor] scans" was the maker notes' word).
             _cmd_paths = (jxl_path, block, _src)
-            _note_minor_metadata(r_write, tiff_path, _cmd_paths)
+            if not plain_note:
+                _note_minor_metadata(r_write, tiff_path, _cmd_paths)
             if i_exif_back is not None and res2[i_exif_back].returncode != 0:
                 logger.warning(f"  >EXIF tags sharing a name with the restored private "
                                f"tags were not copied ({_restored}) | {tiff_path.name} | "
@@ -2546,6 +2552,7 @@ def copy_metadata(jxl_path, tiff_path, tmp_dir,
                 logger.error(f"  METADATA COPY FAILED (exiftool rc={r_write.returncode}) | "
                              f"{tiff_path.name} | {_stderr_tail(r_write.stderr)}")
             elif ("[minor]" in _said and not EXIFTOOL_IGNORE_MINOR
+                  and not plain_note
                   and not _tiff_rewritable_after_copy(_src, tmp_dir)):
                 # Maker notes ExifTool cannot parse: the copy only warns, but the
                 # TIFF can no longer be written without -m — the file is an
@@ -4067,7 +4074,7 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                     # too (U-23), nothing else is written.
                     _patch_plans[_fp] = {"set_tags": {}, "remove": set(_PATCH_RESOLUTION_TAGS),
                                          "subdirs": None, "maker_note": None,
-                                         "src_bo": None, "mn0": None, "mn": None,
+                                         "src_bo": None, "mn0": None, "mn": None, "plain": None,
                                          "left_out": [], "jxl": main_jxl, "rebuilt": True}
                     continue
                 if _page_blk.get(_key) is None:
@@ -4095,7 +4102,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
                                  reduced=_group_reduced_codes(
                                      page_entries, strategy, target_icc_path),
                                  raw_exif=_raw0,
-                                 maker_note=bool(_raw0 and _plan0["mn0"] is not None)) is False:
+                                 maker_note=bool(_raw0 and _plan0["mn0"] is not None),
+                                 plain_note=bool(_raw0 and _plan0["plain"] is not None)) is False:
                     meta_ok = False
                 cleanup_xmp_icc(write_path)
             elif _raw0:
@@ -4147,7 +4155,8 @@ def convert_multipage_jxl_group(main_jxl, page_entries, write_path, final_path, 
             if meta_ok:
                 # Every maker note where it belongs, moved with its offsets --
                 # never the same bytes pointing outside it (round 118's B-1).
-                _mn_problem = _maker_notes_landed(write_path, _patch_plans)
+                _mn_problem = (_patch_plain_notes(write_path, _patch_plans)
+                               or _maker_notes_landed(write_path, _patch_plans))
                 if _mn_problem:
                     meta_ok = False
                     logger.error(f"  METADATA COPY FAILED (the camera's maker note: "
@@ -5654,7 +5663,10 @@ def _page_ifd_extratags(jxl_path) -> list:
 # maker note is copied by ExifTool (`-MakerNotes`, which moves it with its
 # offsets); a later page's goes in raw, moved with its offsets
 # (_maker_note_moved), or is LEFT OUT -- never with offsets that point
-# outside it -- and the TIFF is then a reduced decode ("exif"). A page that
+# outside it -- and the TIFF is then a reduced decode ("exif"). A note that is
+# plain bytes (round 129, #1119: SilverFast's, a text one) goes into its page,
+# whichever it is, after ExifTool's last write (_patch_plain_notes): with it in
+# the TIFF, ExifTool refuses to write the file under many a Make. A page that
 # inherited page 0's ExifIFD or GPS IFD (jxlphoto-exif:inherited) gets none.
 # A block that cannot be read raw: that page's EXIF is copied tag by tag, as
 # before (a WARNING); a patch that fails is a failed metadata copy.
@@ -5678,7 +5690,9 @@ def _page_patch_plan(jxl_path, block, page_no, samples, first_block):
     """What _tiff_patch_page writes into the TIFF page made from `jxl_path`:
     a dict with set_tags, remove, subdirs, maker_note, src_bo, 'mn0' (page
     0's maker note, copied by ExifTool after the patch: its _RawTag or None),
-    'mn' (the raw maker note written on a later page: its _RawTag or None)
+    'mn' (the raw maker note written on a later page, or a plain one: its
+    _RawTag or None), 'plain' (a maker note that is plain bytes, any page:
+    _patch_plain_notes writes it after ExifTool; its _RawTag or None)
     and left_out [(directory, code, why)]. `block` is _page_exif_block's,
     `samples` the page's samples per pixel, `first_block` page 0's block
     (None when the group has no readable page 0)."""
@@ -5734,8 +5748,10 @@ def _page_patch_plan(jxl_path, block, page_no, samples, first_block):
     plan = {"set_tags": set_tags,
             "remove": {c for c in _PATCH_RESOLUTION_TAGS if c not in set_tags},
             "subdirs": subdirs, "maker_note": None, "src_bo": bo,
-            "mn0": None, "mn": None, "left_out": left}
-    if mn is not None and not page_no:
+            "mn0": None, "mn": None, "plain": None, "left_out": left}
+    if _common._maker_note_plain(mn):
+        plan["plain"] = plan["mn"] = mn
+    elif mn is not None and not page_no:
         plan["mn0"] = mn
     elif mn is not None:
         if not usable("ExifIFD", _common._VERIFY_MAKER_NOTE, mn):
@@ -5771,10 +5787,44 @@ def _patch_tiff_pages(tiff_path, plans) -> str:
     return None
 
 
+def _patch_plain_notes(tiff_path, plans) -> str:
+    """Round 129 (#1119): put the maker notes that are plain bytes
+    (SilverFast's LSI1, a text one: _common._maker_note_plain) into their
+    pages, AFTER ExifTool's last write of the TIFF: with one inside, under a
+    Make whose notes are a directory (Canon, Nikon, Minolta, Sony...),
+    ExifTool refuses every write of the file. The page's EXIF directories are
+    written again with the note (_tiff_patch_page: appended, one pointer
+    changed, read back, undone on any failure), their tags read from the TIFF
+    at this moment, never taken from the plan: ExifTool's write may have
+    changed them (an orientation reset). The pointers are left out:
+    _tiff_patch_page makes them. None, or what failed (the TIFF then has the
+    pages before it patched and is thrown away)."""
+    for page, plan in sorted(plans.items()):
+        t = plan.get("plain")
+        if t is None:
+            continue
+        try:
+            bo, dirs = _common._exif_dirs(tiff_path, page)
+            subdirs = {n: {c: (x.type, x.count, x.value) for c, x in dirs[n].items()
+                           if c not in _common._VERIFY_EXIF_POINTERS
+                           and c != _common._VERIFY_MAKER_NOTE}
+                       for n in ("ExifIFD", "GPS", "Interop")}
+            if any(v[2] is None for d in subdirs.values() for v in d.values()):
+                return f"page {page}: an EXIF tag is too large to be written again"
+            _common._tiff_patch_page(tiff_path, page, subdirs=subdirs,
+                                     maker_note=(t.type, t.count, bytes(t.value), t.offset),
+                                     src_bo=bo)
+        except (_common._RawTiffError, OSError) as e:
+            return f"page {page}: {e}"
+    return None
+
+
 def _maker_notes_landed(tiff_path, plans) -> str:
     """After ExifTool's write: every maker note the pages should hold is in
     the TIFF and none points outside itself (round 118's B-1). None, or what
     is wrong. A note passes when:
+    - it is plain bytes (_common._maker_note_plain) and exactly the JXL's:
+      nothing below excuses another byte in it (round 129);
     - it moved with its offsets (_maker_note_relocated), or
     - it has the JXL's bytes and none of its inner offsets that pointed
       inside it now points outside it (0 from _maker_note_pointers_outside);
@@ -5782,8 +5832,8 @@ def _maker_notes_landed(tiff_path, plans) -> str:
       re-lays out a camera's note when it copies it -- values reordered,
       padding and a preview kept outside the note dropped; check B-1 of
       round 119) or its offsets cannot be found (None: no IFD at the usual
-      places, a SilverFast blob), when ExifTool's own reading of the
-      maker note says the same in the TIFF as in the JXL
+      places), when ExifTool's own reading of the maker note says the same
+      in the TIFF as in the JXL
       (_maker_note_readings_problem). ExifTool reads no maker note of a page
       >= 1, so there the two strict rules above are the only ones."""
     want = {p: (pl["mn0"] or pl["mn"], pl["src_bo"], pl.get("jxl"))
@@ -5796,9 +5846,13 @@ def _maker_notes_landed(tiff_path, plans) -> str:
             b = dirs["ExifIFD"].get(_common._VERIFY_MAKER_NOTE)
             if b is None or b.value is None:
                 return f"page {page}: the maker note is not in the TIFF"
+            same = bytes(a.value) == bytes(b.value)
+            if _common._maker_note_plain(a):
+                if same:
+                    continue
+                return f"page {page}: the maker note is not the JXL's (other bytes)"
             if _common._maker_note_relocated(a, b):
                 continue
-            same = bytes(a.value) == bytes(b.value)
             outside = _common._maker_note_pointers_outside(a, abo, b) if same else None
             if same and outside == 0:
                 continue

@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3-dev2"
+TOOLKIT_VERSION = "2.31.3-dev3"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -3305,8 +3305,9 @@ def _exif_block_plan(tiff_path, page_idx, tmp_dir):
     or None when the page has no EXIF at all), 'raw_blob' (the same block with
     the maker note in it as stored: at its own offset, else anywhere when it
     holds no offset that depends on its place, else left out -- 'raw_placement'
-    says which), 'mn' (the command that copies the maker note after the block,
-    without its source file, or None), 'info', 'left_out' -- or None when the
+    says which; "plain": it is in 'blob' already), 'mn' (the command that
+    copies the maker note after the block, without its source file, or None),
+    'info', 'left_out' -- or None when the
     TIFF cannot be read as stored: then the EXIF is copied by ExifTool's tags
     as before (WARNING per file).
 
@@ -3318,12 +3319,27 @@ def _exif_block_plan(tiff_path, page_idx, tmp_dir):
     (_maker_note_source): the same command, so the same master as in a folder
     without '%' (B-1 of round 118's check: its MIE container wrote nothing for
     a page that inherits page 0's ExifIFD, and the note went in raw at another
-    offset, its pointers outside it)."""
+    offset, its pointers outside it).
+
+    A note that is plain bytes (_common._maker_note_plain: SilverFast's, a
+    text one) takes no such copy (round 129, #1118): it is in the block from
+    the start, silently. ExifTool chooses how to read a note by the Make
+    before it looks at the note: under Canon, Nikon, Minolta, Sony or
+    Hasselblad it took SilverFast's for a camera's directory ("Bad format
+    (15) for MakerNotes entry 0"), and one past _RAW_MN_PLACE_MAX was left
+    out."""
     name = Path(tiff_path).name
     try:
         blob, left_out, info = _exif_blob_from_tiff_page(tiff_path, page_idx)
         raw = raw_info = None
-        if blob is not None and info["maker_note"]:
+        # (A plain note over the block's limit for one tag takes the way of any
+        # other: ExifTool's copy has no such limit.)
+        plain = (_common._maker_note_plain(info["maker_note_tag"])
+                 and info["maker_note_tag"].size <= _common._RAW_EXIF_TAG_MAX)
+        if plain:
+            blob, left_out, info = _exif_blob_from_tiff_page(tiff_path, page_idx,
+                                                             raw_maker_note=True)
+        elif blob is not None and info["maker_note"]:
             raw, _l, raw_info = _exif_blob_from_tiff_page(tiff_path, page_idx,
                                                           raw_maker_note=True)
     except (_RawTiffError, OSError, ValueError, struct.error) as e:
@@ -3338,6 +3354,8 @@ def _exif_block_plan(tiff_path, page_idx, tmp_dir):
         return plan
     plan["blob"] = Path(tmp_dir) / "src.exif.bin"          # a fixed name: #550
     plan["blob"].write_bytes(blob)
+    if plain:
+        plan["raw_blob"], plan["raw_placement"] = plan["blob"], "plain"
     if raw is None:
         return plan
     plan["raw_blob"] = Path(tmp_dir) / "src_makernote.exif.bin"

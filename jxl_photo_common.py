@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.3-dev2"
+TOOLKIT_VERSION = "2.31.3-dev3"
 
 
 class Script:
@@ -13374,7 +13374,9 @@ def _exif_blob_from_tiff_page(tiff_path, page_idx, raw_maker_note=False, softwar
     (directory, code, why) of the tags that could not go in; info:
     _exif_block_dirs's, plus 'maker_note' True when the block's ExifIFD has a
     maker note and 'byteorder'). `raw_maker_note`: the maker note goes into
-    the block as its raw bytes (D-8: ExifTool cannot rebuild it). `software`:
+    the block as its raw bytes (D-8: ExifTool cannot rebuild it; round 129: it
+    is plain bytes, _maker_note_plain); info['maker_note_placement'] says how:
+    "original" (at its own offset), "anywhere", "plain", "dropped". `software`:
     None = IFD0 Software as stored; a string = the encoder's own value for it
     (the encode record's visible copy, or the stale record taken out), "" =
     no Software tag. Pure; _RawTiffError when the TIFF cannot be read raw."""
@@ -13412,12 +13414,15 @@ def _exif_blob_from_tiff_page(tiff_path, page_idx, raw_maker_note=False, softwar
     # B-1 of round 118's check: a raw maker note sits where it sat in the TIFF
     # (its inner offsets count from the TIFF header), else anywhere only when
     # it provably holds no such offset, else it is left out (never written
-    # with offsets that point outside it).
+    # with offsets that point outside it). A plain one (round 129) sits
+    # anywhere from the start, without the zeros its own offset would need.
     mn_at = None
     info["maker_note_placement"] = None
     if raw_maker_note and _VERIFY_MAKER_NOTE in d["ExifIFD"]:
         t = dirs["ExifIFD"][_VERIFY_MAKER_NOTE]
-        if t.offset is not None and 8 <= t.offset and t.offset + t.size <= _RAW_MN_PLACE_MAX:
+        if _maker_note_plain(t):
+            info["maker_note_placement"] = "plain"     # anywhere: nothing in it points
+        elif t.offset is not None and 8 <= t.offset and t.offset + t.size <= _RAW_MN_PLACE_MAX:
             mn_at = int(t.offset)
             info["maker_note_placement"] = "original"
         elif t.offset is not None and _maker_note_pointers_outside(
@@ -14661,10 +14666,46 @@ _MN_IFD_STARTS = (0, 4, 6, 8, 10, 12, 14, 18)
 _MN_IFD_MAX_ENTRIES = 1000
 
 
+# Round 129 (#1118, #1119): notes whose FORMAT holds no offset, so their bytes
+# are the whole note wherever they sit, whatever Make the file names. Two
+# kinds, no more: a new one needs the same proof.
+# - SilverFast's: "LSI1", a NUL, the number of entries, 8 bytes per entry
+#   (code, kind, a 32-bit VALUE: resolution x 10000, gamma x 10000...), "KIEL"
+#   (9 real notes read byte by byte: no value points at anything; ExifTool too
+#   takes "LSI1\0" as plain binary, MakerNoteUnknownBinary).
+# - Text from end to end (ExifTool's MakerNoteUnknownText rule): a directory
+#   of 2 to 1000 entries has a byte under 4 in its count, so text never holds
+#   one.
+# ExifTool never handles such a note: under a camera's Make it reads it as that
+# camera's directory and then refuses every write of the file. The encoder puts
+# it into the EXIF block itself (_exif_block_plan), the decoder into the TIFF
+# after ExifTool's last write (_patch_plain_notes).
+_MN_PLAIN_SIGNATURES = (b"LSI1\0",)
+_MN_PLAIN_TEXT = re.compile(rb"[\t\r\n\x20-\x7e]+\x00*")
+_MN_PLAIN_TYPES = frozenset({1, 2, 6, 7})
+
+
+def _maker_note_plain(tag):
+    """True when the maker note `tag` (a _RawTag) is plain bytes: no offset in
+    it can break when it moves (_MN_PLAIN_SIGNATURES, _MN_PLAIN_TEXT)."""
+    return (tag is not None and tag.value is not None and tag.type in _MN_PLAIN_TYPES
+            and _maker_note_plain_bytes(tag.value))
+
+
+def _maker_note_plain_bytes(value):
+    """_maker_note_plain's rule on the note's bytes alone."""
+    value = bytes(value)
+    return (value.startswith(_MN_PLAIN_SIGNATURES)
+            or _MN_PLAIN_TEXT.fullmatch(value) is not None)
+
+
 def _maker_note_self_relative(value):
     """True when a maker note's offsets cannot depend on where it sits: it
     holds its own TIFF header in its first 24 bytes, or starts with the
-    signature of a kind that counts from its own start."""
+    signature of a kind that counts from its own start, or its format holds
+    no offset at all (_maker_note_plain_bytes)."""
+    if _maker_note_plain_bytes(value):
+        return True
     head = bytes(value[:24])
     return (head.startswith(_MN_SELF_RELATIVE_SIGNATURES)
             or b"II*\x00" in head or b"MM\x00*" in head)
@@ -14707,7 +14748,8 @@ def _maker_note_layout(value, bo, at):
     """Round 124 (N-10 of round 120's check): (extents, targets) of a maker
     note, in the coordinates of the block that holds it (the note starts at
     `at`), or None when its directory cannot be found
-    (_maker_note_inner_pointers' rules). `extents`: (start, end) of the
+    (_maker_note_inner_pointers' rules); two empty lists for a plain note
+    (round 129: it has no directory). `extents`: (start, end) of the
     note's own directory and of every value it holds outside its entries,
     the end excluded; `targets`: where each LONG or IFD entry of count 1
     would point if it is an offset (a camera's preview or sub-directory: its
@@ -14717,6 +14759,8 @@ def _maker_note_layout(value, bo, at):
     camera's data the note points at): that range is the note's too, and
     the EXIF block's free tail may not start inside it."""
     value = bytes(value)
+    if _maker_note_plain_bytes(value):
+        return [], []                    # no directory, nothing it points at
     n = len(value)
     head = value[:24]
     candidates = []
@@ -15498,6 +15542,12 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
                                 f"same bytes at another place (byte {a.offset} -> "
                                 f"{b.offset}): {outside} offset(s) inside it now point "
                                 f"outside it")
+                    elif _maker_note_plain(a):
+                        # Round 129: no offset in it, never ExifTool's to
+                        # rebuild: any other byte is a difference no rule
+                        # excuses.
+                        add("MakerNotes", code, "changed",
+                            f"a note of plain bytes: {_maker_note_bytes_detail(a, b)}")
                     elif _maker_note_relocated(a, b):
                         mn_state = "relocated"         # its offsets follow it
                     else:
