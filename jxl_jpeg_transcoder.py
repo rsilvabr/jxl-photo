@@ -5535,9 +5535,16 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
         return ("it is a lossless JPEG archive (jbrd): it holds a JPEG, not this PNG"
                 if not jpeg and not s.srcs and _jbrd_box_state(c.out) else None)
 
+    def own_export(c):
+        # Any mark of this toolkit (a resized or sRGB copy has no jxlphoto-src).
+        # XMP that cannot be read is no verdict.
+        return _image_xmp_mentions(c.src, b"jxlphoto-") is not False
+
     other, elsewhere = _common._find_other_photos(
         _G, encode, lambda c: _common._picture_moments(c.src),
-        lambda c: _common._jxl_says(c.out), twin=twin, workers=workers, deleting=DELETE_SOURCE,
+        lambda c: _common._jxl_says(c.out),
+        twin=lambda c, s: None if (why := twin(c, s)) and own_export(c) else why,
+        workers=workers, deleting=DELETE_SOURCE,
         scene=None if lossless else lambda c: _common._other_scene_why(
             lambda: my_pixels(c), lambda: _common._jxl_picture(_G, c.out)))
     if elsewhere:

@@ -4903,6 +4903,17 @@ def _image_says(path):
     return _JxlSays(m[0] if m else None, srcs, None, None)
 
 
+def _made_by_this_decoder(path) -> bool:
+    """Does the TIFF's XMP carry a mark of this toolkit (every decode does, a
+    --none one too)? True as well when it cannot be read: no verdict."""
+    try:
+        t = _raw_tiff(path).pages[0].tags.get(700)
+        xmp = bytes(t.value) if t is not None else b""
+    except Exception:
+        return True
+    return b"jxlphoto-" in xmp
+
+
 def _moment_words(m) -> str:
     return m[0] + (f".{m[1]}" if m[1] else "")
 
@@ -5075,7 +5086,9 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
        source, or none, is asked (`names(case, says)`): the overwrite guard
        refuses the others.
     3. A skip that is certainly made from another file (`twin(case, says)` ->
-       why or None).
+       why or None). Never where the source is this toolkit's own product (its
+       mark names a JXL): foto.jpg exported from the foto.jxl of foto.tif lies
+       beside its master (#1138).
     Everything else stays as it was: what cannot be told is no verdict. A skip
     whose record names another path (a renamed folder, or another photo) is
     only counted; `restamped`: outputs whose record this run has mended."""
