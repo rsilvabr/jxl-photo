@@ -2686,14 +2686,16 @@ def _note_refused(refused) -> None:
                           output=_o, action="not converted (error)")
 
 
-def _note_encode_failure(src_path, exc, output) -> None:
+def _note_encode_failure(src_path, exc, output, lossless=True) -> None:
     """Round 127 fix pass 2 (B1 of its check): the list's class of an encode
     error from what the run knows, never from the words of its message: the
     class it was raised with (damaged, not transcodable losslessly, a
     metadata mismatch), else a file that is neither a JPEG nor a PNG by its
     content (a WebP named .jpg: not supported), else a JPEG or PNG the
-    damage check finds damaged (a cut JPEG on the lossless route). Anything
-    else is left to the words: G or H only. Never raises."""
+    damage check finds damaged (a cut JPEG on the lossless route), else a
+    JPEG no lossless archive can hold (its kind; on the `lossless` route the
+    data after its picture, #1125). Anything else is left to the words: G or
+    H only. Never raises."""
     try:
         if getattr(exc, "np_class", None) is not None or isinstance(exc, _MetadataMismatch):
             _note_failure_class(src_path, exc, output=output)
@@ -2717,11 +2719,48 @@ def _note_encode_failure(src_path, exc, output) -> None:
         # from the JPEG's own header, never from the words of the error.
         if head[:2] == b"\xff\xd8" and str(exc).startswith("cjxl"):
             _kind = _jpeg_unsupported_kind(src_path)
+            _tail = _jpeg_tail_too_long(src_path) if lossless and not _kind else None
+            if _tail:
+                # #1125: nor one with a long video after its picture.
+                _kind = (f"{_tail:,} bytes after its picture, and a lossless archive "
+                         f"holds at most {_JBRD_TAIL_MAX:,}")
             if _kind:
                 _note_not_perfect(src_path, NP_UNSUPPORTED, f"{exc} ({_kind}: not supported)",
                                   output=output, action="not converted (error)")
     except Exception:
         pass
+
+
+# #1125: the most bytes after a JPEG's picture a lossless archive can hold:
+# the largest number the length field of the jbrd box's tail data takes
+# (65793 + 2^22 - 1), a limit of the JXL format. Measured to the byte on cjxl
+# 0.11.2, 0.12.0 and 0.13.0 (round 129). A Motion Photo's video is often
+# longer: "cjxl" fails, exit 1, and the JPEG stays.
+_JBRD_TAIL_MAX = 65793 + (1 << 22) - 1
+
+
+def _jpeg_tail_too_long(path):
+    """How many bytes follow this JPEG's picture when that is more than a
+    lossless archive can hold (_JBRD_TAIL_MAX: a long Motion Photo), else
+    None, also when it cannot be read."""
+    try:
+        end = _jpeg_main_eoi_end(Path(path))
+        n = 0 if end is None else Path(path).stat().st_size - end
+    except (OSError, RuntimeError, struct.error):
+        return None
+    return n if n > _JBRD_TAIL_MAX else None
+
+
+def _whole_jpeg_hint(path, lossless="only the lossless transcode, --force-transcode, "
+                                    "keeps the whole file") -> str:
+    """What keeps the whole of a JPEG a lossy JXL does not hold: `lossless`,
+    or that nothing but the JPEG does (#1125, _jpeg_tail_too_long). Asked only
+    for a JPEG that is about to be named."""
+    n = _jpeg_tail_too_long(path)
+    if n:
+        return (f"no JXL can: {n:,} bytes follow its picture and a lossless archive holds "
+                f"at most {_JBRD_TAIL_MAX:,}; keep the JPEG")
+    return lossless
 
 
 def _jpeg_unsupported_kind(path):
@@ -6599,7 +6638,8 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
         except OSError:
             _need = 0
         _abort_if_disk_full(write_path.parent, _need)
-        _note_encode_failure(src_path, e, final_path)   # round 127 fix pass 2 (B1)
+        _note_encode_failure(src_path, e, final_path,       # round 127 fix pass 2 (B1)
+                             lossless=distance == 0)
         return (str(src_path), "error", str(e), None)
 
 
@@ -7535,8 +7575,10 @@ def _gain_map_keep_reason(src_path: Path, final_file: Path):
     except OSError:
         return "KEEP (could not check the JPEG for an HDR gain map)"
     if kind:
+        _hint = _whole_jpeg_hint(src_path, "only the lossless transcode, --force-transcode, "
+                                           "keeps it")
         return (f"KEEP (the JPEG carries an HDR gain map ({kind}) this JXL does not "
-                f"hold — only the lossless transcode, --force-transcode, keeps it)")
+                f"hold — {_hint})")
     return None
 
 
@@ -8057,8 +8099,8 @@ def _segments_keep_reason(src_path: Path, final_file: Path):
     except (OSError, RuntimeError, struct.error, IndexError) as e:
         return f"KEEP (could not read the JPEG's segments to tell what this JXL leaves out: {e})"
     if what:
-        return (f"KEEP (the JPEG holds {'; '.join(what)}, which this JXL does not -- only "
-                f"the lossless transcode, --force-transcode, keeps the whole file)")
+        return (f"KEEP (the JPEG holds {'; '.join(what)}, which this JXL does not -- "
+                f"{_whole_jpeg_hint(src_path)})")
     return None
 
 
@@ -8635,18 +8677,18 @@ def _note_jpeg_left_out(src_path: Path, output=None) -> None:
         if "could not be" in _it:
             _note_not_perfect(src_path, NP_PICTURE, _it, output=output,
                               action="source kept")
+    _hint = _whole_jpeg_hint(src_path, "the lossless transcode (--force-transcode) keeps the "
+                                       "whole JPEG")
     if kind:
         head = f"HDR gain map not carried | {src_path.name} | {kind}"
         rest = f"; also {'; '.join(items)}" if items else ""
         logger.warning(f"  >{head}{rest}: the JXL holds the standard (SDR) picture, its "
-                       f"EXIF, XMP and profile only; the lossless transcode "
-                       f"(--force-transcode) keeps the whole JPEG. This JPEG is never "
-                       f"deleted by a lossy conversion")
+                       f"EXIF, XMP and profile only; {_hint}. This JPEG is never deleted "
+                       f"by a lossy conversion")
         return
     logger.warning(f"  >Not carried | {src_path.name} | {'; '.join(items)}: the JXL holds "
-                   f"the picture, its EXIF, XMP and profile only; the lossless transcode "
-                   f"(--force-transcode) keeps the whole JPEG. This JPEG is never deleted "
-                   f"by a lossy conversion")
+                   f"the picture, its EXIF, XMP and profile only; {_hint}. This JPEG is "
+                   f"never deleted by a lossy conversion")
 
 
 def _jpeg_trailer_keep_reason(src_path: Path, final_file: Path):
@@ -8672,8 +8714,8 @@ def _jpeg_trailer_keep_reason(src_path: Path, final_file: Path):
     except OSError:
         return "KEEP (could not check what the JPEG holds after its picture)"
     if what:
-        return (f"KEEP (the JPEG holds {what}, which this JXL does not — only the "
-                f"lossless transcode, --force-transcode, keeps the whole file)")
+        return (f"KEEP (the JPEG holds {what}, which this JXL does not — "
+                f"{_whole_jpeg_hint(src_path)})")
     return None
 
 

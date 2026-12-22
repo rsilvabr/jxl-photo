@@ -7,7 +7,7 @@ A photo that does not become a perfect JXL is always named at the end of the run
 | `--on-imperfect` | Wizard answer | The original goes to the destination when |
 |---|---|---|
 | `list` (default) | Only the perfect ones | never: the photo is listed, as before |
-| `complete` | Complete destination | part of the picture is left out (layers, pages, a gain map, a Motion Photo), or there is no JXL (a damaged or unsupported source, a pixel check that failed, an unexpected metadata difference) |
+| `complete` | Complete destination | part of the picture is left out (layers, pages, a gain map, a Motion Photo), or there is no JXL (a damaged or unsupported source, a Motion Photo with a video over 4.26 MB, a pixel check that failed, an unexpected metadata difference) |
 | `all` | Everything matters | also when only metadata is left out (a comment segment, a private tag) |
 
 ```powershell

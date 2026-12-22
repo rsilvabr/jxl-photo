@@ -18,9 +18,9 @@ How to store JPEGs (camera, phone or scanned) as JXL files about 20 % smaller, f
 ### Is it for you?
 
 - **Yes**, when the JPEGs are your originals (a camera's, a phone's, a lab's scans) and you want the space back without giving up a single byte of them. Nothing about the photo changes; only the container does.
-- **Yes**, for phone photos with extras (an HDR gain map, a Motion Photo): the archive keeps the whole file ([phone photos](#phone-photos)).
+- **Yes**, for phone photos with extras (an HDR gain map, a short Motion Photo): the archive keeps the whole file ([phone photos](#phone-photos)).
 - **Keep in mind** that a program that cannot open JXL needs the JPEG rebuilt first (one command, above). The saving is about 20 %; for far smaller files at the cost of the original, see [lossy instead](#lossy-instead).
-- **Not for** JPEGs cjxl cannot repack (CMYK, arithmetic coding): they stay JPEGs, with an error line each.
+- **Not for** JPEGs cjxl cannot repack (CMYK, arithmetic coding, a Motion Photo whose video is over 4.26 MB): they stay JPEGs, with an error line each.
 
 ## Quick start
 
@@ -124,11 +124,13 @@ Many phone JPEGs carry more than one picture:
 | What the phone adds | Lossless archive | Lossy JXL |
 |---|---|---|
 | An HDR gain map (Android's Ultra HDR, ISO 21496-1, Apple's) | kept: the JPEG comes back whole | not carried: the JXL holds the standard picture, the run warns, and a delete keeps the JPEG |
-| A Motion Photo's video | kept | not carried; a delete keeps the JPEG |
+| A Motion Photo's video | kept up to 4.26 MB; a longer one cannot be archived (below) | not carried; a delete keeps the JPEG |
 | A camera's preview images (an MPO whose index calls them "Large Thumbnail", or small images appended without an index) | kept | not carried; they are copies of the picture, so the JPEG may be deleted |
 | A stereo pair, a depth map, a portrait's second image (any other image an MPF index or the XMP lists) | kept | not carried; a delete keeps the JPEG |
 | A phone's own APP segments, a JUMBF/C2PA block, a comment | kept | not carried; the run names them, and a delete keeps the JPEG |
-| Other data after the picture | kept | not carried; a delete keeps the JPEG |
+| Other data after the picture | kept, with the same limit | not carried; a delete keeps the JPEG |
+
+**The limit for what follows the picture is 4,260,096 bytes (about 4.26 MB)**, all of it together (a gain map, the video, any other data). It is the largest number the JXL format has room for, the same in every version of libjxl. A longer video, which is common, cannot be archived: the run says so for the file (`not supported`), exits 1, and the JPEG stays as it is, also with `--delete-source`. With `--on-imperfect complete` its original is sent into the JXL's folder. Taking the video out of the photo with the phone's own app makes it an ordinary JPEG.
 
 The file's content decides, not its name: a JPEG named `.png` is judged as a JPEG, and one that cannot be read is kept. JXL has a place for a gain map, but cjxl and djxl cannot write or apply one yet ([a JPEG with an HDR gain map](behavior_and_limitations.md#a-jpeg-with-an-hdr-gain-map-converted-lossy-to-jxl)). For phone photos, the lossless archive is the safe choice.
 

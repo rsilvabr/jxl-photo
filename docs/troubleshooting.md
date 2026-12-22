@@ -101,6 +101,9 @@ It is the original of a photo whose JXL is not perfect (layers, pages, private d
 **A source was kept with `ORIGINAL COPIED, SOURCE KEPT`** (`--move-originals`).
 The copy is there; the source stays because one check before its delete said no or could not tell: the line gives the reason (its JXL not proven by this run, `--delete-skipped` missing for a photo whose JXL already existed, a pixel check that failed, a file open in another program, the record's lock busy). Nothing is lost; the next moving run (with `--delete-skipped`) moves it once the reason is gone. [Copied or moved](guide_complete_destination.md#copied-or-moved).
 
+**`... bytes after its picture, and a lossless archive holds at most 4,260,096: not supported`.**
+A Motion Photo with a long video (or other data) after its picture: the JXL format has no room for it, with any version of libjxl. Nothing was written and the JPEG stays; every run says it again (exit 1). Keep the JPEG, let `--on-imperfect complete` send it beside the JXLs, or take the video out with the phone's app. [Phone photos](guide_jpeg_archive.md#phone-photos).
+
 **A JPEG was not deleted.**
 A JPEG with an HDR gain map, a Motion Photo or data after the picture is kept after a lossy conversion (the JXL does not hold that part). A lossless archive is kept until the rebuilt JPEG matches its `checksums.md5` line in the same run. [What is never deleted](guide_delete_safely.md#what-is-never-deleted).
 
