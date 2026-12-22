@@ -139,3 +139,73 @@ def test_an_export_of_another_time_is_said(tmp_path):
     set_date(d / "0001.jxl", OLD)
     rc, out = run(tmp_path, TRANS, d, "--mode", "8", "--force-convert", "--summary-json")
     assert rc == 1 and refused_photos(out) == [str(d / "0001.jpg")], out[-3000:]
+
+
+# ------------------------------------------------ #1139
+
+def jxl(tmp, seed, taken, date):
+    """0001.jxl of that photo moved into the folder of masters."""
+    t, d = tmp / HOSTILE / "t", tmp / HOSTILE / "m"
+    write_tiff(t / "0001.tif", seed, taken=taken)
+    if (d / "0001.jxl").exists():
+        (d / "0001.jxl").unlink()
+    assert run(tmp, ENC, t, d, "--mode", "2", "--distance", "0", *FAST)[0] == 0
+    set_date(d / "0001.jxl", date)
+    return d
+
+
+@needs_tools
+@pytest.mark.parametrize("sync", ["--sync", "--overwrite"])
+@pytest.mark.parametrize("times", [(A, B), (None, None), (None, B), (A, None)],
+                         ids=["two_times", "none", "first_none", "second_none"])
+def test_a_png_that_is_the_only_copy(tmp_path, times, sync):
+    """JXL to 16-bit PNG, the JXL deleted, its name used again."""
+    out_dir = tmp_path / HOSTILE / "png"
+    d = jxl(tmp_path, 1, times[0], OLD)
+    go = (TRANS, d, out_dir, "--mode", "2", *PNG, sync)
+    assert dry_then_real(tmp_path, *go, *DELETE)[0] == 0 and not (d / "0001.jxl").exists()
+    png = out_dir / "0001.png"
+    jxl(tmp_path, 2, times[1], 60)
+    before = png.read_bytes()
+    rc, out = dry_then_real(tmp_path, *go, *DELETE)
+    assert rc == 1 and refused_photos(out) == [str(d / "0001.jxl")], out[-3000:]
+    assert png.read_bytes() == before and holds(png) == 1 and "show another scene" in out
+    rc, out = run(tmp_path, *go, *DELETE, "--undated-other-scene", "replace", "--summary-json")
+    if times == (A, B):                 # the switch does not touch two times
+        assert rc == 1 and png.read_bytes() == before, out[-3000:]
+    else:
+        assert rc == 0 and "written over: " in out and holds(png) == 2, out[-3000:]
+
+
+@needs_tools
+def test_the_same_photo_decoded_again(tmp_path):
+    """Its clock corrected, dated since, or as it was: goes through, deleted.
+    Without a delete a PNG follows its master, whatever it shows."""
+    out_dir = tmp_path / HOSTILE / "png"
+    for old, new in ((A, A), (A, B), (None, B), (None, None)):
+        d = jxl(tmp_path, 1, old, OLD)
+        go = (TRANS, d, out_dir, "--mode", "2", *PNG, "--sync")
+        assert run(tmp_path, *go, *DELETE)[0] == 0
+        jxl(tmp_path, 1, new, 60)
+        rc, out = dry_then_real(tmp_path, *go, *DELETE)
+        assert rc == 0 and not (d / "0001.jxl").exists(), (old, new, out[-3000:])
+        (out_dir / "0001.png").unlink()
+    d = jxl(tmp_path, 1, A, OLD)
+    assert run(tmp_path, *go)[0] == 0
+    jxl(tmp_path, 2, B, 60)
+    rc, out = dry_then_real(tmp_path, *go)
+    assert rc == 0 and "comparing the pictures" not in out and holds(out_dir / "0001.png") == 2
+
+
+@needs_tools
+def test_a_png_of_another_path_is_the_guard_s(tmp_path):
+    """Two folders into one: refused by the record, in the words it had."""
+    out_dir = tmp_path / HOSTILE / "png"
+    first = jxl(tmp_path, 1, None, OLD)
+    go = ("--mode", "2", *PNG, "--sync", *DELETE)
+    assert run(tmp_path, TRANS, first, out_dir, *go)[0] == 0
+    second = jxl(tmp_path, 2, None, 60).rename(tmp_path / HOSTILE / "other")
+    rc, out = run(tmp_path, TRANS, second, out_dir, *go)
+    assert rc == 1 and "REFUSING 1 file(s)" in out and TAKEN not in out, out[-3000:]
+    assert holds(out_dir / "0001.png") == 1 and (second / "0001.jxl").exists()
+    assert any(t.startswith("jxlphoto-src:") for t in relation(out_dir / "0001.png"))

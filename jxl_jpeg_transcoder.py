@@ -5254,6 +5254,15 @@ def _export_over_master_why(src, out, info):
     return None
 
 
+def _src_ids_of(path) -> tuple:
+    """The path ids a JPEG or PNG's XMP names (jxlphoto-src); () when none or
+    not readable."""
+    ids = []
+    _image_xmp_find(path, lambda data: ids.extend(
+        re.findall(SRC_PREFIX.encode("ascii") + rb"([0-9a-f]{16})", data)))
+    return tuple(i.decode("ascii") for i in ids)
+
+
 def _derived_labels_of(src) -> list:
     """The recipes a JPEG/PNG's XMP names (jxlphoto-derived:<recipe>), whole:
     "q9" is not "q92"."""
@@ -5506,7 +5515,9 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
     or not. A JPEG or PNG over a JXL: all of them; the pictures are not
     compared on the lossless route, where the checksum guard refuses any other
     JPEG already. A JXL's JPEG or PNG follows its master: only "up to date" is
-    judged. Returns the pairs left; the others are in _OTHER_PHOTOS."""
+    judged, but in a run that deletes the JXL (a 16-bit PNG) it is no copy any
+    more, and is asked like the others (#1139). Returns the pairs left; the
+    others are in _OTHER_PHOTOS."""
     cases = []
     for src, out in pairs:
         if _path_state(out) == _PATH_PRESENT:
@@ -5565,8 +5576,12 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
         m = _common._jxl_says(c.src).moment
         return [m] if m else []
 
-    copies, _n = _common._find_other_photos(_G, decode, moment_of,
-                                            lambda c: _common._image_says(c.out))
+    copies, _n = _common._find_other_photos(
+        _G, decode, moment_of,
+        lambda c: _common._image_says(c.out)._replace(srcs=_src_ids_of(c.out)),
+        workers=workers, deleting=DELETE_SOURCE,
+        scene=None if lossless or not DELETE_SOURCE else lambda c: _common._other_scene_why(
+            lambda: _common._jxl_picture(_G, c.src), lambda: _image_pixels(c.out)))
     copies = _common._say_other_photos(
         _G, copies, "NOT CONVERTED: {n} JXL(s) whose JPEG or PNG is another photo's. Nothing was "
         "written over and nothing was deleted.",
@@ -10886,8 +10901,7 @@ def cmd_convert(args, from_jxl: bool = True):
     if not OVERWRITE_GUARD:
         logger.warning("Overwrite guard OFF: an existing output made from another "
                        "source path is overwritten (and logged) instead of refused.")
-    if direction == "to_jxl":
-        _common._log_undated(_G)
+    _common._log_undated(_G)
     logger.info(f"Files found: {len(files)}")
 
     # Build pairs (the direction follows each file: JXLs are decoded, the
@@ -11594,7 +11608,7 @@ def cmd_auto(args):
     if not OVERWRITE_GUARD:
         logger.warning("Overwrite guard OFF: an existing output made from another "
                        "source path is overwritten (and logged) instead of refused.")
-    if png_files:                       # the JPEGs go lossless: not asked
+    if png_files or jxl_convert_files:  # the JPEGs go lossless: not asked
         _common._log_undated(_G)
 
     # JPEG does not support 16-bit. Switch format to PNG before any group is

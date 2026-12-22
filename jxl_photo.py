@@ -2988,9 +2988,9 @@ def _job_deletes(workflow: Dict) -> bool:
 
 def _undated_applies(origin: Optional[str], dest: Optional[str], conv: Optional[str]) -> bool:
     """Does a run of this direction that deletes compare the pictures of
-    undated photos (--undated-other-scene)? Not a copy made from a JXL (it
-    follows its master), nor the lossless JPEG route (its checksum decides)."""
-    return ((origin, dest) in (('tiff', 'jxl'), ('jxl', 'tiff'), ('jxl', 'jxl'))
+    undated photos (--undated-other-scene)? Not a JPEG made from a JXL (it
+    never deletes it), nor the lossless JPEG route (its checksum decides)."""
+    return ((origin, dest) in (('tiff', 'jxl'), ('jxl', 'tiff'), ('jxl', 'jxl'), ('jxl', 'png'))
             or ((origin, dest) == ('jpeg', 'jxl') and conv != 'transcode_lossless'))
 
 
@@ -4230,7 +4230,8 @@ REGISTRY: Tuple[Opt, ...] = (
         "names another source (renamed folders). Never with a delete.",
         policy="_append_overwrite_guard_flag", danger=True),
     Opt("undated_other_scene", "--undated-other-scene",
-        _D({"tiff2jxl", "jxl2tiff", "jpeg2jxl", "jxl2jxl"}), "policy", "existing", "advanced",
+        _D({"tiff2jxl", "jxl2tiff", "jpeg2jxl", "jxl2jxl", "jxl2png"}), "policy", "existing",
+        "advanced",
         "Undated photos", "Only with a delete: an existing output that shows another scene, "
         "where it or its source names no capture time (scans). refuse = both files stay, "
         "replace = the older one is written over and named in the log.",

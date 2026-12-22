@@ -183,15 +183,16 @@ def _cmd(menu, origin, dest, conv, **adv):
 
 
 def test_only_where_pictures_are_compared(menu):
-    """Manifest rows too: never on the lossless route or on a copy of a JXL,
+    """Manifest rows too: never on the lossless route or on a JPEG of a JXL,
     never in a row whose delete was taken out."""
     for origin, dest, conv in (("tiff", "jxl", "jxl_tiff_encoder"),
                                ("jxl", "tiff", "jxl_tiff_decoder"),
                                ("jxl", "jxl", "jxl_recompress"),
+                               ("jxl", "png", "jxl_to_png"),
                                ("jpeg", "jxl", "convert_lossy")):
         assert _value(_cmd(menu, origin, dest, conv)) == "replace", (origin, dest, conv)
         assert FLAG not in _cmd(menu, origin, dest, conv, delete_source=False)
     for origin, dest, conv in (("jpeg", "jxl", "transcode_lossless"),
                                ("jxl", "jpeg", "jxl_to_jpeg_lossless"),
-                               ("jxl", "png", "jxl_to_png")):
+                               ("jxl", "jpeg", "jxl_to_jpeg_force")):
         assert FLAG not in _cmd(menu, origin, dest, conv), (origin, dest, conv)
