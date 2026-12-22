@@ -117,7 +117,7 @@ One table for the four scripts. A dry run that meets no usage error ends `0`, an
 | Code | Meaning |
 |---|---|
 | `0` | Done, no errors. A skipped file is not an error |
-| `1` | One or more files failed, or a required tool is missing. In the encoder a TIFF with no readable page is a failure too (it is listed under `Corrupt:` and in the summary's `unreadable_files`). The recompressor also ends `1` when its delete gate refused the whole run |
+| `1` | One or more files failed, or a required tool is missing, or a file was refused because its output's name holds [another photo](behavior_and_limitations.md#another-photo-of-the-same-name) (said at every run until one of the two is moved). In the encoder a TIFF with no readable page is a failure too (it is listed under `Corrupt:` and in the summary's `unreadable_files`). The recompressor also ends `1` when its delete gate refused the whole run |
 | `2` | The run was refused or gave up: an option the script rejects (`--workers 0`, `--distance 99`, a `--mode` that is not 0 to 8), two files on one output, an output folder inside the input, a delete with the overwrite guard off, a temp folder with a `%` in its path or a `TMP` of 261 characters or more, a disk that filled up. It outranks `1`: a run that gave up early is not a run that finished with some bad files, and the first is worth trying again |
 | `3` | The delete confirmation was not given: declined, or no input to read it from (a script started with no terminal and `--delete-source` is cancelled, not deleted). Nothing was deleted |
 | `130` | Ctrl+C. No file started after it, the files in progress finished, nothing was deleted after it, the summary was printed. A second Ctrl+C stops at once. Ctrl+Break or closing the window stops everything at once |
@@ -200,7 +200,7 @@ The line starts with `##JXLSUM## ` and the rest is JSON, one line, UTF-8. The wi
 | `script` | The script's name, without `.py` |
 | `ok`, `overwritten`, `skipped`, `errors` | The run's counts |
 | `dry_run` | `true`: the counts are "would have", nothing was written |
-| `extras` | Counts the script chose to report, by label, only the non-zero ones. The delete counts have fixed labels: `Sources deleted`, `Sources deleted (already archived)`, `Sources KEPT by a delete gate`, `Refused (output belongs to another source)` |
+| `extras` | Counts the script chose to report, by label, only the non-zero ones. The delete counts have fixed labels: `Sources deleted`, `Sources deleted (already archived)`, `Sources KEPT by a delete gate`, `Refused (output belongs to another source)`. `Refused (the output name is another photo's)` counts the files whose output holds [another photo](behavior_and_limitations.md#another-photo-of-the-same-name): not among `errors`, exit code 1, each named in `not_perfect` |
 | `failures` | `{"file", "reason"}` of the failed files, 200 at most; `failures_truncated` is `true` when there were more |
 | `metadata_left_out`, `metadata_unexpected` | All four scripts, since v2.31.1: how many outputs the metadata check reported as leaving something out (their sources were kept, and the run still ends `0` for them) and how many had an unexpected difference. An unexpected difference in an output this run wrote is also one of `errors` (exit `1`); in an existing output judged by `--delete-skipped` it only keeps the source |
 | `unreadable`, `unreadable_files` | Encoder and recompressor only: the files that could not be read, apart from the failures |

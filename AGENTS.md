@@ -81,7 +81,11 @@
   `_maker_note_inner_pointers` proves no offset inside it depends on its
   place (its own TIFF header, Fuji's), else LEFT OUT (`Not carried`, the
   TIFF held; the `jxlphoto-leftout` mark goes in with one more command, then
-  the block last again, #1121) -- never a note whose offsets point outside it. These EXIF
+  the block last again, #1121) -- never a note whose offsets point outside it.
+  Page 0's note ExifTool failed on or warned about, carried as stored, holds
+  the TIFF too (#1134: a decode may not give it back): the mark
+  `_UNREADABLE_NOTE_MARK`, read again by `_note_skipped_leftout`, since nothing
+  else would hold the TIFF in a run that skips that JXL. These EXIF
   writes run LAST, after every other ExifTool write: once a JXL's EXIF holds
   a maker note ExifTool cannot parse, it refuses every later write
   ("[minor] Maker notes could not be parsed" -- dev18 made such a TIFF an
@@ -169,7 +173,20 @@
   JPEG export archived in the place of a master made from a JPEG, and a JXL
   made from an 8-bit `--none` TIFF of v2.31.2 or older. A source's identity
   (`_record_source_identity`) is taken in `_plan_one`, before its pages are
-  read (#1116)
+  read (#1116). **Nor does another photo of the same name** (round 130, #1128,
+  #1129): `_refuse_another_photo` in all four scripts, before their guards, on
+  the rules of `_find_other_photos` (common): two different capture times
+  (`_picture_moments`, `_jxl_says`: raw, one open per JXL, shared with
+  `_note_skipped_leftout`) refuse a skip; an overwrite only when
+  `_scene_correlation` says another scene (`_SAME_SCENE_MIN` 0.30, measured);
+  a record that names the same path with another KIND of ending, or a jbrd
+  box, is a twin's (never .tif/.tiff, .jpg/.jpeg or a change of case). No
+  witness (blank, compressed, unreadable) is no verdict. `deleting=True` also
+  compares the pictures where neither names a time (#1130). Refused ones are
+  `SUMMARY_OTHER_PHOTO` + the `not_perfect` list (NP_SAFETY: never sent), not
+  errors nor `failures`, and exit 1. A copy follows its master: no `scene`.
+  Records that name another folder are only counted, never compared (the
+  owner's coordinator, 2026-12-23: a moved library must stay quiet and fast)
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts
   `--exclude-folders` (same semantics as the encoder's). Smart sync never
   overwrites a TIFF that lacks its own `jxlphoto-src` marker (an original
@@ -209,11 +226,11 @@
   ExifIFD (a later page's maker note moved with its offsets,
   `_maker_note_moved`, else left out: WARNING `Not carried into the TIFF`,
   `jxlphoto-reduced:exif`, the JXL kept; what is named there is reported, not
-  the group's error: `_unarchived_content_keys`, by page, #1120; **known, not
-  closed:** a CAMERA's note on page 0 and an EXIF without one on a later page:
-  ExifTool's copy puts page 0's note into that page too, "MakerNotes 37500
-  added", the group cannot be decoded, flag or not, though its TIFF may be
-  gone: `docs/known_issues.md`), changes the pointer LAST, reads
+  the group's error: `_unarchived_content_keys`, by page, #1120; ExifTool's
+  copy of page 0's CAMERA note lands in every later page's EXIF too:
+  `_patch_plain_notes` takes it out again after ExifTool's last write, or puts
+  that page's own back, #1133; it waits up to `_HELD_WAIT` s while another
+  program holds the TIFF, #1126), changes the pointer LAST, reads
   everything back (`_verify_patched`: other pages untouched, even offsets,
   every value) and puts the file back on any failure (`_patch_undo`); a
   failed patch is METADATA COPY FAILED. Classic TIFF only, under
@@ -1067,8 +1084,8 @@ changes first.
   scripts). The correct decode is a float PFM CONVERTED to the original
   profile; the decoder fails closed when magick is absent. The decoder's
   `--matrix` (since 2.31.1-dev9, A-033) requires djxl's `--icc_out` to BE
-  linear Rec.2020 (`_is_linear_rec2020_profile`; djxl 0.13 ignores
-  `--color_space` for a lossless master) or the page is an error, and
+  linear Rec.2020 (`_is_linear_rec2020_profile`; for a lossless master djxl
+  converts but names the old profile) or the page is an error, and
   `apply_icc_transform` raises instead of returning the pixels unconverted.
 - **Full-size decodes stay in memory (round 87, v2.30.2-rc2).** The
   round-trip check before a delete (#673), the recompressor's profile probes
@@ -1378,7 +1395,7 @@ changes first.
   its own delete. A check that raises keeps its own source ("the check itself
   failed") and the loop goes on judging the others.
 - **A path is absent, present or cannot be looked at (`_path_state`, round
-  122, 2.31.1-dev23).** `os.path.exists` (and `Path.exists` up to 3.11)
+  122, 2.31.1-dev23).** `os.path.exists` (and `Path.exists` from 3.14 on)
   says False on ANY error, so a file held or denied read as "not there" and
   a guard waved its overwrite through. Every function that decides to
   write over, swap, skip or delete asks `_path_state` (common:
@@ -1445,7 +1462,12 @@ changes first.
   never goes below `VERIFY_LOSSY_MIN_PSNR`. The encoder's
   `_verify_roundtrip_page` (unless a `min_psnr` is passed: the adopt scan's
   `ADOPT_MIN_PSNR`) and the recompressor's `_verify_roundtrip_jxl` read it;
-  the transcoder keeps the setting alone.
+  the transcoder keeps the setting alone, 18 dB above distance 1
+  (`_FAR_FLOOR`, #1132). **The worst part** (round 130, #1131):
+  `_pixel_stats` gives the worst 64 x 64 tile too, `_wrong_part` its floors
+  (`_LOSSY_TILE_FLOORS`: 23 dB up to 0.1, 21 up to 0.25, none above: honest
+  hard detail and damage overlap there). Never with `min_psnr` (adopt, R6 of
+  `_decode_over_master_why`, where a "no" lets a file go over its master).
 - **"Cannot tell" is not "no marker" (#563).** `_read_source_markers_batch`
   (parity-pinned in the four backends) marks a file whose batch failed,
   stalled or returned no entry with `unread: True`; its src/srcsum stay None.
@@ -2301,7 +2323,7 @@ changes first.
   `%` proves nothing, name it `100%off %d`; a hard link cannot cross drives (a fallback copy must be released
   per file); the 260-character limit (cjxl/djxl cannot open such a path:
   `_long_codec_paths` inside `_run_captured` gives them the `\\?\` prefix,
-  #541 — never pass that prefix to ImageMagick, `?` is a wildcard there); exiftool
+  #541 — the scripts give ImageMagick no such prefix, though it can open one); exiftool
   format-expands a `%` in the file name given to `-tagsFromFile` and `<=`
   (`5%.tif`, `50%off`: a warning, exit 0, NO metadata copied — #550): pass
   such sources through `_exiftool_source` / `_xmp_block_args`, and never put a

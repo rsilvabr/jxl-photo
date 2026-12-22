@@ -160,7 +160,7 @@ changes space.
 | Lossless, ICC blob | the original space, pixels identical (0 differing pixels) | **correct** |
 | Lossy, ICC blob | **linear sRGB** (`RGB_D65_SRG_Rel_Lin`) | **wrong** — colours completely off |
 
-Same behaviour in libjxl 0.11.2 and 0.12.0. The case is detectable from djxl
+Same behaviour in libjxl 0.11.2, 0.12.0 and 0.13.0. The case is detectable from djxl
 itself: `djxl in.jxl out.png --icc_out=out.icc --orig_icc_out=orig.icc` — the two
 files are identical in the first two rows and different in the third.
 
@@ -349,14 +349,15 @@ jxlinfo -v photo.jxl
 ```
 
 Look for:
-- `"ICC profile"` → Original ICC preserved
+- `"ICC profile"` → in a lossless file: the original profile, preserved. In a lossy one: the decode needs a conversion, see above
 - `"Custom primaries"` → Converted to native primaries
 
 ### Check ICC in JXL:
 
 ```powershell
-# Direct ICC (lossless)
-exiftool -ICC_Profile photo.jxl
+# The profile in the image data: jxlinfo shows its size, djxl writes it out (ExifTool does not see it)
+jxlinfo photo.jxl
+djxl photo.jxl x.png --orig_icc_out=profile.icc
 
 # XMP-embedded ICC (this workflow; files up to v2.18.x: "ICC:" in XMP-xmp:CreatorTool)
 exiftool -XMP-dc:Relation photo.jxl | findstr "jxlphoto-iccprofile:"

@@ -62,7 +62,9 @@ of a picture turned upright or back into its stored order, a resized copy's
 sizes, the `InteropIndex` of a colour-converted one) are made in that block,
 each value where it was. A block that cannot be read as stored, or that is
 larger than a JPEG's EXIF segment holds (a PNG's or a TIFF's can be), is
-copied tag by tag as before (log line `EXIF copied tag by tag`). Files the
+copied tag by tag as before in a converted or resized copy (log line `EXIF
+copied tag by tag`). A plain JPEG export of such a file fails; use `--to-srgb`,
+a resize, or PNG. Files the
 transcoder wrote with v2.31.0 or older had the EXIF copied tag by tag
 ([known issues](known_issues.md)).
 
@@ -71,10 +73,16 @@ can read but not write (SilverFast keeps its IR and dust-removal settings in
 one; a scan decoded without it is no longer recognised as having an IR
 channel) and every value as written. A JPEG whose XMP is split into Extended
 XMP segments is put back together in the JXL; an XMP over 64 KB exported
-into a JPEG is copied field by field, which splits it into such segments,
-and so is a packet ExifTool reads but will not edit (a property written
-twice, as some older programs did) (log line `XMP copied by name`). Verbatim copies and the `jbrd` container
+into a JPEG is copied field by field, which splits it into such segments.
+In the JPEG transcoder so is a packet ExifTool reads but will not edit (a
+property written twice, as some older programs did; log line `XMP copied by
+name`). The other scripts stop with an error for that file and keep it. Verbatim copies and the `jbrd` container
 keep every byte.
+
+Editing the metadata of such files yourself: copy the file first, on a local
+disk. In a JXL made from a JPEG any edit with ExifTool rebuilds the maker note
+(a preview in it can be lost), and in a lossless JPEG archive it ends the way
+back to the JPEG ([never write into an archive](guide_jpeg_archive.md#in-short)).
 
 Every output is then **read back and compared with its source**, tag by
 tag (the EXIF directories as stored, ExifTool's reading of XMP, IPTC and the
@@ -419,10 +427,13 @@ which has the details.
 14. **`jxlphoto-leftout`.** One token per thing the conversion found the JXL
     does not hold: `picture:` for part of
     the picture (`photoshop-layers`, `pages`, `subifd-images`,
-    `subifd-unchecked`, `gain-map`, `motion-photo`, `data-after-picture`),
+    `subifd-unchecked`, `gain-map`, `motion-photo`, `data-after-picture`,
+    `hidden-rows`),
     `metadata:` for the rest (`tifftag-51169`, `photoshop-resources`,
     `dng-private-data`, `com-comment`, an APP segment, a PNG chunk, a maker
-    note that could not be written with its offsets right). The
+    note that could not be written with its offsets right, and
+    `maker-note-unreadable`: the JXL holds that note as stored, but a decode
+    may not give it back). The
     source of such a JXL is never deleted by its conversion, and the JXL is
     on the run's list of imperfect outputs
     ([the list](guide_delete_safely.md#the-list-of-imperfect-outputs)); the

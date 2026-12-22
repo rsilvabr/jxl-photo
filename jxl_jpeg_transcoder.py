@@ -5176,7 +5176,9 @@ def _lineless_archive_refusal(jxl_path: Path, jpeg_path: Path, decode: bool) -> 
                 "photo, or a copy edited since")
     return ("it is the lossless archive of a DIFFERENT JPEG (no checksum recorded, "
             "and djxl --reconstruct_jpeg does not give this source back from it) — "
-            "if this is the same photo edited since, delete the old .jxl first")
+            "if this is the same photo edited since, rename the edited JPEG, or move the "
+            "old .jxl to another folder first (do not delete it while its own JPEG is "
+            "gone)")
 
 
 def _damaged_output_why(out) -> Optional[str]:
@@ -5345,8 +5347,9 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
                     if md5_of_file(src) != stored:
                         why = ("it is the lossless archive of a DIFFERENT JPEG (its "
                                "recorded checksum does not match this source) — if "
-                               "this is the same photo edited since, delete the old "
-                               ".jxl first")
+                               "this is the same photo edited since, rename the edited "
+                               "JPEG, or move the old .jxl to another folder first (do "
+                               "not delete it while its own JPEG is gone)")
                 except OSError as e:
                     why = f"could not hash the source ({e})"
             else:

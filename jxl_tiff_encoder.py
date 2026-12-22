@@ -1452,8 +1452,8 @@ _PHOTOSHOP_KEYS = (("Photoshop", "*"), ("IFD0", "34377"), ("tifftag", "34377"))
 # DNGPrivateData (round 116, D-9): never carried (_PRIVATE_TAG_SKIP: it holds
 # offsets into the file), so a TIFF that has it is held like one with layers.
 _DNG_PRIVATE_TAG = 50740
-# Same, for thumbnail pages only. These do NOT block deletion — a thumbnail is a
-# reduced-resolution copy of a page that IS in the output — but the delete line
+# Same, for thumbnail pages only. These do NOT block deletion — a thumbnail is
+# taken for a reduced copy of a page that is in the output — but the delete line
 # says so, because the decoded TIFF will not have that preview page back.
 _discarded_thumb_sources = set()
 # Per-file discard warnings are capped: a 5000-file library must not push every
@@ -8493,8 +8493,8 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
         try:
             src_tiff.unlink()
             deleted += 1
-            # A dropped thumbnail does not block the delete (it is a reduced
-            # copy of a page that IS in the output), but the decoded TIFF
+            # A dropped thumbnail does not block the delete (it is taken for a
+            # reduced copy of a page in the output), but the decoded TIFF
             # will not have that preview page back — say so at delete time.
             thumb_note = (" (embedded thumbnail page not encoded)"
                           if os.path.normcase(tiff_key) in _discarded_thumb_sources else "")

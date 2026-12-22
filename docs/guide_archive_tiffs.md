@@ -69,6 +69,8 @@ The mode decides where the encoder looks and where it writes; the quality is the
 | `7` | like 6, one subfolder of the marker (`--export-subfolder TIFF16`) | the same folder as 6 | |
 | `8` | the whole tree | next to each TIFF | `Lake trip\Day 2\DSC_0412.jxl` |
 
+**One folder per roll.** Scanners count from 0001 again for each roll. Two rolls that end in one folder, or one after the other under the same path, give the second photo the name of the first one's JXL: a photo with another capture time is refused, a scan without one can be taken for up to date ([another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name)).
+
 Every mode, the folder names of each script, what modes 6 and 7 leave out, `--exclude-folders` and what happens when two TIFFs would land on one JXL: [modes.md](modes.md).
 
 ## What is kept
@@ -166,7 +168,7 @@ Both are handled on their own, in the same run as the other TIFFs, and the run s
 
 - **Film scans are archived lossless** (`SCAN_DISTANCE`, default: `0`, lossless), whatever `--distance` says. A scan is a TIFF from known scanner software, with an infrared page or channel, or with neither a Software tag nor camera EXIF (what lab scans look like); a guess is said in the log, with the folders. Why: a scan can only be redone by scanning again, and a negative's later processing magnifies even a small loss. `--scan-distance same` treats scans like any TIFF; `--scan-scope raw` keeps only raw scans lossless ([details](README_jxl_tiff_encoder.md#film-scans-are-archived-lossless-scan_distance)).
 - **The scanner's extras come back.** The infrared page keeps its role, SilverFast's settings and private tags travel with the master, and a SilverFast scan decoded back opens with its IR channel and dust removal recognised. Other scanner programs were not tested: **archive and decode one file first** ([scanner software](README_jxl_tiff_encoder.md#film-scans-and-their-scanner-software)).
-- **Scanner profiles in a lossy encode** can make cjxl write a nearly black image; the encoder tests each new profile once and leaves it out of the image data when needed (the profile still travels in the XMP). Such a JXL can show other colours in a viewer, and its decoded TIFF is right: treat the JXL as the container ([scanner profiles](behavior_and_limitations.md#scanner-icc-profiles-and-lossy-encoding)).
+- **Scanner profiles in a lossy encode** can make cjxl write an image about one stop too dark; the encoder tests each new profile once and leaves it out of the image data when needed (the profile still travels in the XMP). Such a JXL can show other colours in a viewer, and its decoded TIFF is right: treat the JXL as the container ([scanner profiles](behavior_and_limitations.md#scanner-icc-profiles-and-lossy-encoding)).
 - **8-bit TIFFs are archived lossless at `d=0.1` and below** (`EIGHT_BIT_DISTANCE`, default: `"auto"`), because lossless is smaller for them than `d=0.05`. Above `0.1` they follow the run's distance; `--eight-bit-distance same` or a number changes it ([details](README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance)).
 
 The encode record of each master (`cjxl d=0` or `d=0.1`) says what it got.

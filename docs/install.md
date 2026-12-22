@@ -85,7 +85,8 @@ found one problem, and only that one: a recursive TIFF → JXL run stops with an
 when the library holds a folder that Windows cannot open by its name (a name ending
 in a dot, left by another system or a copy tool). 3.12 and 3.15 skip such a folder
 and say so. On 3.9, rename that folder, leave it out with `--exclude-folders`, or use
-a newer Python.
+a newer Python. Python 3.9 to 3.11 also stop at a folder link that leads back to a
+folder above it.
 
 ### 2. External tools (download the executables, not the source code)
 

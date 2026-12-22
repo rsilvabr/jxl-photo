@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.3-dev4](#v2313-dev4) | 2026-12-23 | Development version, not published (tag only). Another photo under the name of an existing output is refused, where it was called up to date or written over the older one (#1128–#1130); the pixel check asks for the worst part of the picture (#1131); a camera's maker note beside an EXIF on a later page comes back, and a TIFF whose note ExifTool cannot read is kept (#1133, #1134); three rare findings (#1135–#1137) and two minors of round 129 (#1126, #1127). |
 | [v2.31.3-dev3](#v2313-dev3) | 2026-12-22 | Development version, not published (tag only). SilverFast's maker note, and one that is plain text, is carried byte for byte whatever camera the scan names (#1118, #1119); what a decode leaves out never stops it (#1120); a note left out is marked in its JXL (#1121); a restamp leaves the EXIF as it is (#1122); the recompressor never replaces a master by a smaller copy of it (#1123); setup never installs a Python (#1124); a long Motion Photo is said as what it is (#1125) |
 | [v2.31.3-dev2](#v2313-dev2) | 2026-12-22 | Development version, not published (tag only). A `--depth 8` decode saved again at 16 bits is refused over its master too (#1111); the refusal says what the JXL holds, and names a TIFF the encoder does not convert as such |
 | [v2.31.3-dev1](#v2313-dev1) | 2026-12-22 | Development version, not published (tag only). A copy made from a JXL that holds less than it never replaces that JXL, in the encoder (#1111) and in the transcoder (#1113); a `--none` TIFF carries one mark (#1112); a photo saved again while the run reads it (#1114, #1116); an in-place replacement is on the disk before the original goes (#1115); the words of `--restamp-moved` (#1117) |
@@ -204,6 +205,41 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.3-dev4
+
+**Not published: a development version** (2026-12-23), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.3-dev4` in
+its `xmpMM:History`.
+
+- **Another photo under the name of an existing output** is neither "up to
+  date" nor written over (#1128 in the encoder, #1129 in the others). Rolls
+  that start again at 0001, a second camera body, a counter past 9999: the
+  name and the date decided, and after a run that deletes the JXL written over
+  was the older photo's only copy. Now the capture times of both files are
+  compared, and where they differ and the run would write, the pictures: a
+  corrected clock goes through, another scene is refused, exit 1, both files
+  kept. A JXL made from `foto.jpg` is not `foto.tif`'s. In a run that deletes,
+  scans without a time are compared by their picture (#1130).
+- Up-to-date JXLs that record another folder are counted in one line;
+  `--restamp-moved` settles them. Refused photos are counted under a name of
+  their own in the summary.
+- **The pixel check of a lossy page** asks for the worst part of 64 x 64
+  pixels too, up to distance 0.25 (#1131): a grey strip or a corner from
+  another place hid in the average. The transcoder's floor above distance 1 is
+  18 dB (#1132): real grainy scans were "not this picture".
+- **A camera's maker note on page 0 and an EXIF of its own on a later page**
+  decode again, also from the JXLs of v2.31.1 and v2.31.2 (#1133). A TIFF whose
+  maker note ExifTool cannot read is kept, and its JXL says so (#1134).
+- Rare: rows of picture a TIFF's header hides keep the TIFF (#1135); a PNG
+  whose `sBIT` is not true is refused in a lossless conversion (#1136); a colour
+  test that could not run is that file's error, no longer the label of every
+  later file (#1137).
+- The decoder waits up to two seconds for its own new TIFF while another
+  program holds it (#1126); a restamp and the adopt stamp work on a JXL whose
+  EXIF is compressed (#1127).
+- Two inputs for one output: the message no longer advises to split the run.
+  25 sentences of the documentation corrected or added.
 
 ## v2.31.3-dev3
 

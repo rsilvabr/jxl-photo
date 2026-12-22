@@ -1864,8 +1864,8 @@ _COLLAPSING_MODES = frozenset({2, 4, 5, 6, 7})
 # (measured with libjxl 0.12 on a 320-character path, 2026-10-22). A temp
 # written beside the output adds ~50 characters to the source path, and 1459
 # files of the owner's library reach the limit that way. exiftool handles long
-# paths itself, and ImageMagick only ever sees short temp paths (and would
-# read the '?' of the prefix as a wildcard), so only the two codecs get it.
+# paths itself, and ImageMagick only ever sees short temp paths, so only the
+# two codecs get it.
 _LONG_PATH_THRESHOLD = 240
 
 
@@ -2114,7 +2114,7 @@ def _long_temp_problem(environ=None):
 
 # ImageMagick's own temp file names add up to ~27 characters to the folder it
 # writes in; Windows' 260-character limit then fails ImageMagick (which gets
-# no long-path prefix: '?' is a wildcard there) for a temp folder this long.
+# no long-path prefix from the scripts) for a temp folder this long.
 _MAGICK_TEMP_RISK_FROM = 233
 
 

@@ -5,8 +5,9 @@ stopped a run, refused a file or printed something wrong. For each one: which
 versions wrote such files, how to tell, and what to do. Everything else that
 was fixed is in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md).
 
-Only six of these could cost the pixels of a master, and most took an
-unusual setup (a reduced copy left beside its master, then an ordinary run,
+Only seven of these could cost the pixels of a master, and most took an
+unusual setup (another photo saved under the path of one that a run had archived
+and deleted, #1128; a reduced copy left beside its master, then an ordinary run,
 #1111 for a TIFF, #1113 for a JPEG or PNG; `--provenance adopt` over archives older than
 v2.0.0, #732, or over a JPEG archive named like the TIFF's output, #799; a
 16-bit PNG export retouched in place, then a deleting export run with
@@ -47,24 +48,41 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
-### A TIFF with a camera's maker note and an EXIF on a later page does not come back — since v2.31.1, not fixed yet
+### A second photo of the same name replaced the first one's JXL — all versions up to v2.31.2 (#1128, #1129)
 
-**What:** a TIFF of several pages whose first page has a camera's maker note
-(Canon's kind, Nikon's) and whose later page has an EXIF of its own, without
-a note. It is archived whole, and `--delete-source` can delete it, but the
-JXLs cannot be decoded to a TIFF: `page 1: MakerNotes 37500 added (a maker
-note the source did not have)`, exit 1, with or without
-`--exiftool-ignore-minor`. ExifTool copies the first page's note into the
-later page's EXIF too, and the check refuses that TIFF.
+**What:** a run that deletes archived `Scans\0001.tif`; later another photo was
+saved under the very same path (a roll that starts again at 0001, a second camera
+body, a counter past 9999), and the next run encoded it over the first one's JXL,
+its only copy, exit 0. The guard against foreign files compares paths, and the
+path was the same. With an older date the second photo was called "up to date"
+and has no JXL. The same in the transcoder (JPEG or PNG converted with
+`--force-convert`), the recompressor and the decoder.
+**Which files:** only where a run deleted the sources, or a TIFF was replaced by
+hand, and names were used again under one path.
+**How to tell:** the JXL cannot tell afterwards: it is a whole archive of the
+second photo. A dry run of v2.31.3 over a folder lists the photos that are there
+and have no JXL of their own, when they name another capture time than it.
+**What to do:** nothing brings the first photo back but a backup. v2.31.3 refuses
+the second one ([another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name)).
+
+### A TIFF with a camera's maker note that no decode brings back — v2.31.1 and v2.31.2 (#1133, #1134)
+
+**What:** two kinds of TIFF were archived whole, and `--delete-source` could
+delete them, but their JXLs did not decode to a TIFF:
+- the first page has a camera's maker note (Canon's kind, Nikon's) and a later
+  page an EXIF of its own: `page 1: MakerNotes 37500 added (a maker note the
+  source did not have)`, exit 1, with or without `--exiftool-ignore-minor`.
+  **v2.31.3 decodes the same JXLs**, every tag back;
+- the maker note is one ExifTool cannot read (damaged, or another program's):
+  the decode needs `--exiftool-ignore-minor`, and for a damaged note under a
+  Canon name not even that helps. v2.31.3 keeps such a TIFF.
+
 **The JXLs are whole:** every page, its picture and its EXIF are in them, and
-nothing is deleted by the failed decode. Keep them.
-**Which files:** rare. None was seen from a scanner or a camera: a later page
-of theirs has no EXIF. A TIFF decoded from a multi-page JXL that v2.30.x or
-older made can have one.
-**What to do:** keep the TIFFs of such files for now. Where the TIFF is gone,
-`--no-reconstruct-multipage` decodes every page to a TIFF of its own, note and
-EXIF included. With SilverFast's note instead of a camera's, v2.31.3 decodes
-such a group (next entry).
+nothing is deleted by a failed decode. Keep them.
+**Which files:** rare. None was seen from a scanner or a camera.
+**What to do:** decode the first kind with v2.31.3. For a damaged Canon note whose
+TIFF is gone, `djxl` or a PNG export gives the picture; the note itself stays in
+the JXL.
 
 ### SilverFast's maker note left out, or a scan that needs a flag to come back — before v2.31.3 (#1118, #1119)
 
@@ -555,7 +573,7 @@ rebuilds one of the same size from the image); decoded TIFFs of v2.18 masters.
 `cmd`):
 
 ```
-exiftool -r -ext jxl -if "$Software =~ /Capture One/ and $XMP-dc:Relation !~ /jxlphoto-droppedpage/" -p "$Directory/$FileName" "D:\Photos"
+exiftool -m -r -ext jxl -if "$Software =~ /Capture One/ and $XMP-dc:Relation !~ /jxlphoto-droppedpage/" -p "$Directory/$FileName" "D:\Photos"
 ```
 
 and the decoded TIFFs with the decoder's name as `CreatorTool`:
@@ -956,14 +974,14 @@ condition and the `-p` in single quotes). Another scanner that writes RGB +
 infrared without the tag would be the same: its name is in the Software tag.
 
 ```
-exiftool -r -ext jxl -if "$Software =~ /VueScan/i and $XMP-dc:Relation !~ /jxlphoto-extrasamples/" -p "$Directory/$FileName" "D:\Photos"
+exiftool -m -r -ext jxl -if "$Software =~ /VueScan/i and $XMP-dc:Relation !~ /jxlphoto-extrasamples/" -p "$Directory/$FileName" "D:\Photos"
 ```
 
 **What to do** (tried on a real master of v2.31.0-rc6, in a folder named
 with Japanese characters, `[ ]` and `%`):
 1. Add the marker to those masters, with the same condition:
    ```
-   exiftool -r -ext jxl -overwrite_original -if "$Software =~ /VueScan/i and $XMP-dc:Relation !~ /jxlphoto-extrasamples/" "-XMP-dc:Relation+=jxlphoto-extrasamples:0" "D:\Photos"
+   exiftool -m -r -ext jxl -overwrite_original -if "$Software =~ /VueScan/i and $XMP-dc:Relation !~ /jxlphoto-extrasamples/" "-XMP-dc:Relation+=jxlphoto-extrasamples:0" "D:\Photos"
    ```
    Without `-P`: the masters get today's date, so the copy runs below make
    their copies again. A master with three channels that gets the marker by
@@ -1258,10 +1276,11 @@ deleting run over the same folder.
 **Which files:** 16-bit PNGs made with `--to-srgb` or `--icc-profile`.
 **How to tell:** the list of the 16-bit PNGs that carry a master's marks and
 no derived mark, with their profile (one whose profile is not its master's is
-a colour-converted one):
+a colour-converted one; a line that ends after the bar is a PNG with no
+profile):
 
 ```
-exiftool -r -ext png -if "$XMP-dc:Relation =~ /jxlphoto-src:/ and $XMP-dc:Relation !~ /jxlphoto-derived/ and $BitDepth == 16" -p "$Directory/$FileName | $ICC_Profile:ProfileDescription" "D:\Photos"
+exiftool -m -r -ext png -if "$XMP-dc:Relation =~ /jxlphoto-src:/ and $XMP-dc:Relation !~ /jxlphoto-derived/ and $BitDepth == 16" -p "$Directory/$FileName | $ICC_Profile:ProfileDescription" "D:\Photos"
 ```
 
 **What to do:** before a run with `--delete-source --delete-skipped` that

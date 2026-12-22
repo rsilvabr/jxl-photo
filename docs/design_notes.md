@@ -215,7 +215,7 @@ Not compared yet: the EXIF thumbnail directory (IFD1), a TIFF's SubIFDs and a JX
 
 - **ExifTool treats `[` and `]` as wildcards**, so a folder named `[FINAL]` gave "Wildcards don't work in the directory specification" and "No matching files". It also reads its command line in the ANSI code page, so Japanese arrived mangled, and it expands `%` in a name given to `-tagsFromFile` or `<=` (`5%.tif`: a warning, exit code 0, no metadata copied).
 - **ImageMagick globs `[ ]`** and formats the name it writes like `printf` (`100%off` became `1000ff`).
-- **`cjxl` and `djxl` cannot open a path of 260 characters or more** on Windows without the `\\?\` prefix, which ImageMagick must never get (`?` is a wildcard there).
+- **`cjxl` and `djxl` cannot open a path of 260 characters or more** on Windows without the `\\?\` prefix, which the scripts never give ImageMagick (`?` can be a wildcard there), so they keep its paths short.
 - **Windows is case-insensitive**: searching for both `*.tif` and `*.TIF` finds every file twice. A folder of 90 TIFFs once looked like 180, and each was converted twice, with no error.
 - **A folder name ending in a space or a dot** is cut by Windows, and its files are not seen.
 

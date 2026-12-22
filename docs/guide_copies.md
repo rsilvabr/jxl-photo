@@ -73,6 +73,7 @@ Every option of the transcoder: [its page](README_jxl_jpeg_transcoder.md#colour-
 
 - **Keeping the master's profile** is the faithful copy: every colour-managed program shows it right. A program that is not colour-managed (some phone galleries, many web pages) shows a wide-gamut file dull; that is what sRGB is for.
 - **The conversion is made from the master's real profile**, relative colorimetric, with real ICC profiles (littleCMS). The recompressor's copy stays 16 bits. A JPEG or an 8-bit PNG is converted from 16 bits too: the master is decoded at 16 bits, converted, and rounded to 8 bits at the end.
+- **A photo whose file has no profile is taken for sRGB**, also when the camera was set to Adobe RGB.
 - **A grey master is never colour-converted** (an RGB profile on one channel is not valid): it is still resized and sharpened, and its recipe says `grey`.
 - **Refused before the run** (exit 2): a profile file that does not exist, a CMYK or grey profile for the recompressor, and an input or scanner profile that has no way back (A2B tables, no B2A).
 - **A colour-only copy is a copy too**: it records its recipe (`sRGB`, `AdobeRGB`, `icc-<12 characters of its MD5>`), never deletes the master, and is made again when the recipe changes ([what a re-run redoes](#what-a-re-run-redoes)).

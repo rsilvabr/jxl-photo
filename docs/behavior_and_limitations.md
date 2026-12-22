@@ -20,7 +20,7 @@ py jxl_tiff_encoder.py "F:\Photos" --thumbnail-mode exclude    # drop every prev
 py jxl_tiff_encoder.py "F:\Photos" --multipage-mode ignore     # page 0 only
 ```
 
-In the wizard the review screen shows the multi-page policy on its own line, and `[a]` (all options) changes it. If you choose a policy that drops pages, the encoder reports the totals in the run summary, and **a run that deletes its sources refuses to delete any TIFF whose pages were dropped**.
+In the wizard the review screen shows the multi-page policy on its own line, and `[a]` (all options) changes it. If you choose a policy that drops pages, the encoder reports the totals in the run summary, and **a run that deletes its sources refuses to delete any TIFF whose pages were dropped**. Except pages marked as previews that the run leaves out (Capture One's, or all of them with `--thumbnail-mode exclude`): they do not hold the TIFF back. Such a page is taken for a small copy of the photo by its mark; nobody compares it.
 
 ### Lossy is the default: `--distance 0.1`
 
@@ -125,11 +125,24 @@ A TIFF, JPEG or PNG made from a JXL often holds less than it: 8 bits, another pr
 
 A program that saves the copy without its XMP removes the marks. It is then recognised only when it has no profile either and its picture is unchanged or nearly.
 
+### Another photo of the same name
+
+A name and a date say nothing about the photo: scanner rolls that start again at 0001, a second camera body, a counter past 9999. For every source whose output is there already, every script looks at the capture time (`DateTimeOriginal`, with the fraction of a second where both have it) of both files, in every mode, with every flag and in a dry run too:
+
+- **Two different times, and the run would skip the file as up to date:** refused. It is another photo, or the time of one of the two was changed since.
+- **Two different times, and the run would write over the output:** the two pictures are compared, whatever their tones, colours and size. The same scene goes through (you corrected the clock and exported again); another scene is refused. So is the same photo **cropped, straightened or corrected for the lens** when its clock was corrected as well. A copy (an export, a derivative) follows its master and is not asked.
+- **A JXL that is certainly made from another file:** its record names `foto.jpg` beside your `foto.tif`, or it is a lossless JPEG archive. Refused. `.tif` for `.tiff` or `.jpg` for `.jpeg` is a renamed file, not another one.
+- **A run that deletes its sources**, where neither file names a time (scans): the pictures are compared before the output is written over, as above. Without a delete the newer scan replaces the older one's JXL.
+
+A refused file and the output both stay, whatever `--overwrite` or `--no-overwrite-guard` say; the others go on, and the run ends with exit code 1, so at every run until one of the two files is moved or renamed ([what to do](troubleshooting.md#a-file-was-refused)).
+
+**What cannot be told** stays as it was: two photos with the same capture time or without one (a scan saved under the path of an older one, two recipes of one shot in one folder) are "up to date" when the second is older than the JXL. Its original is still there, but it has no JXL: give each roll its own folder and each recipe its own name. The comparison of pictures does not tell two pages of text or two test charts apart, nor scans whose frame or film holder fills the edges.
+
 ### Renamed folders and the overwrite guard
 
 Every output records the full path of the file that made it (`jxlphoto-src`) and a hash of its bytes (`jxlphoto-srcsum`). Before overwriting an existing output, every run checks that record: one made from another path is refused. That protects the only copy of a photo when an earlier run deleted its source and a different photo with the same name now lands on the same output.
 
-A renamed or moved folder changes the path. Renaming alone breaks nothing: the next sync sees nothing newer and skips. But re-exporting a photo after renaming its folder (or a full `--overwrite` rebuild) is refused, with a message that points here. Renaming inside Lightroom's Folders panel, in Capture One or in Explorer is the same thing on disk.
+A renamed or moved folder changes the path. Renaming alone breaks nothing: the next sync sees nothing newer and skips (the encoder says in one line how many JXLs record another folder). But re-exporting a photo after renaming its folder (or a full `--overwrite` rebuild) is refused, with a message that points here. Renaming inside Lightroom's Folders panel, in Capture One or in Explorer is the same thing on disk.
 
 **Which setting to use:**
 
@@ -231,7 +244,7 @@ ExifTool reads a `%` in the name of a file it writes, or reads a tag from, as a 
 
 On Windows, a process whose TMP (its TEMP when TMP is not set) is 261 characters or longer hangs when it starts another program, with nothing on the screen; Python starting `cmd` hangs the same way. The scripts start cjxl, djxl and ExifTool for every photo, so every script, a serve process and the wizard stop at their start (exit code 2, the variable named) when TMP is that long. Windows' own TMP is far shorter: only a program that points TMP at a very deep folder meets it. `TEMP_DIR` is not concerned.
 
-A temp folder of **233 to 260 characters** is not refused, but when ImageMagick is on the PATH the run logs one WARNING: ImageMagick cannot open files past Windows' 260-character limit, so a file that needs it (an Explorer thumbnail, a colour conversion) may fail on its own while the rest goes on. Nothing is lost; point `TEMP_DIR` (or TEMP and TMP) to a shorter folder.
+A temp folder of **233 to 260 characters** is not refused, but when ImageMagick is on the PATH the run logs one WARNING: the scripts give ImageMagick no long-path prefix, so a file that needs it (an Explorer thumbnail, a colour conversion) may fail on its own while the rest goes on. Nothing is lost; point `TEMP_DIR` (or TEMP and TMP) to a shorter folder.
 
 ### Before Python 3.12.7: the output folder before the options
 
@@ -257,7 +270,7 @@ Scanner ICC profiles (SilverFast `SFprofT`, for one) can cause `cjxl` to produce
 
 ### Matrix decode mode is 8-bit internally
 
-The decoder's Matrix mode (`--matrix`, for colour-space conversion via LittleCMS) quantizes pixels to 8 bits for the transform and scales the result back to 16 bits. Effective precision is 8 bits in that mode only; use **Roundtrip mode** (the default) for full 16-bit fidelity. Matrix mode refuses a lossless master (djxl does not decode one into the linear space the mode starts from: an error for the file, no TIFF), and `--target-icc` without `--matrix` stops the run with exit 2.
+The decoder's Matrix mode (`--matrix`, for colour-space conversion via LittleCMS) quantizes pixels to 8 bits for the transform and scales the result back to 16 bits. Effective precision is 8 bits in that mode only; use **Roundtrip mode** (the default) for full 16-bit fidelity. Matrix mode refuses a lossless master (djxl does not name the space of its output rightly there: an error for the file, no TIFF), and `--target-icc` without `--matrix` stops the run with exit 2.
 
 ### eciRGB v2, scanner profiles and other table-curve ICC profiles
 
@@ -281,7 +294,7 @@ What cannot be found: a JPEG has no checksum, so a bit changed, or a few bytes r
 
 A lossless JXL has no checksum of its own, and djxl decodes most changed bits with exit 0 and other pixels: of 80 single bits flipped across a lossless master's codestream (effort 1), djxl accepted 77. Every JXL the toolkit encodes from pixels carries an integrity record, a hash of its codestream (`jxlphoto-codesum`, [details](metadata_written.md#markers-in-xmp-dcrelation)); metadata edits and the order of the boxes do not change it. A JXL whose record names other picture data is an `ERROR` ("its picture data does not match its integrity record (changed or damaged since, or the record is)") in the decoder, the transcoder and the recompressor (its Explorer thumbnail refresh included): nothing is decoded from it, it is never replaced in place, and it never proves a source archived; the encoder's `--restamp-moved` does not rewrite it either. A file another program re-encoded but whose XMP it kept gives the same error, and so does a bit changed in the record itself: the error says that the two do not match, not which one changed. A record that cannot be checked (the file locked by another program, cut short) is treated the same way.
 
-A sound JXL can be refused too. A version of the toolkit before v2.31.1, or an editor that keeps the XMP, copies a master's dc:Relation, its record included, into the file it writes from that master: a recompression in place or into another folder, a decode and then an encode, a re-save. The new file is whole, but its record names the master's picture data, not its own, so this version refuses it like a damaged one. So do not run a version before 2.31.1 over masters this version wrote. The way out, for a file you know was written that way (a bit changed on the disk needs the file from a backup instead): look at its picture, then remove the record with `exiftool -overwrite_original "-XMP-dc:Relation-=jxlphoto-codesum:<hex>" file.jxl`, where `<hex>` is the value `exiftool -XMP-dc:Relation file.jxl` lists. The file then has no record: the next run uses it as before and counts it in the "carry no integrity record" line instead of the error (if the error stays, the value removed was not the one the file carries). A recompression of it writes a new record of its own.
+A sound JXL can be refused too. A version of the toolkit before v2.31.1, or an editor that keeps the XMP, copies a master's dc:Relation, its record included, into the file it writes from that master: a recompression in place or into another folder, a decode and then an encode, a re-save. The new file is whole, but its record names the master's picture data, not its own, so this version refuses it like a damaged one. So do not run a version before 2.31.1 over masters this version wrote. The way out, for a file you know was written that way (a bit changed on the disk needs the file from a backup instead): look at its picture, then remove the record with `exiftool -overwrite_original "-XMP-dc:Relation-=jxlphoto-codesum:<hex>" file.jxl`, where `<hex>` is the value `exiftool -XMP-dc:Relation file.jxl` lists. Copy the file first, and do this on a local disk: in a JXL made from a JPEG any edit with ExifTool rebuilds the maker note, and a preview in it can be lost. The file then has no record: the next run uses it as before and counts it in the "carry no integrity record" line instead of the error (if the error stays, the value removed was not the one the file carries). A recompression of it writes a new record of its own.
 
 What cannot be checked: a JXL written before v2.31.1, by another program, or with `--strip` has no record. It is used as before, and a line at the end of the run counts such files ("N file(s) carry no integrity record ... their picture data could not be checked"); [known issues](known_issues.md) says how to list them. A JPEG archive (jbrd) never carries one: the JPEG it rebuilds, compared with `checksums.md5`, is its proof.
 

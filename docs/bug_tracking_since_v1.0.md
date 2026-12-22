@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1126.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1138.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [Round-130 — another photo under an existing name, and the worst part of a picture](#round-130--another-photo-under-an-existing-name-and-the-worst-part-of-a-picture-2026-12-23) | 2026-12-23 | v2.31.3-dev4 (not published) | #1126–#1137 (12) |
 | [Round-129 — SilverFast's maker note carried as bytes, and seven neighbours](#round-129--silverfasts-maker-note-carried-as-bytes-and-seven-neighbours-2026-12-22) | 2026-12-22 | v2.31.3-dev3 (not published) | #1118–#1125 (8) |
 | [Round-128 — a copy never replaces its master, and photos saved during a run](#round-128--a-copy-never-replaces-its-master-and-photos-saved-during-a-run-2026-12-22) | 2026-12-22 | v2.31.3-dev1, v2.31.3-dev2 (not published) | #1111–#1117 (7) |
 | [Round-setup — the setup's ExifTool download](#round-setup--the-setups-exiftool-download-2026-12-20) | 2026-12-20 | v2.31.2 | #1110 (1) |
@@ -150,6 +151,32 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## Round-130 — another photo under an existing name, and the worst part of a picture (2026-12-23)
+
+Found by the check of the whole repository against the knowledge base
+(#1131, #1135 to #1137), by round 129's check (#1126, #1127, #1133, #1134) and
+by this round's plan (#1128 to #1130, #1132); all of them in published
+versions but #1126 and #1127, whose cause is round 129. Regression tests:
+`tests/test_crossfix_r130_minors.py`, `..._same_name.py`,
+`..._same_name_others.py`, `..._worst_part.py`, `..._camera_notes.py`,
+`..._unreadable_notes.py`, `..._hidden_rows.py`, `..._false_sbit.py`,
+`..._colour_probe.py`.
+
+| # | Severity | What was wrong | Fix |
+|---|---|---|---|
+| 1126 | low | TIFF decoder: another program (a virus scanner, an indexer) that held the new TIFF for 50 ms at the second write, the one that puts a plain maker note back (#1119), made it that file's error; held without read sharing it was called "not a TIFF, JPEG, PNG or JXL" | `_wait_while_held`: a try every 0.1 s, 2 s at most, before the first read; then one write. Held for good, or gone: the error says so |
+| 1127 | low | `--restamp-moved` and `--provenance adopt` refused a JXL whose EXIF sits in a `brob` box (cjxl's own) without a maker note: "the EXIF did not come back as it was". A false alarm of #1122: ExifTool writes the same EXIF in other bytes | The box is out of the file for the write, as with a maker note, and back byte for byte |
+| 1128 | **critical** | TIFF encoder: a TIFF saved under the path of one that a deleting run had archived was encoded over that photo's only copy, exit 0; with an older date it was "up to date", exit 0. The guard compares paths, and the path was the same | `_refuse_another_photo`, before the guard, whatever the flags: two different capture times are refused on a skip, and on an overwrite when the pictures show another scene (`_scene_correlation`); a JXL whose record names the JPEG or PNG of that name, or a JPEG archive, is not the TIFF's. Counted under a name of its own, exit 1 |
+| 1129 | **critical** | The same in the transcoder (JPEG or PNG converted by its pixels), the recompressor and the decoder | The same rules (`_find_other_photos`, common); a copy follows its master |
+| 1130 | medium | The same for scans, which name no capture time, in a run that deletes | The pictures are compared before the output is written over (the owner's question 1) |
+| 1131 | medium | The lossy pixel check knew the average only: a grey strip, a corner from another place or swapped channels left 32 dB and more of the whole, and `--delete-source` deleted the TIFF. It takes a fault of the memory, the codec or a driver | `_pixel_stats` gives the worst 64 x 64 tile; `_wrong_part`: 23 dB up to distance 0.1, 21 up to 0.25, none above. Never where a "no" lets a file go over another one |
+| 1132 | low | Transcoder: a grainy 8-bit scan converted at distance 3 or more was "not this picture" (24.6 dB against a floor of 25 at any distance), exit 1 | 18 dB above distance 1 |
+| 1133 | medium | TIFF decoder, since v2.31.1: a TIFF with a camera's maker note on page 0 and an EXIF of its own on a later page was archived and deleted, and no decode gave a TIFF: ExifTool's copy puts page 0's note into every page | After ExifTool's last write such a page loses the note again, or gets its own back with its offsets. JXLs made before decode too |
+| 1134 | medium | TIFF encoder: a TIFF whose maker note ExifTool cannot read was deleted, though a decode needs `--exiftool-ignore-minor`, or gives no TIFF at all (a damaged Canon note) | The TIFF is kept, in later runs too, and the JXL carries `jxlphoto-leftout:metadata:maker-note-unreadable` |
+| 1135 | low | TIFF encoder: rows of picture below the last one the header names (an uncompressed strip that is too long) were lost, and the TIFF deleted | `_hidden_rows`: a picture left out, the TIFF kept. Padding is no picture |
+| 1136 | low | Transcoder: a PNG whose `sBIT` says 8 over real 16-bit samples became an 8-bit JXL at distance 0, and the PNG was deleted | The check asks whether the pixels hold more than the chunk says |
+| 1137 | low | Recompressor: one failed test of a colour profile (a full temp disk) was kept as "no native form", and every later master of that profile came out labelled sRGB | "No" needs the same picture to go through without the profile; else that file's error, nothing remembered |
 
 ## Round-129 — SilverFast's maker note carried as bytes, and seven neighbours (2026-12-22)
 
@@ -492,7 +519,7 @@ owner's PNGs and Photoshop TIFF when present).
 | 978 | U-27: a page or file whose staged output was gone when its folder left staging was logged `KEEP (staging file missing)` and counted as written: "0 errors", exit 0, nothing in the folder. It is an ERROR now (`STAGING FILE MISSING`), in the summary, `##JXLSUM##` and the exit code. | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_jpeg_transcoder.py | Fixed |
 | 979 | U-31: the paths that decide to overwrite or delete read an output that cannot be looked at (`os.stat` refused) as absent: the decoder's swap check took an unreadable TIFF for "still absent", the overwrite guards left it out of the provenance check, a worker wrote over it. It is the file's error or a KEEP now (`_path_state`). | all four backends | Fixed |
 | 980 | U-31: a source whose size and date could not be recorded when it was read counted as unchanged at the swap. It counts as changed. | jxl_photo_common.py | Fixed |
-| 981 | U-33: `--icc-profile <file>` was handed to ImageMagick by its name, which ImageMagick reads as a pattern: `Printer [v2].icc` opened `Printer 2.icc` beside it. The profile goes as a copy with a fixed name in the file's temp folder. | jxl_jpeg_transcoder.py | Fixed |
+| 981 | U-33: `--icc-profile <file>` was handed to ImageMagick by its name, which ImageMagick was believed to read as a pattern, `Printer [v2].icc` opening `Printer 2.icc` beside it (checked again on 2026-12-22: it does not; the copy does no harm). The profile goes as a copy with a fixed name in the file's temp folder. | jxl_jpeg_transcoder.py | Fixed |
 | 982 | U-34: the setup download wrote over and then deleted a file of the archive's name (and its `.part`) in the tools folder, and removed a folder named `<unit>-<version>.tmp`; the settings reset wrote over an earlier `.bak`. Each now uses names of its own. | jxl_photo.py | Fixed |
 | 983 | U-16 (D-4): a PNG -> JXL kept a PNG's pHYs, tIME, sBIT, bKGD and text chunks nowhere (the PNG was kept for them), and a PNG export of the JXL got colour chunks the PNG never had (sRGB + gAMA + cHRM, or a profile djxl made for a gamma). They ride as tokens and come back; what does not fit 4 KB stays left out. | jxl_jpeg_transcoder.py | Fixed |
 | 984 | Round 121's check M-1: a JPEG whose XMP packet ExifTool refuses (NULs, not XML, cut, a wrong closing tag) was an error since 2.31.1-dev22. Its XMP is copied by name (dev21's copy), an INFO line says so. | jxl_jpeg_transcoder.py | Fixed |
@@ -958,7 +985,7 @@ declared controls.
 | 852 | A-029: `-exif:all#` read every IFD of a multi-page TIFF: each master got the ExifIFD of the LAST page and IFD0 tags only other pages had. For a TIFF of more than one page the copy is by group (ExifIFD with its InteropIFD, GPS, the unsafe tags by name) and, when several pages have their own ExifIFD/GPS, each page's through ExifTool's metadata path (`-api SavePath=1`, `TIFF-IFD<n>-ExifIFD`; family 4's copy numbers follow duplicates, not pages: measured), on both routes (`_exif_page_copy_args`, `_exiftool_source(layout=)`). A TIFF of one page is copied as before. | jxl_tiff_encoder.py, jxl_photo_common.py | Fixed |
 | 853 | A-034: in a folder with `%`, the MIE container's final IFD0 copy wrote Adobe Camera Raw's IFD0 `OwnerName` (tag 65000) over the camera's ExifIFD `OwnerName`. `_exiftool_source` reads the source's ExifIFD names first and leaves them out of the IFD copy. | jxl_photo_common.py | Fixed |
 | 854 | A-031: `InteropIndex`, `InteropVersion` and `CompressedBitsPerPixel` (ExifTool's unsafe tags) never reached a master. One list in the common module (`_EXIF_UNSAFE_TAGS`, the transcoder's #637 names, unchanged there); the encoder names them with `CompressedBitsPerPixel` after its EXIF copy and the decoder gives them back in its one TIFF write. | jxl_tiff_encoder.py, jxl_tiff_decoder.py, jxl_photo_common.py | Fixed |
-| 855 | A-033: `--matrix` pasted the original ICC over pixels djxl 0.13 had not converted to linear Rec.2020 (it ignores `--color_space` for a lossless master): about a stop darker, OK. The profile djxl writes must be linear Rec.2020 (`_is_linear_rec2020_profile`) or the page is an error; `apply_icc_transform` raises instead of returning the pixels unconverted. | jxl_tiff_decoder.py | Fixed |
+| 855 | A-033: `--matrix` pasted the original ICC over pixels djxl 0.13 had not converted to linear Rec.2020 (it was believed to ignore `--color_space` for a lossless master; it converts, but names the old profile, checked again on 2026-12-22): about a stop darker, OK. The profile djxl writes must be linear Rec.2020 (`_is_linear_rec2020_profile`) or the page is an error; `apply_icc_transform` raises instead of returning the pixels unconverted. | jxl_tiff_decoder.py | Fixed |
 | 856 | P-32 (the owner's call): `--target-icc` without `--matrix` was a warning and the run decoded without the profile asked for. Now a usage error, exit 2; the wizard's option requires `matrix`. | jxl_tiff_decoder.py, jxl_photo.py | Fixed |
 | 857 | A-045: a MINISBLACK page with 3 or 4 samples was archived as an "RGB" master with no mark. Refused (with an RGB page of 1 or 2 samples): an error for the file, no JXL. | jxl_tiff_encoder.py | Fixed |
 | 858 | A-064: a lossless encode whose ICC profile the PNG reader refused (cut, CMYK or Lab on RGB) never became a master. Encoded once more without the iCCP (`_iccp_refused`), the profile in XMP only, a WARNING; `_png_without_colour_chunks` moved to the common module (the recompressor's copy). | jxl_tiff_encoder.py, jxl_photo_common.py, jxl_recompressor.py | Fixed |

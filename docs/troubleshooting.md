@@ -6,7 +6,7 @@ Something looked strange: a viewer, a colour, a refused file, a message at the s
 
 Most viewer surprises are not data loss: the file is right and the viewer reads it differently.
 
-Why a plain `cjxl` file fails in some of them, and what jxl-photo writes instead. cjxl's own default is to Brotli-compress the EXIF and XMP it copies from a JPEG (`brob` boxes), and it leaves them after the codestream. Some viewers read neither. jxl-photo writes the EXIF and XMP as **plain boxes, the Exif first, before the image data** in every script, and it can add a small thumbnail box for Windows Explorer. The original ICC profile also travels in the XMP, so a decode gives it back exactly ([what is written](metadata_written.md#the-fields-at-a-glance)).
+Why a plain `cjxl` file fails in some of them, and what jxl-photo writes instead. cjxl compresses the EXIF and XMP it copies (`brob` boxes); some viewers cannot read that. jxl-photo writes the EXIF and XMP as **plain boxes, the Exif first, before the image data** in every script, and it can add a small thumbnail box for Windows Explorer. The original ICC profile also travels in the XMP, so a decode gives it back exactly ([what is written](metadata_written.md#the-fields-at-a-glance)).
 
 | Viewer | What you see | Why |
 |---|---|---|
@@ -41,8 +41,7 @@ Check in this order:
 
 ```powershell
 exiftool -XMP-dc:Relation photo.jxl | findstr "jxlphoto-iccprofile:"   # the ICC copy is there
-exiftool -ICC_Profile -b original.tif | wc -c                           # same byte count as ...
-exiftool -ICC_Profile -b roundtrip.tif | wc -c                          # ... the decoded TIFF
+exiftool -ICC_Profile original.tif roundtrip.tif                        # "Binary data 940 bytes": the same on both
 exiftool -ProfileDescription original.tif roundtrip.tif                 # same description
 ```
 
@@ -67,6 +66,19 @@ Every output records the path of the file that made it. A refusal because of ano
 **`REFUSING N file(s): each TIFF holds less than the JXL it would replace`, or `this source is a resized, sharpened or colour-converted copy made from a JXL`.**
 A copy made from a JXL sits where the original was, and encoding it would leave the smaller copy as the only one. The JXL and the copy both stay, the other files are converted, and every run says it again (exit 1) until the copy is moved, renamed or deleted. Only needed it for another program: delete it or keep it in another folder. Edited it: rename it, or decode again at full quality and edit that one. [A copy made from a JXL never replaces it](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it).
 
+**`NOT ARCHIVED: N TIFF(s) whose JXL name is taken by another photo`** (also `NOT CONVERTED`, `NOT DECODED`).
+The output that is there names another capture time than your file, or was made from another kind of file. Both files stay, nothing is deleted. It is one of these:
+- **Another photo of the same name** (a roll that starts again at 0001, a second body, a TIFF saved where an older one was archived and deleted). Give your file another name, or move the old output to another folder.
+- **The same photo, its time changed in the TIFF** (a corrected clock, the old file date kept): run that folder once with `--overwrite` in place of `--sync`. If it was cropped, straightened or corrected for the lens as well, move the old JXL to another folder instead.
+- **The same photo, its time changed in the JXL:** change it in the TIFF too. `--overwrite` would put the old time back.
+- **A JPEG or PNG of the same shot** was converted first (`foto.jpg` beside `foto.tif`): rename one of the two.
+- **A copy** (an sRGB JXL, a JPEG or PNG export) whose master's time was changed with its date kept: `--overwrite` makes the copy again.
+
+This stays so at every run, with exit code 1, until one of the two files is moved or renamed; it is counted under its own name in the summary, not among the errors ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
+
+**`a part of the picture is not the same (its worst part ... dB ...)`.**
+The decoded JXL is the picture, but for one part of 64 x 64 pixels or more: a fault of the memory, the codec or a driver while it was encoded. The source stays, and the next run encodes it again. If the same file fails every time, look at the picture: a part full of pixel-sized colour detail (a screen photographed very sharply) can fail although it is right. Then encode that file with `--distance 0` (the line names the flag for a film scan or an 8-bit TIFF).
+
 **`the source changed while it was being encoded`, `the TIFF changed after this run looked at it`.**
 The photo was saved again (an export running at the same time) while the run read it. Nothing was archived for it and nothing was deleted; run again.
 
@@ -80,7 +92,7 @@ You retouched a file the toolkit wrote, and a re-run would replace your edit. It
 A lossy JXL to JPEG or PNG run refuses a file with no `jxlphoto-src` marker: it is not a file the tool converted, typically the camera's own JPEG. `--overwrite` replaces it.
 
 **`its picture data does not match its integrity record (changed or damaged since, or the record is)`.**
-The JXL's codestream is not the one its integrity record (`jxlphoto-codesum`) names. Nothing was decoded from it, it was not replaced, and nothing was deleted on its word. The causes: a bit changed on the disk, in the picture or in the record (take the file from a backup; its source, if the run had one, was kept); or the file was written by a version before v2.31.1, or by an editor that keeps the XMP, from a master that carried a record, and it inherited that record. For the last case only, once you have looked at the picture, remove the record: `exiftool -overwrite_original "-XMP-dc:Relation-=jxlphoto-codesum:<hex>" file.jxl` (`exiftool -XMP-dc:Relation file.jxl` lists the value). The next run counts the file among those with no integrity record and uses it as before; if the error stays, the value removed was not the one the file carries. `could not be checked against its integrity record` means the file could not be read whole (locked by another program, cut short): re-run when nothing holds it. [The record](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word).
+The JXL's codestream is not the one its integrity record (`jxlphoto-codesum`) names. Nothing was decoded from it, it was not replaced, and nothing was deleted on its word. The causes: a bit changed on the disk, in the picture or in the record (take the file from a backup; its source, if the run had one, was kept); or the file was written by a version before v2.31.1, or by an editor that keeps the XMP, from a master that carried a record, and it inherited that record. For the last case only, once you have looked at the picture, remove the record: `exiftool -overwrite_original "-XMP-dc:Relation-=jxlphoto-codesum:<hex>" file.jxl` (`exiftool -XMP-dc:Relation file.jxl` lists the value). Copy the file first, and do this on a local disk. In a JXL made from a JPEG any edit with ExifTool rebuilds the maker note: a preview in it can be lost. The next run counts the file among those with no integrity record and uses it as before; if the error stays, the value removed was not the one the file carries. `could not be checked against its integrity record` means the file could not be read whole (locked by another program, cut short): re-run when nothing holds it. [The record](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word).
 
 **`Duplicate output destination`, then `Aborting: multiple inputs map to the same output file`.**
 Two sources would write the same file (the same name in two folders in a flattening mode, two manifest rows on one folder). Nothing is written. Use a mode that keeps the tree, or separate output folders: [two files on one output](modes.md#two-files-on-one-output).
@@ -93,7 +105,7 @@ The two are refused together by design. Delete in a run with the guard on.
 A source that is kept is not an error: the delete gate did not have the proof it needs. The line says `KEEP` or `KEPT` and the reason. Every kept source is also named again at the end of the run, in the block `Not a perfect JXL (N):` (by class, with its reason), in the file `jxlphoto_not_perfect.txt` of its destination folder, and in the wizard's summary of a folder list. [The list of imperfect outputs](guide_delete_safely.md#the-list-of-imperfect-outputs).
 
 **A TIFF was not deleted after `--delete-source`.**
-The usual reasons: its JXL is above `MASTER_MAX_DISTANCE` (0.1), a page was dropped, the TIFF has layers or a private tag too large to carry, the round-trip check failed, or the TIFF changed during the run. [What each conversion proves, and what is never deleted](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes).
+The usual reasons: its JXL is above `MASTER_MAX_DISTANCE` (0.1), a page was dropped, the TIFF has layers, a private tag too large to carry or a camera maker note ExifTool cannot read, the round-trip check failed, or the TIFF changed during the run. [What each conversion proves, and what is never deleted](guide_delete_safely.md#what-each-conversion-proves-before-it-deletes).
 
 **A TIFF in my JXL folder** (`_EXPORT\16B_JXL\DSC_0412.tif` beside `DSC_0412.jxl`).
 It is the original of a photo whose JXL is not perfect (layers, pages, private data; or no JXL at all), sent there by `--on-imperfect complete` or `all` (the wizard's *Imperfect photos*): copied, or moved by `--move-originals` (the wizard's `[m]`), in which case it is the only copy of that photo now. `jxlphoto_sent_originals.txt` in that folder names it, and `jxlphoto_not_perfect.txt` says why. Later runs leave it out of their sources while its JXL is there; keep it with its JXL (a backup of the folder is its backup). To have it converted as a photo, give it another name. A re-export of the same photo is converted but not sent while it is there (`original not sent: an older original is already there`). [The complete destination](guide_complete_destination.md).
@@ -174,6 +186,9 @@ Before the first file the script plans the whole run: it reads each source's rec
 **The wizard stopped a script with `No output for N min`.**
 The wrapper stops a script that prints nothing for `child_idle_timeout_minutes` (default: `60`, at least `5`, set in the wrapper's configuration file while the wrapper is closed). Raise it only for a single file or batch slower than that (a huge drum scan at a high effort, a very slow network share).
 
+**`another program holds the new TIFF`.**
+A virus scanner, an indexer or a viewer kept the TIFF the decoder was still writing open for more than two seconds. Nothing is lost: the JXL stays, and the next run decodes it.
+
 **A file is an error with `timeout`.**
 One tool call took longer than its limit: `CJXL_TIMEOUT` (default: `900` seconds; `CODEC_TIMEOUT` in the transcoder, `DJXL_TIMEOUT` in the decoder) and `EXIFTOOL_TIMEOUT`. The file is an error and nothing is deleted; run it again, with fewer workers if the machine was short of memory, or raise the setting for a very large file. ExifTool's planning reads have their own limits (`EXIFTOOL_BATCH_STALL`, `EXIFTOOL_BATCH_TIMEOUT`).
 
@@ -183,7 +198,7 @@ Effort is the biggest lever, then workers and where the staging folder lives. Ch
 ## Skipped when you wanted it redone
 
 **`SKIP (exists)` or `SKIP (up to date)`.**
-The output exists. `SKIP (up to date)` in sync mode means it is newer than the source. `--overwrite` redoes everything; `--sync` redoes what is newer. The TIFF encoder and decoder default to sync, the JPEG transcoder to skipping existing outputs.
+The output exists. `SKIP (up to date)` in sync mode means it is newer than the source. `--overwrite` redoes everything; `--sync` redoes what is newer. The TIFF encoder and decoder default to sync, the JPEG transcoder to skipping existing outputs. The run looks at the name, the date, the capture time and the path the output records. A scan without a capture time, saved under the path of an older one, can still be another photo, and so can a second recipe of the same shot: give each roll its own folder, each recipe its own name.
 
 **I changed the distance or the effort and nothing was redone.**
 A master follows its TIFF, not the settings: a new distance applies to new TIFFs, and to existing ones only with `--overwrite`. A JXL copy made by the recompressor is redone when its recipe changes. [What a re-run redoes](behavior_and_limitations.md#what-a-re-run-redoes).

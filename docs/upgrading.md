@@ -11,7 +11,7 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
-## v2.31.3 (from v2.31.2): a copy made from a JXL is refused in its place
+## v2.31.3 (from v2.31.2): a copy made from a JXL is refused in its place, and so is another photo of the same name
 
 Nothing to do for most libraries. What an existing command line may do
 differently:
@@ -24,6 +24,21 @@ differently:
   ([what is refused, what goes through](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it)).
   Whether an earlier version replaced one of your masters that way:
   [known issues](known_issues.md#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113).
+- **Another photo under the name of an existing output is refused** (exit 1,
+  both files stay), where it was "up to date" or written over the older photo:
+  two files with different capture times, or a JXL made from `foto.jpg` beside
+  `foto.tif`. A corrected clock can be the reason too. Each such file is a photo
+  without a JXL of its own, or one whose JXL has another time than it; a dry run
+  lists them ([what to do](troubleshooting.md#a-file-was-refused)). In a run
+  that deletes, scans without a time are compared by their picture before one
+  replaces another ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
+- **The check of a lossy page looks at its worst part too**, up to distance 0.25:
+  a partly wrong JXL keeps its TIFF (exit 1).
+- **A TIFF whose camera maker note ExifTool cannot read is never deleted**, nor
+  one with rows of picture its header hides, nor a PNG whose `sBIT` chunk is not
+  true (refused in a lossless conversion, exit 1).
+- **A JPEG or PNG converted at a distance above 1** is refused as "not this
+  picture" below 18 dB, not 25: grainy scans go through now.
 - **The decoder's `--none` writes one mark** in the TIFF's XMP: that it is a
   reduced copy, and of which JXL. The picture, the EXIF and the missing
   profile are as before.
@@ -45,6 +60,11 @@ differently:
   `--on-imperfect complete` now sends its original
   ([phone photos](guide_jpeg_archive.md#phone-photos)). It was and is an
   error, and the JPEG stays.
+
+Not new, but worth knowing: **after putting TIFFs back from an old copy, run a dry
+run first.** TIFFs with a new date and other bytes than their JXLs were made from
+are encoded over those JXLs; the run says how many. Copying with Explorer or
+`robocopy` keeps the dates, and then nothing happens.
 
 ## v2.31.2 (from v2.31.1): what an existing command line does differently
 

@@ -263,7 +263,7 @@ For a JXL with no profile in the XMP: the decoder attaches the profile djxl gene
 
 `--matrix` (or `USE_MATRIX_MODE`): djxl decodes into linear Rec.2020, and LittleCMS converts to the target profile: `--target-icc` when given, else the profile recorded in the XMP, else the pixels stay in linear Rec.2020 with djxl's profile. Meant for colour-space conversion and tests of colour pipelines. `--target-icc` takes a profile file or `sRGB`.
 
-- It fails closed. The profile djxl writes must say that the linear space was really used; djxl 0.13 ignores the request for a lossless master and decodes into the master's own space, and such a page is an error (`--matrix: djxl did not decode into the requested linear space`) instead of a TIFF about a stop too dark. A colour transform that fails is an error too.
+- It fails closed. The profile djxl writes must say that the linear space was really used; djxl does not name the space of its output rightly for a lossless master, and such a page is an error (`--matrix: djxl did not decode into the requested linear space`) instead of a TIFF about a stop too dark. A colour transform that fails is an error too.
 - **Pillow's LittleCMS path works in 8 bits**, so 16-bit output in Matrix mode is made by scaling 8-bit data, and the log says so. Use Roundtrip for full 16-bit fidelity.
 - It decodes through PPM and an RGB-only pipeline: **alpha is dropped and grey pages become 3-channel RGB**. Both are logged. Because it cannot prove alpha was not dropped, `--delete-source` with `--matrix` always keeps the JXLs.
 - `--target-icc` without `--matrix` stops the run with exit 2 (`--target-icc applies only with --matrix`).

@@ -147,7 +147,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 - **No CMYK, palette, 10- or 12-bit or float TIFFs**, and no Photoshop layers: the JXL holds the flattened image, and such a TIFF is never deleted.
 - **No CMYK output and no HDR output.** Copies are 8-bit JPEGs, 8- or 16-bit PNGs and 16-bit JXLs, in RGB or grey ([is it for you?](guide_copies.md#is-it-for-you)).
 - **No gain map in a lossy JXL:** cjxl and djxl cannot write or apply one yet, so the lossy JXL of a phone's HDR photo holds the standard picture only ([gain maps](behavior_and_limitations.md#a-jpeg-with-an-hdr-gain-map-converted-lossy-to-jxl)).
-- **No lossless archive of a JPEG cjxl cannot repack** (CMYK, arithmetic coding): such a JPEG stays a JPEG.
+- **No lossless archive of a JPEG cjxl cannot repack** (CMYK, 12-bit, 4:1:1 and arithmetic-coded JPEGs, a few progressive ones, and files with more than about 4 MB after the picture): such a JPEG stays a JPEG.
 - **No unattended delete:** a preset that deletes or replaces files in place is refused when it runs without the menu ([run a preset](automation.md#run-a-preset-without-the-menu)).
 - **No serve mode in the recompressor.**
 - **Windows is where it is made and tested;** the install page and every example are written for Windows.

@@ -32,7 +32,7 @@ Each entry trades a check or an extra for time.
 
 **Cautious ICC test** (E, lossy only): `ICC_PNG_STRATEGY` (`"cautious"`), `--icc-png-strategy heuristic`, `always` or `skip`.
 - Gain: about 7 s once for each new profile (14.0 s with an empty cache, 7.2 s with the verdict cached), nothing after that.
-- Risk: `always` can give a nearly black JXL from a scanner profile. `heuristic` can be wrong both ways. `skip` makes the JXL show wrong colours in some viewers.
+- Risk: `always` can give a JXL about one stop too dark from a scanner profile. `heuristic` can be wrong both ways. `skip` makes the JXL show wrong colours in some viewers.
 - Still protected: the original profile is always kept in the XMP; with a delete, the pixel check catches a black frame.
 
 **Explorer thumbnail** (E R): `EXPLORER_THUMBNAIL` (`"auto"`), `--explorer-thumbnail off`.
