@@ -986,7 +986,11 @@ _XMP_BY_NAME = set()
 # NoMandatory): said per file, the source kept ("if_exif_by_tag").
 _EXIF_BY_TAG = set()
 _SERVE_LOG = None
+# Round 130: the sources this run refused because their output's name holds
+# another photo (_refuse_another_photo). Run state.
+_OTHER_PHOTOS = set()
 _SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
+                      "_OTHER_PHOTOS",                      # round 130
                       "_SEND_STATE",                        # round 127
                       "_PIXEL_VERDICTS",                       # round 126: per run
                       "_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
@@ -5449,7 +5453,8 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
 
 def _provenance_filter(pairs, mode, decode_lossless=False,
                        output_arg=None, source_root=None, would_write=None,
-                       dry_run=False, explicit_overwrite=False, lossless_route=False):
+                       dry_run=False, explicit_overwrite=False, lossless_route=False,
+                       workers=1):
     """Drop pairs whose output already exists and came from a DIFFERENT source.
 
     The STRICT check (every existing output must prove it came from this
@@ -5468,13 +5473,90 @@ def _provenance_filter(pairs, mode, decode_lossless=False,
     Round 127 fix pass 6 (m2 of fix-check 5): first of all, an output this
     run would write over that its folder's ledger records as an original
     this toolkit sent there is refused, with --overwrite and --force-convert
-    too (_sent_original_refusals).
+    too (_sent_original_refusals). Round 130: then the pairs whose output
+    holds another photo of the same name leave, counted on their own
+    (_refuse_another_photo).
     """
     pairs, sent_refused = _sent_original_refusals(pairs, would_write)
+    pairs = _refuse_another_photo(pairs, would_write, lossless_route or decode_lossless, workers)
     kept, refused = _provenance_filter_inner(
         pairs, mode, decode_lossless, output_arg, source_root, would_write, dry_run,
         explicit_overwrite, lossless_route)
     return kept, sent_refused + refused
+
+
+def _refuse_another_photo(pairs, would_write, lossless, workers):
+    """Round 130 (#1129): an existing output of ANOTHER photo is neither "up
+    to date" nor written over (_common._find_other_photos: the rules), dry run
+    or not. A JPEG or PNG over a JXL: all of them; the pictures are not
+    compared on the lossless route, where the checksum guard refuses any other
+    JPEG already. A JXL's JPEG or PNG follows its master: only "up to date" is
+    judged. Returns the pairs left; the others are in _OTHER_PHOTOS."""
+    cases = []
+    for src, out in pairs:
+        if _path_state(out) == _PATH_PRESENT:
+            try:
+                skip = would_write is not None and not would_write(src, out)
+            except OSError:
+                skip = False
+            cases.append(_common._OutputCase(str(src), src, out, skip, None))
+    if not cases:
+        return pairs
+    encode = [c for c in cases if c.out.suffix.lower() == ".jxl"]
+    decode = [c for c in cases if c.out.suffix.lower() != ".jxl"]
+
+    def my_pixels(c):
+        # As djxl returns the JXL: upright.
+        return _orient_upright(_image_pixels(c.src), _jxl_orientation(c.out) or 1)
+
+    def twin(c, s):
+        # .jpeg for .jpg is a renamed file, never another kind.
+        jpeg = c.src.suffix.lower() in JPEG_EXTS
+        e = _common._record_names_twin(
+            s.srcs, c.src, (".tif", ".tiff") + ((".png",) if jpeg else (".jpg", ".jpeg")))
+        if e:
+            return f"its record says it was made from {c.src.with_suffix(e).name}"
+        # A JPEG archive carries no record: asked only then.
+        return ("it is a lossless JPEG archive (jbrd): it holds a JPEG, not this PNG"
+                if not jpeg and not s.srcs and _jbrd_box_state(c.out) else None)
+
+    other, elsewhere = _common._find_other_photos(
+        _G, encode, lambda c: _common._picture_moments(c.src),
+        lambda c: _common._jxl_says(c.out), twin=twin, workers=workers,
+        scene=None if lossless else lambda c: _common._other_scene_why(
+            lambda: my_pixels(c), lambda: _common._jxl_picture(_G, c.out)))
+    if elsewhere:
+        logger.info(f"{elsewhere} file(s) have an up-to-date JXL that records another folder: a "
+                    f"renamed or moved folder, or another photo of the same name")
+    _common._say_other_photos(
+        _G, other, "NOT ARCHIVED: {n} file(s) whose JXL name is taken by another photo. Nothing "
+        "was written over and nothing was deleted.",
+        "Give the file another name, or move that JXL to another folder.",
+        "The same photo, its time changed in the JPEG or PNG: move that JXL to another folder "
+        "and run again. Changed in the JXL: change it in the JPEG or PNG too."
+        if lossless else
+        "The same photo, its time changed in the JPEG or PNG: run this folder once with "
+        "--overwrite in place of --sync. Changed in the JXL: change it in the JPEG or PNG too "
+        "(--overwrite would put the old time back).")
+
+    def moment_of(c):
+        m = _common._jxl_says(c.src).moment
+        return [m] if m else []
+
+    def its(c):
+        m = _common._picture_moments(c.out)
+        return _common._JxlSays(m[0] if m else None, (), None, None)
+
+    copies, _n = _common._find_other_photos(_G, decode, moment_of, its)
+    _common._say_other_photos(
+        _G, copies, "NOT CONVERTED: {n} JXL(s) whose JPEG or PNG is another photo's. Nothing was "
+        "written over and nothing was deleted.",
+        "Give one of the two another name, or move that JPEG or PNG to another folder.",
+        "The same photo: a copy follows its master. Run this folder once with --overwrite in "
+        "place of --sync, and it is made again with the JXL's time.")
+    other.update(copies)
+    _OTHER_PHOTOS.update(other)
+    return [p for p in pairs if str(p[0]) not in other]
 
 
 def _sent_original_refusals(pairs, would_write):
@@ -6109,8 +6191,8 @@ def cmd_transcode(args, auto_decode: bool = False):
         pairs, args.mode, decode_lossless=decode,
         output_arg=args.output, source_root=_prov_src_root(args),
         would_write=lambda s, o: should_process(s, o, smart_mode, reconvert_explicit),
-        dry_run=args.dry_run, lossless_route=not decode)
-    if _refused:
+        dry_run=args.dry_run, lossless_route=not decode, workers=args.workers)
+    if _refused or _OTHER_PHOTOS:
         _counter["total"] = len(pairs)
 
     if args.dry_run:
@@ -10795,7 +10877,7 @@ def cmd_convert(args, from_jxl: bool = True):
         output_arg=args.output, source_root=_prov_src_root(args),
         would_write=lambda s, o: (os.path.normcase(str(o)) in _FORCE_REDERIVE
                                   or should_process(s, o, smart_mode, reconvert_explicit)),
-        dry_run=args.dry_run, explicit_overwrite=reconvert_explicit)
+        dry_run=args.dry_run, explicit_overwrite=reconvert_explicit, workers=args.workers)
     # A-057 (2.31.1-dev11): only a decode derives: an encode ignores
     # --resize-*/--sharpen (said above), and every JPEG/PNG already archived was
     # refused "not a derivative" on every run.
@@ -10807,7 +10889,7 @@ def cmd_convert(args, from_jxl: bool = True):
             pairs, args.icc_profile, dry_run=args.dry_run)
         if _der_refused:
             _refused = _refused + _der_refused
-    if _refused:
+    if _refused or _OTHER_PHOTOS:
         _counter["total"] = len(pairs)
 
     if args.dry_run:
@@ -11885,6 +11967,7 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
         _sweep_orphan_temps(dst for _, dst in pairs)
         _record_planned_outputs(pairs)
         _record_source_ids_at_planning(pairs)
+    _others = len(_OTHER_PHOTOS)
     pairs, _refused = _provenance_filter(
         pairs, args.mode,
         decode_lossless=(use_transcode and all(
@@ -11892,7 +11975,7 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
         output_arg=args.output, source_root=_prov_src_root(args),
         would_write=lambda s, o: should_process(s, o, args.sync, args.overwrite),
         dry_run=args.dry_run, explicit_overwrite=args.overwrite,
-        lossless_route=use_transcode)
+        lossless_route=use_transcode, workers=args.workers)
     # A-057: only the decode group derives (an encode ignores the resize).
     if direction == "from_jxl" and (_is_derivative()
                                     or (not use_transcode and _COLOUR_DERIVATIVE)):
@@ -11903,8 +11986,9 @@ def _process_file_group(files, args, use_transcode=True, direction="from_jxl", c
             pairs, args.icc_profile, dry_run=args.dry_run)
         if _der_refused:
             _refused = _refused + _der_refused
-    if _refused:
-        _counter["total"] = max(0, _counter.get("total", 0) - len(_refused))
+    _others = len(_OTHER_PHOTOS) - _others
+    if _refused or _others:
+        _counter["total"] = max(0, _counter.get("total", 0) - len(_refused) - _others)
     # A refusal is a FAILURE, not a quiet skip: the file was not converted and
     # needs a human, so it must reach the exit code and the wrapper's recap —
     # exactly as cmd_transcode and cmd_convert already do. cmd_auto only ever
@@ -12768,6 +12852,7 @@ def main():
     _METADATA_LEFT_OUT.clear()
     _reset_not_perfect()
     _PIXEL_VERDICTS.clear()
+    _OTHER_PHOTOS.clear()               # per run (round 130)
     _METADATA_LEFT_OUT_FILES.clear()
     _METADATA_UNEXPECTED_FILES.clear()
     _XMP_BY_NAME.clear()
@@ -12829,6 +12914,12 @@ def main():
     _planned_outputs.clear()        # run-scoped (#615)
     _planned_source_ids.clear()     # run-scoped (A-017)
 
+    if _OTHER_PHOTOS:
+        logger.warning(f"Refused, the output's name is another photo's: {len(_OTHER_PHOTOS)} "
+                       f"file(s) (named above; so in every run until one of the two files is "
+                       f"moved or renamed)")
+        _run_summary["extras"][_common.SUMMARY_OTHER_PHOTO] = len(_OTHER_PHOTOS)
+
     # Emitted BEFORE the exits below: a run with failures is exactly the run the
     # wrapper most needs the summary from. A cancelled run recorded nothing, so
     # the wrapper sees no summary for that entry and labels it accordingly.
@@ -12852,7 +12943,7 @@ def main():
     if _aborted():
         sys.exit(2)
 
-    if errors:
+    if errors or (_OTHER_PHOTOS and not args.dry_run):
         sys.exit(1)
 
 if __name__ == "__main__":

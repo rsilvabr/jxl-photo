@@ -479,6 +479,7 @@ def _run_captured(*a, **k): return _common._run_captured(_G, *a, **k)
 
 
 def _run_to_memory(*a, **k): return _common._run_to_memory(_G, *a, **k)
+def _decode_jxl_for_verify(*a, **k): return _common._decode_jxl_for_verify(_G, *a, **k)
 
 
 _stderr_tail = _common._stderr_tail
@@ -3499,6 +3500,49 @@ def _skipped_tiff_reduced(final_tiff: Path, entries):
             return ("its colour profile is not the one its JXL carries (--basic or "
                     "--matrix --target-icc?), so it is not a copy of the master")
     return None
+
+
+def _refuse_another_photo(tasks, workers):
+    """Round 130 (#1129): an existing TIFF of ANOTHER photo is neither "up to
+    date" nor decoded over (_common._find_other_photos: the rules). Without
+    --overwrite a TIFF this tool did not write is left to the refusal it has
+    always had (an original master). Returns (the tasks left, how many were
+    refused)."""
+    cases = []
+    for t in tasks:
+        if _path_state(t["final_tiff"]) == _PATH_PRESENT:
+            cases.append(_common._OutputCase(
+                str(t["main_jxl"]), t["main_jxl"], t["final_tiff"],
+                not _would_overwrite_group(t["entries"], t["final_tiff"]), t["entries"]))
+
+    def moments(c):
+        found = (_common._jxl_says(e[0]).moment for e in c.data)
+        return [m for m in found if m is not None]
+
+    def its(c):
+        m = _common._picture_moments(c.out)
+        return _common._JxlSays(m[0] if m else None, (), None, None)
+
+    def its_pixels(c):
+        with tifffile.TiffFile(str(c.out)) as tif:
+            return _page_array_strict(tif, 0)
+
+    other, _n = _common._find_other_photos(
+        _G, cases, moments, its, workers=workers,
+        scene=lambda c: _common._other_scene_why(
+            lambda: _common._jxl_picture(_G, c.data[0][0]), lambda: its_pixels(c)))
+    if other and OVERWRITE is not True:
+        marks = _read_source_markers_batch(sorted({out for out, _why in other.values()}))
+        other = {k: v for k, v in other.items()
+                 if any((marks.get(str(v[0])) or {}).get(m) for m in ("src", "srcsum"))}
+    _common._say_other_photos(
+        _G, other, "NOT DECODED: {n} JXL(s) whose TIFF name is taken by another photo. Nothing "
+        "was written over and nothing was deleted.",
+        "Give one of the two another name, or decode into another folder.",
+        "The same photo, its time changed in the JXL: run this folder once with --overwrite in "
+        "place of --sync. Changed in the TIFF: change it in the JXL too (--overwrite would put "
+        "the old time back).")
+    return [t for t in tasks if str(t["main_jxl"]) not in other], len(other)
 
 
 def _would_overwrite_group(page_entries, final_path: Path) -> bool:
@@ -7191,6 +7235,11 @@ def main():
             "Drop --none for runs you intend to re-run with --delete-source, or keep "
             "using a mode that preserves folder structure (0/1/3/8) for them.")
 
+    tasks, _other_photos = _refuse_another_photo(tasks, args.workers)
+    if _other_photos:
+        _counter["done"] = 0
+        _counter["total"] = len(tasks)
+
     provenance_failures = []
     _src_root = args.input.parent if args.input.is_file() else args.input
     # Two levels (same design as the encoder). Deletion armed in a collapsing
@@ -7568,6 +7617,7 @@ def main():
             errors=len(group_conflicts) + len(provenance_failures),
             failures=provenance_failures + [(p, f"refused to merge the multi-page group: {r}")
                       for p, r in group_conflicts],
+            extras={_common.SUMMARY_OTHER_PHOTO: _other_photos},
             log_file=log_file, dry_run=True,
         )
         return
@@ -7659,6 +7709,10 @@ def main():
         logger.info(f"SYNC done: {ok} reconverted | {skipped} up to date | {err} errors")
     else:
         logger.info(f"Done: {ok} OK | {overwritten} overwrites | {skipped} skipped | {err} errors")
+    if _other_photos:
+        logger.warning(f"Refused, the TIFF's name is another photo's: {_other_photos} JXL(s) "
+                       f"(named above; so in every run until one of the two files is moved or "
+                       f"renamed)")
     # P-37 (the owner's call, 2.31.1-dev12): the original TIFFs a run refused
     # are said in the summary — kept, and not an error of the run: the exit
     # code stays 0 for them (an original master where the output would go is
@@ -7720,6 +7774,7 @@ def main():
         log_file=log_file, failures=failed_files,
         extras={"Not attempted (run aborted)": aborted,
                 "Refused (existing TIFF is an original master)": len(refused),
+                _common.SUMMARY_OTHER_PHOTO: _other_photos,
                 _common.SUMMARY_DELETED: _delete_stats["deleted"],
                 _common.SUMMARY_DELETED_ARCHIVED: _delete_stats["deleted_archived"],
                 _common.SUMMARY_KEPT: _delete_stats["kept"]},
@@ -7736,7 +7791,7 @@ def main():
         sys.exit(2)
 
     # Non-zero exit when any file failed so wrappers/automation can detect it.
-    if err > 0:
+    if err > 0 or _other_photos:
         sys.exit(1)
 
 if __name__ == "__main__":

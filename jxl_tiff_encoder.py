@@ -9835,10 +9835,6 @@ def _refuse_another_photo(all_items, restamped, workers):
         with tifffile.TiffFile(str(c.src)) as tif:
             return _page_array_strict(tif, c.data)
 
-    def its_pixels(c):
-        with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
-            return _decode_jxl_for_verify(c.out, Path(tmp))
-
     def twin(c, s):
         # .tif for .tiff is a renamed file, never another kind.
         e = _common._record_names_twin(s.srcs, c.src, (".jpg", ".jpeg", ".png"))
@@ -9850,7 +9846,8 @@ def _refuse_another_photo(all_items, restamped, workers):
 
     other, elsewhere = _common._find_other_photos(
         _G, cases, lambda c: _common._picture_moments(c.src), says,
-        scene=lambda c: _common._other_scene_why(lambda: my_pixels(c), lambda: its_pixels(c)),
+        scene=lambda c: _common._other_scene_why(
+            lambda: my_pixels(c), lambda: _common._jxl_picture(_G, c.out)),
         twin=twin, restamped=restamped, workers=workers)
     if elsewhere:
         logger.info(f"{elsewhere} TIFF(s) have an up-to-date JXL that records another folder: "

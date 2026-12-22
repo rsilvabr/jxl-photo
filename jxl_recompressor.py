@@ -2586,6 +2586,40 @@ def _derived_keep_note(label):
     return None
 
 
+def _refuse_another_photo(items, workers):
+    """Round 130 (#1129): an existing output of ANOTHER photo is neither "up
+    to date" (an item _mark_up_to_date_items set aside too) nor written over
+    (_common._find_other_photos: the rules). A derivative follows its master:
+    only "up to date" is judged. Returns (the items left, the refused ones:
+    they still veto the deletion of their multi-page siblings)."""
+    cases = []
+    for it in items:
+        aside = it["action"] == "skip_uptodate"
+        if (it["in_place"] or not (aside or _action_runs(it["action"]))
+                or _path_state(it["final"]) != _PATH_PRESENT):
+            continue
+        skip = aside or (_would_skip(it["src"], it["final"])
+                         and os.path.normcase(str(it["final"])) not in _FORCE_REDERIVE)
+        cases.append(_common._OutputCase(str(it["src"]), it["src"], it["final"], skip, None))
+
+    def moment_of(c):
+        m = _common._jxl_says(c.src).moment
+        return [m] if m else []
+
+    other, _n = _common._find_other_photos(
+        _G, cases, moment_of, lambda c: _common._jxl_says(c.out), workers=workers,
+        scene=None if DERIVATIVE else lambda c: _common._other_scene_why(
+            lambda: _common._jxl_picture(_G, c.src), lambda: _common._jxl_picture(_G, c.out)))
+    _common._say_other_photos(
+        _G, other, "NOT CONVERTED: {n} JXL(s) whose output name is taken by another photo. "
+        "Nothing was written over and nothing was deleted.",
+        "Give one of the two another name, or move the output to another folder.",
+        "The same photo: a copy follows its master. Run this folder once with --overwrite in "
+        "place of --sync, and it is made again with the master's time.")
+    return ([it for it in items if str(it["src"]) not in other],
+            [it for it in items if str(it["src"]) in other])
+
+
 def _mark_up_to_date_items(items):
     """Mark the planned items whose output is already up to date as
     "skip_uptodate", BEFORE classification reads anything from them.
@@ -7607,6 +7641,7 @@ def main():
             logger.info(f"{_n_better} existing derivative(s) kept: already encoded "
                         f"at a higher effort than this run's at the same distance "
                         f"(--rederive-on-lower-effort re-derives them)")
+    items, other_photos = _refuse_another_photo(items, args.workers)
     # Also runs in a dry run — as a PREVIEW: the refusals are reported (and
     # counted in the summary's errors) but no item leaves the plan. Gating this
     # on `not args.dry_run` made the simulation promise outputs the real run
@@ -7768,7 +7803,8 @@ def main():
                         f"after verification; in-place items replace themselves")
         emit_summary_json(args.summary_json, ok=n_convert + n_copy, overwritten=0,
                           skipped=n_skip, errors=len(failures) + n_unread, log_file=log_file,
-                          extras={"recompressed": n_convert, "copied": n_copy},
+                          extras={"recompressed": n_convert, "copied": n_copy,
+                                  _common.SUMMARY_OTHER_PHOTO: len(other_photos)},
                           failures=failures, dry_run=True)
         # A simulation exits 0 even with predicted failures (the refusals above):
         # nothing happened, and errors>0 is already in the JSON summary — same
@@ -7957,7 +7993,7 @@ def main():
 
             # EVERY planned item, not just the ones that ran: policy-skipped and
             # refused pages must still veto the deletion of their multi-page siblings.
-            gate_errors = _delete_gate(items + provenance_refused, results, promoted,
+            gate_errors = _delete_gate(items + provenance_refused + other_photos, results, promoted,
                                        workers=_gate_workers) or []
     except KeyboardInterrupt:
         interrupted = True
@@ -7990,6 +8026,10 @@ def main():
     if n_aborted:
         done_line += f" ({n_aborted} not attempted — the run had already aborted)"
     logger.info(done_line)
+    if other_photos:
+        logger.warning(f"Refused, the output's name is another photo's: {len(other_photos)} "
+                       f"JXL(s) (named above; so in every run until one of the two files is "
+                       f"moved or renamed)")
     if _COLOUR_ROUTES["python"] or _COLOUR_ROUTES["magick"]:
         logger.info(f"Colour conversion: {_COLOUR_ROUTES['python']} in Python, "
                     f"{_COLOUR_ROUTES['magick']} with ImageMagick")
@@ -8036,7 +8076,8 @@ def main():
               _common.SUMMARY_DELETED: _delete_stats["deleted"],
               _common.SUMMARY_DELETED_ARCHIVED: _delete_stats["deleted_archived"],
               _common.SUMMARY_KEPT: _delete_stats["kept"],
-              _common.SUMMARY_REFUSED: len(provenance_refused)}
+              _common.SUMMARY_REFUSED: len(provenance_refused),
+              _common.SUMMARY_OTHER_PHOTO: len(other_photos)}
     emit_summary_json(args.summary_json, ok=reencoded + copied,
                       overwritten=overwritten + copied_over,
                       skipped=skipped, errors=errors, log_file=log_file,
@@ -8047,7 +8088,7 @@ def main():
         sys.exit(130)
     if _aborted():
         sys.exit(2)
-    sys.exit(1 if errors > 0 else 0)
+    sys.exit(1 if errors > 0 or other_photos else 0)
 
 
 if __name__ == "__main__":

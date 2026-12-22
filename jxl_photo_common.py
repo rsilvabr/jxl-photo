@@ -4988,6 +4988,13 @@ def _scene_correlation(a, b):
     return float((x * y).sum() / max(1e-9, np.sqrt((x * x).sum() * (y * y).sum())))
 
 
+def _jxl_picture(g, path):
+    """The pixels of a JXL, for _other_scene_why (whatever colour space djxl
+    gives them in)."""
+    with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=g.TEMP_DIR) as tmp:
+        return g._decode_jxl_for_verify(path, Path(tmp))
+
+
 def _other_scene_why(read_mine, read_theirs):
     """Why the pictures two functions read are not the same scene, or None.
     Pictures that cannot be read are a reason too: nothing then shows that
@@ -11101,9 +11108,11 @@ def _decode_jxl_for_verify(g, jxl_path: Path, tmp_dir: Path,
             return arr
     icc_args, out_icc, orig_icc = (g._djxl_icc_args(tmp_dir) if require_original_space
                                    else ([], None, None))
-    # The encoder's and the recompressor's codec timeout; the transcoder's has
-    # another name (round 114: its delete gate decodes too).
-    timeout = _script_get(g, "CJXL_TIMEOUT") or _script_get(g, "CODEC_TIMEOUT")
+    # The encoder's and the recompressor's codec timeout; the transcoder's
+    # (round 114: its delete gate decodes too) and the decoder's (round 130)
+    # have other names.
+    timeout = (_script_get(g, "CJXL_TIMEOUT") or _script_get(g, "CODEC_TIMEOUT")
+               or _script_get(g, "DJXL_TIMEOUT"))
     r = g._run_to_memory(["djxl", str(jxl_path), "-", "--output_format=pam"] + icc_args,
                          timeout)
     arr = g._pam_array(r.stdout) if r.returncode == 0 and r.stdout else None
