@@ -560,6 +560,7 @@ _SESSION_MODES = frozenset(range(0, 9)) | {99}
 # argparse as a command line the user never typed.
 _SESSION_CHOICES = {
     "last_provenance": ("path", "content", "adopt"),
+    "last_undated_other_scene": tuple(_common.UNDATED_CHOICES),
     "last_multipage_mode": ("ignore", "skip", "split", "split_all"),
     "last_compression": ("zip", "lzw", "none"),
     "last_depth_policy": ("force16", "preserve_thumbnails", "preserve_original"),
@@ -1376,6 +1377,9 @@ class ToolConfig:
     # False only when the user turned the overwrite guard off (renamed
     # folders, sources never deleted). None = the child's OVERWRITE_GUARD.
     last_overwrite_guard: Optional[bool] = None
+    # 'refuse' or 'replace', only when the review's "Undated photos" row was
+    # answered (a run that deletes). None = the child's UNDATED_OTHER_SCENE.
+    last_undated_other_scene: Optional[str] = None
     last_advanced_options: Optional[Dict] = None
     last_use_ram: Optional[bool] = None
     last_compression: Optional[str] = None
@@ -2982,6 +2986,22 @@ def _job_deletes(workflow: Dict) -> bool:
                                    workflow.get('dest_format'))[0])
 
 
+def _undated_applies(origin: Optional[str], dest: Optional[str], conv: Optional[str]) -> bool:
+    """Does a run of this direction that deletes compare the pictures of
+    undated photos (--undated-other-scene)? Not a copy made from a JXL (it
+    follows its master), nor the lossless JPEG route (its checksum decides)."""
+    return ((origin, dest) in (('tiff', 'jxl'), ('jxl', 'tiff'), ('jxl', 'jxl'))
+            or ((origin, dest) == ('jpeg', 'jxl') and conv != 'transcode_lossless'))
+
+
+def _undated_choice(workflow: Dict) -> str:
+    """What the run does with them: the review's answer, else the script's."""
+    own = _child_default(_child_module(workflow['origin_format'], workflow['dest_format']),
+                         'undated_other_scene')
+    v = (workflow.get('advanced_options') or {}).get('undated_other_scene') or own
+    return v if v in _common.UNDATED_CHOICES else "refuse"
+
+
 def _hhmm_delete_text(workflow: Optional[Dict]) -> str:
     """The HHMM confirmation's words for a deleting run, by task and
     direction (decision #27): what is deleted, once what is written. A run
@@ -3344,6 +3364,7 @@ _CHILD_OPTION_DEFAULTS = {
         'use_ram': ('USE_RAM_FOR_PNG', True),
         'provenance': ('PROVENANCE_CHECK', 'path'),
         'overwrite_guard': ('OVERWRITE_GUARD', True),
+        'undated_other_scene': ('UNDATED_OTHER_SCENE', 'refuse'),
         'distance': ('CJXL_DISTANCE', 0.1),
         'effort': ('CJXL_EFFORT', 7),
     },
@@ -3357,11 +3378,13 @@ _CHILD_OPTION_DEFAULTS = {
         'reconstruct_multipage': ('RECONSTRUCT_MULTIPAGE', True),
         'provenance': ('PROVENANCE_CHECK', 'path'),
         'overwrite_guard': ('OVERWRITE_GUARD', True),
+        'undated_other_scene': ('UNDATED_OTHER_SCENE', 'refuse'),
     },
     'jxl_jpeg_transcoder': {
         'bit_depth': ('PNG_DEFAULT_BIT_DEPTH', 16),
         'provenance': ('PROVENANCE_CHECK', 'path'),
         'overwrite_guard': ('OVERWRITE_GUARD', True),
+        'undated_other_scene': ('UNDATED_OTHER_SCENE', 'refuse'),
         'quality': ('JPEG_DEFAULT_QUALITY', 95),
         'effort': ('CJXL_EFFORT', 7),
     },
@@ -3370,6 +3393,7 @@ _CHILD_OPTION_DEFAULTS = {
         'effort': ('CJXL_EFFORT', 7),
         'provenance': ('PROVENANCE_CHECK', 'path'),
         'overwrite_guard': ('OVERWRITE_GUARD', True),
+        'undated_other_scene': ('UNDATED_OTHER_SCENE', 'refuse'),
     },
 }
 
@@ -3792,7 +3816,7 @@ _REVIEW_ROW_ORDER = (
     "derivative",
     "output_icc", "icc_profile", "shaping", "bit_depth", "compression", "add_preview",
     "decode_mode", "existing", "on_downgrade", "on_regeneration", "on_scan",
-    "delete", "workers", "staging", "use_ram",
+    "delete", "undated", "workers", "staging", "use_ram",
     "overwrite_guard", "d50_patch")
 
 
@@ -4205,6 +4229,12 @@ REGISTRY: Tuple[Opt, ...] = (
         "advanced", "Overwrite guard off", "Allow overwriting an output whose marker "
         "names another source (renamed folders). Never with a delete.",
         policy="_append_overwrite_guard_flag", danger=True),
+    Opt("undated_other_scene", "--undated-other-scene",
+        _D({"tiff2jxl", "jxl2tiff", "jpeg2jxl", "jxl2jxl"}), "policy", "existing", "advanced",
+        "Undated photos", "Only with a delete: an existing output that shows another scene, "
+        "where it or its source names no capture time (scans). refuse = both files stay, "
+        "replace = the older one is written over and named in the log.",
+        choices=tuple(_common.UNDATED_CHOICES), policy="_append_undated_flag", danger=True),
     # -- deletion & in-place ---------------------------------------------------
     Opt("delete_source", "--delete-source", _ALL_DIRECTIONS, "policy", "deletion",
         "essential", "Delete originals", "Delete each source once its output is "
@@ -5709,7 +5739,7 @@ def _task_of(origin: Optional[str], dest: Optional[str], conv: Optional[str]) ->
 # delete with the guard off is refused by every script, after the HHMM).
 _RUN_SCOPED_SESSION_FIELDS = ('last_verify_roundtrip', 'last_delete_skipped',
                               'last_provenance', 'last_adopt_scan',
-                              'last_overwrite_guard')
+                              'last_overwrite_guard', 'last_undated_other_scene')
 # The [D] answers. In a task's memory they come from its last run WITH a
 # delete (a sync in between keeps them), the guard's from its last run
 # without one (a delete never offers the guard). "Last run" is the task's
@@ -5790,6 +5820,9 @@ def _task_memory_entry(snapshot: Dict, workflow: Dict, previous: Optional[Dict])
     # Decision #8 (A-002): an adoption without the scan is never remembered,
     # not even one a task memory saved before this release carries.
     entry['last_adopt_scan'] = None
+    # Nor is "replace" for undated photos: "Repeat last job" and a preset run
+    # it again, a new job starts from the script's own (refuse).
+    entry['last_undated_other_scene'] = None
     for f, module, option, inverted in _script_own_fields(origin, dest):
         value = entry.get(f)
         if value is None:
@@ -7758,6 +7791,8 @@ class InteractiveMenu:
         workflow['dry_run'] = False
         workflow['overwrite_mode'] = '2'
         if not delete_on:
+            adv.pop('undated_other_scene', None)        # asked only with a delete
+            (workflow.get('_pending_session_fields') or {}).pop('last_undated_other_scene', None)
             _og_child = _child_default(_child_module(origin, dest), 'overwrite_guard')
             _og_last = self._task_memory(workflow).last_overwrite_guard
             _og = _og_child if _og_last is None else bool(_og_last)
@@ -7821,7 +7856,7 @@ class InteractiveMenu:
         if workflow.get('adopt_scan') is False:
             advanced_options['adopt_scan'] = False
         for _k in ('on_downgrade', 'on_regeneration', 'on_unknown', 'on_scan',
-                   'on_imperfect', 'move_originals',
+                   'on_imperfect', 'move_originals', 'undated_other_scene',
                    'jbrd_policy', 'no_keep_smaller',
                    'rederive_on_encode_change', 'rederive_on_lower_effort',
                    'output_icc', 'rename_from', 'rename_to',
@@ -8121,6 +8156,8 @@ class InteractiveMenu:
                 _why_delete = (f"YES — DELETE_SOURCE in {_child_module(origin, dest)}.py "
                                f"(set in the script)")
             rows.append(("delete", "Delete the sources", _why_delete, None))
+            if _undated_applies(origin, dest, conv):
+                rows.append(self._undated_row(workflow))
         else:
             def _guard():
                 ui.line("Overwrite guard: an output records the full path of the file that made "
@@ -8171,6 +8208,38 @@ class InteractiveMenu:
         if _direction(origin, dest) in ("tiff2jxl", "jpeg2jxl"):
             rows.append(self._imperfect_row(workflow, delete_on))
         return rows
+
+    def _undated_row(self, workflow: Dict):
+        """Round 130: the review's "Undated photos" row, in a run that
+        deletes. An output that is there can be the only copy of an older
+        photo; where it or its source names no capture time (scans) the
+        script compares the two pictures. Refuse is the default; one typed in
+        the expert flags goes last on the command line, so the row shows it."""
+        ui = self.ui
+        adv = workflow.setdefault('advanced_options', {})
+        words = {"refuse": "refused: both files stay",
+                 "replace": "WRITTEN OVER (!) by the new one, named in the log"}
+        typed = getattr(_child_flags(workflow['origin_format'], workflow['dest_format'],
+                                     workflow.get('expert_flags')), 'undated_other_scene', None)
+        if typed:
+            return ("undated", "Undated photos",
+                    f"another scene is {words[typed]} (expert flags)", None)
+        now = _undated_choice(workflow)
+
+        def _undated():
+            ui.line("Scans often name no capture time. Before this run writes over an output "
+                    "whose photo, or the new one, names none, it compares the two pictures: the "
+                    "same scene goes on. Another scene is another photo under the same name, "
+                    "and its original may be deleted already.")
+            key = ui.choose("review.undated", "When the output that is there shows another scene?",
+                            [("1", "Refuse: nothing is written, both files stay and are named"),
+                             ("2", "Replace: the older photo's output is written over and lost")],
+                            "2" if now == "replace" else "1")
+            adv['undated_other_scene'] = "replace" if key == "2" else "refuse"
+            workflow.setdefault('_pending_session_fields', {})[
+                'last_undated_other_scene'] = adv['undated_other_scene']
+            (workflow.setdefault('_from', {}))['undated'] = 'you'
+        return ("undated", "Undated photos", f"another scene is {words[now]}", _undated)
 
     def _imperfect_row(self, workflow: Dict, delete_on: bool):
         """Round 127: the review's "Imperfect photos" row -- what to do with a
@@ -8305,6 +8374,10 @@ class InteractiveMenu:
                 info.append(f"Match existing outputs by: {_adv['provenance']}")
             if _adv.get('adopt_scan') is False:
                 info.append("Adopt scan: OFF (pairing trusted, not verified)")
+        if (_step6_delete_on(workflow) and _undated_choice(workflow) == "replace"
+                and _undated_applies(workflow.get('origin_format'), workflow.get('dest_format'),
+                                     workflow.get('conversion_type'))):
+            info.append("Undated photos: an output of another scene is WRITTEN OVER (!)")
         if _workflow_moves_originals(workflow):
             # Round M2: the "Imperfect photos" row's [m].
             info.append("Imperfect photos: their ORIGINALS are MOVED into the JXL's folder "
@@ -12143,6 +12216,15 @@ class InteractiveMenu:
         if advanced.get('overwrite_guard') is False and not deletes:
             cmd.append('--no-overwrite-guard')
 
+    def _append_undated_flag(self, cmd: List, ctx: "_CmdCtx", deletes: bool) -> None:
+        """--undated-other-scene when the review's "Undated photos" row was
+        answered (an old preset has no answer: the script's own setting,
+        refuse), only with a delete and where pictures are compared."""
+        v = ctx.advanced.get('undated_other_scene')
+        if (deletes and v in _common.UNDATED_CHOICES
+                and _undated_applies(ctx.origin, ctx.dest, ctx.conv_type)):
+            cmd.extend(['--undated-other-scene', v])
+
     def _warn_exclude_folders_unsupported(self, origin: str, dest: str,
                                           value: str, at_most_once: bool = False) -> None:
         """Warn that --exclude-folders does not exist for this direction.
@@ -12204,11 +12286,11 @@ class InteractiveMenu:
         self._policy_rename(cmd, ctx)
         self._policy_delete(cmd, ctx)
         self._append_provenance_flags(cmd, ctx.advanced, origin, dest, quiet=quiet)
-        self._append_overwrite_guard_flag(
-            cmd, ctx.advanced,
-            deletes=('--delete-source' in cmd
-                     or _flags_request_delete(workflow.get('expert_flags'), origin, dest)
-                     or _script_deletes(origin, dest)[0]))
+        _deletes = ('--delete-source' in cmd
+                    or _flags_request_delete(workflow.get('expert_flags'), origin, dest)
+                    or _script_deletes(origin, dest)[0])
+        self._append_overwrite_guard_flag(cmd, ctx.advanced, deletes=_deletes)
+        self._append_undated_flag(cmd, ctx, _deletes)
         self._policy_format(cmd, ctx)
         _append_expert_flags(cmd, workflow.get('expert_flags'), origin, dest)
         return cmd
@@ -13035,6 +13117,14 @@ class InteractiveMenu:
             _pv_shown = session.get('last_provenance') or _replay_adv.get('provenance')
             if _pv_shown:
                 _extra_rows.append(["Match existing outputs by", str(_pv_shown)])
+            _undated_shown = (session.get('last_undated_other_scene')
+                              or _replay_adv.get('undated_other_scene')
+                              or _child_default(_child_module(last_origin, last_dest),
+                                                'undated_other_scene'))
+            if (str(_undated_shown).strip().lower() == "replace"
+                    and _undated_applies(last_origin, last_dest, last_conv_type)):
+                _extra_rows.append(["Undated photos", "an output of another scene is WRITTEN "
+                                                      "OVER"])
         if session.get('last_adopt_scan') is False or _replay_adv.get('adopt_scan') is False:
             _extra_rows.append(["Adopt scan", "ON — a saved 'without the scan' is never "
                                               "repeated: each adoption is verified"])
@@ -13327,6 +13417,9 @@ class InteractiveMenu:
             workflow['advanced_options']['delete_skipped'] = True
         if session.get('last_provenance'):
             workflow['advanced_options']['provenance'] = session['last_provenance']
+        if session.get('last_undated_other_scene'):
+            workflow['advanced_options']['undated_other_scene'] = str(
+                session['last_undated_other_scene']).strip().lower()
         if session.get('last_overwrite_guard') is False:
             if (workflow['advanced_options'].get('delete_source')
                     or _flags_request_delete(session.get('last_expert_flags'),
