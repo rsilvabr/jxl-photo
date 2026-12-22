@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.3-dev1](#v2313-dev1) | 2026-12-22 | Development version, not published (tag only). A copy made from a JXL that holds less than it never replaces that JXL, in the encoder (#1111) and in the transcoder (#1113); a `--none` TIFF carries one mark (#1112); a photo saved again while the run reads it (#1114, #1116); an in-place replacement is on the disk before the original goes (#1115); the words of `--restamp-moved` (#1117) |
 | **[v2.31.2](#v2312)** | 2026-12-20 | Against v2.31.1: the same files from the same command lines; every photo that did not become a perfect JXL is named, with its reason (end of the run, `--summary-json`, the wizard's summary, `jxlphoto_not_perfect.txt`, a mark in the JXL); on request, its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`, TIFFs, in a run that deletes); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused; `--run-preset` exits 2 for a preset it refuses; a TIFF with layers and DNG private data converts again; the encode record names the distance cjxl really encoded at; everything in the 8 development versions (#1014–#1109) |
 | [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104); elsewhere than on Windows the last compare of a move also compares the change time (#1105); the battery's move checks expect the read-only fixture to stay; the wizard never says MOVED for a run whose expert flags send nothing (#1106); one WARNING for a source a moving run keeps, and no untrue hint (#1107); --move-originals refused where no original is sent (#1108); the words of the no-djxl refusal and of a held photo (#1109); the review's words and its tour; upgrading.md says what changes from v2.31.1 |
 | [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too; the words say what moved; the wizard asks copy or move for the originals of imperfect photos (#1100–#1103) |
@@ -201,6 +202,39 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.3-dev1
+
+**Not published: a development version** (2026-12-22), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.3-dev1` in
+its `xmpMM:History`. Fixes only, from the review of the whole v2.31.2 set.
+
+- The TIFF encoder: a TIFF decoded from a JXL that holds less than it
+  (`--depth 8`, `--none`, `--basic` or `--matrix` with another profile, a
+  maker note that did not fit) and left beside it was encoded over it by the
+  next run, and the smaller copy became the only one. It is refused now, in
+  every mode, with `--overwrite`, `--no-overwrite-guard` and a delete too, and
+  in a dry run: exit 1, both files stay, the other files are converted
+  (#1111). Recognised by its marks and bits, and, for one a `--none` decode of
+  an older version wrote (no mark), by its picture. A full decode retouched, a
+  new export and a TIFF worked on in a folder of its own go through as before.
+- `--restamp-moved` no longer advises to delete a JXL by hand; a TIFF that was
+  decoded from a JXL is named apart, and that JXL is the master (#1117).
+- A `--none` TIFF carries one mark in its XMP: that it is a reduced copy, and
+  of which JXL (#1112).
+- The transcoder: the rule of #804 (an export never comes back over the JXL
+  it was made from) holds in every case: a resized or converted export, auto
+  mode, a run that deletes in a mode that collapses folders, a renamed folder
+  with the guard off (#1113).
+- The transcoder: a JPEG or PNG saved again while it is encoded is an error of
+  that file, run again; its old version was archived and then read as up to
+  date (#1114).
+- A file rewritten in place (the recompressor, the thumbnail refresh, the
+  restamp, `--repair-jbrd`) is flushed to the disk before it replaces the
+  original; when it cannot be, the original stays (#1115).
+- The encoder: a TIFF saved again between the page analysis and its
+  conversion is never deleted by that run, and the message names the cause
+  (#1116).
 
 ## v2.31.2
 

@@ -325,6 +325,7 @@ _DECIDERS = {
                             "_clean_stale_split_pages", "_thumbnail_sync_guard",
                             "_mark_sync_same_bytes", "process_group",
                             "_tag_box_keep_reason", "_restamp_moved",
+                            "_refuse_decodes_over_master", "_decode_over_master_why",
                             "_guard_existing_outputs"),
     "jxl_tiff_decoder.py": ("_output_changed_since_judged", "_would_overwrite_group",
                             "_would_skip_group", "convert_multipage_jxl_group",

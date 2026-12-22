@@ -46,7 +46,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.2"
+TOOLKIT_VERSION = "2.31.3-dev1"
 
 
 class Script:
@@ -1562,6 +1562,11 @@ def _cjxl_bytes_per_pixel(distance, effort, buffering=None, modular=False):
 # === ICC and PNG ===
 
 ICC_PROFILE_PREFIX = "jxlphoto-iccprofile:"
+# The names every script writes these two marks under (the encoder's
+# DEPTH_XMP_PREFIX, the scripts' DERIVED_XMP_PREFIX), for
+# _read_source_markers_batch.
+DEPTH_MARK_PREFIX = "jxlphoto-depth:"
+DERIVED_MARK_PREFIX = "jxlphoto-derived:"
 # Round 123 (U-16, the owner's decision D-4): a PNG's chunks a JXL has no
 # place for, one token per chunk (`jxlphoto-pngchunk:<type>:<base64>`), and
 # the PNG's chunk types (`jxlphoto-pngchunks:d<bits>c<colour type>:<types>`):
@@ -9685,7 +9690,10 @@ def _read_source_markers_batch(g, outputs: list) -> dict:
     """{output path: {'src': id|None, 'srcsum': id|None}} in as few exiftool
     calls as possible — one per file would be minutes on a large library.
     A file that carries jxlphoto-codesum tokens also gets 'codesum': [the
-    whole tokens] (round 115; _codesum_tokens_of reads it).
+    whole tokens] (round 115; _codesum_tokens_of reads it). In the same way,
+    only for a file that carries the mark (round 128): 'depth' (the recorded
+    BitsPerSample), 'icc' (True: its profile is recorded) and 'derived' (the
+    recipe of the derivative it is, or was made from).
 
     A file whose markers cannot be read comes back with both None, which the
     caller treats as "cannot prove anything": fail closed. It ALSO carries
@@ -9721,6 +9729,15 @@ def _read_source_markers_batch(g, outputs: list) -> dict:
                     info["src"] = token[len(g.SRC_PREFIX):]
                 elif token.startswith(g.SRCSUM_PREFIX):
                     info["srcsum"] = token[len(g.SRCSUM_PREFIX):]
+                elif token.startswith(DEPTH_MARK_PREFIX):
+                    try:
+                        info["depth"] = int(token[len(DEPTH_MARK_PREFIX):])
+                    except ValueError:
+                        pass
+                elif token.startswith(ICC_PROFILE_PREFIX):
+                    info["icc"] = True
+                elif token.startswith(DERIVED_MARK_PREFIX):
+                    info["derived"] = token[len(DERIVED_MARK_PREFIX):]
                 elif token.startswith(CODESUM_PREFIX):
                     # Round 115: the integrity record, for _codesum_problem
                     # (a key only a file that carries one has).
@@ -10509,6 +10526,9 @@ SUMMARY_DELETED = "Sources deleted"
 SUMMARY_DELETED_ARCHIVED = "Sources deleted (already archived)"
 SUMMARY_KEPT = "Sources KEPT by a delete gate"
 SUMMARY_REFUSED = "Refused (output belongs to another source)"
+# Round 128 (#1111): not one of the keys popped by name; the wizard shows it
+# in its general line.
+SUMMARY_REFUSED_COPY = "Refused (a reduced copy of its own JXL)"
 
 # MIME types named in the xmpMM:History entry (_history_args).
 _HISTORY_MIME = {".tif": "image/tiff", ".tiff": "image/tiff",
@@ -14203,12 +14223,12 @@ def _xmp_text_key(uri, name, prefixes):
     return f"XMP-{group}:{name[:1].upper()}{name[1:]}"
 
 
-def _xmp_property_count(packets):
-    """How many properties the XMP packets hold (simple, arrays and structs
-    alike), so a valid packet with none is "no XMP" and not a reading that
-    failed (R-4). ValueError when a packet is not XML."""
+def _xmp_property_names(packets):
+    """[(namespace URI, property)] of every property the XMP packets hold,
+    simple ones, arrays and structs alike (_xmp_text_map leaves the structs
+    out). ValueError when a packet is not XML."""
     import xml.etree.ElementTree as ET
-    n = 0
+    names = []
     for packet in packets:
         data = _xmp_packet_utf8(bytes(packet)).rstrip(b"\x00 \t\r\n")
         if not data.strip():
@@ -14220,11 +14240,48 @@ def _xmp_property_count(packets):
         rdfs = [root] if root.tag == _RDF + "RDF" else list(root.iter(_RDF + "RDF"))
         for rdf in rdfs:
             for desc in rdf.findall(_RDF + "Description"):
-                n += sum(1 for a in desc.attrib if a.startswith("{") and not a.startswith(
-                    (_RDF, "{http://www.w3.org/XML/")))
-                n += sum(1 for c in desc if c.tag.startswith("{")
-                         and not c.tag.startswith(_RDF))
-    return n
+                names += [a for a in desc.attrib if a.startswith("{") and not a.startswith(
+                    (_RDF, "{http://www.w3.org/XML/"))]
+                names += [c.tag for c in desc if c.tag.startswith("{")
+                          and not c.tag.startswith(_RDF)]
+    return [tuple(n[1:].split("}", 1)) for n in names]
+
+
+def _xmp_property_count(packets):
+    """How many properties the XMP packets hold, so a valid packet with none
+    is "no XMP" and not a reading that failed (R-4). ValueError when a packet
+    is not XML."""
+    return len(_xmp_property_names(packets))
+
+
+def _user_xmp_of(packets, iptc_filled: bool) -> list:
+    """The names ("dc:title") of the XMP properties of a master that the
+    toolkit did not put there itself (round 128, R6): not its marks, its
+    History, its encode record or an old ICC copy (_OWN_KEYS); with
+    `iptc_filled` not the fields the encoder fills from the IPTC of the TIFF
+    either (IPTC_TO_XMP_FILL). ValueError when a packet is not XML."""
+    values, prefixes = _xmp_text_map(packets)
+    twins = {x for _i, x in IPTC_TO_XMP_FILL} if iptc_filled else set()
+    out = []
+    for uri, name in _xmp_property_names(packets):
+        key = _xmp_text_key(uri, name, prefixes)
+        handling = _OWN_KEYS.get(key)
+        if handling in ("ignored", "history", "route") or key in twins:
+            continue
+        if (uri, name) in values:
+            v = values[(uri, name)]
+            if handling == "tokens":
+                v = tuple(t for t in (v if isinstance(v, tuple) else (v,))
+                          if not str(t).strip().startswith("jxlphoto-"))
+            elif handling == "record":
+                v = _xmp_map_text(v, _without_record)
+            elif handling == "icc":
+                v = _xmp_map_text(v, _without_legacy_icc)
+            if not any(str(t).split("=", 1)[-1].strip()
+                       for t in (v if isinstance(v, tuple) else (v,))):
+                continue
+        out.append(key[4:] if key.startswith("XMP-") else key)
+    return sorted(set(out))
 
 
 def _token_values(tokens):

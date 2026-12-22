@@ -29,7 +29,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.2"
+TOOLKIT_VERSION = "2.31.3-dev1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -80,6 +80,9 @@ _G = _common.Script(globals())
 # Where a provenance refusal sends the user (docs/behavior_and_limitations.md).
 GUARD_DOC_URL = (f"{TOOLKIT_URL}/blob/main/docs/behavior_and_limitations.md"
                  f"#renamed-folders-and-the-overwrite-guard")
+# Where the refusal of a TIFF made from its own JXL sends the user (#1111).
+COPY_DOC_URL = (f"{TOOLKIT_URL}/blob/main/docs/behavior_and_limitations.md"
+                f"#a-copy-made-from-a-jxl-never-replaces-it")
 
 _HISTORY_MIME = _common._HISTORY_MIME
 
@@ -5167,7 +5170,7 @@ def _restamp_moved(all_items, dry_run):
     marks = _read_source_markers_batch(outs)
     restamped = already = differs = unmarked = unread = failed = 0
     restamped_map, failures = {}, []
-    _differs_list = []
+    _differs_list, _decoded_list = [], []
     _seen = set()
     # A set to test against: `j not in outs` on the sorted list was quadratic
     # (18.5 s of silent CPU at 20 000 outputs; the targeted review's P1).
@@ -5225,7 +5228,20 @@ def _restamp_moved(all_items, dry_run):
                 failures.append((str(t), f"restamp failed: {e}"))
                 continue
         differs += 1
-        _differs_list.append(str(j))
+        # #1117: a TIFF decoded from a JXL is not the TIFF this master was
+        # made from; "delete the old JXL" would destroy the master.
+        try:
+            _decoded = any(k.startswith((SRC_PREFIX, REDUCED_XMP_PREFIX))
+                           for k in _tiff_marks(t, [])["tokens"])
+        except Exception:
+            _decoded = False
+        (_decoded_list if _decoded else _differs_list).append(str(j))
+    for _d in _decoded_list[:10]:
+        logger.warning(f"  NOT restamped | {_d}: the TIFF beside it was decoded from a JXL; "
+                       f"it is not the TIFF this master was made from. The JXL is the "
+                       f"master: keep it.")
+    if len(_decoded_list) > 10:
+        logger.warning(f"  ... and {len(_decoded_list) - 10} more")
     for _d in _differs_list[:10]:
         logger.warning(f"  NOT restamped | {_d}: the TIFF's content no longer matches "
                        f"this master (renamed AND edited since, or a different photo). "
@@ -5233,9 +5249,9 @@ def _restamp_moved(all_items, dry_run):
     if len(_differs_list) > 10:
         logger.warning(f"  ... and {len(_differs_list) - 10} more")
     if _differs_list:
-        logger.warning("  For these: delete the old JXL by hand (the TIFF is kept) and "
-                       "re-run, or run the sync with --no-overwrite-guard. Details: "
-                       + GUARD_DOC_URL)
+        logger.warning("  For these: move the old JXL to another folder and re-run "
+                       "(delete it only once the new one is made), or run the sync with "
+                       "--no-overwrite-guard. Details: " + GUARD_DOC_URL)
     logger.info(f"Restamp: {restamped} "
                 f"{'would be rewritten' if dry_run else 'rewritten'}, "
                 f"{already} already correct, {differs} content differs (not touched), "
@@ -9486,6 +9502,237 @@ def _planned_pairs(args, read_markers=True) -> list:
     return pairs
 
 
+# Must match the decoder's REDUCED_PREFIX: "jxlphoto-reduced:<what>" in a TIFF
+# that is not a full copy of the JXL it was decoded from.
+REDUCED_XMP_PREFIX = "jxlphoto-reduced:"
+# A mark of the toolkit as an XMP packet writes it.
+_TOOLKIT_TOKEN_RE = re.compile(r"jxlphoto-[a-z]+:[A-Za-z0-9:._-]+")
+# A JXL without a recorded depth counts as this deep: the decoder writes 16
+# bits for one unless --depth 8 was typed.
+_DEPTH_NOT_RECORDED = 16
+# R6 of _decode_over_master_why: an 8-bit TIFF is the JXL's own picture from
+# this PSNR on (rounding 16 bits to 8 gives about 59 dB).
+_SAME_PICTURE_8BIT_PSNR = 50.0
+
+
+def _tiff_marks(tiff_path, pages) -> dict:
+    """What a TIFF says about where it comes from, from its headers (round
+    128, no ExifTool): "tokens" (the toolkit's marks in the XMP of page 0),
+    "xmp" (has it any XMP), "iptc" (an IPTC or Photoshop block), and for each
+    page of `pages` its "bits" and whether a profile describes it ("icc": its
+    own or page 0's). Raises when the TIFF cannot be read."""
+    with _tifffile_strict(), tifffile.TiffFile(str(tiff_path)) as tif:
+        first, raw = tif.pages[0], b""
+        tag = first.tags.get(700)
+        if tag is not None:
+            tif.filehandle.seek(tag.valueoffset)
+            raw = tif.filehandle.read(int(tag.valuebytecount))
+        icc0 = first.tags.get(34675) is not None
+        bits, icc = {}, {}
+        for p in pages:
+            page = tif.pages[p]
+            b = page.bitspersample
+            bits[p] = int(min(b) if isinstance(b, (tuple, list)) else b)
+            icc[p] = icc0 or page.tags.get(34675) is not None
+        return {"tokens": _TOOLKIT_TOKEN_RE.findall(raw.replace(b"\0", b"").decode("latin-1")),
+                "xmp": bool(raw.strip(b"\0 \t\r\n")),
+                "iptc": any(first.tags.get(c) is not None for c in (33723, 34377)),
+                "bits": bits, "icc": icc}
+
+
+def _master_holds_more(jxl_path, page, info, facts) -> list:
+    """What the JXL holds that a TIFF with neither XMP nor a profile lacks, in
+    words ([] = nothing): a colour profile, more bits, XMP the toolkit did not
+    write itself. Headers only. What cannot be read is a reason too."""
+    more = []
+    packets = _common._xmp_packets(_G, "jxl", str(jxl_path), {})
+    header = _common._header_fields(jxl_path)
+    # v2.18.x and older: the profile in CreatorTool, not in a mark.
+    old_icc = any(re.search(rb"ICC:[A-Za-z0-9+/=]{100}", bytes(p)) for p in packets)
+    if info.get("icc") or old_icc or (header or {}).get("icc"):
+        more.append("a colour profile")
+    depth = info.get("depth") or (header or {}).get("bits")
+    if depth is None:
+        more.append("a bit depth that could not be read")
+    elif depth > facts["bits"][page]:
+        more.append(f"{depth} bits (the TIFF has {facts['bits'][page]})")
+    # The encoder fills XMP fields from a TIFF's IPTC: not something the
+    # TIFF lacks. The JXL's own record of that IPTC rides in its marks.
+    iptc = facts["iptc"] or any(
+        m in bytes(p) for p in packets
+        for m in (b"jxlphoto-tifftag:33723:", b"jxlphoto-tifftag:34377:",
+                  _common.TAGBOX_PREFIX.encode("ascii")))
+    names = _common._user_xmp_of(packets, iptc)
+    if names:
+        more.append("XMP (" + ", ".join(names[:5]) + (", ..." if len(names) > 5 else "") + ")")
+    return more
+
+
+def _decode_over_master_why(t, over, planned, facts, marks):
+    """Why the TIFF `t` must not be encoded over the existing JXLs `over`
+    [(jxl, page)], or None (#1111). `planned`: every output of the TIFF, in
+    page order; `facts`: its _tiff_marks; `marks`: the JXLs' own
+    (_read_source_markers_batch).
+
+    A decode that holds less than its JXL, encoded over it, would leave the
+    smaller copy as the only one. Judged by what can be measured (bits, a
+    profile), then by the TIFF's own marks; a TIFF no rule names goes on to
+    the guards. The rules R1 to R6 are those of docs/behavior_and_limitations.md
+    and of the round's tests."""
+    bits, icc = facts["bits"], facts["icc"]
+    n = len(REDUCED_XMP_PREFIX)
+    reduced = [k[n:].split(":") for k in facts["tokens"] if k.startswith(REDUCED_XMP_PREFIX)]
+    codes = sorted({r[0] for r in reduced})
+    srcs = {k[len(SRC_PREFIX):] for k in facts["tokens"] if k.startswith(SRC_PREFIX)}
+    sums = {k[len(SRCSUM_PREFIX):] for k in facts["tokens"] if k.startswith(SRCSUM_PREFIX)}
+    for r in reduced:
+        # A --none TIFF names its JXL inside its one mark (#1112).
+        if r[0] == "none":
+            srcs.update(r[1:2])
+            sums.update(r[2:3])
+    infos = [(j, p, marks.get(str(j)) or {}) for j, p in over]
+    # The JXL's record names this TIFF's path.
+    own = all(i.get("src") == _source_path_id(t) for _j, _p, i in infos)
+    shallow = [(j, p, i.get("depth")) for j, p, i in infos
+               if bits[p] < (i.get("depth") or _DEPTH_NOT_RECORDED)]
+    # The TIFF's record names these JXLs: by path, by carrying the JXL's own
+    # record word for word (another program copied its XMP), or by their bytes.
+    names = (bool(srcs & {_source_path_id(j) for j in planned})
+             or any(i.get("src") in srcs and i.get("srcsum") in sums for _j, _p, i in infos))
+    if not names and sums and (codes or shallow) and all(
+            _path_state(j) == _PATH_PRESENT for j in planned):
+        try:
+            names = _file_content_id(planned) in sums
+        except OSError:
+            names = True        # cannot tell: refused
+    if codes:
+        lost_icc = "none" in codes and any(                                     # R2
+            i.get("icc") and not icc[p] for _j, p, i in infos)
+        if not (shallow or lost_icc                                             # R1
+                or (set(codes) - {"depth8"} and (names or not own))):           # R3
+            return None
+        what = f"the TIFF is a reduced decode ({', '.join(codes)}) of "
+        if names:
+            return what + "this JXL"
+        if shallow:
+            _j, p, d = shallow[0]
+            return (what + f"a JXL and holds {bits[p]} bits where this JXL "
+                    + (f"records {d}" if d else "records no bit depth"))
+        if lost_icc:
+            return what + "a JXL and has no colour profile where this JXL has one"
+        return what + "a JXL, and nothing shows this one was made from it"
+    if names and shallow:                                                       # R4
+        _j, p, d = shallow[0]
+        return (f"the TIFF was decoded from this JXL and holds {bits[p]} bits where the JXL "
+                + (f"records {d}" if d else "records no bit depth"))
+    if names and not any(i.get("src") or i.get("srcsum") for _j, _p, i in infos):
+        for j, _p, _i in infos:                                                 # R5
+            # Never _integer_decode_keep_reason: it needs jxlinfo's reader,
+            # which this script does not have.
+            header = _common._header_image_info(j)
+            why = ("its header could not be read" if header is None
+                   else _common._reduced_by_header(header, False))
+            if why:
+                return f"the TIFF was decoded from this JXL, which holds more than a TIFF: {why}"
+    if not facts["tokens"] and not facts["xmp"] and not any(icc.values()) and own:
+        return _old_none_decode_why(t, infos, facts)                            # R6
+    return None
+
+
+def _old_none_decode_why(t, infos, facts):
+    """R6 of _decode_over_master_why: a TIFF with no XMP and no profile beside
+    a JXL that holds more, and whose picture is the JXL's. A --none decode of
+    v2.31.2 or older is one (it carries no mark), and so is a TIFF that lost
+    what its JXL still has. The headers first: a JXL that holds nothing more
+    than the TIFF (a scan without a profile, its EXIF corrected) loses nothing
+    and is never decoded for this. Another picture is a new export."""
+    more = []
+    for j, p, i in infos:
+        more += [m for m in _master_holds_more(j, p, i, facts) if m not in more]
+    if not more:
+        return None
+    sums = {i.get("srcsum") for _j, _p, i in infos}
+    if None in sums or sums == {_file_content_id(t)}:
+        return None             # the very file this JXL was made from
+    unread = None
+    for j, p, _i in infos:
+        ok, detail = (_verify_roundtrip_page(t, p, j, 0.0) if facts["bits"][p] == 16 else
+                      _verify_roundtrip_page(t, p, j, 1.0, min_psnr=_SAME_PICTURE_8BIT_PSNR))
+        if not ok:
+            if _is_verdict(detail):
+                return None     # another picture
+            unread = unread or detail
+    return ("the TIFF has no colour profile and no XMP, the JXL holds "
+            + " and ".join(more) + ", and "
+            + (f"the two pictures could not be compared ({unread})" if unread else
+               "their picture is the same (a --none decode of an older version, or a TIFF "
+               "that never got what the JXL has)"))
+
+
+def _refuse_decodes_over_master(all_items, failed_files):
+    """#1111: a copy made from a JXL that holds less than it never replaces
+    that JXL, whatever the mode, the flags or the guard's setting. Only the
+    TIFFs about to be written over an existing JXL are looked at (their
+    headers), and one ExifTool batch reads the JXLs of those that carry a
+    mark or have neither XMP nor a profile. What cannot be read is a refusal,
+    never a yes. Returns (the items left, the failures, how many TIFFs were
+    refused)."""
+    over, planned = {}, {}
+    for t, j, page_idx, *_rest in all_items:
+        planned.setdefault(str(t), []).append((page_idx, j))
+        if _path_state(j) != _PATH_ABSENT and not _would_skip(t, j):
+            over.setdefault(str(t), []).append((j, page_idx))
+    suspects, refused = {}, {}
+    for key, pairs in over.items():
+        try:
+            facts = _tiff_marks(key, [p for _j, p in pairs])
+        except Exception as e:
+            refused[key] = (pairs[0][0], f"the TIFF could not be read to tell whether it is a "
+                                         f"reduced decode ({e})")
+            continue
+        if facts["tokens"] or not (facts["xmp"] or any(facts["icc"].values())):
+            suspects[key] = facts
+    if suspects:
+        marks = _read_source_markers_batch(sorted({j for k in suspects for j, _p in over[k]}))
+        for key, facts in suspects.items():
+            try:
+                why = _decode_over_master_why(
+                    Path(key), over[key],
+                    [j for _p, j in sorted(planned[key], key=lambda x: x[0])], facts, marks)
+            except Exception as e:
+                why = f"the TIFF could not be judged against the JXL it would replace ({e})"
+            if why:
+                refused[key] = (over[key][0][0], why)
+    if not refused:
+        return all_items, [], 0
+    logger.error(f"REFUSING {len(refused)} file(s): each TIFF is a reduced copy of the JXL it "
+                 f"would replace. The JXL is the master, and it stays as it is.")
+    for key in sorted(refused)[:10]:
+        logger.error(f"    {key}")
+        logger.error(f"      -> {refused[key][0]} ({refused[key][1]})")
+    if len(refused) > 10:
+        logger.error(f"    ... and {len(refused) - 10} more")
+    logger.error("  NOT converted, and NOTHING was deleted; --overwrite and --no-overwrite-guard "
+                 "do not change this.")
+    logger.error("  Only needed the TIFF for another program: delete it, or keep it in another "
+                 "folder.")
+    logger.error("  Edited it and want the edit archived: rename the TIFF (it gets a JXL of its "
+                 "own), or decode again at full quality and edit that one.")
+    logger.error("  Really want it in the master's place: move that JXL to another folder first.")
+    logger.error(f"  Details: {COPY_DOC_URL}")
+    failures = []
+    for key in sorted(refused):
+        j, why = refused[key]
+        failures.append((key, f"refused: it would replace its own master {j}: {why}"))
+        _note_not_perfect(key, NP_SAFETY, failures[-1][1], action="not converted (error)")
+    all_items = [it for it in all_items if str(it[0]) not in refused]
+    # An error of the run, exit 1 (the owner's choice, round 128: the refusal
+    # is the only sign that an edit of such a TIFF is not archived). For a
+    # warning and exit 0 instead: `failures = []` here.
+    failed_files.extend(failures)
+    return all_items, failures, len(refused)
+
+
 def _guard_existing_outputs(args, all_items, _restamped, failed_files):
     """The guard over outputs that already exist (provenance, overwrite, the
     strict guard of a run that collapses folders), moved out of main()
@@ -9967,6 +10214,10 @@ def main():
     # step, not this run's deletion — a plain sync (every scheduled preset is
     # one) destroyed the archive of a photo deleted by an earlier run, and
     # foto.tif / foto.tiff collide in mode 8 as well.
+    # Before it, for every mode, flag and dry run alike (#1111): a TIFF that is
+    # a reduced copy of the very JXL it would be written over.
+    all_items, _reduced_failures, _reduced_refused = _refuse_decodes_over_master(
+        all_items, failed_files)
     all_items, provenance_blocked, provenance_failures, provenance_to_stamp = _guard_existing_outputs(args, all_items, _restamped, failed_files)
     # Round 126 fix pass (B2): an up-to-date master that carries
     # jxlphoto-leftout stays on the list (a finding only its encode saw, the
@@ -10096,12 +10347,13 @@ def main():
             # simulation still returns 0, so a scripted dry-run-then-run flow
             # keeps working.
             # An unreadable TIFF is an error too (#13), still exit 0 here.
-            errors=(analyze_errors + len(provenance_failures) + len(_restamp_failures)
-                    + len(unreadable_files)),
+            errors=(analyze_errors + len(_reduced_failures) + len(provenance_failures)
+                    + len(_restamp_failures) + len(unreadable_files)),
             log_file=log_file,
             extras={
                 "Thumbnails excluded": _thumbnails_dropped["pages"],
                 "Multipage pages ignored": _multipage_ignored["pages"],
+                _common.SUMMARY_REFUSED_COPY: _reduced_refused,
                 "Records restamped (moved folder)": len(_restamped),
             },
             failures=failed_files,
@@ -10203,8 +10455,8 @@ def main():
     ok = skipped = overwritten = synced = aborted = 0
     # TIFFs that could not be analyzed at planning time, and (#13) the ones
     # with no readable page: an error of the run, exit 1.
-    err = (analyze_errors + len(provenance_failures) + len(_restamp_failures)
-           + len(unreadable_files))
+    err = (analyze_errors + len(_reduced_failures) + len(provenance_failures)
+           + len(_restamp_failures) + len(unreadable_files))
     _reset_abort()  # a fresh run must not inherit a previous one's latch
     _source_identity.clear()
 
@@ -10391,6 +10643,7 @@ def main():
             _common.SUMMARY_DELETED_ARCHIVED: _delete_stats["deleted_archived"],
             _common.SUMMARY_KEPT: _delete_stats["kept"],
             _common.SUMMARY_REFUSED: len(provenance_blocked),
+            _common.SUMMARY_REFUSED_COPY: _reduced_refused,
             "Records restamped (moved folder)": len(_restamped),
         },
         failures=failed_files,
