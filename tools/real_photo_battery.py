@@ -420,14 +420,22 @@ def cp(src, dst):
     return dst
 
 
+def same_time(own, dst):
+    """`dst` names own's capture time from now on: since round 130 two files
+    with different times are two photos, refused before every older rule. The
+    checks of those rules need two photos that only they tell apart. (Not with
+    -tagsfromfile: ExifTool expands the % of the scratch folder in its name.)"""
+    for tag in ("DateTimeOriginal", "SubSecTimeOriginal"):
+        value = exif(["-s3", f"-ExifIFD:{tag}", own]).strip()
+        exif(["-q", "-overwrite_original", f"-ExifIFD:{tag}={value}", dst])
+    return Path(dst)
+
+
 def cp_again(other, own, dst):
     """The photo `own` exported again with other pixels, as the tests stand it
-    in: the picture of `other` with own's capture time (since round 130 two
-    different times are two photos, and the second is refused)."""
+    in: the picture of `other` with own's capture time."""
     cp(other, dst)
-    exif(["-q", "-overwrite_original", "-tagsfromfile", own, "-ExifIFD:DateTimeOriginal",
-          "-ExifIFD:SubSecTimeOriginal", dst])
-    return Path(dst)
+    return same_time(own, dst)
 
 
 def raw_rgb16_bytes(png):
@@ -553,7 +561,7 @@ def encoder_checks(A1, A2, A3, pool_jxl):
           rc == 0 and not (e / "big.tif").exists() and (e / "big.jxl").exists(), f"rc={rc}")
 
     e = B / "e_foreign"
-    cp(A2, e / "photo.tif")
+    cp_again(A2, A3, e / "photo.tif")
     cp(pool_jxl / A3.with_suffix(".jxl").name, e / "photo.jxl")
     touch(e / "photo.tif", -3600)
     touch(e / "photo.jxl", 0)
@@ -642,6 +650,7 @@ def decoder_checks(A1, pool_jxl):
                  if p.name != A1.with_suffix(".jxl").name)
     cp(other, f / "p.jxl")                                               # another photo
     cp(a / "converted_tiff" / "p.tif", f / "converted_tiff" / "p.tif")    # a's decode
+    same_time(other, f / "converted_tiff" / "p.tif")
     touch(f / "p.jxl", -3600)
     touch(f / "converted_tiff" / "p.tif", 0)
     rc, out = run("dec_foreign", [DEC, f, "--mode", "1", "--sync", "--delete-source",
@@ -846,6 +855,7 @@ def recompressor_foreign_check(A1, A3, pool_jxl):
         check("overwriting an output of ANOTHER origin is refused", False, "no output")
         return
     cp(pool_jxl / A3.with_suffix(".jxl").name, outs[0])
+    same_time(pool_jxl / A1.with_suffix(".jxl").name, outs[0])
     touch(outs[0], -7200)
     touch(r / "p.jxl", 0)
     _before = md5(outs[0])
@@ -934,6 +944,7 @@ def overwrite_guard_checks(A1, A2):
     # saved under its name: the JXL is its only copy. Newer, then older.
     g = B / "og3"
     cp(A1, g / "a.tif")
+    FAST8 = ["--mode", "8", "--distance", "0.1", "--effort", "3", "--no-preflight"]
     rc, _ = run("og3_archive", [ENC, g] + FAST8 + ["--delete-source", "--delete-confirm-off"])
     ok = rc == 0 and not (g / "a.tif").exists()
     kept, seen = md5(g / "a.jxl"), []
