@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from _r129_helpers import (ENC, LSI1, SCRIPTS, Round, env, exif_box, jxl_note, load,
+from _r129_helpers import (ENC, HOSTILE, LSI1, SCRIPTS, Round, env, exif_box, jxl_note, load,
                            needs_tools, notes_of, page, relation, tag, tiff)
 
 LEFT = "jxlphoto-leftout:metadata:a-camera-maker-note"
@@ -19,7 +19,11 @@ LEFT = "jxlphoto-leftout:metadata:a-camera-maker-note"
 
 def boxes(path):
     """[(type, whole box)] of a JXL."""
-    b, i, out = path.read_bytes(), 0, []
+    return boxes_in(path.read_bytes())
+
+
+def boxes_in(b):
+    i, out = 0, []
     while i < len(b):
         size = struct.unpack(">I", b[i:i + 4])[0]
         if size == 1:
@@ -216,6 +220,52 @@ def test_a_restamp_with_a_brob_exif_a_tag_box_and_a_thumbnail(tmp_path):
 
 
 @needs_tools
+@pytest.mark.parametrize("kind", ["none", "lsi1"])
+def test_an_exif_a_restamp_changed_is_never_put_in_place(tmp_path, monkeypatch, kind):
+    """Both ways of the restamp compare the Exif box: also where ExifTool edits
+    the file with the EXIF in it (a master without a maker note)."""
+    p = page("Canon", exif=True) if kind == "none" else page("Canon", "lsi1")
+    r = Round(tmp_path, {"a": tiff([p])})
+    assert r.archive(delete=False) == 0
+    enc, (j,) = load("jxl_tiff_encoder"), r.jxls("a")
+    before, com = j.read_bytes(), enc._common
+    real = com._ordered_box_parts
+
+    def damaged(boxes):
+        out = []
+        for typ, header, payload in real(boxes):
+            q = bytes(payload)
+            out.append((typ, header, q[:-1] + bytes([q[-1] ^ 1]) if typ == b"Exif" else q))
+        return out
+    monkeypatch.setattr(com, "_ordered_box_parts", damaged)
+    old = [t for t in relation(j) if t.startswith("jxlphoto-src:")][0]
+    args = [f"-XMP-dc:Relation-={old}", "-XMP-dc:Relation+=jxlphoto-src:new"]
+    assert enc._rewrite_master_relation(j, args, "new") == "the EXIF did not come back as it was"
+    assert j.read_bytes() == before and [x.name for x in j.parent.iterdir()] == [j.name]
+    monkeypatch.undo()
+    assert enc._rewrite_master_relation(j, args, "new") is None
+    assert exif_box(j) == [b[8:] for t, b in boxes_in(before) if t == b"Exif"]
+
+
+@needs_tools
+def test_a_restamp_of_a_master_without_an_exif_box(tmp_path):
+    """Nothing before, nothing after: equal. A bare codestream holds none."""
+    r = Round(tmp_path, {"a": tiff([page("Canon", exif=True)])})
+    assert r.archive(delete=False) == 0
+    enc, (j,) = load("jxl_tiff_encoder"), r.jxls("a")
+    com = enc._common
+    com._drop_exif_boxes(j)
+    old = [t for t in relation(j) if t.startswith("jxlphoto-src:")][0]
+    assert enc._rewrite_master_relation(
+        j, [f"-XMP-dc:Relation-={old}", "-XMP-dc:Relation+=jxlphoto-src:new"], "new") is None
+    assert not exif_box(j) and "jxlphoto-src:new" in relation(j)
+    assert com._exif_boxes_of(j) == []
+    bare = tmp_path / "bare.jxl"
+    bare.write_bytes(b"\xff\x0a" + b"x" * 50)
+    assert com._exif_boxes_of(bare) == []
+
+
+@needs_tools
 @pytest.mark.parametrize("how", ["raises", "other_bytes"])
 def test_a_put_back_that_fails_leaves_the_master(tmp_path, monkeypatch, how):
     r = Round(tmp_path, {"a": tiff([page("Canon", "lsi1")])})
@@ -348,6 +398,22 @@ def test_a_decode_killed_at_the_note(tmp_path, where):
     _killed(tmp_path, "jxl_tiff_decoder", where, r.jxl, r.back, "--workers", "1")
     assert not t.exists()
     assert r.decode() == 0, r.dec_out[-3000:]
+    assert not r.differences("scan")
+
+
+@needs_tools
+def test_a_decode_killed_between_exiftool_and_the_note_with_staging(tmp_path):
+    """The one moment a TIFF looks finished and is not: ExifTool wrote the
+    marks, the note is not in yet. In staging or beside its place, no file
+    without the note may carry the final name."""
+    r = Round(tmp_path, {"scan": tiff([page("Canon", "lsi1"), page()])})
+    assert r.archive() == 0
+    stage = tmp_path / "staging [1]"
+    args = (r.jxl, tmp_path / HOSTILE / "back", "--workers", "1", "--staging", stage)
+    _killed(tmp_path, "jxl_tiff_decoder", "before_the_note", *args)
+    left = [p.name for p in tmp_path.rglob("*.tif") if p.parent not in (r.src, r.keep)]
+    assert all(n != "scan.tif" for n in left), left
+    assert r.decode("--staging", stage) == 0, r.dec_out[-3000:]
     assert not r.differences("scan")
 
 

@@ -13111,6 +13111,30 @@ def _drop_exif_boxes(path) -> list:
     return dropped
 
 
+def _exif_boxes_of(path) -> list:
+    """[(type, payload)] of every Exif box (plain, or a brob holding one) of a
+    JXL, as stored; [] for none and for a bare codestream (round 129, #1122:
+    a restamp compares them before and after). RuntimeError when the boxes
+    cannot be walked to the end of the file."""
+    with open(path, "rb") as f:
+        end = f.seek(0, 2)
+        f.seek(0)
+        if f.read(2) == b"\xff\x0a":
+            return []
+        boxes = _jxl_boxes(f, end)
+        if not boxes or boxes[-1][1] + boxes[-1][3] != end:
+            raise RuntimeError("the JXL's boxes could not be read to the end of the file")
+        out = []
+        for typ, pos, hdr, size in boxes:
+            if typ not in (b"Exif", b"brob"):
+                continue
+            f.seek(pos + hdr)
+            payload = f.read(size - hdr)
+            if typ == b"Exif" or payload[:4] == b"Exif":
+                out.append((typ, payload))
+        return out
+
+
 def _put_boxes_back(path, taken) -> None:
     """Round 129 (#1122): the boxes _drop_exif_boxes took out, byte for byte,
     back in `path`, every box in the order every output gets

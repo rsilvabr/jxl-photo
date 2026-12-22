@@ -3324,10 +3324,10 @@ def _exif_block_plan(tiff_path, page_idx, tmp_dir):
     A note that is plain bytes (_common._maker_note_plain: SilverFast's, a
     text one) takes no such copy (round 129, #1118): it is in the block from
     the start, silently. ExifTool chooses how to read a note by the Make
-    before it looks at the note: under Canon, Nikon, Minolta, Sony or
-    Hasselblad it took SilverFast's for a camera's directory ("Bad format
-    (15) for MakerNotes entry 0"), and one past _RAW_MN_PLACE_MAX was left
-    out."""
+    before it looks at the note: under Canon, Nikon, Minolta, Sony,
+    Hasselblad, Sigma, Asahi and others (its list, it changes with its
+    version) it took SilverFast's for a camera's directory ("Bad format (15)
+    for MakerNotes entry 0"), and one past _RAW_MN_PLACE_MAX was left out."""
     name = Path(tiff_path).name
     try:
         blob, left_out, info = _exif_blob_from_tiff_page(tiff_path, page_idx)
@@ -5132,7 +5132,8 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
     A temp copy beside it gets the edit, the box reorder (exiftool appends its
     boxes after the codestream — IrfanView would lose the EXIF) and the
     integrity check; an EXIF with a maker note is out of it during the edit
-    and back after it, byte for byte (#1122); the jxlphoto-src read back must be `expect_src`. Then the
+    and back after it (#1122), and every master's Exif box must be the same
+    bytes before and after; the jxlphoto-src read back must be `expect_src`. Then the
     master's own mtime is restored on the temp and it replaces the master with
     an atomic same-folder os.replace. Keeping the mtime matters: derivative
     runs (--sync) re-derive every master that looks newer."""
@@ -5167,11 +5168,11 @@ def _rewrite_master_relation(jxl_path: Path, arg_lines: list, expect_src: str):
             return f"exiftool: {_stderr_tail(r.stderr)}"
         if _exif:
             _common._put_boxes_back(tmp, _exif)
-            if (_common._exif_blob_of(_G, str(tmp), "jxl")
-                    != _common._exif_blob_of(_G, str(jxl_path), "jxl")):
-                return "the EXIF did not come back as it was"
         else:
             reorder_jxl_boxes(tmp)
+        # Whichever way it went, the Exif box is the master's, byte for byte.
+        if _common._exif_boxes_of(tmp) != _common._exif_boxes_of(jxl_path):
+            return "the EXIF did not come back as it was"
         if not _verify_jxl_integrity(tmp):
             return "the rewritten file failed the JXL integrity check"
         got = (_read_source_markers_batch([tmp]).get(str(tmp)) or {}).get("src")
