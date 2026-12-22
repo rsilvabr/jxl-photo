@@ -224,6 +224,41 @@ def test_c2_with_delete_skipped(tmp_path):
 
 
 @needs_tools
+def test_c3_another_scan_at_the_path_of_a_deleted_one(tmp_path):
+    """No time on either side. A run that deletes looks at the pictures: the
+    JXL can be the only copy. Without a delete as before."""
+    f = Folder(tmp_path, args=DELETE)
+    before = f.jxl.read_bytes()
+    write_tiff(f.tif, 2, date=60)
+    assert f.sync(*DELETE) == 1 and f.refused() and f.jxl.read_bytes() == before
+    assert "neither names a capture time, and their pictures show another scene" in f.out
+    assert f.sync() == 0 and holds(f.jxl) == 2, f.out[-3000:]
+
+
+@needs_tools
+@pytest.mark.parametrize("edit", ["none", "a_new_export", "black_and_white", "half_the_size",
+                                  "scanned_again"])
+def test_c3_the_same_scan_again(tmp_path, edit):
+    """A new version of the same scan goes through and its TIFF is deleted."""
+    f = Folder(tmp_path)
+    again = {"none": lambda a: a, "scanned_again": lambda a: np.clip(np.roll(
+        a, 1, 1) * 1.05 + np.random.default_rng(9).normal(0, .004, a.shape), 0, 1)}
+    write_tiff(f.tif, {**HONEST, **again}[edit](scene(1)), date=60, compression="zlib")
+    assert f.sync(*DELETE) == 0, f.out[-3000:]
+    assert "OVERWRITE" in f.out and not f.tif.exists()
+
+
+@needs_tools
+def test_c3_a_scan_cropped_since(tmp_path):
+    """Refused in a run that deletes (the way out: move the old JXL away)."""
+    f = Folder(tmp_path)
+    write_tiff(f.tif, scene(1)[40:, 30:], date=60)
+    assert f.sync(*DELETE) == 1 and f.refused() and "this one cropped" in f.out
+    f.jxl.rename(f.dir / "old.jxl")
+    assert f.sync(*DELETE) == 0 and not f.tif.exists()
+
+
+@needs_tools
 def test_c4_a_scan_without_a_time_is_open(tmp_path):
     """Nothing in the file tells the two scans apart: as before (documented),
     and the TIFF is still there, also for --delete-skipped."""

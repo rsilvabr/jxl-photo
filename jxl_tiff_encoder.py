@@ -9848,7 +9848,7 @@ def _refuse_another_photo(all_items, restamped, workers):
         _G, cases, lambda c: _common._picture_moments(c.src), says,
         scene=lambda c: _common._other_scene_why(
             lambda: my_pixels(c), lambda: _common._jxl_picture(_G, c.out)),
-        twin=twin, restamped=restamped, workers=workers)
+        twin=twin, restamped=restamped, workers=workers, deleting=DELETE_SOURCE)
     if elsewhere:
         logger.info(f"{elsewhere} TIFF(s) have an up-to-date JXL that records another folder: "
                     f"a renamed or moved folder, or another photo of the same name. "

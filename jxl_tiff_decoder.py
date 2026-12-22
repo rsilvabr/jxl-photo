@@ -3528,7 +3528,7 @@ def _refuse_another_photo(tasks, workers):
             return _page_array_strict(tif, 0)
 
     other, _n = _common._find_other_photos(
-        _G, cases, moments, its, workers=workers,
+        _G, cases, moments, its, workers=workers, deleting=DELETE_SOURCE,
         scene=lambda c: _common._other_scene_why(
             lambda: _common._jxl_picture(_G, c.data[0][0]), lambda: its_pixels(c)))
     if other and OVERWRITE is not True:

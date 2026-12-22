@@ -5018,7 +5018,7 @@ _CLOCK_WORDS = "the time of one of the two was changed since"
 
 
 def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped=(),
-                       workers=1):
+                       workers=1, deleting=False):
     """Which existing outputs hold ANOTHER photo than the source the run
     pairs them with (round 130). Returns ({key: (output, why)}, how many
     sources have an up-to-date output that records another path).
@@ -5029,7 +5029,9 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
        one, nothing here can tell.
     2. Two different moments and the run would write over it: refused only
        when the pictures show another scene (`scene(case)` -> why or None);
-       a corrected clock is no other photo. No `scene`: not asked.
+       a corrected clock is no other photo. No `scene`: not asked. In a run
+       that deletes its sources (`deleting`) the same where neither of the two
+       names a time (scans): the output can be the only copy of the older one.
     3. A skip that is certainly made from another file (`twin(case, says)` ->
        why or None).
     Everything else stays as it was: what cannot be told is no verdict. A skip
@@ -5050,6 +5052,9 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
             elif scene is not None:
                 todo.append((c, when))
             continue
+        if deleting and scene is not None and not c.skip and not mine[c.key] and s.moment is None:
+            todo.append((c, "neither names a capture time"))
+            continue
         if not c.skip or c.out in restamped:
             continue
         why = twin(c, s) if twin is not None else None
@@ -5061,7 +5066,7 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
     todo = [(c, when) for c, when in todo if c.key not in other]
     if todo:
         g.logger.info(f"{len(todo)} file(s) name another capture time than the output they "
-                      f"would replace: comparing the pictures...")
+                      f"would replace{', or none' if deleting else ''}: comparing the pictures...")
         prog = g._batch_read_state("Same picture?", len(todo))
         with g.ThreadPoolExecutor(max(1, min(_SCENE_THREADS, workers, len(todo)))) as pool:
             futures = {pool.submit(scene, c): (c, when) for c, when in todo}
@@ -5071,7 +5076,9 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
                     why = fut.result()
                     if why:
                         other.setdefault(c.key, (c.out, f"{when}, and {why}: another photo of "
-                                                        f"the same name"))
+                                                        f"the same name, or this one cropped, "
+                                                        f"straightened or corrected for the lens "
+                                                        f"since"))
                     g._batch_read_tick(prog, done)
             except BaseException:       # a Ctrl+C in the planning stops at once
                 pool.shutdown(wait=False, cancel_futures=True)

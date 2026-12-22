@@ -93,8 +93,8 @@ def refused_photos(out):
     """The files a run refused because another photo holds their output's
     name: counted under that name, none of them an error or a failure."""
     s = summary(out)
-    names = sorted(e["file"] for e in s["not_perfect"] if "taken" in e["reason"]
-                   or "made from" in e["reason"] or "JPEG archive" in e["reason"])
+    names = sorted(e["file"] for e in s["not_perfect"] if any(
+        w in e["reason"] for w in ("it was taken", "capture time", "made from", "JPEG archive")))
     assert s["extras"].get(OTHER_PHOTO, 0) == len(names), s
     assert not s["failures"] and s["errors"] == 0, s
     return names

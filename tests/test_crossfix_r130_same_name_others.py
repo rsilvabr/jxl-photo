@@ -137,6 +137,18 @@ def test_a_jpeg_s_own_archive_is_its_jxl_for_a_converting_run(tmp_path):
     assert p.again(how=CONVERT) == 0 and p.up_to_date(), p.out[-3000:]
 
 
+@needs_tools
+@pytest.mark.parametrize("kind", ["jpg", "png"])
+def test_c3_a_scan_without_a_time(tmp_path, kind):
+    """In a run that deletes the pictures decide; without one as before."""
+    p = Pic(tmp_path, kind, args=DELETE)
+    WRITE[kind](p.src, 2, date=60)
+    assert p.again(*DELETE) == 1 and p.refused() and "neither names a capture time" in p.out
+    assert p.again() == 0 and holds(p.jxl) == 2
+    WRITE[kind](p.src, 2, date=120)
+    assert p.again(*DELETE) == 0 and not p.src.exists(), p.out[-3000:]
+
+
 # ------------------------------------------------ the lossless archive
 
 @needs_tools
@@ -267,6 +279,23 @@ def test_the_decoder(tmp_path, date):
             assert rc == 1 and "NOT DECODED: 1" in text, text[-3000:]
             assert refused_photos(text) == [str(d / "0001.jxl")]
             assert t.read_bytes() == before and (d / "0001.jxl").exists()
+
+
+@needs_tools
+def test_c3_the_decoder_and_the_recompressor(tmp_path):
+    """Two masters without a time, one after the other at one path."""
+    d, small = _masters(tmp_path, taken=None), tmp_path / HOSTILE / "small"
+    dec = (d, "--mode", "8", "--sync", "--no-preview")
+    rec = (d, small, "--mode", "2", "--sync", "--distance", "1", "--effort", "1",
+           "--no-preflight")
+    assert run(tmp_path, RECOMP, *rec)[0] == 0 and run(tmp_path, DEC, *dec, *DELETE)[0] == 0
+    assert not (d / "0001.jxl").exists()
+    _masters(tmp_path, 2, None, 60)
+    for script, args, out in ((DEC, dec, d / "0001.tif"), (RECOMP, rec, small / "0001.jxl")):
+        rc, text = dry_then_real(tmp_path, script, *args, *DELETE)
+        assert rc == 1 and refused_photos(text) == [str(d / "0001.jxl")], text[-3000:]
+        assert holds(out) == 1 and (d / "0001.jxl").exists()
+        assert dry_then_real(tmp_path, script, *args)[0] == 0 and holds(out) == 2
 
 
 @needs_tools

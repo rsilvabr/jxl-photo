@@ -5522,7 +5522,7 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
 
     other, elsewhere = _common._find_other_photos(
         _G, encode, lambda c: _common._picture_moments(c.src),
-        lambda c: _common._jxl_says(c.out), twin=twin, workers=workers,
+        lambda c: _common._jxl_says(c.out), twin=twin, workers=workers, deleting=DELETE_SOURCE,
         scene=None if lossless else lambda c: _common._other_scene_why(
             lambda: my_pixels(c), lambda: _common._jxl_picture(_G, c.out)))
     if elsewhere:
