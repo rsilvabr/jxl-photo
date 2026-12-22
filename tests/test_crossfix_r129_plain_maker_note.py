@@ -456,12 +456,12 @@ def test_a_canon_note_under_canon_as_before(tmp_path):
 @pytest.mark.parametrize("kind", ["blob", "damaged"])
 def test_a_note_nobody_can_read_as_before(tmp_path, make, kind):
     """Another program's binary note, a damaged directory: at its own offset
-    (one warning) and a decode that asks for the flag, or left out and the
-    TIFF kept."""
+    (one warning) and a decode that asks for the flag, or left out. The TIFF is
+    kept either way (round 130, #1134; until then only where it is left out)."""
     r = Round(tmp_path, {"low": tiff([page(make, kind)]),
                          "high": tiff([page(make, kind)], high=True)})
     r.archive()
-    assert [p.stem for p in r.src.glob("*.tif")] == ["high"]
+    assert sorted(p.stem for p in r.src.glob("*.tif")) == ["high", "low"]
     assert "Maker note as stored | low" in r.out and "Not carried | high" in r.out, r.out
     low = r.jxls("low")[0]
     assert jxl_note(low, tmp_path) == [n for n in notes_of(r.keep / "low.tif")][0]

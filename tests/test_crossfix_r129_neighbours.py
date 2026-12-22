@@ -137,7 +137,7 @@ def test_a_note_left_out_is_marked_once_in_its_jxl(tmp_path, make):
 @needs_tools
 def test_no_mark_without_a_loss(tmp_path):
     r = Round(tmp_path, {"plain": tiff([page("Canon", "lsi1")], high=True),
-                         "low": tiff([page("Canon", "blob")])})
+                         "low": tiff([page("Canon", "cut")])})
     assert r.archive() == 0
     for j in r.jxl.rglob("*.jxl"):
         assert not [t for t in relation(j) if "leftout" in t], j.name
@@ -179,9 +179,11 @@ def test_a_restamp_leaves_the_exif_as_it_is(tmp_path):
         assert len(src) == 1 and src[0] not in rel
         assert sorted(t for t in now if t != src[0]) == sorted(
             t for t in rel if not t.startswith("jxlphoto-src:")), n
-    # The run after it knows them all.
+    # The run after it knows them all; the two whose note ExifTool cannot read
+    # keep their TIFF (round 130, #1134).
     assert r.archive("--sync", "--delete-skipped") == 0, r.out[-3000:]
-    assert not list(r.src.glob("*.tif")), r.out[-3000:]
+    assert sorted(p.stem for p in r.src.glob("*.tif")) == ["blob_canon", "damaged_canon"], \
+        r.out[-3000:]
 
 
 @needs_tools

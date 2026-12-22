@@ -3398,7 +3398,11 @@ def _write_exif_block(plan, target, name):
     inside it, and said at WARNING. One that cannot sit there (the block would
     grow past _RAW_MN_PLACE_MAX) and holds offsets that depend on its place is
     left out: the JXL has no maker note, and the TIFF is held
-    (_record_unarchived) -- never a maker note whose offsets point outside it."""
+    (_record_unarchived) -- never a maker note whose offsets point outside it.
+    Round 130 (#1134): the TIFF is held too when ExifTool could not copy page
+    0's note or warned about it: the JXL has it as stored, but a TIFF comes
+    back from it with --exiftool-ignore-minor only, or not at all. The JXL says
+    so (jxlphoto-leftout, photo-backup's JP-25)."""
     if not plan or plan["blob"] is None:
         return
     _exif_block_software(plan)
@@ -3410,6 +3414,7 @@ def _write_exif_block(plan, target, name):
     _run_exiftool_writes([block(plan["blob"])], EXIFTOOL_TIMEOUT)
     if not plan["mn"]:
         return
+    unreadable = False
     try:
         source = _maker_note_source(plan)
     except OSError as e:
@@ -3422,6 +3427,8 @@ def _write_exif_block(plan, target, name):
                               *[a for a in cmd if os.sep in a or "/" in a])
         said = [re.sub(r"\s*-\s*$", "", ln.strip()) for ln in text.splitlines()
                 if "maker note" in ln.lower() or "makernote" in ln.lower()]
+        # What ExifTool only lays out anew ("its copy differs", below) decodes.
+        unreadable = r.returncode != 0 or bool(said)
         if r.returncode == 0 and not said:
             # Read back: the copy must be the TIFF's maker note, its bytes the
             # same or only its offsets moved with it.
@@ -3432,6 +3439,13 @@ def _write_exif_block(plan, target, name):
             return
         why = (f"ExifTool: {_stderr_tail(said[0])}" if said else
                f"ExifTool could not copy it ({_stderr_tail(r.stderr or r.stdout) or 'exit ' + str(r.returncode)})")
+    if unreadable and plan["page"] == 0 and plan["raw_placement"] != "dropped":
+        _record_unarchived(plan["src"], _UNREADABLE_NOTE,
+                           items=[("metadata", _UNREADABLE_NOTE, "maker-note-unreadable")],
+                           lost=_UNREADABLE_NOTE_LOST)
+        # The mark goes in while the EXIF holds no note ExifTool stops at.
+        _run_exiftool_writes([block(plan["blob"]), _leftout_mark_write(plan["src"], target)],
+                             EXIFTOOL_TIMEOUT)
     _run_exiftool_writes([block(plan["raw_blob"])], EXIFTOOL_TIMEOUT)
     if plan["raw_placement"] == "dropped":
         _record_unarchived(plan["src"], f"a camera maker note that could not be written with "
@@ -3440,19 +3454,24 @@ def _write_exif_block(plan, target, name):
         # Round 129 (#1121): this is known only now, after the page's marks
         # went in: the jxlphoto-leftout mark (photo-backup's JP-25) follows --
         # the EXIF holds no maker note any more, so ExifTool writes -- and the
-        # block goes last again. "-=" first: a mark that is there already (an
-        # earlier page found it) stays one.
-        toks = _leftout_tokens_for(plan["src"])
-        _run_exiftool_writes([
-            (["-overwrite_original"] + [f"-XMP-dc:Relation{op}{t}" for t in toks
-                                        for op in ("-=", "+=")] + [str(target)],
-             "exiftool left-out mark write failed: ", 200),
-            block(plan["raw_blob"])], EXIFTOOL_TIMEOUT)
+        # block goes last again.
+        _run_exiftool_writes([_leftout_mark_write(plan["src"], target),
+                              block(plan["raw_blob"])], EXIFTOOL_TIMEOUT)
         return
     where = ("at its own offset, as in the TIFF" if plan["raw_placement"] == "original"
              else "it holds no offset that depends on its place")
     logger.warning(f"  >Maker note as stored | {name} | the camera's maker note is "
                    f"carried byte for byte, {where} ({why})")
+
+
+def _leftout_mark_write(tiff_path, target):
+    """The ExifTool write of the TIFF's jxlphoto-leftout marks into `target`.
+    "-=" first: a mark that is there already (an earlier page found it) stays
+    one."""
+    return (["-overwrite_original"] + [f"-XMP-dc:Relation{op}{t}"
+                                       for t in _leftout_tokens_for(tiff_path)
+                                       for op in ("-=", "+=")] + [str(target)],
+            "exiftool left-out mark write failed: ", 200)
 
 
 def _exif_block_software(plan):
@@ -4356,7 +4375,8 @@ def _note_unarchivable_content(tif, tiff_path) -> None:
                        items=[(kinds[w][0], w, kinds[w][1]) for w, _k in found])
 
 
-def _record_unarchived(tiff_path, what, keys=(), items=None) -> None:
+def _record_unarchived(tiff_path, what, keys=(), items=None,
+                       lost="which its JXL does not keep as it is") -> None:
     """Hold a TIFF whose JXL does not keep `what` as it is: said once per
     file (WARNING), and no delete gate removes the TIFF. `keys`: the
     (group, key) pairs of the metadata check that `what` names ("*" = the
@@ -4364,7 +4384,8 @@ def _record_unarchived(tiff_path, what, keys=(), items=None) -> None:
     calling them unexpected (_unarchived_content_keys). `items` (round 126):
     [(kind, what, slug)] of each finding, kind "picture" or "metadata" (the
     list's class B or A, and the jxlphoto-leftout mark its JXL carries) or
-    "unsupported" (on the list only); None = one metadata finding, `what`."""
+    "unsupported" (on the list only); None = one metadata finding, `what`.
+    `lost`: the words for what becomes of it."""
     name = Path(tiff_path).name
     for kind, item, slug in (items if items is not None else [("metadata", what, what)]):
         _note_leftout(tiff_path, kind, item, slug)
@@ -4381,15 +4402,15 @@ def _record_unarchived(tiff_path, what, keys=(), items=None) -> None:
                                                else [("metadata", what, what)])):
         # Round M2 (m4 of the M1 check): a run that moves this photo's
         # original says so; its WARNING, if the source stays, is the send's.
-        logger.info(f"  >Not carried | {name} | this TIFF holds {what}, which its JXL does "
-                    f"not keep as it is: no gate deletes it; --move-originals moves its "
+        logger.info(f"  >Not carried | {name} | this TIFF holds {what}, {lost}: "
+                    f"no gate deletes it; --move-originals moves its "
                     f"original into the JXL's folder at the end of the run, once checked")
     elif DELETE_SOURCE:
-        logger.warning(f"  >Not carried | {name} | this TIFF holds {what}, which its JXL "
-                       f"does not keep as it is: the source will NOT be deleted")
+        logger.warning(f"  >Not carried | {name} | this TIFF holds {what}, {lost}: "
+                       f"the source will NOT be deleted")
     else:
-        logger.warning(f"  >Not carried | {name} | this TIFF holds {what}, which its JXL "
-                       f"does not keep as it is (a delete would keep this TIFF)")
+        logger.warning(f"  >Not carried | {name} | this TIFF holds {what}, {lost} "
+                       f"(a delete would keep this TIFF)")
 
 
 def _note_leftout(tiff_path, kind, what, slug=None) -> None:
@@ -4510,6 +4531,13 @@ def _dry_run_encoder_list(all_items) -> None:
             logger.debug(f"  dry run list: {Path(t).name} page {page_idx}: {e}")
 
 
+# Round 130 (#1134): what _write_exif_block says of a TIFF whose maker note
+# ExifTool cannot read, and the mark its JXL carries.
+_UNREADABLE_NOTE = "a camera maker note ExifTool cannot read"
+_UNREADABLE_NOTE_LOST = "which its JXL holds as stored but a decode may not give back"
+_UNREADABLE_NOTE_MARK = _common._leftout_token("metadata", "maker-note-unreadable")
+
+
 def _note_skipped_leftout(all_items, said=None) -> None:
     """Round 126 fix pass (B2 of the round's check): for every output this
     run will skip as up to date (_would_skip, the same answer convert_one
@@ -4557,6 +4585,12 @@ def _note_skipped_leftout(all_items, said=None) -> None:
                               for d in ("IFD0", "ExifIFD", "GPS", "Interop")]
                         + [("MakerNotes", "*") for c in tags if c == "37500"],
                         items=[])
+                if tok == _UNREADABLE_NOTE_MARK:
+                    # Round 130 (#1134): nothing else holds this TIFF in a run
+                    # that skips its master: the note is there, byte for byte.
+                    _record_unarchived(t, f"{_UNREADABLE_NOTE} (its existing JXL "
+                                          f"{Path(j).name} carries the mark)", items=[],
+                                       lost=_UNREADABLE_NOTE_LOST)
                 _note_not_perfect(t, cls, _why, output=j, action="up to date; source kept")
 
 
