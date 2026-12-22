@@ -182,11 +182,14 @@
   a record that names the same path with another KIND of ending, or a jbrd
   box, is a twin's (never .tif/.tiff, .jpg/.jpeg or a change of case). No
   witness (blank, compressed, unreadable) is no verdict. `deleting=True` also
-  compares the pictures where neither names a time (#1130). Refused ones are
+  compares the pictures where neither names a time (#1130): only a certain
+  answer refuses there (not two frames that hold no scene, `_holds_a_scene`,
+  nor an output nobody can decode), and only an output whose record names this
+  source or none is asked, the guard refuses the others. Refused ones are
   `SUMMARY_OTHER_PHOTO` + the `not_perfect` list (NP_SAFETY: never sent), not
   errors nor `failures`, and exit 1. A copy follows its master: no `scene`.
-  Records that name another folder are only counted, never compared (the
-  owner's coordinator, 2026-12-23: a moved library must stay quiet and fast)
+  Records that name another folder are only counted, never compared (decided
+  2026-12-23: a moved library must stay quiet and fast)
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts
   `--exclude-folders` (same semantics as the encoder's). Smart sync never
   overwrites a TIFF that lacks its own `jxlphoto-src` marker (an original

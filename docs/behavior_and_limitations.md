@@ -136,7 +136,7 @@ A name and a date say nothing about the photo: scanner rolls that start again at
 
 A refused file and the output both stay, whatever `--overwrite` or `--no-overwrite-guard` say; the others go on, and the run ends with exit code 1, so at every run until one of the two files is moved or renamed ([what to do](troubleshooting.md#a-file-was-refused)).
 
-**What cannot be told** stays as it was: two photos with the same capture time or without one (a scan saved under the path of an older one, two recipes of one shot in one folder) are "up to date" when the second is older than the JXL. Its original is still there, but it has no JXL: give each roll its own folder and each recipe its own name. The comparison of pictures does not tell two pages of text or two test charts apart, nor scans whose frame or film holder fills the edges.
+**What cannot be told** stays as it was: two photos with the same capture time or without one (a scan saved under the path of an older one, two recipes of one shot in one folder) are "up to date" when the second is older than the JXL. Its original is still there, but it has no JXL: give each roll its own folder and each recipe its own name. The comparison of pictures does not tell two pages of text or two test charts apart, nor scans whose frame or film holder fills the edges, nor empty frames.
 
 ### Renamed folders and the overwrite guard
 
