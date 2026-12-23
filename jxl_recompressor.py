@@ -2630,7 +2630,7 @@ def _refuse_another_photo(items, workers):
             lambda: _common._jxl_picture(_G, c.src), lambda: _common._jxl_picture(_G, c.out)))
     other = _common._say_other_photos(
         _G, other, "NOT CONVERTED: {n} JXL(s) whose output name is taken by another photo. "
-        "Nothing was written over and nothing was deleted.",
+        "Both files of each stay as they are.",
         "Give one of the two another name, or move the output to another folder.",
         "The same photo: a copy follows its master. Run this folder once with --overwrite in "
         "place of --sync, and it is made again with the master's time.")

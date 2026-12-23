@@ -5,7 +5,7 @@ is asked as everywhere."""
 import pytest
 
 from _r130_helpers import (A, B, DELETE, FAST, HOSTILE, OLD, dry_then_real, holds, needs_tools,
-                           refused_photos, relation, run, set_date, summary, write_jpeg,
+                           refused_photos, relation, run, set_date, summary, tag, write_jpeg,
                            write_png, write_tiff)
 
 ENC, DEC, TRANS, RECOMP = ("jxl_tiff_encoder", "jxl_tiff_decoder", "jxl_jpeg_transcoder",
@@ -195,6 +195,33 @@ def test_the_same_photo_decoded_again(tmp_path):
     jxl(tmp_path, 2, B, 60)
     rc, out = dry_then_real(tmp_path, *go)
     assert rc == 0 and "comparing the pictures" not in out and holds(out_dir / "0001.png") == 2
+
+
+@needs_tools
+@pytest.mark.parametrize("fmt", [("--format", "jpeg"), ("--format", "png", "--bit-depth", "8")],
+                         ids=["jpeg", "png8"])
+@pytest.mark.parametrize("sync", ["--sync", "--overwrite"])
+def test_a_copy_that_never_lets_its_jxl_go(tmp_path, fmt, sync):
+    """Round 131 (the re-check of dev5, minor 4): --delete-source does nothing
+    in such a run, so the copy follows its master, whatever it shows. (The
+    other side, a 16-bit PNG, is test_a_png_that_is_the_only_copy.)"""
+    out_dir = tmp_path / HOSTILE / "copies"
+    d = jxl(tmp_path, 1, None, OLD)
+    go = (TRANS, d, out_dir, "--mode", "2", "--from-jxl", *fmt, sync)
+    assert run(tmp_path, *go)[0] == 0
+    copy, = out_dir.glob("0001.*")
+    jxl(tmp_path, 2, None, 60)
+    for more in (("--dry-run",), ()):
+        rc, out = run(tmp_path, *go, *DELETE, *more)
+        assert rc == 0 and "comparing the pictures" not in out and TAKEN not in out, out[-3000:]
+    assert holds(copy) == 2 and (d / "0001.jxl").exists()
+    # Two times and up to date: still another photo, or a clock.
+    jxl(tmp_path, 1, A, OLD)
+    tag(copy, "-ExifIFD:DateTimeOriginal=" + B)
+    if sync == "--sync":
+        rc, out = run(tmp_path, *go, *DELETE)
+        assert rc == 1 and "NOT CONVERTED: 1 JXL(s)" in out, out[-3000:]
+        assert "Both files of each stay as they are" in out
 
 
 @needs_tools

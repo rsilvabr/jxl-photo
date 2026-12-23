@@ -35,9 +35,25 @@ differently:
   goes back to writing over, and names each one
   ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
   Two everyday cases meet it:
-  - **a capture time corrected in files that keep their date** (film scans dated
-    again, say): one run with `--overwrite` for that folder, then `--sync` as
-    always. A time added to scans that had none is not refused;
+  - **a capture time corrected or added in files that keep their date**
+    (film-metadata-injector and `exiftool -P` keep it). A corrected time is
+    refused; one added to scans that had none is "up to date", exit 0, and
+    **their JXLs stay without the time**, as with every earlier version. Either
+    way run that folder once with `--overwrite` and your usual options, then
+    `--sync` as always:
+
+    ```powershell
+    py jxl_photo.py encode "D:\Scans\Roll 12" --mode 8 --overwrite
+    ```
+
+    **JPEG scans archived without loss** refuse that run ("the lossless archive
+    of a DIFFERENT JPEG"). Move their old JXLs away and archive them again:
+
+    ```powershell
+    mkdir "D:\Scans\Lab 3 - old JXLs"
+    Get-ChildItem "D:\Scans\Lab 3" -Filter *.jxl | Move-Item -Destination "D:\Scans\Lab 3 - old JXLs"
+    py jxl_photo.py transcode "D:\Scans\Lab 3" --mode 8 --force-transcode
+    ```
   - **a numbered series exported again under other numbers** (`Event_001...`, one
     photo added in front): move the old JXLs of that folder away first.
 - **The check of a lossy page looks at its worst part too**, up to distance 0.25:

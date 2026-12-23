@@ -229,6 +229,9 @@ its `xmpMM:History`. Without a choice in the setup every run is as in dev5.
 - The wizard's distances have a line for 0.01 when the masters' libjxl is 0.11.
 - **With libjxl 0.11 a smaller copy of a turned photo** is that file's error; it
   lay on its side (#1140).
+- What the re-check of dev5 found (#1142): `replace` names every page it writes
+  over; a decode to JPEG or to an 8-bit PNG is not asked; the pages say what to do
+  with scans dated by a program that keeps the file's date.
 - The Windows program is told of a new release when its own program is out;
   versions named `-beta1` are understood, and never offered.
 

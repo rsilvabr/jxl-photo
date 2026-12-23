@@ -5562,8 +5562,8 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
         logger.info(f"{elsewhere} file(s) have an up-to-date JXL that records another folder: a "
                     f"renamed or moved folder, or another photo of the same name")
     other = _common._say_other_photos(
-        _G, other, "NOT ARCHIVED: {n} file(s) whose JXL name is taken by another photo. Nothing "
-        "was written over and nothing was deleted.",
+        _G, other, "NOT ARCHIVED: {n} file(s) whose JXL name is taken by another photo. Both "
+        "files of each stay as they are.",
         "Give the file another name, or move that JXL to another folder.",
         "The same photo, its time changed in the JPEG or PNG: move that JXL to another folder "
         "and run again. Changed in the JXL: change it in the JPEG or PNG too."
@@ -5576,15 +5576,27 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
         m = _common._jxl_says(c.src).moment
         return [m] if m else []
 
-    copies, _n = _common._find_other_photos(
-        _G, decode, moment_of,
-        lambda c: _common._image_says(c.out)._replace(srcs=_src_ids_of(c.out)),
-        workers=workers, deleting=DELETE_SOURCE,
-        scene=None if lossless or not DELETE_SOURCE else lambda c: _common._other_scene_why(
-            lambda: _common._jxl_picture(_G, c.src), lambda: _image_pixels(c.out)))
+    def lets_the_jxl_go(c):
+        # What _lossy_decode_keep_reason asks of the copy when it is written:
+        # only a 16-bit PNG may replace its JXL. A JPEG or an 8-bit PNG
+        # follows its master, with --delete-source on the command line too.
+        return (DELETE_SOURCE and not lossless and c.out.suffix.lower() in PNG_EXTS
+                and _png_output_depth(c.src, LABEL_BITS or PNG_DEFAULT_BIT_DEPTH) == 16)
+
+    copies, groups = {}, {True: [], False: []}
+    for c in decode:
+        groups[lets_the_jxl_go(c)].append(c)
+    for going, group in groups.items():
+        copies.update(_common._find_other_photos(
+            _G, group, moment_of,
+            lambda c: _common._image_says(c.out)._replace(srcs=_src_ids_of(c.out)),
+            workers=workers, deleting=going,
+            scene=(lambda c: _common._other_scene_why(
+                lambda: _common._jxl_picture(_G, c.src), lambda: _image_pixels(c.out)))
+            if going else None)[0])
     copies = _common._say_other_photos(
-        _G, copies, "NOT CONVERTED: {n} JXL(s) whose JPEG or PNG is another photo's. Nothing was "
-        "written over and nothing was deleted.",
+        _G, copies, "NOT CONVERTED: {n} JXL(s) whose JPEG or PNG is another photo's. Both files "
+        "of each stay as they are.",
         "Give one of the two another name, or move that JPEG or PNG to another folder.",
         "The same photo: a copy follows its master. Run this folder once with --overwrite in "
         "place of --sync, and it is made again with the JXL's time.")

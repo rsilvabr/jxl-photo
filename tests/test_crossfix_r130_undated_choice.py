@@ -11,6 +11,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+import tifffile
 
 from _r130_helpers import (A, B, DELETE, FAST, HOSTILE, OLD, SCRIPTS, dry_then_real, env, holds,
                            load, needs_tools, pixels, refused_photos, run, scene, set_date,
@@ -270,8 +271,38 @@ def test_two_different_times_come_first():
         assert got["t"].out == at and not got["t"].undated
     got = _find(cases, {"t": [(A, None)]}, {}, {"p0": (None, True), "p1": ("x", False),
                                                "p2": other}, deleting=True)
-    assert got["t"].out == "p2" and got["t"].undated
+    assert got["t"].out == "p2" and got["t"].undated and got["t"].more == ()
+    # Every page that shows another scene is kept, whichever answers first.
+    got = _find(cases, {"t": [(A, None)]}, {}, {"p0": other, "p1": (None, True), "p2": other},
+                deleting=True)
+    assert (got["t"].out, got["t"].more, got["t"].undated) == ("p0", ("p2",), True)
     assert not _find(cases, {"t": [(A, None)]}, {}, dict.fromkeys(("p0", "p1", "p2"), other))
+
+
+@needs_tools
+def test_every_page_written_over_is_named(tmp_path):
+    """Round 131 (the re-check of dev5, minor 3): a scan of three pictures, its
+    first two another scene since. The log named one JXL for the TIFF."""
+    d = tmp_path / HOSTILE / "a"
+
+    def three(first, second, date):
+        d.mkdir(parents=True, exist_ok=True)
+        with tifffile.TiffWriter(str(d / "0001.tif")) as w:
+            for i in (first, second, 5):
+                w.write(pixels(scene(i)), photometric="rgb", software="VueScan", metadata=None)
+        set_date(d / "0001.tif", date)
+    go = (ENC, d, "--mode", "8", "--sync", "--distance", "0.1", *DELETE, *FAST)
+    three(1, 2, OLD)
+    rc, out = run(tmp_path, *go)
+    jxls = sorted(p.name for p in d.glob("*.jxl"))
+    assert rc == 0 and len(jxls) == 3 and not list(d.glob("*.tif")), out[-3000:]
+    three(3, 4, 60)
+    for more in (("--dry-run",), ()):
+        rc, out = run(tmp_path, *go, *REPLACE, *more)
+        assert rc == 0 and "2 existing output(s) that hold another scene" in out, out[-3000:]
+        assert sorted(written_over(out)) == [str(d / n) for n in jxls[:2]]
+        assert {v[0] for v in written_over(out).values()} == {str(d / "0001.tif")}
+    assert [holds(d / n, (1, 2, 3, 4, 5)) for n in jxls] == [3, 4, 5]
 
 
 # ------------------------------------------------ the setting

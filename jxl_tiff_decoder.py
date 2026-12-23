@@ -3547,8 +3547,8 @@ def _refuse_another_photo(tasks, workers):
         other = {k: o for k, o in other.items()
                  if any((marks.get(str(o.out)) or {}).get(m) for m in ("src", "srcsum"))}
     other = _common._say_other_photos(
-        _G, other, "NOT DECODED: {n} JXL(s) whose TIFF name is taken by another photo. Nothing "
-        "was written over and nothing was deleted.",
+        _G, other, "NOT DECODED: {n} JXL(s) whose TIFF name is taken by another photo. Both "
+        "files of each stay as they are.",
         "Give one of the two another name, or decode into another folder.",
         "The same photo, its time changed in the JXL: run this folder once with --overwrite in "
         "place of --sync. Changed in the TIFF: change it in the JXL too (--overwrite would put "

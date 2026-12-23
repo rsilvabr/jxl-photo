@@ -5062,7 +5062,9 @@ def _other_scene_why(read_mine, read_theirs):
 _OutputCase = collections.namedtuple("_OutputCase", "key src out skip data")
 # An output that holds another photo: `undated` = told by the pictures alone,
 # one of the two files names no capture time (UNDATED_OTHER_SCENE decides).
-_OtherPhoto = collections.namedtuple("_OtherPhoto", "out why undated")
+# `more`: the other outputs of the same source, all undated too (the pages of
+# a TIFF): "replace" writes over every one of them.
+_OtherPhoto = collections.namedtuple("_OtherPhoto", "out why undated more", defaults=((),))
 _SCENE_THREADS = 4
 _CLOCK_WORDS = "the time of one of the two was changed since"
 
@@ -5142,8 +5144,12 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
                     why, certain = fut.result()
                     # Pages of one TIFF: two different times come first, no
                     # choice of the user's writes over that one.
-                    if why and (certain or not undated) and (
-                            c.key not in other or other[c.key].undated and not undated):
+                    had = other.get(c.key)
+                    if why and certain and undated and had and had.undated:
+                        first, *more = sorted((had.out, *had.more, c.out), key=str)
+                        other[c.key] = had._replace(out=first, more=tuple(more))
+                    elif why and (certain or not undated) and (
+                            had is None or had.undated and not undated):
                         other[c.key] = _OtherPhoto(
                             c.out, f"{when}, and {why}: another photo of the same name, or this "
                                    f"one cropped, turned, corrected for the lens or scanned "
@@ -5170,12 +5176,14 @@ def _say_other_photos(g, other, head, advice, clock_advice) -> dict:
         gone = {k: o for k, o in other.items() if o.undated}
         other = {k: o for k, o in other.items() if not o.undated}
         if gone:
-            g.logger.warning(f"TO BE WRITTEN OVER (--undated-other-scene replace): {len(gone)} "
+            g.logger.warning(f"TO BE WRITTEN OVER (--undated-other-scene replace): "
+                             f"{sum(1 + len(o.more) for o in gone.values())} "
                              f"existing output(s) that hold another scene. One whose file is "
                              f"refused or fails below stays as it is.")
         for key in sorted(gone):
-            g.logger.warning(f"    written over: {gone[key].out}")
-            g.logger.warning(f"      <- {key} ({gone[key].why})")
+            for out in (gone[key].out, *gone[key].more):
+                g.logger.warning(f"    written over: {out}")
+                g.logger.warning(f"      <- {key} ({gone[key].why})")
     if not other:
         return other
     g.logger.error(head.format(n=len(other)))

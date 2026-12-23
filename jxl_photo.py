@@ -8282,6 +8282,8 @@ class InteractiveMenu:
                     "whose photo, or the new one, names none, it compares the two pictures: the "
                     "same scene goes on. Another scene is another photo under the same name, "
                     "and its original may be deleted already.")
+            ui.line("The same photo counts as another scene when it was cropped, straightened, "
+                    "turned, mirrored or scanned again since.")
             key = ui.choose("review.undated", "When the output that is there shows another scene?",
                             [("1", "Refuse: nothing is written, both files stay and are named"),
                              ("2", "Replace: the older photo's output is written over and lost")],

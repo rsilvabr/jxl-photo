@@ -9963,7 +9963,7 @@ def _refuse_another_photo(all_items, restamped, workers):
                     f"--restamp-moved compares the bytes and settles it")
     other = _common._say_other_photos(
         _G, other, "NOT ARCHIVED: {n} TIFF(s) whose JXL name is taken by another photo. "
-        "Nothing was written over and nothing was deleted.",
+        "Both files of each stay as they are.",
         "Give the TIFF another name, or move that JXL to another folder.",
         "The same photo, its time changed in the TIFF: run this folder once with --overwrite in "
         "place of --sync. Changed in the JXL: change it in the TIFF too (--overwrite would put "
