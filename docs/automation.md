@@ -239,6 +239,8 @@ A run that stops before its work (a refused command line, a declined confirmatio
 
 Out come JSON lines: `{"say": ..., "kind": "line"}` to show, and questions, such as `{"ask": "setup.download", "kind": "confirm", "text": ..., "default": false}`. Each question waits for one line, `{"answer": true}`. A `choose` question brings its `options` and takes one of their keys, a `text` question a string. No answer, a broken line, an answer of another kind or a closed pipe is a no, whatever the default is. The last line is `{"done": true, "changed": true}`.
 
+`add` is itself the order to add: a folder with the tested version, or an archive known by its SHA-256, goes into the list without a question (an archive is unpacked and tried for that), also with a closed input. Everything after it is asked: to use it, to put it on the PATH, and, before anything of it is unpacked, an archive that is not known.
+
 ## Serve mode
 
 For a program that converts many files, one call each: every call pays Python's start, the imports, the tool checks and a log of its own. `--serve` starts one process with the options every file shares and reads one job per line on standard input. It exists in the **encoder, the decoder and the transcoder** (the recompressor has none), and `jxl_photo.py encode|decode|transcode --serve ...` works the same. The wizard never uses it.

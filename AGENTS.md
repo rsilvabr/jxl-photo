@@ -2674,6 +2674,10 @@ known_issues.md or upgrading.md), never a -devN.
   are; the wizard's update check (`_version_key`) reads all three and offers
   none of them. The Windows program hears of a 2.x when `jxl-photo-exe` has it,
   of 3.0.0 on from `jxl-photo` itself (`_latest_release_for_this_copy`).
+  **A beta or an rc is always published with GitHub's "pre-release" ticked**:
+  without it a v3.0.0 beta is GitHub's "latest release", and the Windows
+  program then reads it, says nothing (it never offers a test version) and
+  misses a newer 2.x in `jxl-photo-exe`.
 - **Development versions `vX.Y.Z-devN` (since 2.31.1-dev1, the owner's call,
   2026-11-27):** commits that run from this repo (photo-backup's backups do)
   and from `jxl-photo_LOCAL` between releases. A git tag only — no GitHub

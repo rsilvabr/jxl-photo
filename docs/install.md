@@ -77,7 +77,10 @@ ImageMagick):
 **Several libjxl.** libjxl has two places: **masters** (TIFF to JXL) and **everything
 else**. libjxl 0.11.2 can be chosen for masters only. It encodes below distance 0.05
 ([the distance floor](behavior_and_limitations.md#the-distance-floor-depends-on-your-cjxl-005-from-libjxl-012-on-001-on-011)),
-which newer ones do not. But it lays a smaller copy of a turned photo on its side, and
+which newer ones do not. **It is worth it only when you ask for 0.01**: 8 to 12 dB finer
+than 0.05 on eight real photos, in files 1.5 to 2.4 times as large. At 0.05 it gains
+nothing: within 1 dB of 0.13.0 on those photos, and up to 3 dB coarser on made pictures. For
+copies it is no choice: it would lay a smaller copy of a turned photo on its side, and
 it cannot prove a JPEG archive before the JPEG is deleted. Masters you already have
 stay as they are: a version alone makes nothing again.
 
