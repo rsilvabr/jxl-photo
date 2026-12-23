@@ -1925,10 +1925,11 @@ class DependencyChecker:
         try:
             # stdin NUL, as the scripts run every tool: an exiftool(-k)
             # waited for a key until the timeout and read as missing.
-            result = subprocess.run([path] + args, capture_output=True,
-                                  stdin=subprocess.DEVNULL,
-                                  text=True, encoding="utf-8", errors="replace",
-                                  timeout=10, shell=False)
+            with _common._no_error_window():
+                result = subprocess.run([path] + args, capture_output=True,
+                                        stdin=subprocess.DEVNULL,
+                                        text=True, encoding="utf-8", errors="replace",
+                                        timeout=10, shell=False)
             return result.returncode == 0
         except Exception:
             return False
@@ -13861,7 +13862,7 @@ _SETUP_TESTED_TOOLS = {
         "url": "https://github.com/libjxl/libjxl/releases/download/v0.13.0/"
                "jxl-x64-windows-static.7z",
         "sha256": "d97b753ffcd0f992db2ab3ef7e896a6ba425cafe8332e5e6df6376f70e2b9ada",
-        "archive": "jxl-x64-windows-static.7z",
+        "archive": "jxl-x64-windows-static.7z", "size": 8196177,
     },
     "exiftool": {
         "version": "13.59",
@@ -13871,14 +13872,14 @@ _SETUP_TESTED_TOOLS = {
         "url": "https://web.archive.org/web/20260529235244id_/"
                "https://exiftool.org/exiftool-13.59_64.zip",
         "sha256": "44b512b25af500724ba579d0a53c8fc5851628b692dd5e5d94ae4a15c2cba9ec",
-        "archive": "exiftool-13.59_64.zip",
+        "archive": "exiftool-13.59_64.zip", "size": 11183675,
     },
     "magick": {
         "version": "7.1.2-27",
         "url": "https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-27/"
                "ImageMagick-7.1.2-27-portable-Q16-HDRI-x64.7z",
         "sha256": "c7d6f13b3021db5d2e23876d85f06d6039a9a345236f0d32cdb73886ddfe70ed",
-        "archive": "ImageMagick-7.1.2-27-portable-Q16-HDRI-x64.7z",
+        "archive": "ImageMagick-7.1.2-27-portable-Q16-HDRI-x64.7z", "size": 22114896,
     },
 }
 _SETUP_TESTED_PACKAGES = {"numpy": "2.5.1", "tifffile": "2026.6.1",
@@ -14206,14 +14207,15 @@ def _probe(path, args, timeout=20) -> _Probe:
     """Run a tool the way the scripts do: stdin NUL (an exiftool(-k)'s pause
     at its end returns at once), no shell."""
     try:
-        r = subprocess.run([str(path), *args], stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        with _common._no_error_window():
+            r = subprocess.run([str(path), *args], stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return _Probe(False, None, "", "", True, f"no answer in {timeout} s")
     except (OSError, ValueError) as e:
         return _Probe(False, None, "", "", False, str(e))
     return _Probe(r.returncode == 0, r.returncode, r.stdout or "", r.stderr or "", False,
-                  "" if r.returncode == 0 else f"exit code {r.returncode}")
+                  "" if r.returncode == 0 else _common._exit_code_text(r.returncode))
 
 
 def _probe_error(p: _Probe) -> str:
@@ -15437,19 +15439,25 @@ def _setup_set_folder(ui, store, report: _SetupReport, unit_key: str, probe=_pro
     return got is not None and _put_on_path(ui, store, report, unit, *got)
 
 
-def _ask_tool_folder(ui, unit: _ToolUnit, probe=_probe, folder=None):
+def _ask_tool_folder(ui, unit: _ToolUnit, probe=_probe, folder=None, other=None):
     """A folder that holds a working copy of the unit: asked (or `folder`),
     checked, an untested version only after a question. (folder, what
-    _check_tool_folder found), or None."""
+    _check_tool_folder found), or None. `other` is given every answer first
+    (_from_elsewhere): what it returns is the answer, but NotImplemented."""
     fixed = folder is not None
     while True:
         if fixed:
             cand = Path(folder)
         else:
             text = ui.ask_text("setup.folder", f"Folder of {unit.label} "
-                               f"({', '.join(unit.programs)}), or a file in it (Enter = back)", "")
+                               f"({', '.join(unit.programs)}), or a file in it"
+                               + ("; a zip or 7z archive; or an https link" if other else "")
+                               + " (Enter = back)", "")
             if not text.strip():
                 return None
+            got = other(text) if other else NotImplemented
+            if got is not NotImplemented:
+                return got
             cand = _folder_from_answer(text)
         problem, info, ansi = _check_tool_folder(unit, cand, probe)
         if ansi:
@@ -15654,16 +15662,28 @@ def _first_in(root: Path, name: str) -> Path:
     return found[0]
 
 
+def _copy_dlls(src: Path, dest: Path) -> None:
+    """The libraries beside a program: the tested archives have none, a build
+    that is not static runs only with them."""
+    for f in src.iterdir():
+        if f.is_file() and f.suffix.lower() == ".dll":
+            shutil.copy2(f, dest / f.name)
+
+
 def _lay_out_tool(unit_key: str, src: Path, dest: Path) -> None:
     """The archive's files as jxl-photo-exe's build.py lays them out."""
     if unit_key == "libjxl":
         for exe in ("cjxl.exe", "djxl.exe", "jxlinfo.exe"):
             shutil.copy2(_first_in(src, exe), dest / exe)
+        _copy_dlls(_first_in(src, "cjxl.exe").parent, dest)
         lic = next((p for p in src.rglob("licenses") if p.is_dir()), None)
         if lic is not None:
             shutil.copytree(lic, dest / "licenses")
     elif unit_key == "exiftool":
-        k = _first_in(src, "exiftool(-k).exe")
+        try:
+            k = _first_in(src, "exiftool(-k).exe")
+        except FileNotFoundError:
+            k = _first_in(src, "exiftool.exe")
         # Renamed: exiftool(-k).exe waits for a key after every call.
         shutil.copy2(k, dest / "exiftool.exe")
         shutil.copytree(k.parent / "exiftool_files", dest / "exiftool_files")
@@ -15672,29 +15692,98 @@ def _lay_out_tool(unit_key: str, src: Path, dest: Path) -> None:
     else:
         m = _first_in(src, "magick.exe")
         shutil.copy2(m, dest / "magick.exe")
+        _copy_dlls(m.parent, dest)
         for f in m.parent.iterdir():
             if f.is_file() and (f.suffix.lower() in (".xml", ".icc")
                                 or f.name in ("LICENSE.txt", "NOTICE.txt")):
                 shutil.copy2(f, dest / f.name)
 
 
-def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path]:
-    """Part B: the tested version of a unit into <base>\\<unit>-<version>,
-    its SHA-256 checked before anything is extracted or run. Returns that
-    folder, or None. The PATH question is the caller's (_setup_set_folder)."""
+# --- Getting a version: the tested download, a link, an archive (round 131) ----
+
+# Archives known by their SHA-256 beside the tested ones: nothing is asked of
+# them but where to use them. (As GitHub publishes it, and downloaded once,
+# 2026-12-23.)
+_SETUP_KNOWN_ARCHIVES = {
+    "97dc815bdd99ba243d8502050357342cf649251a5df069f8c3daee6828cbe0ce": ("libjxl", "0.11.2"),
+}
+_SETUP_MAX_UNPACKED = 1024 * 1024 * 1024
+_SETUP_MAX_ENTRIES = 5000
+_ARCHIVE_SUFFIXES = (".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".xz", ".cab", ".msi")
+# One line of `tar -tv`: kind and rights, links, user, group, size, a date of
+# three words (their form follows Windows' language), the name.
+_TAR_LINE = re.compile(r"^(.)\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\S+\s(.+)$")
+# The programs an archive must hold, and the file that names its version.
+_ARCHIVE_NEEDS = {"libjxl": (("cjxl.exe",), ("djxl.exe",), ("jxlinfo.exe",)),
+                  "exiftool": (("exiftool(-k).exe", "exiftool.exe"),),
+                  "magick": (("magick.exe",),)}
+_ARCHIVE_VERSION = {"libjxl": ("libjxl.pc", rb"(?m)^Version:\s*(\d+\.\d+\.\d+)"),
+                    "exiftool": ("exiftool.pm", rb"\$VERSION\s*=\s*'(\d+\.\d+)'"),
+                    "magick": ("magick.exe", rb"ImageMagick (\d+\.\d+\.\d+(?:-\d+)?)")}
+
+
+def _link_problem(url: str) -> Optional[str]:
+    """Why a link is not downloaded from, or None: only https, and no name or
+    password in it."""
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError as e:
+        return f"it is not a link ({e})"
+    if parts.scheme.lower() != "https":
+        return f"only https links are taken, not {parts.scheme or 'this'}"
+    if parts.username is not None or parts.password is not None:
+        return "it holds a name or a password"
+    return None if host else "it names no server"
+
+
+def _open_https(request, timeout=300, context=None):
+    """urlopen that checks every address on the way, not only the first: a
+    redirect to http, to a file or with a password in it ends the download."""
+    import urllib.error
+    import urllib.request
+
+    class Redirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            why = _link_problem(newurl)
+            if why:
+                raise urllib.error.URLError(f"it leads to {newurl}: {why}")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    why = _link_problem(request.full_url)
+    if why:
+        raise urllib.error.URLError(why)
+    return urllib.request.build_opener(
+        Redirects, urllib.request.HTTPSHandler(context=context)).open(request, timeout=timeout)
+
+
+def _visual_c_missing() -> bool:
+    """ImageMagick's portable build is the one tool that needs Microsoft's
+    Visual C++ runtime (VCOMP140.DLL; read from the programs' import lists)."""
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return os.name == "nt" and not os.path.isfile(os.path.join(root, "System32", "vcomp140.dll"))
+
+
+def _say_visual_c(ui, unit: _ToolUnit) -> None:
+    if unit.key == "magick" and _visual_c_missing():
+        ui.warn(f"ImageMagick needs the Microsoft Visual C++ Redistributable (x64), which this "
+                f"PC does not have. To install it: {_common._VCREDIST_COMMAND}")
+
+
+def _needs_visual_c(problem) -> bool:
+    """A copy that failed only for the missing runtime is good."""
+    return bool(problem) and _common._VCREDIST_COMMAND in problem
+
+
+def _fetch(ui, url: str, base: Path, opener, what: str, name: str, note: str, outcome: Dict,
+           ask=True):
+    """Download `url` into a file of its own in `base`: (that file, its
+    SHA-256), or None (said; outcome["failed"] unless the person declined)."""
     import hashlib
     import urllib.request
-    unit = _setup_unit(unit) if isinstance(unit, str) else unit
-    spec = _SETUP_TESTED_TOOLS[unit.key]
-    base = Path(base)
-    vdir = base / f"{unit.key}-{spec['version']}"
-    if vdir.is_dir():
-        problem, info, _ = _check_tool_folder(unit, vdir, probe)
-        if not problem and info["version"] == spec["version"]:
-            ui.line(f"{unit.label} {spec['version']} is already in {vdir}: using it.")
-            return vdir
-    opener = opener or urllib.request.urlopen
-    request = urllib.request.Request(spec["url"], headers={"User-Agent": "jxl-photo-setup"})
+    opener = opener or _open_https
+    request = urllib.request.Request(url, headers={"User-Agent": "jxl-photo-setup"})
     # Round 122 (U-34): every file and folder this setup writes in `base`
     # has a name made for it here (mkstemp/mkdtemp) and is the only thing it
     # removes: a file the user keeps there under the archive's name, its
@@ -15703,7 +15792,9 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
     try:
         response = opener(request, timeout=300)
     except Exception as e:
-        ui.warn(f"Could not reach {spec['url']} ({e}): nothing was downloaded.")
+        ui.warn(f"Could not reach {url} ({getattr(e, 'reason', None) or e}): nothing was "
+                f"downloaded.")
+        outcome["failed"] = True
         return None
     digest = hashlib.sha256()
     try:
@@ -15715,19 +15806,18 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
             ui.warn(f"The server announces {size / 1e6:.0f} MB, more than the "
                     f"{_SETUP_MAX_DOWNLOAD // (1024 * 1024)} MB this setup takes: nothing was "
                     f"downloaded.")
+            outcome["failed"] = True
             return None
-        if not ui.confirm("setup.download",
-                          f"Download {unit.label} {spec['version']} "
-                          f"({f'{size / 1e6:.1f} MB' if size else 'size not given'}) from "
-                          f"{spec['url']} into {base}? Its SHA-256 is checked before anything "
-                          f"is extracted or run.", default=False):
+        if ask and not ui.confirm("setup.download",
+                                  f"Download {what} "
+                                  f"({f'{size / 1e6:.1f} MB' if size else 'size not given'}) from "
+                                  f"{url} into {base}? {note}", default=False):
             ui.line("Nothing was downloaded.")
             return None
-        base.mkdir(parents=True, exist_ok=True)
         done, shown_at, shown_pct = 0, time.monotonic(), 0
         try:
-            _fd, _part_name = tempfile.mkstemp(prefix=f".{spec['archive']}.",
-                                               suffix=".part", dir=str(base))
+            base.mkdir(parents=True, exist_ok=True)
+            _fd, _part_name = tempfile.mkstemp(prefix=f".{name}.", suffix=".part", dir=str(base))
             part = Path(_part_name)
             with os.fdopen(_fd, "wb") as f:
                 while True:
@@ -15746,54 +15836,64 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
                         shown_at, shown_pct = time.monotonic(), pct
             if size and done != size:
                 raise OSError(f"incomplete: {done} of {size} bytes")
-        except Exception as e:
+        except BaseException as e:
             if part is not None:
                 part.unlink(missing_ok=True)
+            if not isinstance(e, Exception):
+                raise                       # Ctrl+C leaves no part of a file
             ui.warn(f"The download failed ({e}): nothing was installed.")
+            outcome["failed"] = True
             return None
     finally:
         try:
             response.close()
         except Exception:
             pass
-    got = digest.hexdigest()
-    if got != spec["sha256"]:
-        part.unlink(missing_ok=True)
-        ui.warn(f"SHA-256 mismatch: got {got}, expected {spec['sha256']}. The file was deleted; "
-                f"nothing was run or installed.")
-        return None
-    ui.line(f"SHA-256 checked: {got}.")
+    return part, digest.hexdigest()
+
+
+def _tar_exe() -> Path:
+    return Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "tar.exe"
+
+
+def _run_tar(*args, timeout=900):
+    return subprocess.run([str(_tar_exe()), *map(str, args)], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=timeout)
+
+
+def _install_archive(ui, unit: _ToolUnit, part: Path, base: Path, vdir: Path, version: str,
+                     sha256: str, source: str, name: str, probe=_probe) -> Optional[Path]:
+    """Unpack an accepted archive (`part`, a file of this setup's own, removed
+    at the end) into `vdir`: only the tool's own files are taken over. Returns
+    that folder, or None when nothing works there."""
     archive = part
-    tar = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "tar.exe"
-    if not tar.is_file():
+    if not _tar_exe().is_file():
         # Kept for the user: under the archive's own name only when that name
         # is free (os.link fails on a name that is taken), else as it is.
-        named = base / spec["archive"]
+        named = base / name
         try:
             os.link(part, named)
             part.unlink()
             archive = named
         except OSError:
             pass
-        ui.warn(f"No {tar} to extract {archive}: extract it yourself and use [p] with the "
-                f"folder.")
+        ui.warn(f"No {_tar_exe()} to extract {archive}: extract it yourself and use [a] with "
+                f"the folder.")
         return None
-    stage = None
-    # A name no "<unit>-<version>" listing below can take for a version.
-    extract = Path(tempfile.mkdtemp(prefix=f".extract-{unit.key}-", dir=str(base)))
+    stage = extract = None
     try:
-        r = subprocess.run([str(tar), "-xf", str(archive), "-C", str(extract)],
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=900)
+        # A name no "<unit>-<version>" listing below can take for a version.
+        extract = Path(tempfile.mkdtemp(prefix=f".extract-{unit.key}-", dir=str(base)))
+        r = _run_tar("-xf", archive, "-C", extract)
         if r.returncode != 0:
-            ui.warn(f"tar could not extract {spec['archive']} "
-                    f"({_common._stderr_tail(r.stderr or r.stdout)}): nothing was installed.")
+            said = (r.stderr or r.stdout or b"").decode("utf-8", "replace")
+            ui.warn(f"tar could not extract {name} ({_common._stderr_tail(said)}): nothing was "
+                    f"installed.")
             return None
         stage = Path(tempfile.mkdtemp(prefix=f".{vdir.name}.", suffix=".tmp",
                                       dir=str(base)))
         _lay_out_tool(unit.key, extract, stage)
-        (stage / "VERSION.txt").write_text(f"{spec['version']}\n{spec['sha256']}\n",
-                                           encoding="utf-8")
+        (stage / "VERSION.txt").write_text(f"{version}\n{sha256}\n{source}\n", encoding="utf-8")
         _make_writable(stage)
         if vdir.exists():
             aside = vdir.with_name(f"{vdir.name}.old-{time.strftime('%Y%m%d_%H%M%S')}")
@@ -15804,22 +15904,329 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
         ui.warn(f"Installing failed ({e}): nothing was installed.")
         return None
     finally:
-        _rmtree_force(extract)
+        if extract is not None:
+            _rmtree_force(extract)
         if stage is not None:
             _rmtree_force(stage)
         archive.unlink(missing_ok=True)
-    problem, info, _ = _check_tool_folder(unit, vdir, probe)
+    problem, _info, _ = _check_tool_folder(unit, vdir, probe)
     if problem:
-        ui.warn(f"The installed copy does not work: {problem}")
+        _say_installed_problem(ui, unit, vdir, problem)
         return None
-    ui.line(f"{unit.label} {spec['version']} installed in {vdir}.")
+    ui.line(f"{unit.label} {version} installed in {vdir}.")
     older = sorted(str(p) for p in base.glob(f"{unit.key}-*")
                    if p.is_dir() and p != vdir and not p.name.endswith(".tmp")
                    and (p / "VERSION.txt").is_file())
     if older:
-        ui.line("Other versions stay where they are (to go back: [p] with one of them): "
-                + "; ".join(older))
+        ui.line("Other versions stay where they are: " + "; ".join(older))
     return vdir
+
+
+def _say_installed_problem(ui, unit, vdir, problem) -> None:
+    if _needs_visual_c(problem):
+        ui.warn(f"{unit.label} is in {vdir} and is good, but cannot start yet: {problem} Then "
+                f"add that folder with [a].")
+    else:
+        ui.warn(f"The installed copy does not work: {problem}")
+
+
+def _download_tested(unit, base, ui, probe=_probe, opener=None, outcome=None,
+                     ask=True) -> Optional[Path]:
+    """Part B: the tested version of a unit into <base>\\<unit>-<version>,
+    its SHA-256 checked before anything is extracted or run. Returns that
+    folder, or None: `outcome` then has "failed" when it was not the person who
+    said no. What to do with the folder is the caller's question."""
+    unit = _setup_unit(unit) if isinstance(unit, str) else unit
+    spec = _SETUP_TESTED_TOOLS[unit.key]
+    base = Path(base)
+    outcome = {} if outcome is None else outcome
+    vdir = base / f"{unit.key}-{spec['version']}"
+    if vdir.is_dir():
+        problem, info, _ = _check_tool_folder(unit, vdir, probe)
+        if not problem and info["version"] == spec["version"]:
+            ui.line(f"{unit.label} {spec['version']} is already in {vdir}: using it.")
+            return vdir
+        if _needs_visual_c(problem):
+            _say_installed_problem(ui, unit, vdir, problem)
+            return None
+    _say_visual_c(ui, unit)
+    got = _fetch(ui, spec["url"], base, opener, f"{unit.label} {spec['version']}",
+                 spec["archive"], "Its SHA-256 is checked before anything is extracted or run.",
+                 outcome, ask)
+    if got is None:
+        return None
+    part, sha = got
+    if sha != spec["sha256"]:
+        part.unlink(missing_ok=True)
+        ui.warn(f"SHA-256 mismatch: got {sha}, expected {spec['sha256']}. The file was deleted; "
+                f"nothing was run or installed.")
+        outcome["failed"] = True
+        return None
+    ui.line(f"SHA-256 checked: {sha}.")
+    return _install_archive(ui, unit, part, base, vdir, spec["version"], sha, spec["url"],
+                            spec["archive"], probe)
+
+
+def _look_into_archive(path: Path, unit: _ToolUnit):
+    """What an archive holds, from its list alone: (why it is refused or None,
+    the version it names itself or None). Nothing is unpacked or run: Windows'
+    tar would refuse some hostile entries and unpack the rest."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+    except OSError as e:
+        return f"it cannot be read ({e})", None
+    if head[:4] != b"PK\x03\x04" and head[:6] != b"7z\xbc\xaf\x27\x1c":
+        what = ("a web page" if head.lstrip()[:1] == b"<" else
+                "a program (an installer?)" if head[:2] == b"MZ" else "another kind of file")
+        return f"it is {what}: a zip or 7z archive is needed", None
+    try:
+        r = _run_tar("-tvf", path, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"it cannot be listed ({e})", None
+    if r.returncode != 0:
+        said = (r.stderr or b"").decode("utf-8", "replace")
+        return f"it cannot be listed ({_common._stderr_tail(said) or 'tar failed'})", None
+    names, total, entries = {}, 0, 0
+    for line in r.stdout.decode("utf-8", "replace").replace("\r\n", "\n").split("\n"):
+        if not line:
+            continue
+        m = _TAR_LINE.match(line)
+        if not m:
+            return f"a line of its list is not understood: {line[:100]!r}", None
+        kind, size, name = m.group(1), int(m.group(2)), m.group(3)
+        if kind not in "-d":
+            return f"it holds a link or a device: {name[:100]}", None
+        plain = name.replace("\\", "/")
+        if plain.startswith("/") or ":" in plain or ".." in plain.split("/"):
+            return f"it holds a path that leaves its folder: {name[:100]}", None
+        if len(plain) > 200:
+            return f"it holds a name that is too long: {name[:60]}...", None
+        total += size
+        entries += 1
+        if kind == "-":
+            names.setdefault(plain.rsplit("/", 1)[-1].lower(), (name, size))
+        if entries > _SETUP_MAX_ENTRIES or total > _SETUP_MAX_UNPACKED:
+            return (f"it unpacks to more than {_SETUP_MAX_UNPACKED // (1024 ** 3)} GB or "
+                    f"{_SETUP_MAX_ENTRIES} files"), None
+    missing = [" or ".join(alt) for alt in _ARCHIVE_NEEDS[unit.key]
+               if not any(n in names for n in alt)]
+    if missing:
+        return f"no {', '.join(missing)} in it: it is not {unit.label} for Windows", None
+    member, rx = _ARCHIVE_VERSION[unit.key]
+    name, size = names.get(member, ("", 0))
+    if name and size <= 100 * 1024 * 1024 and not re.search(r"[*?\[\]\\]", name):
+        try:
+            m = re.search(rx, _run_tar("-xOf", path, name, timeout=120).stdout or b"")
+        except (OSError, subprocess.SubprocessError):
+            m = None
+        if m:
+            return None, m.group(1).decode("ascii")
+    return None, None
+
+
+def _take_archive(ui, unit: _ToolUnit, part: Path, sha256: str, source: str, base: Path,
+                  probe=_probe):
+    """An archive somebody named (`part`: this setup's own copy, removed at
+    the end): (folder, what _check_tool_folder found, source, SHA-256), or
+    None. One whose SHA-256 is not known is looked at only; nothing of it
+    runs before the yes."""
+    known = _SETUP_KNOWN_ARCHIVES.get(sha256) or next(
+        ((k, s["version"]) for k, s in _SETUP_TESTED_TOOLS.items() if s["sha256"] == sha256), None)
+    try:
+        if known and known[0] != unit.key:
+            ui.warn(f"That is {_setup_unit(known[0]).label} {known[1]}, not {unit.label}: "
+                    f"nothing was unpacked.")
+            return None
+        why, named = _look_into_archive(part, unit)
+        if why:
+            ui.warn(f"This archive is not used: {why}. Nothing was unpacked.")
+            return None
+        if known:
+            named = known[1]
+            ui.line(f"SHA-256 checked: this is {unit.label} {named} as it was published.")
+        else:
+            ui.line("jxl-photo does not know this archive. "
+                    + (f"It calls itself {unit.label} {named}." if named else
+                       "It does not say its version."))
+            ui.line(f"  From: {source}")
+            ui.line(f"  SHA-256: {sha256}")
+            ui.line("Nothing of it was unpacked or run yet.")
+            if not ui.confirm("setup.unknown_archive", "Use it anyway?", default=False):
+                ui.line("Nothing was changed.")
+                return None
+        _say_visual_c(ui, unit)
+        tested = _SETUP_TESTED_TOOLS[unit.key]
+        name = f"{unit.key}-{named or 'unknown'}"
+        vdir = base / (name if sha256 == tested["sha256"] else f"{name}-{sha256[:8]}")
+        if vdir.is_dir():
+            problem, info, _ = _check_tool_folder(unit, vdir, probe)
+            if not problem:
+                ui.line(f"It is already in {vdir}: using it.")
+                return _real_folder(vdir, unit.key), info, source, sha256
+            if _needs_visual_c(problem):
+                _say_installed_problem(ui, unit, vdir, problem)
+                return None
+        if _install_archive(ui, unit, part, base, vdir, named or "unknown", sha256, source,
+                            part.name.lstrip("."), probe) is None:
+            return None
+        problem, info, _ = _check_tool_folder(unit, vdir, probe)
+        if problem:
+            ui.warn(problem)
+            return None
+        return _real_folder(vdir, unit.key), info, source, sha256
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _own_copy(path: Path, base: Path):
+    """A copy of somebody's archive in `base`, and its SHA-256: the file
+    itself is only read, and what was looked at is what gets unpacked."""
+    import hashlib
+    digest, done = hashlib.sha256(), 0
+    base.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".archive.", suffix=".part", dir=str(base))
+    try:
+        with os.fdopen(fd, "wb") as out, open(path, "rb") as f:
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                done += len(chunk)
+                if done > _SETUP_MAX_DOWNLOAD:
+                    raise OSError(f"it is larger than {_SETUP_MAX_DOWNLOAD // (1024 * 1024)} MB")
+                digest.update(chunk)
+                out.write(chunk)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+    return Path(name), digest.hexdigest()
+
+
+def _is_link(text: str) -> bool:
+    return bool(re.match(r"^[A-Za-z][A-Za-z0-9+.\-]+://", text.strip().strip('"')))
+
+
+def _archive_named(text: str) -> Optional[Path]:
+    """The archive file a typed path names, or None (a folder, another file)."""
+    path = Path(os.path.abspath(os.path.expanduser(_expand_env(text.strip().strip('"')))))
+    if not path.is_file():
+        return None
+    if path.suffix.lower() in _ARCHIVE_SUFFIXES:
+        return path
+    return None
+
+
+def _from_elsewhere(ui, unit: _ToolUnit, text: str, args, probe=_probe, opener=None):
+    """A link or an archive typed where a folder was asked for: what
+    _take_archive returns, or NotImplemented when it is neither."""
+    archive = None if _is_link(text) else _archive_named(text)
+    if not _is_link(text) and archive is None:
+        return NotImplemented
+    url = text.strip().strip('"')
+    if archive is None:
+        why = _link_problem(url)
+        if why:
+            ui.warn(f"This link is not used: {why}.")
+            return None
+    base = _tools_base(getattr(args, "tools_dir", None), ui)
+    if base is None:
+        ui.line("Nothing was changed.")
+        return None
+    if archive is None:
+        got = _fetch(ui, url, base, opener, "this file", "link",
+                     "It is looked at first; nothing of it runs without another question.", {})
+        if got is None:
+            return None
+        return _take_archive(ui, unit, *got, url, base, probe)
+    try:
+        part, sha = _own_copy(archive, base)
+    except OSError as e:
+        ui.warn(f"{archive} is not used: {e}.")
+        return None
+    return _take_archive(ui, unit, part, sha, str(archive), base, probe)
+
+
+def _get_tested(ui, store, report, unit_key: str, args, probe=_probe, opener=None) -> bool:
+    """[d]: the tested version downloaded, then what to do with it. When the
+    download fails: again, or another way."""
+    unit = _setup_unit(unit_key)
+    while True:
+        base = _tools_base(getattr(args, "tools_dir", None), ui)
+        if base is None:
+            ui.line("Nothing was downloaded.")
+            return False
+        outcome = {}
+        folder = _download_tested(unit, base, ui, probe, opener, outcome)
+        if folder is not None:
+            return _use_download(ui, store, report, unit_key, folder, probe)
+        if not outcome.get("failed"):
+            return False
+        pick = _after_a_failed_download(ui, unit)
+        if pick != "t":
+            return pick == "a" and _setup_add(ui, store, report, unit_key, probe, args=args,
+                                              opener=opener)
+
+
+def _after_a_failed_download(ui, unit: _ToolUnit) -> str:
+    return ui.choose("setup.failed", f"{unit.label} was not downloaded",
+                     [("t", "Try again"),
+                      ("a", "Another link, an archive on this PC, or a folder"),
+                      ("0", "Back")], default="0")
+
+
+def _missing_units(runs: List["_Runs"]) -> List[str]:
+    """The tools jxl-photo has none of (a chosen one that is gone is the
+    person's to answer: [c])."""
+    return [r.slot for r in runs if r.source != "chosen" and not r.ok]
+
+
+def _setup_prepare(ui, store, report, runs, args, probe=_probe, opener=None) -> bool:
+    """[e]: download every tool that is missing and put it to use in
+    jxl-photo, after one question. No PATH is written."""
+    keys = _missing_units(runs)
+    if not keys or not _programs_usable(ui, _programs_now()):
+        return False
+    total = 0
+    for k in keys:
+        spec = _SETUP_TESTED_TOOLS[k]
+        total += spec["size"]
+        ui.line(f"  {_setup_unit(k).label} {spec['version']}, {spec['size'] / 1e6:.0f} MB: "
+                f"{spec['url']}")
+        _say_visual_c(ui, _setup_unit(k))
+    base = _tools_base(getattr(args, "tools_dir", None), ui)
+    if base is None or not ui.confirm(
+            "setup.prepare", f"Download {'these' if len(keys) > 1 else 'it'} ({total / 1e6:.0f} "
+            f"MB) into {base} and use {'them' if len(keys) > 1 else 'it'} in jxl-photo? Each "
+            f"SHA-256 is checked, and no PATH is changed.", default=False):
+        ui.line("Nothing was downloaded.")
+        return False
+    ready = {}
+    for k in keys:
+        unit, spec = _setup_unit(k), _SETUP_TESTED_TOOLS[k]
+        while True:
+            outcome = {}
+            folder = _download_tested(unit, base, ui, probe, opener, outcome, ask=False)
+            pick = (_after_a_failed_download(ui, unit)
+                    if folder is None and outcome.get("failed") else "0")
+            if pick != "t":
+                break
+        if folder is None:
+            if pick == "a":
+                _setup_add(ui, store, report, k, probe, args=args, opener=opener)
+            continue
+        folder = _real_folder(folder, k)
+        problem, info, _ = _check_tool_folder(unit, folder, probe)
+        entry = None if problem else _list_entry(ui, unit, folder, info, spec["url"],
+                                                 spec["sha256"])
+        if entry is not None:
+            ready[k] = entry
+    if ready:
+        _change_use(ui, report, ready)
+    left = [k for k in keys if k not in _programs_now().data["use"]]
+    ui.line("Everything is ready." if not left else
+            "Still missing: " + ", ".join(_setup_unit(k).label for k in left) + ".")
+    return len(left) < len(keys)
 
 
 # --- The programs jxl-photo runs (round 131) ----------------------------------
@@ -16050,10 +16457,12 @@ def _setup_findings(report: _SetupReport, prog: _Programs, runs: List[_Runs]) ->
         return out           # the PATH is the other programs' here
     for f in report.findings:
         if f.unit in chosen:
-            if f.code in ("PYTHON_FOLDER_COPY", "CURRENT_FOLDER_COPY", "PROCESS_ONLY"):
+            # A tool the PATH does not have is said under the table (_path_note).
+            if f.code in ("PYTHON_FOLDER_COPY", "CURRENT_FOLDER_COPY", "PROCESS_ONLY", "MISSING"):
                 continue
-            if f.severity != "info":
-                f = _Finding("info", f.code, f.unit, f"For other programs: {f.message}", f.fix)
+            keeps = f.fix and f.fix[0] in ("set_folder", "download")
+            f = _Finding("info", f.code, f.unit, f"For other programs: {f.message}",
+                         None if keeps else f.fix)
         out.append(f)
     out.sort(key=lambda f: _SETUP_SEVERITY_ORDER[f.severity])
     return out
@@ -16099,25 +16508,40 @@ def _real_folder(folder: Path, unit_key: str) -> Path:
 
 
 def _setup_add(ui, store, report: _SetupReport, unit_key: str, probe=_probe, folder=None,
-               source="folder", sha256=None) -> bool:
-    """Add a folder to jxl-photo's list, then offer to use it."""
-    prog = _programs_now()
-    if not _programs_usable(ui, prog):
+               source="folder", sha256=None, args=None, opener=None) -> bool:
+    """[a]: add a version to jxl-photo's list, from a folder, an archive or a
+    link, then offer to use it. True: it is in the list."""
+    if not _programs_usable(ui, _programs_now()):
         return False
     unit = _setup_unit(unit_key)
-    got = _ask_tool_folder(ui, unit, probe, folder)
+    got = _ask_tool_folder(ui, unit, probe, folder,
+                           lambda text: _from_elsewhere(ui, unit, text, args, probe, opener))
     if got is None:
         return False
-    cand, info = got
+    cand, info, source, sha256 = got if len(got) == 4 else (*got, source, sha256)
+    entry = _list_entry(ui, unit, cand, info, source, sha256)
+    if entry is None:
+        return False
+    if _common._folder_key(entry["folder"]) not in _in_use(_programs_now().data, unit_key):
+        _setup_use(ui, report, unit_key, entry, ask=True)
+    if ui.confirm("setup.path", f"Also put {unit.label} {info['version']} on the PATH, for other "
+                  f"programs?", default=False):
+        _put_on_path(ui, store, report, unit, cand, info)
+    return True
+
+
+def _list_entry(ui, unit: _ToolUnit, cand: Path, info, source, sha256) -> Optional[Dict]:
+    """Write a checked folder into the list: its entry, or None (said)."""
+    unit_key = unit.key
     if unit_key == "libjxl":
         why = _tiny_picture_problem(cand)
         if why:
             ui.warn(f"{why}: it was not added.")
-            return False
+            return None
     prog = _programs_now()          # as it is after the questions
     if prog.problem:
         ui.warn(f"{prog.path} cannot be used ({prog.problem}).")
-        return False
+        return None
     entry = {"program": unit_key, "version": info["version"], "folder": str(cand),
              "from": source, "sha256": sha256, "added": time.strftime("%Y-%m-%d")}
     known = _common._program_entry(prog.data, unit_key, str(cand))
@@ -16126,14 +16550,9 @@ def _setup_add(ui, store, report: _SetupReport, unit_key: str, probe=_probe, fol
     data = dict(prog.data, programs=[e for e in prog.data["programs"] if e is not known]
                 + [entry])
     if not _save_programs(ui, prog, data):
-        return False
+        return None
     ui.line(f"{unit.label} {info['version']} is in jxl-photo's list: {entry['folder']}")
-    if _common._folder_key(entry["folder"]) not in _in_use(data, unit_key):
-        _setup_use(ui, report, unit_key, entry, ask=True)
-    if ui.confirm("setup.path", f"Also put {unit.label} {info['version']} on the PATH, for other "
-                  f"programs?", default=False):
-        _put_on_path(ui, store, report, unit, cand, info)
-    return True
+    return entry
 
 
 def _in_use(data, unit_key) -> List[str]:
@@ -16348,7 +16767,8 @@ def _setup_unit_menu(ui, store, report: _SetupReport, unit_key: str, args, probe
         won = any(w is not None and w.real == c.real for w in st.winners.values())
         ui.line(f"  {c.path}  ({c.scope} PATH, {c.version or 'no version'}, "
                 f"{'runs' if c.ok else 'does not run'}{', used' if won else ''})")
-    options = [("c", "Choose what jxl-photo runs"), ("a", "Add a version you have")]
+    options = [("c", "Choose what jxl-photo runs"),
+               ("a", "Add a version: a folder, an archive or a link")]
     if os.name == "nt":
         options.append(("d", f"Download the tested version "
                              f"({_SETUP_TESTED_TOOLS[unit_key]['version']})"))
@@ -16360,7 +16780,7 @@ def _setup_unit_menu(ui, store, report: _SetupReport, unit_key: str, args, probe
     if choice == "c":
         _setup_choose(ui, report, unit_key, probe)
     elif choice == "a":
-        _setup_add(ui, store, report, unit_key, probe)
+        _setup_add(ui, store, report, unit_key, probe, args=args, opener=opener)
     elif choice == "x":
         _setup_forget(ui, report, unit_key)
     elif choice == "p":
@@ -16375,13 +16795,7 @@ def _setup_unit_menu(ui, store, report: _SetupReport, unit_key: str, args, probe
             folder = None if pick == "f" else Path(listed[int(pick) - 1]["folder"])
         _setup_set_folder(ui, store, report, unit_key, probe, folder=folder)
     elif choice == "d":
-        base = _tools_base(getattr(args, "tools_dir", None), ui)
-        if base is None:
-            ui.line("Nothing was downloaded.")
-            return
-        folder = _download_tested(unit, base, ui, probe, opener)
-        if folder is not None:
-            _use_download(ui, store, report, unit_key, folder, probe)
+        _get_tested(ui, store, report, unit_key, args, probe, opener)
     elif choice == "r":
         folders = []
         for c in copies:
@@ -16531,14 +16945,18 @@ def _setup_session(ui, store, args, probe=_probe, python_report=None, pip_run=No
         _show_setup_report(ui, report, py, findings, store, runs)
         prog = _note_updated_tools(ui, prog, runs)
         fixable = [f for f in findings if f.fix and f.severity in ("error", "warning")]
-        options = ([("f", "Fix what is suggested")] if fixable else []) + [
+        options = ([("e", "Prepare everything that is missing")]
+                   if os.name == "nt" and prog.path is not None and _missing_units(runs)
+                   else []) + ([("f", "Fix what is suggested")] if fixable else []) + [
             ("1", "libjxl (cjxl, djxl, jxlinfo)"), ("2", "ExifTool"), ("3", "ImageMagick")]
         options += ([("p", "Python packages")] if py else []) + [
             ("z", "Undo the last PATH change"), ("r", "Check again"), ("0", "Done")]
         choice = ui.choose("setup.main", "Setup", options, default="0")
         if choice == "0":
             return 0
-        if choice == "f":
+        if choice == "e":
+            _setup_prepare(ui, store, report, runs, args, probe, opener)
+        elif choice == "f":
             _setup_fix_all(ui, store, args, report, fixable, probe, opener, py, pip_run,
                            process_path)
         elif choice in ("1", "2", "3"):

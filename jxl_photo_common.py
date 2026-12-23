@@ -7854,7 +7854,7 @@ def _no_error_window():
         return
     import ctypes
     k32 = ctypes.windll.kernel32
-    before = k32.SetErrorMode(0x8007)   # FAILCRITICALERRORS | NOGPFAULT | NOOPENFILE
+    before = k32.SetErrorMode(0x8003)   # FAILCRITICALERRORS | NOGPFAULT | NOOPENFILE
     try:
         yield
     finally:
@@ -7864,8 +7864,8 @@ def _no_error_window():
 def _exit_code_text(rc) -> str:
     """An exit code in words: what a missing Visual C++ looks like."""
     if rc is not None and (rc & 0xFFFFFFFF) == _EXIT_DLL_NOT_FOUND:
-        return ("the Microsoft Visual C++ Redistributable (x64) is missing on this PC; "
-                f"to install it: {_VCREDIST_COMMAND}")
+        return ("a library it needs is missing on this PC, most often the Microsoft Visual "
+                f"C++ Redistributable (x64); to install it: {_VCREDIST_COMMAND}")
     return f"exit code {rc}"
 
 

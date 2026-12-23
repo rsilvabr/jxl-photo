@@ -294,7 +294,7 @@ def test_chosen_tools_are_not_missing_from_the_path(env, pf, capsys):  # noqa: F
     assert wp._setup_check(env.store, fake_probe, py_ok, "") == 0
     out = capsys.readouterr().out
     assert "Everything works." in out and "Other programs find no ExifTool on the PATH" in out
-    assert "INFO    MISSING (exiftool): For other programs:" in out
+    assert "MISSING" not in out
     # Masters alone: the other three scripts still need one.
     write(pf, {"masters": a, "exiftool": b}, libjxl_1=(TESTED["libjxl"], a),
           exiftool_1=(TESTED["exiftool"], b))

@@ -864,7 +864,7 @@ def test_download_installs_checks_and_reuses(env, libjxl_archive):
                               opener=lambda req, timeout=None: _Response(data))
     assert got == base / f"libjxl-{spec['version']}"
     assert (got / "VERSION.txt").read_text(encoding="utf-8") == \
-        f"{spec['version']}\n{spec['sha256']}\n"
+        f"{spec['version']}\n{spec['sha256']}\n{spec['url']}\n"
     assert {p.name for p in got.iterdir()} >= {"cjxl.exe", "djxl.exe", "jxlinfo.exe", "licenses"}
     assert [p.name for p in Path(base).iterdir()] == [got.name]       # no .part, .tmp, archive
 
