@@ -14352,8 +14352,12 @@ class _Finding:
 class _SetupReport:
     values: Dict[str, Tuple[Optional[str], Optional[int]]]
     view: List[Tuple[str, str]]
-    units: Dict[str, _UnitState]
+    units: Dict[str, _UnitState]         # what the PATH gives any program
     findings: List[_Finding]
+    # What jxl-photo runs when nothing is chosen: the PATH's too, but for the
+    # Windows program (frozen), which carries its own tools.
+    own: Dict[str, _UnitState] = field(default_factory=dict)
+    frozen: bool = False
 
 
 def _locate(program: str, view) -> List[Tuple[Path, str, str]]:
@@ -14668,6 +14672,28 @@ def _diagnose(store, probe=_probe, process_path=None) -> _SetupReport:
     values = {s: store.read(s) for s in ("system", "user")}
     view = _new_process_path(store, values)
     cache: Dict[Tuple, _Probe] = {}
+    units = _unit_states(view, probe, cache)
+    if process_path is None:
+        process_path = _common._path_without_chosen()[0]
+    findings: List[_Finding] = []
+    for st in units.values():
+        findings += _unit_findings(st, units)
+    findings += _entry_findings(values, units)
+    findings += _process_only_findings(units, view, process_path)
+    findings += _prepath_findings(units, view)
+    findings.sort(key=lambda f: _SETUP_SEVERITY_ORDER[f.severity])
+    frozen, own = bool(getattr(sys, "frozen", False)), units
+    if frozen:
+        # The Windows program put its own tools first in this process's PATH.
+        app = _path_key(os.path.dirname(os.path.abspath(sys.executable))) + os.sep
+        own = _unit_states([(d, "own" if _path_key(d).startswith(app) else "user")
+                            for d in process_path.split(os.pathsep) if d.strip()], probe, cache)
+    return _SetupReport(values, view, units, findings, own, frozen)
+
+
+def _unit_states(view, probe, cache) -> Dict[str, _UnitState]:
+    """Every copy of each tool in the folders of `view` [(folder, where)], and
+    the one that runs."""
     units: Dict[str, _UnitState] = {}
     for unit in _SETUP_UNITS:
         st = _UnitState(unit)
@@ -14695,15 +14721,7 @@ def _diagnose(store, probe=_probe, process_path=None) -> _SetupReport:
             for prog in unit.programs:
                 st.winners[prog] = _first_startable(st.copies[prog])
         units[unit.key] = st
-    findings: List[_Finding] = []
-    for st in units.values():
-        findings += _unit_findings(st, units)
-    findings += _entry_findings(values, units)
-    findings += _process_only_findings(
-        units, view, os.environ.get("PATH", "") if process_path is None else process_path)
-    findings += _prepath_findings(units, view)
-    findings.sort(key=lambda f: _SETUP_SEVERITY_ORDER[f.severity])
-    return _SetupReport(values, view, units, findings)
+    return units
 
 
 # --- Python ------------------------------------------------------------------
@@ -14799,8 +14817,12 @@ def _fix_text(f: _Finding) -> Optional[str]:
     kind = f.fix[0]
     menu = {"libjxl": "1", "exiftool": "2", "magick": "3"}.get(f.unit, "")
     if kind == "set_folder":
-        return (f"[{menu}] then [p] another folder"
+        return (f"[{menu}] then [a] add a copy you have"
                 + (", or [d] the tested download" if os.name == "nt" else ""))
+    if kind == "choose":
+        return f"[{menu}] then [c] choose another"
+    if kind == "new_list":
+        return "[f], which offers a new, empty list"
     if kind == "download":
         return f"[{menu}] then [d] the tested download"
     if kind == "remove_entries":
@@ -14820,30 +14842,32 @@ def _unit_status(st: _UnitState, findings: List[_Finding]) -> str:
     return "ERROR" if "error" in sev else ("warning" if "warning" in sev else "OK")
 
 
-def _show_setup_report(ui, report: _SetupReport, py: Dict, findings: List[_Finding],
-                       store=None) -> None:
-    ui.section("Setup — tools and Python packages")
-    ui.line(f"Python {py['version']}: {py['executable']}"
-            + (f" (virtual environment: {py['prefix']})" if py["venv"] else ""))
+def _show_setup_report(ui, report: _SetupReport, py: Optional[Dict], findings: List[_Finding],
+                       store, runs: List["_Runs"]) -> None:
+    """The setup's main screen. `py` None: the Windows program, which carries
+    its own Python."""
+    ui.section("Setup — the programs jxl-photo runs"
+               + (" and the Python packages" if py else ""))
+    if py:
+        ui.line(f"Python {py['version']}: {py['executable']}"
+                + (f" (virtual environment: {py['prefix']})" if py["venv"] else ""))
     if isinstance(store, _JsonPathStore):
         ui.line(f"PATH values from {store.file} (JXLPHOTO_SETUP_PATH_STORE), not the registry.")
-    rows = []
-    for key in ("libjxl", "exiftool", "magick"):
-        st = report.units[key]
-        w = st.main
-        rows.append((st.unit.label, (w.version or "?") if w else "—", w.folder if w else "—",
-                     f"{w.scope} PATH" if w else "not found", _unit_status(st, findings)))
+    rows, notes = [], []
+    masters = any(r.slot == "masters" for r in runs)
+    for r in runs:
+        label = ("libjxl for everything else" if r.slot == "libjxl" and masters
+                 else _SLOT_LABELS[r.slot])
+        status = (("OK" if r.ok else "ERROR") if r.source == "chosen" or report.frozen
+                  else _unit_status(report.units[r.unit], findings))
+        rows.append((label, r.version or "—", r.folder or "—", r.source, status))
+    for key in dict.fromkeys(r.unit for r in runs if r.source == "chosen"):
+        notes.append(_path_note(report, key) + ".")
     tested = ", ".join(f"{_setup_unit(k).label} {v['version']}" for k, v in _SETUP_TESTED_TOOLS.items())
     ui.table("Tools", ["Tool", "Version", "Folder", "From", "Status"], rows,
-             notes=[f"Tested with: {tested}."])
-    prow = []
-    for name, tested_v in _SETUP_TESTED_PACKAGES.items():
-        v = None if py.get("error") else py["packages"].get(name)
-        status = ("?" if py.get("error") else "missing" if v is None
-                  else "OK" if v == tested_v else f"OK (tested: {tested_v})")
-        prow.append((name, v or "—", status))
-    ui.table("Python packages", ["Package", "Version", "Status"], prow,
-             notes=[f"pip {py['pip']}" if py.get("pip") else "pip: not installed"])
+             notes=[f"Tested with: {tested}."] + notes)
+    if py:
+        _show_python_packages(ui, py)
     if not any(f.severity in ("error", "warning") for f in findings):
         ui.line("Everything works.")
     for i, f in enumerate(findings, 1):
@@ -14853,12 +14877,32 @@ def _show_setup_report(ui, report: _SetupReport, py: Dict, findings: List[_Findi
             ui.line(f"   Fix: {fix}")
 
 
+def _show_python_packages(ui, py: Dict) -> None:
+    prow = []
+    for name, tested_v in _SETUP_TESTED_PACKAGES.items():
+        v = None if py.get("error") else py["packages"].get(name)
+        status = ("?" if py.get("error") else "missing" if v is None
+                  else "OK" if v == tested_v else f"OK (tested: {tested_v})")
+        prow.append((name, v or "—", status))
+    ui.table("Python packages", ["Package", "Version", "Status"], prow,
+             notes=[f"pip {py['pip']}" if py.get("pip") else "pip: not installed"])
+
+
+def _setup_look(store, probe=_probe, python_report=None, process_path=None):
+    """One look at everything: (the PATH's report, the programs file, what
+    jxl-photo runs, Python or None, the findings)."""
+    report = _diagnose(store, probe, process_path)
+    prog = _programs_now()
+    runs = _what_runs(report, prog, probe)
+    py = None if report.frozen else (python_report or _python_report)()
+    findings = _setup_findings(report, prog, runs) + (_python_findings(py) if py else [])
+    return report, prog, runs, py, findings
+
+
 def _setup_check(store, probe=_probe, python_report=None, process_path=None) -> int:
     """--check: the report with plain print; nothing asked, nothing written."""
-    report = _diagnose(store, probe, process_path)
-    py = (python_report or _python_report)()
-    findings = report.findings + _python_findings(py)
-    _show_setup_report(PlainUI(), report, py, findings, store)
+    report, _prog, runs, py, findings = _setup_look(store, probe, python_report, process_path)
+    _show_setup_report(PlainUI(), report, py, findings, store, runs)
     return 1 if any(f.severity == "error" for f in findings) else 0
 
 
@@ -15107,10 +15151,18 @@ def _run_elevated(argv: List[str], wait: int = _SETUP_ELEVATED_WAIT):
         kernel32.CloseHandle(info.hProcess)
 
 
+_SYSTEM_PATH_BY_HAND = ("Not changed: jxl-photo.exe does not edit the system PATH. Windows' own "
+                        "window does: search for 'environment variables' in the Start menu.")
+
+
 def _elevated_system_path_edit(store, new_value, expected_before, expected_type, reason,
                                say=print) -> bool:
     """D7: the plan file, one elevated copy of this setup that applies it,
     its answer."""
+    if getattr(sys, "frozen", False):
+        # sys.executable is the Windows program itself (EXE-02).
+        say(_SYSTEM_PATH_BY_HAND)
+        return False
     plan, sha = _write_system_plan(new_value, expected_before, expected_type, reason)
     try:
         how, code = _run_elevated([sys.executable, str(Path(__file__).resolve()), "setup",
@@ -15361,9 +15413,18 @@ def _other_programs(folder: str, unit: _ToolUnit) -> List[str]:
 
 def _setup_set_folder(ui, store, report: _SetupReport, unit_key: str, probe=_probe,
                       folder=None) -> bool:
-    """[p]: put a folder of the unit first on the user PATH (also to switch
-    versions by choice). `folder` given (a download) skips the question."""
+    """[p]: put a folder of the unit first on the user PATH, for the other
+    programs (and for jxl-photo when nothing is chosen in it). `folder` given
+    skips the question."""
     unit = _setup_unit(unit_key)
+    got = _ask_tool_folder(ui, unit, probe, folder)
+    return got is not None and _put_on_path(ui, store, report, unit, *got)
+
+
+def _ask_tool_folder(ui, unit: _ToolUnit, probe=_probe, folder=None):
+    """A folder that holds a working copy of the unit: asked (or `folder`),
+    checked, an untested version only after a question. (folder, what
+    _check_tool_folder found), or None."""
     fixed = folder is not None
     while True:
         if fixed:
@@ -15372,7 +15433,7 @@ def _setup_set_folder(ui, store, report: _SetupReport, unit_key: str, probe=_pro
             text = ui.ask_text("setup.folder", f"Folder of {unit.label} "
                                f"({', '.join(unit.programs)}), or a file in it (Enter = back)", "")
             if not text.strip():
-                return False
+                return None
             cand = _folder_from_answer(text)
         problem, info, ansi = _check_tool_folder(unit, cand, probe)
         if ansi:
@@ -15393,7 +15454,7 @@ def _setup_set_folder(ui, store, report: _SetupReport, unit_key: str, probe=_pro
             ui.warn(problem)
         if problem:
             if fixed:
-                return False
+                return None
             continue
         break
     tested = _SETUP_TESTED_TOOLS[unit.key]["version"]
@@ -15404,7 +15465,12 @@ def _setup_set_folder(ui, store, report: _SetupReport, unit_key: str, probe=_pro
                           f"this release was tested with ({tested}). Use it anyway?",
                           default=False):
             ui.line("Nothing was changed.")
-            return False
+            return None
+    return cand, info
+
+
+def _put_on_path(ui, store, report: _SetupReport, unit: _ToolUnit, cand: Path, info) -> bool:
+    """A checked folder first on the user PATH, after its question."""
     new_entry = str(cand)
     before, btype = store.read("user")
     user_keys = {_path_key(e) for e in _path_entries(before)}
@@ -15740,26 +15806,558 @@ def _download_tested(unit, base, ui, probe=_probe, opener=None) -> Optional[Path
     return vdir
 
 
+# --- The programs jxl-photo runs (round 131) ----------------------------------
+#
+# The other half of the common module's section of the same name: which copy
+# jxl-photo itself runs, kept in its own file and read before the PATH. The
+# list ("programs") only names folders: nothing here deletes a program's file.
+
+_SLOT_LABELS = {"masters": "libjxl for masters (TIFF to JXL)", "libjxl": "libjxl",
+                "exiftool": "ExifTool", "magick": "ImageMagick"}
+# Who looks for a tool on the PATH, among the programs jxl-photo knows (read
+# in their code, 2026-12-23; their Windows programs bring their own tools).
+_WHO_LOOKS_ON_THE_PATH = {
+    "libjxl": "photo-backup (djxl: without it, it rebuilds no JPEG and keeps no TIFF as JXL)",
+    "exiftool": "tiff-workflow, film-metadata-injector, photo-origin-tag and photo-backup",
+    "magick": "tiff-workflow",
+}
+
+
+@dataclass
+class _Programs:
+    """The file as it was read: `raw` its bytes (None: there is none), `path`
+    None when JXLPHOTO_PROGRAMS is set and empty, `problem` why it cannot be
+    used."""
+    path: Optional[Path]
+    raw: Optional[bytes]
+    data: Dict
+    problem: str = ""
+
+
+@dataclass
+class _Runs:
+    """What jxl-photo runs in one of the four places."""
+    slot: str
+    version: str
+    folder: str
+    source: str              # "chosen", "user PATH", "system PATH", "its own", "not found"
+    ok: bool = True
+    why: str = ""
+
+    @property
+    def unit(self) -> str:
+        return _common._PROGRAM_SLOTS[self.slot]
+
+
+def _programs_now() -> _Programs:
+    path, raw, empty = None, None, _common._programs_data(None)
+    try:
+        path = _common._programs_file(SCRIPT_DIR)
+        path, raw = _common._read_programs_file(SCRIPT_DIR)
+        return _Programs(path, raw, _common._programs_data(raw))
+    except (OSError, ValueError, RuntimeError) as e:
+        return _Programs(path, raw, empty, str(e) or type(e).__name__)
+
+
+@contextmanager
+def _programs_lock(path):
+    """One writer of the file at a time (the wizard and the window): a lock
+    file in the temp folder, held by its first byte, which Windows lets go
+    with the process. OSError when another one holds it for 5 seconds."""
+    import hashlib
+    key = hashlib.sha256(os.path.normcase(os.path.abspath(str(path))).encode("utf-8", "replace"))
+    lock = Path(tempfile.gettempdir()) / f"jxlphoto_programs_{key.hexdigest()[:16]}.lock"
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            fh = open(lock, "a+b")
+            break
+        except PermissionError:         # it is being deleted this moment
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+    with fh:
+        while not _common._try_lock_nb(fh):
+            if time.monotonic() > deadline:
+                raise OSError("another setup is writing it")
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _common._unlock_nb(fh)
+    if os.name == "nt":
+        # Windows refuses while another setup has it open, so only a lock
+        # nobody waits for goes. (Elsewhere it would go under the waiting one.)
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+
+
+def _write_programs_file(prog: _Programs, data) -> str:
+    """Write `data` in the place of what `prog` read: beside it, then swapped.
+    Returns "" or why nothing was written."""
+    raw = (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+    _common._programs_data(raw)              # never a file the scripts would refuse
+    tmp = None
+    try:
+        with _programs_lock(prog.path):
+            now = (prog.path.read_bytes()
+                   if _common._path_state(prog.path) != _common.PATH_ABSENT else None)
+            if now != prog.raw:
+                return ("it was changed meanwhile (another setup, or the window). Look at it "
+                        "again and choose again")
+            prog.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=f"{prog.path.name}.", suffix=".tmp",
+                                       dir=str(prog.path.parent))
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, prog.path)
+            tmp = None
+    except OSError as e:
+        return str(e)
+    finally:
+        if tmp is not None:
+            Path(tmp).unlink(missing_ok=True)
+    return ""
+
+
+def _save_programs(ui, prog: _Programs, data) -> bool:
+    why = _write_programs_file(prog, data)
+    if why:
+        ui.warn(f"{prog.path}: nothing was written: {why}.")
+    return not why
+
+
+def _programs_usable(ui, prog: _Programs) -> bool:
+    """May something be chosen now? A file that cannot be read is never
+    written over: a new one only after a question, the old one kept."""
+    if prog.path is None:
+        ui.warn(f"{_common._PROGRAMS_ENV} is set and empty in this window: jxl-photo runs what "
+                f"the PATH has, and nothing can be chosen here.")
+        return False
+    if not prog.problem:
+        return True
+    ui.warn(f"{prog.path} cannot be used ({prog.problem}).")
+    if not prog.path.is_absolute() or not ui.confirm(
+            "setup.new_list", "Start a new, empty list? The old file is kept beside it as "
+            ".bak.", default=False):
+        ui.line("Nothing was changed.")
+        return False
+    try:
+        raw = None
+        if _common._path_state(prog.path) != _common.PATH_ABSENT:
+            raw = prog.path.read_bytes()
+            ui.line(f"The old file is now {_copy_to_free_backup(prog.path)}.")
+    except OSError as e:
+        ui.warn(f"The old file could not be kept ({e}): nothing was changed.")
+        return False
+    return _save_programs(ui, _Programs(prog.path, raw, prog.data), _common._programs_data(None))
+
+
+def _entry_state(entry, probe=_probe) -> Tuple[bool, str, str]:
+    """(may it be chosen, the version its folder holds now, what is wrong)."""
+    folder, version = Path(entry["folder"]), entry["version"]
+    if not folder.is_dir():
+        return False, version, "not there now (a drive that is not connected looks the same)"
+    problem, info, _ansi = _check_tool_folder(_setup_unit(entry["program"]), folder, probe)
+    if problem:
+        return False, version, problem.rstrip(".")
+    if entry["program"] == "libjxl" and info["version"] != version:
+        return False, info["version"], f"holds {info['version']} now: add it again to use it"
+    return True, info["version"], ""
+
+
+def _masters_only(entry) -> bool:
+    """A libjxl that may make masters and nothing else."""
+    v = _common._libjxl_tuple(entry["version"]) if entry["program"] == "libjxl" else None
+    return v is not None and v < _common._LIBJXL_FOR_EVERYTHING
+
+
+def _comes(report: _SetupReport, unit_key: str) -> _Runs:
+    """What jxl-photo runs of a tool when nothing is chosen."""
+    w = report.own[unit_key].main
+    if w is None:
+        return _Runs(unit_key, "", "", "not found", False, "not found")
+    return _Runs(unit_key, w.version or "?", w.folder,
+                 "its own" if w.scope == "own" else f"{w.scope} PATH", w.ok,
+                 "" if w.ok else f"does not run ({_probe_error(w.probe)})")
+
+
+def _comes_text(report, unit_key) -> str:
+    r = _comes(report, unit_key)
+    if r.source == "not found":
+        return "nothing: there is none on the PATH"
+    return (f"{_setup_unit(unit_key).label} {r.version} ({r.source}), {r.folder}"
+            + (f" - {r.why}" if r.why else ""))
+
+
+def _what_runs(report: _SetupReport, prog: _Programs, probe=_probe) -> List[_Runs]:
+    """One row per place: the masters' libjxl only when one was chosen."""
+    out = []
+    for slot in ("masters", "libjxl", "exiftool", "magick"):
+        folder = prog.data["use"].get(slot)
+        if folder is None:
+            if slot != "masters":
+                out.append(_comes(report, slot))
+            continue
+        entry = _common._program_entry(prog.data, _common._PROGRAM_SLOTS[slot], folder)
+        ok, version, why = _entry_state(entry, probe)
+        if ok and slot == "libjxl" and _masters_only(entry):
+            ok, why = False, "can be used for masters only"
+        out.append(_Runs(slot, version, entry["folder"], "chosen", ok, why))
+    return out
+
+
+def _setup_findings(report: _SetupReport, prog: _Programs, runs: List[_Runs]) -> List[_Finding]:
+    """The PATH's findings as they concern jxl-photo: a tool it was told to run
+    itself is not missing because the PATH has none."""
+    chosen = {r.slot for r in runs if r.source == "chosen"}
+    out = []
+    if prog.problem:
+        out.append(_Finding("error", "PROGRAMS_FILE", "path",
+                            f"{prog.path}, which says which programs jxl-photo runs, cannot be "
+                            f"used ({prog.problem}): jxl-photo does not start.", ("new_list",)))
+    for r in runs:
+        if r.source == "chosen" and not r.ok:
+            out.append(_Finding("error", "CHOSEN", r.unit,
+                                f"{_SLOT_LABELS[r.slot]}: the version chosen, in {r.folder}: "
+                                f"{r.why}. jxl-photo does not start until another is chosen.",
+                                ("choose", r.unit)))
+        elif report.frozen and r.source != "chosen" and not r.ok:
+            out.append(_Finding("warning" if r.slot == "magick" else "error", "OWN_TOOL", r.unit,
+                                f"jxl-photo's own {_SLOT_LABELS[r.slot]}: {r.why}. Unzip the "
+                                f"program again, or choose a copy.", ("choose", r.unit)))
+    if report.frozen:
+        return out           # the PATH is the other programs' here
+    for f in report.findings:
+        if f.unit in chosen:
+            if f.code in ("PYTHON_FOLDER_COPY", "CURRENT_FOLDER_COPY", "PROCESS_ONLY"):
+                continue
+            if f.severity != "info":
+                f = _Finding("info", f.code, f.unit, f"For other programs: {f.message}", f.fix)
+        out.append(f)
+    out.sort(key=lambda f: _SETUP_SEVERITY_ORDER[f.severity])
+    return out
+
+
+def _path_note(report: _SetupReport, unit_key: str) -> str:
+    """What the other programs of this PC run of a tool."""
+    w, label = report.units[unit_key].main, _setup_unit(unit_key).label
+    return (f"Other programs run {label} {w.version or '?'} from the PATH: {w.folder}" if w else
+            f"Other programs find no {label} on the PATH")
+
+
+def _tiny_picture_problem(folder: Path) -> Optional[str]:
+    """Does this libjxl do its work? A picture of 16 x 16 made here, encoded
+    without loss and decoded again: why it cannot be used, or None."""
+    import struct
+    pixels = b"".join(struct.pack(">3H", x * 4096 + y * 7, y * 4096 + x * 5, (x ^ y) * 4000)
+                      for y in range(16) for x in range(16))
+    try:
+        with tempfile.TemporaryDirectory(prefix="jxlphoto_setup_") as d:
+            a, b, c = (os.path.join(d, n) for n in ("a.ppm", "b.jxl", "c.ppm"))
+            Path(a).write_bytes(b"P6\n16 16\n65535\n" + pixels)
+            for exe, args in (("cjxl", [a, b, "-d", "0"]), ("djxl", [b, c])):
+                ext = ".exe" if os.name == "nt" else ""
+                p = _probe(Path(folder) / f"{exe}{ext}", args, timeout=60)
+                if not p.ok:
+                    return f"{exe} of {folder} fails on a small test picture ({_probe_error(p)})"
+            if not Path(c).read_bytes().endswith(pixels):
+                return f"a small test picture comes back changed from the libjxl of {folder}"
+    except OSError as e:
+        return f"the libjxl of {folder} could not be tried ({e})"
+    return None
+
+
+def _real_folder(folder: Path, unit_key: str) -> Path:
+    """The folder of a download as every program sees it: a Python from the
+    Microsoft Store writes %LOCALAPPDATA% into a place of its own, under a
+    path that only this Python understands."""
+    real = Path(os.path.realpath(folder))
+    if unit_key == "exiftool" and not _ansi_safe(str(real)):
+        return Path(folder)         # its short name is what ExifTool can read
+    return real
+
+
+def _setup_add(ui, store, report: _SetupReport, unit_key: str, probe=_probe, folder=None,
+               source="folder", sha256=None) -> bool:
+    """Add a folder to jxl-photo's list, then offer to use it."""
+    prog = _programs_now()
+    if not _programs_usable(ui, prog):
+        return False
+    unit = _setup_unit(unit_key)
+    got = _ask_tool_folder(ui, unit, probe, folder)
+    if got is None:
+        return False
+    cand, info = got
+    if unit_key == "libjxl":
+        why = _tiny_picture_problem(cand)
+        if why:
+            ui.warn(f"{why}: it was not added.")
+            return False
+    prog = _programs_now()          # as it is after the questions
+    if prog.problem:
+        ui.warn(f"{prog.path} cannot be used ({prog.problem}).")
+        return False
+    entry = {"program": unit_key, "version": info["version"], "folder": str(cand),
+             "from": source, "sha256": sha256, "added": time.strftime("%Y-%m-%d")}
+    known = _common._program_entry(prog.data, unit_key, str(cand))
+    if known is not None:
+        entry["folder"] = known["folder"]       # "use" names it as it is written there
+    data = dict(prog.data, programs=[e for e in prog.data["programs"] if e is not known]
+                + [entry])
+    if not _save_programs(ui, prog, data):
+        return False
+    ui.line(f"{unit.label} {info['version']} is in jxl-photo's list: {entry['folder']}")
+    if _common._folder_key(entry["folder"]) not in _in_use(data, unit_key):
+        _setup_use(ui, report, unit_key, entry, ask=True)
+    if ui.confirm("setup.path", f"Also put {unit.label} {info['version']} on the PATH, for other "
+                  f"programs?", default=False):
+        _put_on_path(ui, store, report, unit, cand, info)
+    return True
+
+
+def _in_use(data, unit_key) -> List[str]:
+    """The folders chosen of a tool, as keys to compare."""
+    return [_common._folder_key(f) for s, f in data["use"].items()
+            if _common._PROGRAM_SLOTS[s] == unit_key]
+
+
+def _change_use(ui, report, changes: Dict[str, Optional[Dict]]) -> bool:
+    """Write what each place runs: {slot: an entry of the list, or None for
+    "as it comes"}, and say it."""
+    prog = _programs_now()
+    if not _programs_usable(ui, prog):
+        return False
+    prog = _programs_now()
+    use = dict(prog.data["use"])
+    for slot, entry in changes.items():
+        use.pop(slot, None)
+        if entry is not None:
+            use[slot] = entry["folder"]
+    if use == prog.data["use"]:
+        ui.line("It is that way already.")
+        return False
+    try:
+        if not _save_programs(ui, prog, dict(prog.data, use=use)):
+            return False
+    except ValueError as e:         # its entry left the list meanwhile
+        ui.warn(f"Nothing was changed: {e}.")
+        return False
+    for slot, entry in changes.items():
+        if entry is not None:
+            ui.line(f"jxl-photo now runs {_setup_unit(entry['program']).label} "
+                    f"{entry['version']}{' for masters (TIFF to JXL)' if slot == 'masters' else ''}"
+                    f": {entry['folder']}")
+        elif slot != "masters":
+            ui.line(f"jxl-photo now runs {_comes_text(report, slot)}")
+    if changes.get("masters", 0) is None and "libjxl" not in changes:
+        ui.line("Masters are made with the same libjxl as everything else.")
+    ui.line("It counts from the next run on, scheduled ones too; a run already going keeps its "
+            "copy.")
+    return True
+
+
+def _setup_use(ui, report: _SetupReport, unit_key: str, entry, ask=False) -> bool:
+    """Use an entry of the list (None: as it comes). libjxl has two places:
+    masters, and everything else."""
+    unit = _setup_unit(unit_key)
+    if entry is not None and _masters_only(entry):
+        ui.line(f"libjxl {entry['version']} is offered for masters only (TIFF to JXL): it lays "
+                f"a smaller copy of a turned photo on its side, and cannot prove a JPEG archive.")
+        ui.line("Masters you have stay as they are. Below distance 0.05 a file leaves Level 5 "
+                "of the JPEG XL standard: a small decoder may refuse it.")
+        if ui.confirm("setup.use", f"Use libjxl {entry['version']} for masters?", default=False):
+            return _change_use(ui, report, {"masters": entry})
+        ui.line("What jxl-photo runs was not changed.")
+        return False
+    if ask and not ui.confirm("setup.use", f"Use {unit.label} {entry['version']} in jxl-photo?",
+                              default=False):
+        ui.line("What jxl-photo runs was not changed.")
+        return False
+    if unit_key != "libjxl":
+        return _change_use(ui, report, {unit_key: entry})
+    data = _programs_now().data
+    use = data["use"]
+    if entry is None and "masters" not in use:
+        return _change_use(ui, report, {"libjxl": None})
+    options = [("1", "Everything, masters too"), ("2", "Masters only (TIFF to JXL)")]
+    if "masters" in use:
+        kept = _common._program_entry(data, "libjxl", use["masters"])
+        options.append(("3", f"Everything else (masters stay with {kept['version']})"))
+    place = ui.choose("setup.place", "Use it for", options + [("0", "Back")], default="0")
+    if place == "0":
+        ui.line("What jxl-photo runs was not changed.")
+        return False
+    return _change_use(ui, report, {"1": {"masters": None, "libjxl": entry},
+                                    "2": {"masters": entry}, "3": {"libjxl": entry}}[place])
+
+
+def _setup_choose(ui, report: _SetupReport, unit_key: str, probe=_probe) -> bool:
+    """[c]: what jxl-photo runs, from its list."""
+    prog = _programs_now()
+    if not _programs_usable(ui, prog):
+        return False
+    prog = _programs_now()
+    unit, used = _setup_unit(unit_key), _in_use(prog.data, unit_key)
+    entries = [e for e in prog.data["programs"] if e["program"] == unit_key]
+    options = [("1", f"as it comes: {_comes_text(report, unit_key)}")]
+    for i, e in enumerate(entries, 2):
+        ok, _version, why = _entry_state(e, probe)
+        text = f"{unit.label} {e['version']}, {e['folder']}"
+        if not ok:
+            options.append(("", f"{text} - {why}"))
+            continue
+        options.append((str(i), text + (" (for masters only)" if _masters_only(e) else "")
+                        + (" - in use" if _common._folder_key(e["folder"]) in used else "")))
+    if not entries:
+        ui.line("No version is in jxl-photo's list yet: [a] adds one, [d] downloads the tested "
+                "one.")
+        if not used:
+            return False
+    pick = ui.choose("setup.choose", f"What jxl-photo runs: {unit.label}",
+                     options + [("0", "Back")], default="0")
+    if pick == "0":
+        return False
+    return _setup_use(ui, report, unit_key, None if pick == "1" else entries[int(pick) - 2])
+
+
+def _setup_forget(ui, report: _SetupReport, unit_key: str, folder=None) -> bool:
+    """[x]: take a version out of the list. No file is deleted."""
+    prog = _programs_now()
+    if not _programs_usable(ui, prog):
+        return False
+    prog = _programs_now()
+    unit = _setup_unit(unit_key)
+    entries = [e for e in prog.data["programs"] if e["program"] == unit_key]
+    if not entries:
+        ui.line("jxl-photo's list has none.")
+        return False
+    if folder is None:
+        pick = ui.choose("setup.forget", "Take which one out of the list?",
+                         [(str(i), f"{unit.label} {e['version']}, {e['folder']}")
+                          for i, e in enumerate(entries, 1)] + [("0", "Back")], default="0")
+        if pick == "0":
+            return False
+        entry = entries[int(pick) - 1]
+    else:
+        entry = _common._program_entry(prog.data, unit_key, str(folder))
+        if entry is None:
+            ui.warn(f"{folder} is not in jxl-photo's list.")
+            return False
+    slots = [s for s, f in prog.data["use"].items()
+             if _common._PROGRAM_SLOTS[s] == unit_key
+             and _common._folder_key(f) == _common._folder_key(entry["folder"])]
+    if slots:
+        then = ("the libjxl chosen for everything else"
+                if slots == ["masters"] and "libjxl" in prog.data["use"]
+                else _comes_text(report, unit_key))
+        ui.line(f"jxl-photo runs this one{' for masters' if slots == ['masters'] else ''}. "
+                f"Without it, it runs {then}.")
+        if not ui.confirm("setup.confirm", "Take it out?", default=False):
+            ui.line("Nothing was changed.")
+            return False
+    data = dict(prog.data, programs=[e for e in prog.data["programs"] if e is not entry],
+                use={s: f for s, f in prog.data["use"].items() if s not in slots})
+    if not _save_programs(ui, prog, data):
+        return False
+    ui.line(f"{unit.label} {entry['version']} is out of the list. No file was deleted: "
+            f"{entry['folder']}")
+    return True
+
+
+def _note_updated_tools(ui, prog: _Programs, runs: List[_Runs]) -> _Programs:
+    """An ExifTool or ImageMagick that was updated in its own folder keeps
+    running (with a warning in each log): the new version is written down."""
+    new = {(r.unit, r.folder): r.version for r in runs
+           if r.source == "chosen" and r.ok and r.unit != "libjxl"}
+    rows = [dict(e, version=new.get((e["program"], e["folder"]), e["version"]))
+            for e in prog.data["programs"]]
+    if rows == prog.data["programs"]:
+        return prog
+    if not _write_programs_file(prog, dict(prog.data, programs=rows)):
+        for a, b in zip(prog.data["programs"], rows):
+            if a != b:
+                ui.line(f"{_setup_unit(a['program']).label} in {a['folder']} is {b['version']} "
+                        f"now (it was {a['version']}): written down.")
+    return _programs_now()
+
+
+def _setup_path_off(ui, store, report: _SetupReport, unit_key: str, folder: str,
+                    scope: str) -> bool:
+    """[r]: take a folder off the PATH, after saying who runs what then."""
+    if report.frozen and scope == "system":
+        ui.line(_SYSTEM_PATH_BY_HAND)
+        return False
+    st, unit = report.units[unit_key], _setup_unit(unit_key)
+    left = [c for p in unit.programs for c in st.copies.get(p, [])
+            if _path_key(c.folder) != _path_key(folder) and _startable(c.path)]
+    if left:
+        ui.line(f"Other programs then run {unit.label} {left[0].version or '?'} from "
+                f"{left[0].folder}.")
+    else:
+        ui.line(f"No {unit.label} is on the PATH then. These programs look for it there: "
+                f"{_WHO_LOOKS_ON_THE_PATH[unit_key]}, and any other program of yours that "
+                f"uses it.")
+    if not report.frozen and unit_key not in _programs_now().data["use"]:
+        ui.line(f"jxl-photo itself runs {unit.label} from the PATH: to keep this copy for it, "
+                f"add it with [a] first.")
+    return _setup_remove_entries(ui, store, scope, [folder], report.units, strict=False,
+                                 unit_key=unit_key)
+
+
 def _setup_unit_menu(ui, store, report: _SetupReport, unit_key: str, args, probe=_probe,
                      opener=None) -> None:
     unit = _setup_unit(unit_key)
     st = report.units[unit_key]
     copies = st.all_copies()
+    prog = _programs_now()
+    listed = [e for e in prog.data["programs"] if e["program"] == unit_key]
     ui.section(unit.label)
-    if not copies:
-        ui.line("No copy on the PATH a new program gets.")
+    for r in _what_runs(report, prog, probe):
+        if r.unit == unit_key:
+            ui.line(f"jxl-photo runs{' for masters' if r.slot == 'masters' else ''}: "
+                    + (f"{r.version}, {r.folder} ({r.source})" if r.folder else "nothing")
+                    + (f" - {r.why}" if r.why and r.folder else ""))
+    if listed:
+        ui.line("In jxl-photo's list:")
+        for e in listed:
+            ui.line(f"  {e['version']}, {e['folder']}")
+    ui.line("On the PATH a new program gets:" if copies else
+            "No copy on the PATH a new program gets.")
     for c in copies:
         won = any(w is not None and w.real == c.real for w in st.winners.values())
         ui.line(f"  {c.path}  ({c.scope} PATH, {c.version or 'no version'}, "
                 f"{'runs' if c.ok else 'does not run'}{', used' if won else ''})")
-    options = [("p", "Use another folder (also to switch versions)")]
+    options = [("c", "Choose what jxl-photo runs"), ("a", "Add a version you have")]
     if os.name == "nt":
         options.append(("d", f"Download the tested version "
                              f"({_SETUP_TESTED_TOOLS[unit_key]['version']})"))
-    options += [("r", "Remove a copy from the PATH"), ("0", "Back")]
+    if listed:
+        options.append(("x", "Take a version out of jxl-photo's list"))
+    options += [("p", "Put a version on the PATH, for other programs"),
+                ("r", "Take a version off the PATH"), ("0", "Back")]
     choice = ui.choose("setup.unit", unit.label, options, default="0")
-    if choice == "p":
-        _setup_set_folder(ui, store, report, unit_key, probe)
+    if choice == "c":
+        _setup_choose(ui, report, unit_key, probe)
+    elif choice == "a":
+        _setup_add(ui, store, report, unit_key, probe)
+    elif choice == "x":
+        _setup_forget(ui, report, unit_key)
+    elif choice == "p":
+        folder = None
+        if listed:
+            pick = ui.choose("setup.choose", "Put which one on the PATH?",
+                             [(str(i), f"{unit.label} {e['version']}, {e['folder']}")
+                              for i, e in enumerate(listed, 1)]
+                             + [("f", "Another folder"), ("0", "Back")], default="0")
+            if pick == "0":
+                return
+            folder = None if pick == "f" else Path(listed[int(pick) - 1]["folder"])
+        _setup_set_folder(ui, store, report, unit_key, probe, folder=folder)
     elif choice == "d":
         base = _tools_base(getattr(args, "tools_dir", None), ui)
         if base is None:
@@ -15767,7 +16365,7 @@ def _setup_unit_menu(ui, store, report: _SetupReport, unit_key: str, args, probe
             return
         folder = _download_tested(unit, base, ui, probe, opener)
         if folder is not None:
-            _setup_set_folder(ui, store, report, unit_key, probe, folder=folder)
+            _use_download(ui, store, report, unit_key, folder, probe)
     elif choice == "r":
         folders = []
         for c in copies:
@@ -15776,13 +16374,23 @@ def _setup_unit_menu(ui, store, report: _SetupReport, unit_key: str, args, probe
         if not folders:
             return
         picks = [(str(i), f"{f} ({s} PATH)") for i, (f, s) in enumerate(folders, 1)]
-        pick = ui.choose("setup.unit", "Remove which folder from the PATH?",
+        pick = ui.choose("setup.unit", "Take which folder off the PATH?",
                          picks + [("0", "Back")], default="0")
         if pick == "0":
             return
         folder, scope = folders[int(pick) - 1]
-        _setup_remove_entries(ui, store, scope, [folder], report.units, strict=False,
-                              unit_key=unit_key)
+        _setup_path_off(ui, store, report, unit_key, folder, scope)
+
+
+def _use_download(ui, store, report, unit_key: str, folder: Path, probe=_probe) -> bool:
+    """A tested version just downloaded (or there already): into jxl-photo's
+    list. With no list to write (JXLPHOTO_PROGRAMS empty) only the PATH is
+    left to offer."""
+    if _programs_now().path is None:
+        return _setup_set_folder(ui, store, report, unit_key, probe, folder=folder)
+    spec = _SETUP_TESTED_TOOLS[unit_key]
+    return _setup_add(ui, store, report, unit_key, probe, folder=_real_folder(folder, unit_key),
+                      source=spec["url"], sha256=spec["sha256"])
 
 
 def _setup_packages(ui, py: Dict, run=None) -> None:
@@ -15825,15 +16433,17 @@ def _setup_packages(ui, py: Dict, run=None) -> None:
 
 
 def _path_values_now(store):
-    """(user, system) PATH as the store holds them now; None for a scope it
-    cannot read (a write is then not noticed, and the old report stands)."""
+    """(user PATH, system PATH) as the store holds them now, None for a scope
+    it cannot read (a write is then not noticed, and the old report stands),
+    and the programs file."""
     out = []
     for scope in ("user", "system"):
         try:
             out.append(store.read(scope))
         except OSError:
             out.append(None)
-    return tuple(out)
+    prog = _programs_now()
+    return (*out, prog.raw, prog.problem)
 
 
 def _setup_fix_key(f: _Finding):
@@ -15857,7 +16467,9 @@ def _setup_fix_all(ui, store, args, report: _SetupReport, findings, probe=_probe
         _before_values = _path_values_now(store)
         kind = f.fix[0]
         ui.line(f"{f.severity.upper()} {f.code} ({f.unit}): {f.message}")
-        if kind in ("set_folder", "download"):
+        if kind == "new_list":
+            _programs_usable(ui, _programs_now())
+        elif kind in ("set_folder", "download", "choose"):
             if f.unit in opened:
                 continue
             opened.add(f.unit)
@@ -15881,15 +16493,17 @@ def _setup_fix_all(ui, store, args, report: _SetupReport, findings, probe=_probe
         if kind != "packages" and _path_values_now(store) != _before_values:
             try:
                 report = _diagnose(store, probe, process_path)
+                _prog = _programs_now()
+                _now = _setup_findings(report, _prog, _what_runs(report, _prog, probe))
             except Exception as e:
                 ui.line(f"(The check could not be repeated after that change ({e}): "
                         f"press [r] in the menu.)")
                 return
             _kept = [x for x in pending if x.fix and x.fix[0] == "packages"]
-            _fresh = [x for x in report.findings
+            _fresh = [x for x in _now
                       if x.fix and x.severity in ("error", "warning")
                       and _setup_fix_key(x) not in handled]
-            ui.line("The PATH changed: the rest of the suggestions are from a new check.")
+            ui.line("Something changed: the rest of the suggestions are from a new check.")
             pending = _fresh + _kept
 
 
@@ -15897,15 +16511,14 @@ def _setup_session(ui, store, args, probe=_probe, python_report=None, pip_run=No
                    opener=None, process_path=None) -> int:
     """The interactive setup: the report, then the fixes the person picks."""
     while True:
-        report = _diagnose(store, probe, process_path)
-        py = (python_report or _python_report)()
-        findings = report.findings + _python_findings(py)
-        _show_setup_report(ui, report, py, findings, store)
+        report, prog, runs, py, findings = _setup_look(store, probe, python_report, process_path)
+        _show_setup_report(ui, report, py, findings, store, runs)
+        prog = _note_updated_tools(ui, prog, runs)
         fixable = [f for f in findings if f.fix and f.severity in ("error", "warning")]
         options = ([("f", "Fix what is suggested")] if fixable else []) + [
-            ("1", "libjxl (cjxl, djxl, jxlinfo)"), ("2", "ExifTool"), ("3", "ImageMagick"),
-            ("p", "Python packages"), ("z", "Undo the last PATH change"),
-            ("r", "Check again"), ("0", "Done")]
+            ("1", "libjxl (cjxl, djxl, jxlinfo)"), ("2", "ExifTool"), ("3", "ImageMagick")]
+        options += ([("p", "Python packages")] if py else []) + [
+            ("z", "Undo the last PATH change"), ("r", "Check again"), ("0", "Done")]
         choice = ui.choose("setup.main", "Setup", options, default="0")
         if choice == "0":
             return 0
@@ -15927,14 +16540,11 @@ def _setup_default_args() -> argparse.Namespace:
 
 def _setup_main(argv) -> int:
     """`python jxl_photo.py setup [--check] [--tools-dir DIR]`."""
-    if getattr(sys, "frozen", False):
-        print("jxl-photo.exe carries its own tools; setup is for the Python version.")
-        return 2
     parser = argparse.ArgumentParser(
-        prog="jxl_photo.py setup", allow_abbrev=False,
-        description="Check the tools the scripts find on PATH (libjxl, ExifTool, ImageMagick) "
-                    "and the Python packages; fix what is wrong, switch a tool's version, or "
-                    "download the tested ones.")
+        prog=_common._setup_command(), allow_abbrev=False,
+        description="Which libjxl, ExifTool and ImageMagick jxl-photo runs: check them, choose "
+                    "a version, download the tested ones, put one on the PATH for other "
+                    "programs; and the Python packages.")
     parser.add_argument("--check", action="store_true",
                         help="Report only: ask nothing, write nothing. Exit 1 on an ERROR.")
     parser.add_argument("--tools-dir", metavar="DIR",
@@ -15953,7 +16563,7 @@ def _setup_main(argv) -> int:
     ui = RichUI() if (RICH_AVAILABLE and console) else PlainUI()
     try:
         store = _path_store()
-        if args.apply_system_path:
+        if args.apply_system_path and not getattr(sys, "frozen", False):
             return _apply_system_path_plan(store, Path(args.apply_system_path), args.sha256)
         if args.check:
             return _setup_check(store)

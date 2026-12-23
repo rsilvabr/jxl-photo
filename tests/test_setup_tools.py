@@ -566,12 +566,6 @@ def test_setup_main_maps_ctrl_c_and_eof(env, monkeypatch, capsys):
         assert word in capsys.readouterr().out
 
 
-def test_setup_refuses_in_the_exe(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert wp._setup_main(["--check"]) == 2
-    assert "carries its own tools" in capsys.readouterr().out
-
-
 # --- 7. --check ------------------------------------------------------------------
 
 def test_check_exit_codes(env):

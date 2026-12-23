@@ -39,7 +39,7 @@ def test_fix_all_looks_again_after_a_write(env):
                       probe=fake_probe, process_path="")
     entries = wp._path_entries(env.store.read("user")[0])
     assert str(b) in entries, ("the winner left the PATH", entries)
-    assert "The PATH changed" in " | ".join(ui.output)
+    assert "changed: the rest of the suggestions are from a new check" in " | ".join(ui.output)
     after = wp._diagnose(env.store, fake_probe, "")
     assert after.units["exiftool"].winners, after.units["exiftool"]
 
