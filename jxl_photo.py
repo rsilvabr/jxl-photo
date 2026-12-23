@@ -13801,18 +13801,11 @@ def _update_check_now(config_manager) -> Tuple[str, Optional[Tuple[str, str]]]:
             f"is {TOOLKIT_VERSION}).", None)
 
 
-def _jxl_thumbnail_tip() -> Optional[str]:
-    """The menu's one-line tip when jxl-thumb is not Explorer's thumbnail
-    handler for .jxl: no handler at all, or Microsoft's JPEG XL extension
-    (slow, and ProPhoto/Adobe RGB look washed out). None with jxl-thumb.
-
-    One registry read, nothing written; any error means no tip, never a
-    blocked menu. JXLPHOTO_THUMBNAIL_TIP replaces the text (a packaged build
-    names its own install command); an empty value turns the tip off.
-    """
+def _thumbnail_handler() -> Optional[str]:
+    """The class Explorer makes .jxl thumbnails with, "" for none; None when
+    it cannot be asked (or not on Windows). One registry read."""
     if os.name != "nt":
         return None
-    handler = ""
     try:
         import winreg
         for sub in _THUMBNAIL_HANDLER_KEYS:
@@ -13824,8 +13817,23 @@ def _jxl_thumbnail_tip() -> Optional[str]:
             except OSError:
                 continue
             if handler:
-                break
+                return handler
     except Exception:
+        return None
+    return ""
+
+
+def _jxl_thumbnail_tip() -> Optional[str]:
+    """The menu's one-line tip when jxl-thumb is not Explorer's thumbnail
+    handler for .jxl: no handler at all, or Microsoft's JPEG XL extension
+    (slow, and ProPhoto/Adobe RGB look washed out). None with jxl-thumb.
+
+    One registry read, nothing written; any error means no tip, never a
+    blocked menu. JXLPHOTO_THUMBNAIL_TIP replaces the text (a packaged build
+    names its own install command); an empty value turns the tip off.
+    """
+    handler = _thumbnail_handler()
+    if handler is None:
         return None
     if handler.upper() == _JXL_THUMB_CLSID:
         return None
@@ -16508,14 +16516,19 @@ def _real_folder(folder: Path, unit_key: str) -> Path:
 
 
 def _setup_add(ui, store, report: _SetupReport, unit_key: str, probe=_probe, folder=None,
-               source="folder", sha256=None, args=None, opener=None) -> bool:
+               source="folder", sha256=None, args=None, opener=None, text=None) -> bool:
     """[a]: add a version to jxl-photo's list, from a folder, an archive or a
-    link, then offer to use it. True: it is in the list."""
+    link (asked, or `text`), then offer to use it. True: it is in the list."""
     if not _programs_usable(ui, _programs_now()):
         return False
     unit = _setup_unit(unit_key)
-    got = _ask_tool_folder(ui, unit, probe, folder,
-                           lambda text: _from_elsewhere(ui, unit, text, args, probe, opener))
+
+    def elsewhere(said):
+        return _from_elsewhere(ui, unit, said, args, probe, opener)
+    got = elsewhere(text) if text is not None else NotImplemented
+    if got is NotImplemented:
+        got = _ask_tool_folder(ui, unit, probe,
+                               folder if text is None else _folder_from_answer(text), elsewhere)
     if got is None:
         return False
     cand, info, source, sha256 = got if len(got) == 4 else (*got, source, sha256)
@@ -16968,6 +16981,182 @@ def _setup_session(ui, store, args, probe=_probe, python_report=None, pip_run=No
             _undo_last_change(store, ui)
 
 
+# --- The setup for another program (round 131) ----------------------------------
+#
+# `setup --json` says everything the main screen says, as one JSON object.
+# `setup --json --do ACTION` does one thing with the functions of the menus;
+# their questions go out one JSON line each and the answers come in the same
+# way. No second logic: JsonLinesUI is one more UI.
+
+_SETUP_ACTIONS = ("add", "download", "prepare", "use", "as-it-comes", "path-on", "path-off",
+                  "forget")
+
+
+class JsonLinesUI(UI):
+    """Lines out: {"say": text, "kind": "line" | "title" | "warning"} and
+    {"ask": qid, "kind": "confirm" | "choose" | "text", "text", "default",
+    "options"}. One line in per question: {"answer": ...}. No answer, a broken
+    line, an answer of another kind or a closed pipe is a no, whatever the
+    question's default is; after a closed pipe nothing is asked any more."""
+
+    def __init__(self, lines_in, out):
+        self._in, self._out, self._gone = lines_in, out, False
+
+    def _send(self, data) -> bool:
+        try:
+            self._out.write(json.dumps(data) + "\n")        # ASCII: any code page reads it
+            self._out.flush()
+            return True
+        except (OSError, ValueError):
+            self._gone = True
+            return False
+
+    def _ask(self, qid, kind, text, default, **more):
+        if self._gone or not self._send({"ask": qid, "kind": kind, "text": text,
+                                         "default": default, **more}):
+            return None
+        try:
+            line = self._in.readline(1 << 20)
+        except (OSError, ValueError):
+            line = b""
+        if not line.endswith(b"\n"):
+            self._gone = True               # the end, or half a line
+            return None
+        try:
+            data = json.loads(line.decode("utf-8-sig"))
+        except (ValueError, RecursionError):
+            return None
+        return data.get("answer") if isinstance(data, dict) else None
+
+    def section(self, title):
+        self._send({"say": title, "kind": "title"})
+
+    def line(self, text=""):
+        self._send({"say": text, "kind": "line"})
+
+    def warn(self, text):
+        self._send({"say": text, "kind": "warning"})
+
+    def confirm(self, qid, prompt, default=False):
+        return self._ask(qid, "confirm", prompt, default) is True
+
+    def ask_text(self, qid, prompt, default=""):
+        got = self._ask(qid, "text", prompt, default)
+        return got.strip() if isinstance(got, str) else ""
+
+    def choose(self, qid, prompt, options, default=None, note=None, title=None,
+               columns=None, columns_title=None):
+        rows = [{"key": o[0], "text": o[1]} for o in options]
+        got = self._ask(qid, "choose", prompt, default, options=rows)
+        return got if isinstance(got, str) and got in [o[0] for o in options if o[0]] else "0"
+
+
+def _setup_json(store, probe=_probe) -> Dict:
+    """What the main screen shows, for another program (no Python packages:
+    asking them takes seconds)."""
+    report = _diagnose(store, probe)
+    prog = _programs_now()
+    runs = _what_runs(report, prog, probe)
+    source = {"chosen": "chosen", "its own": "own", "not found": "none"}
+    listed = []
+    for e in prog.data["programs"]:
+        ok, version, why = _entry_state(e, probe)
+        listed.append({**e, "ok": ok, "now": version, "why": why,
+                       "masters_only": _masters_only(e),
+                       "in_use": [s for s, f in prog.data["use"].items()
+                                  if _common._PROGRAM_SLOTS[s] == e["program"]
+                                  and _common._folder_key(f) == _common._folder_key(e["folder"])]})
+    makes = next((r for r in runs if r.slot in ("masters", "libjxl")), None)
+    v = _common._libjxl_tuple(makes.version) if makes and makes.ok else None
+    handler = _thumbnail_handler()
+    return {
+        "schema": 1, "version": TOOLKIT_VERSION,
+        "file": str(prog.path) if prog.path else None, "file_problem": prog.problem,
+        "runs": [{"place": r.slot, "program": r.unit, "version": r.version, "folder": r.folder,
+                  "from": source.get(r.source, "path"), "ok": r.ok, "why": r.why} for r in runs],
+        "path": {k: ({"version": st.main.version, "folder": st.main.folder,
+                      "scope": st.main.scope, "ok": st.main.ok} if st.main else None)
+                 for k, st in report.units.items()},
+        "list": listed,
+        "tested": {k: {"version": s["version"], "size": s["size"]}
+                   for k, s in _SETUP_TESTED_TOOLS.items()},
+        "masters": {"libjxl": makes.version if v else None,
+                    "distance_floor": _common._TESTED_DISTANCE_FLOORS.get(v[:2]) if v else None},
+        "missing": _missing_units(runs),
+        "findings": [{"severity": f.severity, "code": f.code, "program": f.unit,
+                      "text": f.message} for f in _setup_findings(report, prog, runs)],
+        "thumbnails": {"program": (None if not handler else "jxl-thumb"
+                                   if handler.upper() == _JXL_THUMB_CLSID else "other"),
+                       "version": _jxl_thumb_dll_version()},
+    }
+
+
+def _setup_use_place(ui, report, slot: str, folder: str, probe=_probe) -> bool:
+    """`--do use`: one of the four places runs one entry of the list."""
+    prog = _programs_now()
+    if not _programs_usable(ui, prog):
+        return False
+    entry = _common._program_entry(_programs_now().data, _common._PROGRAM_SLOTS[slot], folder)
+    if entry is None:
+        ui.warn(f"{folder} is not in jxl-photo's list.")
+        return False
+    ok, _version, why = _entry_state(entry, probe)
+    if not ok:
+        ui.warn(f"{_setup_unit(entry['program']).label} {entry['version']} in {folder}: {why}.")
+        return False
+    if _masters_only(entry):
+        if slot != "masters":
+            ui.warn(f"libjxl {entry['version']} can be used for masters only (TIFF to JXL).")
+            return False
+        return _setup_use(ui, report, "libjxl", entry)
+    return _change_use(ui, report, {slot: entry})
+
+
+def _setup_do(ui, store, args, action, name, value, probe=_probe, opener=None) -> bool:
+    """One action of `setup --json --do`. True when something changed: the
+    programs file or a PATH, looked at before and after."""
+    before = _path_values_now(store)
+    report = _diagnose(store, probe)
+    if action == "add":
+        _setup_add(ui, store, report, name, probe, args=args, opener=opener, text=value)
+    elif action == "download":
+        _get_tested(ui, store, report, name, args, probe, opener)
+    elif action == "prepare":
+        _setup_prepare(ui, store, report, _what_runs(report, _programs_now(), probe), args, probe,
+                       opener)
+    elif action == "use":
+        _setup_use_place(ui, report, name, value, probe)
+    elif action == "as-it-comes":
+        _change_use(ui, report, {name: None})
+    elif action == "path-on":
+        _setup_set_folder(ui, store, report, name, probe, folder=_folder_from_answer(value))
+    elif action == "path-off":
+        key = _path_key(value)
+        if any(_path_key(e) == key for e in _path_entries(store.read("user")[0])):
+            _setup_path_off(ui, store, report, name, value, "user")
+        else:
+            ui.warn(f"{value} is not on the user PATH. (The system PATH is not changed from "
+                    f"here.)")
+    elif action == "forget":
+        _setup_forget(ui, report, name, folder=value)
+    return _path_values_now(store) != before
+
+
+def _setup_json_main(store, args) -> int:
+    """`setup --json [--do ACTION ...]`: nothing but JSON on stdout."""
+    ui = JsonLinesUI(getattr(sys.stdin, "buffer", io.BytesIO()), sys.stdout)
+    try:
+        if not args.do:
+            ui._send(_setup_json(store))
+        else:
+            changed = _setup_do(ui, store, args, args.do, args.program, args.value)
+            ui._send({"done": True, "changed": changed})
+        return 0
+    except Exception as e:
+        ui._send({"done": False, "error": str(e) or type(e).__name__})
+        return 1
+
+
 def _setup_default_args() -> argparse.Namespace:
     return argparse.Namespace(check=False, tools_dir=None, apply_system_path=None, sha256=None)
 
@@ -16988,7 +17177,32 @@ def _setup_main(argv) -> int:
                         help="Internal: used by the setup's own elevated step")
     parser.add_argument("--sha256", metavar="HEX",
                         help="Internal: used by the setup's own elevated step")
+    parser.add_argument("--json", action="store_true",
+                        help="For another program: what runs, the list and the findings as one "
+                             "JSON object; with --do, one action, its questions and answers one "
+                             "JSON line each (docs/automation.md)")
+    parser.add_argument("--do", metavar="ACTION", choices=_SETUP_ACTIONS,
+                        help="With --json: " + ", ".join(_SETUP_ACTIONS))
+    parser.add_argument("--program", metavar="NAME",
+                        help="With --do: libjxl, exiftool or magick; for use and as-it-comes "
+                             "also masters (the libjxl for TIFF to JXL)")
+    parser.add_argument("--value", metavar="TEXT",
+                        help="With --do: a folder; for add also an archive or a link")
     args = parser.parse_args(argv)
+    if (args.do or args.program or args.value) and not args.json:
+        parser.error("--do, --program and --value go with --json")
+    if args.json and args.check:
+        parser.error("--json and --check: one of them")
+    if (args.program or args.value) and not args.do:
+        parser.error("--program and --value go with --do")
+    if args.do:
+        places = tuple(_common._PROGRAM_SLOTS)
+        names = places if args.do in ("use", "as-it-comes") else places[1:]
+        if args.do != "prepare" and args.program not in names:
+            parser.error(f"--do {args.do} needs --program: {', '.join(names)}")
+        if args.do in ("add", "use", "path-on", "path-off", "forget") and not (
+                args.value or "").strip():
+            parser.error(f"--do {args.do} needs --value")
     why = _common._long_temp_problem()
     if why:
         print(f"ERROR: {why}")
@@ -16999,6 +17213,8 @@ def _setup_main(argv) -> int:
         store = _path_store()
         if args.apply_system_path and not getattr(sys, "frozen", False):
             return _apply_system_path_plan(store, Path(args.apply_system_path), args.sha256)
+        if args.json:
+            return _setup_json_main(store, args)
         if args.check:
             return _setup_check(store)
         return _setup_session(ui, store, args)
