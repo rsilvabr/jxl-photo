@@ -242,9 +242,31 @@ def test_row5_the_current_folder_s_copy_never_wins(w):
 
 @needs_old
 def test_row5_a_copy_beside_python_never_wins(hw):
-    """The folder of the running program comes before everything. A copy of
-    python.exe cannot be made here, so the rule is asked where it is decided:
-    every start names the file."""
+    """The folder of the running program comes before everything: a copy of
+    this Python with a cjxl.exe beside it."""
+    base = Path(sys.base_prefix)
+    py = hw.libjxl("python 版")
+    for f in [base / "python.exe", *base.glob("*.dll")]:
+        shutil.copy2(f, py)
+    e = dict(os.environ, PYTHONHOME=str(base), USERPROFILE=str(hw.home), PYTHONIOENCODING="utf-8",
+             JXLPHOTO_LOG_DIR=str(hw.logs), PATH=str(OLD) + os.pathsep + os.environ["PATH"],
+             PYTHONPATH=os.pathsep.join(p for p in sys.path if p.endswith("site-packages")))
+    e.pop("JXLPHOTO_PROGRAMS")
+
+    def encode(*more):
+        r = subprocess.run([str(py / "python.exe"), str(SCRIPTS / "jxl_tiff_encoder.py"),
+                            str(hw.src), str(hw.out), "--mode", "2", *more], env=e,
+                           cwd=str(hw.cwd), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return maker(hw.made()[0])
+    assert encode() == NEW_VERSION, "the trap itself is not there: the PATH's first is 0.11.2"
+    hw.choose(masters=OLD)
+    assert encode("--overwrite") == "0.11.2"
+
+
+@needs_old
+def test_the_file_of_every_start():
     c = wp._common
     try:
         c._CHOSEN.update(cjxl=str(OLD / "cjxl.exe"))
@@ -466,6 +488,42 @@ def test_row13_gone_during_the_run_is_an_error_never_the_path_s(hw, monkeypatch)
     r = hw.run(boot, hw.src, hw.out, "--mode", "2", "--distance", "0.01", "--scan-distance", "0.01")
     assert r.returncode == 1 and not hw.made(), r.said
     assert str(d / "cjxl.exe").replace("\\", "\\\\") in r.said or str(d / "cjxl.exe") in r.said
+
+
+@needs_old
+@pytest.mark.parametrize("after", [1, 4, 6])
+def test_row13_gone_in_the_middle_of_a_deleting_run(hw, after):
+    """The folder goes away after some starts of its programs: a TIFF whose
+    JXL is not whole and proven stays."""
+    d = hw.libjxl("vanishes [x]", "0.11.2")
+    hw.choose(masters=d)
+    for i in range(3):
+        shutil.copy2(hw.src / "a [1].tif", hw.src / f"b{i}.tif")
+    before = {p.name for p in hw.src.glob("*.tif")}
+    boot = hw.root / "boot.py"
+    boot.write_text(
+        "import os, sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS)!r})\n"
+        "import jxl_tiff_encoder as e\n"
+        "real, n = e._common._start_tool, [0]\n"
+        "def start(cmd, **kw):\n"
+        "    if 'jxl' in os.path.basename(str(cmd[0])):\n"
+        "        n[0] += 1\n"
+        f"        if n[0] == {after}:\n"
+        f"            os.rename({str(d)!r}, {str(d) + ' away'!r})\n"
+        "    return real(cmd, **kw)\n"
+        "e._common._start_tool = start\n"
+        "e.main()\n", encoding="utf-8")
+    r = hw.run(boot, hw.src, "--mode", "8", "--distance", "0.05", "--scan-distance", "0.05",
+               "--delete-source", "--delete-confirm-off", "--workers", "1")
+    left = {p.name for p in hw.src.glob("*.tif")}
+    jxl = {p.stem + ".tif" for p in hw.src.glob("*.jxl")}
+    # Gone while the JXLs are made: errors. At the check before the delete:
+    # the sources are kept, which is no error (docs/automation.md).
+    assert r.returncode == (0 if after == 6 else 1) and left, r.said
+    assert "the program chosen in jxl-photo" in r.said
+    assert before - left <= jxl, r.said                 # what went has its JXL
+    assert all(maker(p) == "0.11.2" for p in hw.src.glob("*.jxl"))
 
 
 @needs_old

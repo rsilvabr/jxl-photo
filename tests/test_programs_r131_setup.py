@@ -503,6 +503,22 @@ def test_the_windows_program_opens_with_its_own_tools(env, pf, frozen, capsys): 
     assert all(r.folder.startswith(str(frozen)) for r in runs)
 
 
+def test_the_windows_program_s_exiftool_from_its_copy_elsewhere(env, pf, frozen,  # noqa: F811
+                                                                  monkeypatch):
+    """The launcher copies ExifTool to %LOCALAPPDATA% when the program stands
+    in a folder ExifTool cannot read: still its own."""
+    a, m = frozen / "tools" / "libjxl", frozen / "tools" / "magick"
+    b = env.root / "AppData" / "exiftool-13.59"
+    tool(b, "exiftool")
+    other = env.root / "other"
+    tool(other, "exiftool", "12.80")
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (a, b, m, other))))
+    env.set_path(user="")
+    _r, _p, runs, _py, findings = wp._setup_look(env.store, fake_probe)
+    assert {r.unit: (r.source, r.folder) for r in runs}["exiftool"] == ("its own", str(b))
+    assert not findings
+
+
 def test_the_windows_program_chooses_and_goes_back(env, pf, frozen):  # noqa: F811
     old = libjxl(env.root / "0.11.2", "0.11.2")
     env.set_path(user="")

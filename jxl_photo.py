@@ -14710,10 +14710,14 @@ def _diagnose(store, probe=_probe, process_path=None) -> _SetupReport:
     findings.sort(key=lambda f: _SETUP_SEVERITY_ORDER[f.severity])
     frozen, own = bool(getattr(sys, "frozen", False)), units
     if frozen:
-        # The Windows program put its own tools first in this process's PATH.
+        # The Windows program put its own tools first in this process's PATH,
+        # its ExifTool maybe from a copy in %LOCALAPPDATA% (a program folder
+        # ExifTool cannot read): all up to the last folder of the program.
         app = _path_key(os.path.dirname(os.path.abspath(sys.executable))) + os.sep
-        own = _unit_states([(d, "own" if _path_key(d).startswith(app) else "user")
-                            for d in process_path.split(os.pathsep) if d.strip()], probe, cache)
+        dirs = [d for d in process_path.split(os.pathsep) if d.strip()]
+        last = max((i for i, d in enumerate(dirs) if _path_key(d).startswith(app)), default=-1)
+        own = _unit_states([(d, "own" if i <= last else "user") for i, d in enumerate(dirs)],
+                           probe, cache)
     return _SetupReport(values, view, units, findings, own, frozen)
 
 
