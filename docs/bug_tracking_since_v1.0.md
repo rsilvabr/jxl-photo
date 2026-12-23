@@ -9,7 +9,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1143.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1144.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,7 +32,7 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
-| [Round-131 — which programs run](#round-131--which-programs-run-2026-12-23) | 2026-12-23 | v2.31.3-dev6 (not published) | #1140–#1142 (3) |
+| [Round-131 — which programs run](#round-131--which-programs-run-2026-12-23) | 2026-12-23 | v2.31.3-dev6 (not published), v2.31.3 | #1140–#1143 (4) |
 | [Round-130 — another photo under an existing name, and the worst part of a picture](#round-130--another-photo-under-an-existing-name-and-the-worst-part-of-a-picture-2026-12-23) | 2026-12-23 | v2.31.3-dev5 (not published) | #1126–#1139 (14) |
 | [Round-129 — SilverFast's maker note carried as bytes, and seven neighbours](#round-129--silverfasts-maker-note-carried-as-bytes-and-seven-neighbours-2026-12-22) | 2026-12-22 | v2.31.3-dev3 (not published) | #1118–#1125 (8) |
 | [Round-128 — a copy never replaces its master, and photos saved during a run](#round-128--a-copy-never-replaces-its-master-and-photos-saved-during-a-run-2026-12-22) | 2026-12-22 | v2.31.3-dev1, v2.31.3-dev2 (not published) | #1111–#1117 (7) |
@@ -160,6 +160,7 @@ were never tagged and never shipped.
 | 1140 | medium | Recompressor with libjxl 0.11: cjxl drops the orientation in a JXL's picture data, so a smaller copy of a turned photo lay on its side, exit 0 (orientations 2 to 8; resized or converted copies and libjxl 0.12 and 0.13 were right; a deleting or in-place run's pixel check caught it) | That file's error, which names libjxl 0.12 and the setup |
 | 1141 | low | A copy of `cjxl.exe`, `djxl.exe`, `exiftool.exe` or `magick.exe` in the current folder or beside `python.exe` ran before the PATH's, with no word in the log | A copy chosen in the setup always runs; without a choice the log file names the PATH's copy |
 | 1142 | low | v2.31.3-dev5 only: `--undated-other-scene replace` named one JXL of a TIFF of several pages and wrote over all of them; a JXL decoded to a JPEG or an 8-bit PNG with `--delete-source` was refused as another photo, though that run never deletes the JXL | Every page's JXL that shows another scene is named; only a 16-bit PNG is asked |
+| 1143 | low | `jxl_photo.py setup` with a `--tools-dir` that refuses writes hung without a word, one core busy, on Python 3.12 and older (since v2.31.1; `tempfile.mkstemp` tries again without end there), and so did the wizard's settings menu when the settings file's folder refuses them. The rest is v2.31.3-dev6 only: the same for the list of programs; a list with something else where a program's name belongs ended every script in a traceback; an account whose `USERPROFILE` is empty or has no drive could run nothing; an archive that was not used left an empty tools folder | `_new_in`: one try per name, and the refusal is the error. Such a list is "cannot be used", exit 2, and the setup offers a new one; such an account has chosen nothing; the folders the setup made go again when they are empty (`tests/test_v2313_last_minors.py`) |
 
 ## Round-130 — another photo under an existing name, and the worst part of a picture (2026-12-23)
 

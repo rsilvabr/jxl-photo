@@ -216,7 +216,7 @@ def test_a_hostile_archive_is_refused_before_anything(env, pf, tools, tmp_path, 
     assert word is None or word in text, text
     assert "setup.unknown_archive" not in ui.asked
     assert all(Path(r[0]).name == "tar.exe" and "-xf" not in r for r in ran), ran
-    assert mine.read_bytes() == data and list(tools.iterdir()) == [] and not pf.exists()
+    assert mine.read_bytes() == data and not tools.exists() and not pf.exists()
     assert not Path("C:/r131_abs.txt").exists() and not (tools.parent / "up.txt").exists()
 
 
@@ -263,7 +263,7 @@ def test_an_unknown_archive_runs_nothing_before_the_yes(env, pf, tools, tmp_path
     assert f"It calls itself libjxl {version}." in text and sha in text and str(mine) in text
     assert mine.read_bytes() == data
     if not yes:
-        assert list(tools.iterdir()) == [] and not pf.exists()
+        assert not tools.exists() and not pf.exists()
         return
     folder = tools / f"libjxl-{version}-{sha[:8]}"
     got = read(pf)
@@ -310,7 +310,7 @@ def test_the_archive_of_another_tool_is_refused(env, pf, tools, tmp_path, monkey
     mine = tmp_path / "im.zip"
     mine.write_bytes(data)
     ui = add(env, mine, tools)
-    assert "That is ImageMagick 7.1.2-27, not libjxl" in said(ui) and list(tools.iterdir()) == []
+    assert "That is ImageMagick 7.1.2-27, not libjxl" in said(ui) and not tools.exists()
 
 
 def test_an_archive_over_the_limit(env, pf, tools, tmp_path, monkeypatch):  # noqa: F811
@@ -318,7 +318,7 @@ def test_an_archive_over_the_limit(env, pf, tools, tmp_path, monkeypatch):  # no
     mine = tmp_path / "big.7z"
     mine.write_bytes(b"\0" * (2 ** 20 + 1))
     ui = add(env, mine, tools)
-    assert "larger than 1 MB" in said(ui) and list(tools.iterdir()) == []
+    assert "larger than 1 MB" in said(ui) and not tools.exists()
 
 
 # --- A link --------------------------------------------------------------------------------
@@ -368,7 +368,7 @@ def test_a_link_that_gives_no_archive(env, pf, tools, web, what, word):  # noqa:
     ui = add(env, web.url + what, tools,
              {"setup.download": True} if what != "missing" else None, opener=web.opener)
     assert word in said(ui) and not pf.exists()
-    assert not tools.exists() or list(tools.iterdir()) == []
+    assert not tools.exists()
 
 
 def test_the_real_opener_refuses_an_unknown_certificate(web):

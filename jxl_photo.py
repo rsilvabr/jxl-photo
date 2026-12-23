@@ -5604,12 +5604,36 @@ def _parse_setting_text(spec, text: str):
     return t
 
 
+def _new_in(folder, prefix: str, suffix: str, make):
+    """(what `make` returned, the path): a file or folder of this process's own
+    in `folder`, under a name nothing had. Not tempfile's mkstemp and mkdtemp:
+    in a folder that refuses writes they try again without end on Windows
+    before Python 3.13 (#1143). OSError at once here."""
+    for _ in range(100):
+        path = os.path.join(str(folder), f"{prefix}{os.urandom(5).hex()}{suffix}")
+        try:
+            return make(path), path
+        except FileExistsError:
+            pass
+    raise FileExistsError(f"no free name in {folder}")
+
+
+def _new_file_in(folder, prefix: str, suffix: str) -> Tuple[int, str]:
+    """(open descriptor, path) of a new file, as tempfile.mkstemp gives them."""
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    return _new_in(folder, prefix, suffix, lambda p: os.open(p, flags, 0o600))
+
+
+def _new_folder_in(folder, prefix: str, suffix: str = "") -> Path:
+    """A new folder, as tempfile.mkdtemp makes it."""
+    return Path(_new_in(folder, prefix, suffix, lambda p: os.mkdir(p, 0o700))[1])
+
+
 def _write_overlay_file(path: Path, data: Dict) -> None:
     """The overlay file, written whole through a temp file + os.replace (a
     run starting meanwhile reads the old file or the new one, never half)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".jxl_script_settings_", suffix=".tmp",
-                               dir=str(path.parent))
+    fd, tmp = _new_file_in(path.parent, ".jxl_script_settings_", ".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
@@ -15580,22 +15604,54 @@ def _setup_short_path(ui, store, folder) -> bool:
     return False
 
 
-def _tools_base(arg, ui=None) -> Optional[Path]:
-    """Where the tested downloads go: --tools-dir, else
-    %LOCALAPPDATA%\\jxl-photo\\tools. ANSI-safe (ExifTool's launcher): its
-    short name, else %SystemDrive%\\jxl-photo-tools, asked first."""
+def _tools_folders(arg) -> List[Path]:
+    """Where the tested downloads may go: --tools-dir, else
+    %LOCALAPPDATA%\\jxl-photo\\tools; and the place for a name ExifTool's
+    launcher cannot read."""
     if arg:
         base = Path(os.path.abspath(os.path.expanduser(_expand_env(str(arg)))))
     else:
         local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         base = Path(local) / "jxl-photo" / "tools"
+    return [base, Path((os.environ.get("SystemDrive") or "C:") + "\\") / "jxl-photo-tools"]
+
+
+@contextmanager
+def _no_empty_tools_folder(args):
+    """An archive that was not used, or a download that failed, leaves no
+    empty tools folder behind: the folders that were not there before go when
+    nothing is in them. One that was there stays, whatever it holds."""
+    new = []
+    try:
+        folders = _tools_folders(getattr(args, "tools_dir", None))
+    except (OSError, RuntimeError, ValueError):     # no user folder: said where one is needed
+        folders = []
+    for folder in folders:
+        for p in (folder, *folder.parents):
+            if _common._path_state(p) != _common.PATH_ABSENT:
+                break
+            new.append(p)
+    try:
+        yield
+    finally:
+        for p in new:                   # the innermost first
+            try:
+                p.rmdir()               # never one that holds something
+            except OSError:
+                pass
+
+
+def _tools_base(arg, ui=None) -> Optional[Path]:
+    """Where the tested downloads go: --tools-dir, else
+    %LOCALAPPDATA%\\jxl-photo\\tools. ANSI-safe (ExifTool's launcher): its
+    short name, else %SystemDrive%\\jxl-photo-tools, asked first."""
+    base, fallback = _tools_folders(arg)
     if _ansi_safe(str(base)):
         return base
     base.mkdir(parents=True, exist_ok=True)
     short = _short_path(base)
     if short and _ansi_safe(short):
         return Path(short)
-    fallback = Path((os.environ.get("SystemDrive") or "C:") + "\\") / "jxl-photo-tools"
     if ui is None or not ui.confirm(
             "setup.base_folder", f"{base} has characters ExifTool cannot read and no short "
             f"name. Put the downloads in {fallback} instead?", default=False):
@@ -15799,7 +15855,7 @@ def _fetch(ui, url: str, base: Path, opener, what: str, name: str, note: str, ou
     opener = opener or _open_https
     request = urllib.request.Request(url, headers={"User-Agent": "jxl-photo-setup"})
     # Round 122 (U-34): every file and folder this setup writes in `base`
-    # has a name made for it here (mkstemp/mkdtemp) and is the only thing it
+    # has a name made for it here (_new_in) and is the only thing it
     # removes: a file the user keeps there under the archive's name, its
     # ".part" or the version's ".tmp" is never replaced nor deleted.
     part = None
@@ -15831,7 +15887,7 @@ def _fetch(ui, url: str, base: Path, opener, what: str, name: str, note: str, ou
         done, shown_at, shown_pct = 0, time.monotonic(), 0
         try:
             base.mkdir(parents=True, exist_ok=True)
-            _fd, _part_name = tempfile.mkstemp(prefix=f".{name}.", suffix=".part", dir=str(base))
+            _fd, _part_name = _new_file_in(base, f".{name}.", ".part")
             part = Path(_part_name)
             with os.fdopen(_fd, "wb") as f:
                 while True:
@@ -15897,15 +15953,14 @@ def _install_archive(ui, unit: _ToolUnit, part: Path, base: Path, vdir: Path, ve
     stage = extract = None
     try:
         # A name no "<unit>-<version>" listing below can take for a version.
-        extract = Path(tempfile.mkdtemp(prefix=f".extract-{unit.key}-", dir=str(base)))
+        extract = _new_folder_in(base, f".extract-{unit.key}-")
         r = _run_tar("-xf", archive, "-C", extract)
         if r.returncode != 0:
             said = (r.stderr or r.stdout or b"").decode("utf-8", "replace")
             ui.warn(f"tar could not extract {name} ({_common._stderr_tail(said)}): nothing was "
                     f"installed.")
             return None
-        stage = Path(tempfile.mkdtemp(prefix=f".{vdir.name}.", suffix=".tmp",
-                                      dir=str(base)))
+        stage = _new_folder_in(base, f".{vdir.name}.", ".tmp")
         _lay_out_tool(unit.key, extract, stage)
         (stage / "VERSION.txt").write_text(f"{version}\n{sha256}\n{source}\n", encoding="utf-8")
         _make_writable(stage)
@@ -16099,7 +16154,7 @@ def _own_copy(path: Path, base: Path):
     import hashlib
     digest, done = hashlib.sha256(), 0
     base.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=".archive.", suffix=".part", dir=str(base))
+    fd, name = _new_file_in(base, ".archive.", ".part")
     try:
         with os.fdopen(fd, "wb") as out, open(path, "rb") as f:
             while True:
@@ -16263,8 +16318,8 @@ _WHO_LOOKS_ON_THE_PATH = {
 @dataclass
 class _Programs:
     """The file as it was read: `raw` its bytes (None: there is none), `path`
-    None when JXLPHOTO_PROGRAMS is set and empty, `problem` why it cannot be
-    used."""
+    None when there is no place for one (_programs_file), `problem` why it
+    cannot be used."""
     path: Optional[Path]
     raw: Optional[bytes]
     data: Dict
@@ -16345,8 +16400,7 @@ def _write_programs_file(prog: _Programs, data) -> str:
                 return ("it was changed meanwhile (another setup, or the window). Look at it "
                         "again and choose again")
             prog.path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(prefix=f"{prog.path.name}.", suffix=".tmp",
-                                       dir=str(prog.path.parent))
+            fd, tmp = _new_file_in(prog.path.parent, f"{prog.path.name}.", ".tmp")
             with os.fdopen(fd, "wb") as f:
                 f.write(raw)
                 f.flush()
@@ -16372,8 +16426,10 @@ def _programs_usable(ui, prog: _Programs) -> bool:
     """May something be chosen now? A file that cannot be read is never
     written over: a new one only after a question, the old one kept."""
     if prog.path is None:
-        ui.warn(f"{_common._PROGRAMS_ENV} is set and empty in this window: jxl-photo runs what "
-                f"the PATH has, and nothing can be chosen here.")
+        why = (f"{_common._PROGRAMS_ENV} is set and empty in this window"
+               if _common._PROGRAMS_ENV in os.environ else
+               "This account has no user folder to keep a choice in")
+        ui.warn(f"{why}: jxl-photo runs what the PATH has, and nothing can be chosen here.")
         return False
     if not prog.problem:
         return True
@@ -16975,18 +17031,20 @@ def _setup_session(ui, store, args, probe=_probe, python_report=None, pip_run=No
         choice = ui.choose("setup.main", "Setup", options, default="0")
         if choice == "0":
             return 0
-        if choice == "e":
-            _setup_prepare(ui, store, report, runs, args, probe, opener)
-        elif choice == "f":
-            _setup_fix_all(ui, store, args, report, fixable, probe, opener, py, pip_run,
-                           process_path)
-        elif choice in ("1", "2", "3"):
-            _setup_unit_menu(ui, store, report, ("libjxl", "exiftool", "magick")[int(choice) - 1],
-                             args, probe, opener)
-        elif choice == "p":
-            _setup_packages(ui, py, pip_run)
-        elif choice == "z":
-            _undo_last_change(store, ui)
+        with _no_empty_tools_folder(args):
+            if choice == "e":
+                _setup_prepare(ui, store, report, runs, args, probe, opener)
+            elif choice == "f":
+                _setup_fix_all(ui, store, args, report, fixable, probe, opener, py, pip_run,
+                               process_path)
+            elif choice in ("1", "2", "3"):
+                _setup_unit_menu(ui, store, report,
+                                 ("libjxl", "exiftool", "magick")[int(choice) - 1], args, probe,
+                                 opener)
+            elif choice == "p":
+                _setup_packages(ui, py, pip_run)
+            elif choice == "z":
+                _undo_last_change(store, ui)
 
 
 # --- The setup for another program (round 131) ----------------------------------
@@ -17157,7 +17215,8 @@ def _setup_json_main(store, args) -> int:
         if not args.do:
             ui._send(_setup_json(store))
         else:
-            changed = _setup_do(ui, store, args, args.do, args.program, args.value)
+            with _no_empty_tools_folder(args):
+                changed = _setup_do(ui, store, args, args.do, args.program, args.value)
             ui._send({"done": True, "changed": changed})
         return 0
     except Exception as e:

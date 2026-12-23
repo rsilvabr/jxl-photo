@@ -7756,7 +7756,8 @@ def _setup_command() -> str:
 def _programs_file(folder):
     """The file that says which programs jxl-photo runs (it may not exist), or
     None: JXLPHOTO_PROGRAMS is set and empty, or this account has no user
-    folder, where nothing can have been chosen. The settings files' places and
+    folder (or one that is empty or names no drive), where nothing can have
+    been chosen. The settings files' places and
     order: `folder` (the scripts') first, then the user folder. Never the
     current folder: a relative JXLPHOTO_PROGRAMS is refused by the reader."""
     env = os.environ.get(_PROGRAMS_ENV)
@@ -7768,9 +7769,10 @@ def _programs_file(folder):
         return beside
     home = os.environ.get("USERPROFILE") if os.name == "nt" else None
     try:
-        return Path(home or Path.home()) / _PROGRAMS_FILE
+        home = Path(home or Path.home())
     except RuntimeError:
         return None
+    return home / _PROGRAMS_FILE if home.is_absolute() else None
 
 
 def _read_programs_file(folder):
@@ -7816,7 +7818,8 @@ def _programs_data(raw):
         raise ValueError("its list of programs is missing")
     seen = {}
     for e in known:
-        if (not isinstance(e, dict) or e.get("program") not in _PROGRAM_NAMES
+        if (not isinstance(e, dict) or not isinstance(e.get("program"), str)
+                or e["program"] not in _PROGRAM_NAMES
                 or not _whole_folder(e.get("folder")) or not isinstance(e.get("version"), str)):
             raise ValueError("an entry without its program, version or whole folder")
         if seen.setdefault((e["program"], _folder_key(e["folder"])), e["version"]) != e["version"]:

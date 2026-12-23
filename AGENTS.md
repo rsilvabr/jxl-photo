@@ -2187,6 +2187,10 @@ changes first.
   live on in them. A test of the current-folder rule must take
   `NoDefaultCurrentDirectoryInExePath` out of the child's environment (some
   shells set it).
+  Every file and folder made in a place the person chose goes through
+  `_new_file_in` / `_new_folder_in`, never `tempfile.mkstemp` / `mkdtemp`: up
+  to Python 3.12 those try again without end, silently, in a Windows folder
+  that refuses writes (#1143).
   The setup's half (`# --- The programs jxl-photo runs`): the file is written
   only by `_write_programs_file` (a lock in the temp folder, compared with what
   was read, swapped), nothing there deletes a program's files, and every
