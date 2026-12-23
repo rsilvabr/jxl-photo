@@ -7698,18 +7698,20 @@ def _run_exiftool_file(g, path, timeout, text=True):
 # tools. No file: nothing here changes anything.
 #
 # _use_chosen_programs decides, once per process, before anything is written:
-# the chosen folders go first in this process's own PATH (every shutil.which
-# then answers with them) AND every place that starts a tool passes the chosen
-# file as `executable` (_chosen_exe). The PATH alone is not proof: Windows
-# looks beside python.exe and in the current folder first, and when a folder
-# is gone the next copy on the PATH runs without a word. A choice that cannot
-# be obeyed stops the run: never another version in its place.
+# every place that starts a tool passes the chosen file as `executable`
+# (_chosen_exe). The PATH would be no proof: Windows looks beside python.exe
+# and in the current folder first, and when a folder is gone the next copy on
+# the PATH runs without a word. The chosen folders also go LAST in this
+# process's own PATH, so that every "is it there?" (shutil.which) says yes:
+# last, because first another tool that lies in a chosen folder would run
+# instead of the PATH's. A choice that cannot be obeyed stops the run: never
+# another version in its place.
 
 _PROGRAMS_FILE = ".jxl_photo_programs.json"
 _PROGRAMS_ENV = "JXLPHOTO_PROGRAMS"             # another file; empty = no choice
 _PROGRAMS_SCHEMA = 1
-# What a process that chose tells the ones it starts: the folders it put in
-# front of the PATH, and the MAGICK_HOME it took out. A choice taken back while
+# What a process that chose tells the ones it starts: the folders it put at
+# the end of the PATH, and the MAGICK_HOME it took out. A choice taken back while
 # the wizard is open must not live on in its children.
 _PROGRAMS_ADDED_ENV = "JXLPHOTO_PROGRAMS_ADDED"
 _PROGRAMS_MAGICK_HOME_ENV = "JXLPHOTO_PROGRAMS_MAGICK_HOME"
@@ -7917,12 +7919,12 @@ def _version_in(unit, text):
 
 
 def _path_without_chosen(environ=None):
-    """(PATH, MAGICK_HOME) as they were before a choice was put in front."""
+    """(PATH, MAGICK_HOME) as they were before a choice was added."""
     environ = os.environ if environ is None else environ
     entries = environ.get("PATH", "").split(os.pathsep)
-    for d in filter(None, environ.get(_PROGRAMS_ADDED_ENV, "").split(os.pathsep)):
-        if d in entries:
-            entries.remove(d)
+    for d in reversed(environ.get(_PROGRAMS_ADDED_ENV, "").split(os.pathsep)):
+        if d and d in entries:          # its last one: the person's own stays in its place
+            del entries[len(entries) - 1 - entries[::-1].index(d)]
     return (os.pathsep.join(entries),
             environ.get("MAGICK_HOME", environ.get(_PROGRAMS_MAGICK_HOME_ENV)))
 
@@ -7955,6 +7957,8 @@ def _use_chosen_programs(folder, script, again=False):
     why = _choose_programs(folder, role)
     if why:
         _CHOSEN.clear()
+        _tool_version.cache_clear()
+        _CHOICE["masters"] = None
         why = f"{why} Nothing was started. To choose again: {_setup_command()}"
     _CHOICE.update(role=role, why=why)
     return why
@@ -8038,7 +8042,7 @@ def _choose_programs(folder, role):
     if dirs:
         added = os.pathsep.join(dirs)
         os.environ[_PROGRAMS_ADDED_ENV] = added
-        os.environ["PATH"] = added + os.pathsep + os.environ.get("PATH", "")
+        os.environ["PATH"] = os.pathsep.join(filter(None, (os.environ.get("PATH"), added)))
     if "magick" in _CHOSEN and "MAGICK_HOME" in os.environ:
         # A magick reads the settings of the folder it names as well, before
         # its own; a portable one finds its own files.

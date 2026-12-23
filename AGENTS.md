@@ -2168,8 +2168,9 @@ changes first.
   in ONE place, common's `_use_chosen_programs(folder, __file__)`: each
   script's `main()` right after the temp-folder check, `_serve` before its
   first line, the wizard's `_main`. Once per process and role (encoder,
-  wizard, other). It puts the chosen folders first in the process's own PATH
-  (for every `shutil.which`) AND every start of a tool names the file:
+  wizard, other). It puts the chosen folders at the END of the process's own
+  PATH (so that every `shutil.which` finds one; never in front, where another
+  tool of that folder would win) and every start of a tool names the file:
   `_start_tool` (`_run_captured`, `_run_to_memory`, `_spawn_exiftool_server`)
   and `_tool_version` pass `_chosen_exe(cmd)`. The PATH alone is not proof:
   Windows looks beside python.exe and in the current folder first, and a
@@ -2182,7 +2183,7 @@ changes first.
   arguments from it. The wizard keeps the masters' cjxl apart
   (`_CHOICE["masters"]`, `_masters_cjxl`), refreshes itself and its loaded
   scripts after a setup (`_refresh_programs`), and tells its children what it
-  put in front (`JXLPHOTO_PROGRAMS_ADDED`), so a choice taken back does not
+  added (`JXLPHOTO_PROGRAMS_ADDED`), so a choice taken back does not
   live on in them. A test of the current-folder rule must take
   `NoDefaultCurrentDirectoryInExePath` out of the child's environment
   (Claude Code's shell sets it).

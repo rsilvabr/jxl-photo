@@ -539,20 +539,20 @@ def test_row14_the_next_process_takes_the_new_choice(hw):
 def test_row15_a_choice_taken_back_does_not_live_on_in_a_child(w):
     """What a wizard that is still open hands to its children."""
     env = {"JXLPHOTO_PROGRAMS_ADDED": str(OLD),
-           "PATH": str(OLD) + os.pathsep + os.environ["PATH"],
+           "PATH": os.environ["PATH"] + os.pathsep + str(OLD),
            "JXLPHOTO_PROGRAMS_MAGICK_HOME": str(w.root)}
     r = w.encode(env=env)
     assert r.returncode == 0 and maker(w.made()[0]) == NEW_VERSION, r.said
 
 
-def test_row15_what_was_put_in_front_comes_out_again(monkeypatch):
+def test_row15_what_was_added_comes_out_again():
     c = wp._common
     a, b = r"C:\a [x]", r"C:\b"
-    environ = {"PATH": os.pathsep.join([r"C:\own", a, b, r"C:\x", a]),
+    environ = {"PATH": os.pathsep.join([a, r"C:\own", r"C:\x", a, b]),
                "JXLPHOTO_PROGRAMS_ADDED": os.pathsep.join([a, b]),
                "JXLPHOTO_PROGRAMS_MAGICK_HOME": r"C:\home"}
     assert c._path_without_chosen(environ) == (
-        os.pathsep.join([r"C:\own", r"C:\x", a]), r"C:\home")
+        os.pathsep.join([a, r"C:\own", r"C:\x"]), r"C:\home")
     # A program that set its own meanwhile (the Windows program's launcher).
     environ["MAGICK_HOME"] = r"C:\own\magick"
     assert c._path_without_chosen(environ)[1] == r"C:\own\magick"
@@ -661,13 +661,40 @@ def test_the_wizard_chooses_again_after_its_setup(monkeypatch, hw):
         hw.choose(libjxl=d, magick=Path(WHICH["magick"]).parent, _versions={"libjxl": OTHER})
         assert wp._refresh_programs() is None
         assert enc._tool_version("cjxl") == c._libjxl_tuple(OTHER) and tr.MAGICK_AVAILABLE
-        assert os.environ["PATH"].startswith(str(d)) and "MAGICK_HOME" not in os.environ
+        assert os.environ["PATH"].startswith(before + os.pathsep + str(d))
+        assert "MAGICK_HOME" not in os.environ
         hw.file.write_text('{"schema": 1, "programs": [], "use": {}}', encoding="utf-8")
         assert wp._refresh_programs() is None
         assert os.environ["PATH"] == before and os.environ["MAGICK_HOME"] == str(hw.root)
         assert enc._tool_version("cjxl") == c._libjxl_tuple(NEW_VERSION) and not c._CHOSEN
     finally:
         c._forget_chosen()
+
+
+def test_a_broken_choice_leaves_nothing_behind(monkeypatch, hw):
+    """The masters' libjxl was fine, ExifTool was not: no part of it counts."""
+    c = wp._common
+    hw.choose(masters=HERE, libjxl=HERE, exiftool=hw.root / "gone",
+              _versions={"masters": NEW_VERSION, "libjxl": NEW_VERSION})
+    monkeypatch.setenv("JXLPHOTO_PROGRAMS", str(hw.file))
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    try:
+        assert "gone" in wp._refresh_programs()
+        assert not c._CHOSEN and c._CHOICE["masters"] is None and not c._CHOICE["said"]
+        assert "JXLPHOTO_PROGRAMS_ADDED" not in os.environ and not c._tool_version._found
+    finally:
+        c._forget_chosen()
+
+
+@needs_old
+def test_another_tool_in_a_chosen_folder_does_not_run(hw):
+    """A folder with every tool in it, chosen for its libjxl alone: its
+    ExifTool (here no program at all) is not what runs."""
+    d = hw.libjxl("all tools [1]", "0.11.2")
+    (d / "exiftool.exe").write_bytes(b"not a program")
+    hw.choose(masters=d)
+    r = hw.encode()
+    assert r.returncode == 0 and maker(hw.made()[0]) == "0.11.2", r.said
 
 
 # --- The other two tools ------------------------------------------------------------
