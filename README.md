@@ -2,7 +2,7 @@
 
 Batch JPEG XL conversion tools with **full ICC color profile and EXIF metadata preservation**. Designed for photographers working with 16-bit TIFF files who want compact JXL archives without losing color accuracy or metadata. Tested with Capture One, Lightroom, NX Studio, Photoshop, and Fuji Hyper Utility exported 16-bit TIFFs.
 
-**Current version: v2.31.2** (2026-12-20) · [What's new](#whats-new-in-v2312) · [Upgrading from an older version](docs/upgrading.md) · [All releases](docs/version_history.md)
+**Current version: v2.31.3** (2026-12-23) · [What's new](#whats-new-in-v2313) · [Upgrading from an older version](docs/upgrading.md) · [All releases](docs/version_history.md)
 
 **Windows program, no Python needed:** [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest) — unzip and double-click; cjxl/djxl, ExifTool, ImageMagick and jxl-thumb included.
 
@@ -87,7 +87,7 @@ plus three tools on PATH: [cjxl / djxl / jxlinfo](https://github.com/libjxl/libj
 Run `py jxl_photo.py`. It checks the tools, then shows the main menu:
 
 ```
-┌────────────────────────────────── jxl-photo 2.31.2 — tools found ─────────────────────────────────────────┐
+┌────────────────────────────────── jxl-photo 2.31.3 — tools found ─────────────────────────────────────────┐
 │ [✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffile | [✓] imagecodecs | [✓] pillow | [✓] rich        │
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────── Main Menu ────────────────────────────────────────────────┐
@@ -213,17 +213,17 @@ py jxl_recompressor.py "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run   #
 
 ---
 
-## What's new in v2.31.2
+## What's new in v2.31.3
 
-2026-12-20. The stable release after [v2.31.1](docs/version_history.md#v2311); everything of its development versions is in it. The same command lines make the same files; nothing to do.
+2026-12-23. The stable release after [v2.31.2](docs/version_history.md#v2312). Your command lines, presets and manifests make the same files, except where a smaller copy or another photo would have taken a photo's place. One new choice: which programs run.
 
-- **Every photo that did not become a perfect JXL is named,** with the reason: at the end of the run, in `--summary-json`, in the wizard's summary and in `jxlphoto_not_perfect.txt` in the destination folder; a JXL that leaves something out says so inside it too.
-- **The complete destination, if you want it:** `--on-imperfect complete` or `all` (in the wizard, the review's *Imperfect photos* row) copies the original of such a photo into its JXL's folder, under its own name. The source stays where it is. The default is still to list only ([the guide](docs/guide_complete_destination.md)).
-- **Or moved:** `--move-originals` (TIFFs, in a run that deletes; the row's `[m]`) copies the original, checks it byte for byte and the JXL's pixels, and only then deletes the source. Any doubt keeps the source.
-- **The transcoder checks the pixels of every lossy JXL it writes,** with or without a delete.
-- **Clearer refusals:** `--strip` with `--delete-source` is refused; `--run-preset` exits 2 when it refuses a preset before it starts. A TIFF with layers and DNG private data converts again; the encode record names the distance cjxl really used.
+- **A smaller copy never replaces its master.** A `--depth 8` or `--none` decode, or a resized JPEG or PNG, left beside the JXL it came from is refused, not encoded over it; both files stay, exit code 1 ([what is refused, what goes through](docs/behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it)). Your edits and new exports go through as before.
+- **Another photo under a used name is refused too:** a roll that starts again at 0001, a second camera. The capture times are compared, then the pictures. In a run that deletes, scans without a time are compared as well; `--undated-other-scene replace` writes over instead and names each one ([the rule](docs/behavior_and_limitations.md#another-photo-of-the-same-name)).
+- **Choose which libjxl, ExifTool and ImageMagick run,** for jxl-photo alone: `jxl_photo.py setup` keeps several versions and takes a link, an archive or a folder when a download fails, in the Windows program too. Nothing changes until you choose ([how](docs/install.md#which-programs-jxl-photo-runs)).
+- **Closer checks and film scans:** the check of a lossy page asks for its worst part too; SilverFast scans that name a camera, and a camera's maker note beside a second page, come back as TIFFs without a flag; a photo saved again during a run is that file's error.
+- **Worth a look** if you decoded or exported into the original's own place, or used a name twice in a run that deletes: [known issues](docs/known_issues.md#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113) shows how to find such files.
 
-[Technical notes](docs/version_history.md#v2312) · [what to check](docs/upgrading.md) · [earlier releases, in short](docs/whats_new.md) · [every release](docs/version_history.md#release-history)
+[Technical notes](docs/version_history.md#v2313) · [what to check](docs/upgrading.md) · [earlier releases, in short](docs/whats_new.md) · [every release](docs/version_history.md#release-history)
 
 ---
 

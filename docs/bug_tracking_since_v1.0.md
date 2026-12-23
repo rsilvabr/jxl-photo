@@ -33,9 +33,9 @@ were never tagged and never shipped.
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
 | [Round-131 — which programs run](#round-131--which-programs-run-2026-12-23) | 2026-12-23 | v2.31.3-dev6 (not published), v2.31.3 | #1140–#1144 (5) |
-| [Round-130 — another photo under an existing name, and the worst part of a picture](#round-130--another-photo-under-an-existing-name-and-the-worst-part-of-a-picture-2026-12-23) | 2026-12-23 | v2.31.3-dev5 (not published) | #1126–#1139 (14) |
-| [Round-129 — SilverFast's maker note carried as bytes, and seven neighbours](#round-129--silverfasts-maker-note-carried-as-bytes-and-seven-neighbours-2026-12-22) | 2026-12-22 | v2.31.3-dev3 (not published) | #1118–#1125 (8) |
-| [Round-128 — a copy never replaces its master, and photos saved during a run](#round-128--a-copy-never-replaces-its-master-and-photos-saved-during-a-run-2026-12-22) | 2026-12-22 | v2.31.3-dev1, v2.31.3-dev2 (not published) | #1111–#1117 (7) |
+| [Round-130 — another photo under an existing name, and the worst part of a picture](#round-130--another-photo-under-an-existing-name-and-the-worst-part-of-a-picture-2026-12-23) | 2026-12-23 | v2.31.3-dev4, v2.31.3-dev5 (not published), v2.31.3 | #1126–#1139 (14) |
+| [Round-129 — SilverFast's maker note carried as bytes, and seven neighbours](#round-129--silverfasts-maker-note-carried-as-bytes-and-seven-neighbours-2026-12-22) | 2026-12-22 | v2.31.3-dev3 (not published), v2.31.3 | #1118–#1125 (8) |
+| [Round-128 — a copy never replaces its master, and photos saved during a run](#round-128--a-copy-never-replaces-its-master-and-photos-saved-during-a-run-2026-12-22) | 2026-12-22 | v2.31.3-dev1, v2.31.3-dev2 (not published), v2.31.3 | #1111–#1117 (7) |
 | [Round-setup — the setup's ExifTool download](#round-setup--the-setups-exiftool-download-2026-12-20) | 2026-12-20 | v2.31.2 | #1110 (1) |
 | [Round-dev8 — the minors of round M2's check, before v2.31.2](#round-dev8--the-minors-of-round-m2s-check-before-v2312-2026-12-20) | 2026-12-20 | v2.31.2-dev8 (not published), v2.31.2 | #1104–#1109 (6) |
 | [Round-M2 — the minors of round M1, and the wizard asks copy or move](#round-m2--the-minors-of-round-m1-and-the-wizard-asks-copy-or-move-2026-12-19) | 2026-12-19 | v2.31.2-dev7 (not published), v2.31.2 | #1100–#1103 (4) |

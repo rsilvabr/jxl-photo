@@ -16,13 +16,14 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| **[v2.31.3](#v2313)** | 2026-12-23 | Against v2.31.2: a smaller copy (a `--depth 8` or `--none` decode, a resized export) never replaces its master, and another photo under a used name is refused, by capture time and picture; undated scans are asked in a run that deletes (`--undated-other-scene`); the setup chooses which libjxl, ExifTool and ImageMagick run; the lossy pixel check asks for the worst part; SilverFast scans that name a camera come back without a flag; a choice that is gone stops the run; everything in the 6 development versions, and #1143–#1144 (#1111–#1144) |
 | [v2.31.3-dev6](#v2313-dev6) | 2026-12-23 | Development version, not published (tag only). jxl-photo gets its own choice of which libjxl, ExifTool and ImageMagick run, before the PATH, with several registered versions; its setup takes a link or an archive when a download fails, prepares all that is missing, and opens in the Windows program too; with libjxl 0.11 no smaller copy lies on its side any more (#1140) |
 | [v2.31.3-dev5](#v2313-dev5) | 2026-12-23 | Development version, not published (tag only). What the check of v2.31.3-dev4 found: the toolkit's own exports beside their masters are no "other photo" (#1138), a PNG that is the only copy is not written over (#1139); undated photos of another scene are refused or, on request, replaced (`--undated-other-scene`, #1130) |
 | [v2.31.3-dev4](#v2313-dev4) | 2026-12-23 | Development version, not published (tag only). Another photo under the name of an existing output is refused, where it was called up to date or written over the older one (#1128–#1130); the pixel check asks for the worst part of the picture (#1131); a camera's maker note beside an EXIF on a later page comes back, and a TIFF whose note ExifTool cannot read is kept (#1133, #1134); three rare findings (#1135–#1137) and two minors of round 129 (#1126, #1127). |
 | [v2.31.3-dev3](#v2313-dev3) | 2026-12-22 | Development version, not published (tag only). SilverFast's maker note, and one that is plain text, is carried byte for byte whatever camera the scan names (#1118, #1119); what a decode leaves out never stops it (#1120); a note left out is marked in its JXL (#1121); a restamp leaves the EXIF as it is (#1122); the recompressor never replaces a master by a smaller copy of it (#1123); setup never installs a Python (#1124); a long Motion Photo is said as what it is (#1125) |
 | [v2.31.3-dev2](#v2313-dev2) | 2026-12-22 | Development version, not published (tag only). A `--depth 8` decode saved again at 16 bits is refused over its master too (#1111); the refusal says what the JXL holds, and names a TIFF the encoder does not convert as such |
 | [v2.31.3-dev1](#v2313-dev1) | 2026-12-22 | Development version, not published (tag only). A copy made from a JXL that holds less than it never replaces that JXL, in the encoder (#1111) and in the transcoder (#1113); a `--none` TIFF carries one mark (#1112); a photo saved again while the run reads it (#1114, #1116); an in-place replacement is on the disk before the original goes (#1115); the words of `--restamp-moved` (#1117) |
-| **[v2.31.2](#v2312)** | 2026-12-20 | Against v2.31.1: the same files from the same command lines; every photo that did not become a perfect JXL is named, with its reason (end of the run, `--summary-json`, the wizard's summary, `jxlphoto_not_perfect.txt`, a mark in the JXL); on request, its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`, TIFFs, in a run that deletes); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused; `--run-preset` exits 2 for a preset it refuses; a TIFF with layers and DNG private data converts again; the encode record names the distance cjxl really encoded at; everything in the 8 development versions (#1014–#1109) |
+| [v2.31.2](#v2312) | 2026-12-20 | Against v2.31.1: the same files from the same command lines; every photo that did not become a perfect JXL is named, with its reason (end of the run, `--summary-json`, the wizard's summary, `jxlphoto_not_perfect.txt`, a mark in the JXL); on request, its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`, TIFFs, in a run that deletes); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused; `--run-preset` exits 2 for a preset it refuses; a TIFF with layers and DNG private data converts again; the encode record names the distance cjxl really encoded at; everything in the 8 development versions (#1014–#1109) |
 | [v2.31.2-dev8](#v2312-dev8) | 2026-12-20 | Development version, not published (tag only). The last pass before v2.31.2: a moved source's name goes at once, even while another program reads it (#1104); elsewhere than on Windows the last compare of a move also compares the change time (#1105); the battery's move checks expect the read-only fixture to stay; the wizard never says MOVED for a run whose expert flags send nothing (#1106); one WARNING for a source a moving run keeps, and no untrue hint (#1107); --move-originals refused where no original is sent (#1108); the words of the no-djxl refusal and of a held photo (#1109); the review's words and its tour; upgrading.md says what changes from v2.31.1 |
 | [v2.31.2-dev7](#v2312-dev7) | 2026-12-19 | Development version, not published (tag only). The move of an original holds the photo and its copy while it compares them, so nothing else can change either before the photo is deleted, and checks the pixels of the photo's JXL first; a temp left by a kill during a copy is swept after the move too; the words say what moved; the wizard asks copy or move for the originals of imperfect photos (#1100–#1103) |
 | [v2.31.2-dev6](#v2312-dev6) | 2026-12-19 | Development version, not published (tag only). `--move-originals`: in a run that deletes, the original of an imperfect photo is copied into its JXL's folder, compared byte for byte, and then its source is deleted (#1099) |
@@ -162,7 +163,7 @@ Internal cleanups up to v1.8.1: [code_quality_refactoring.md](code_quality_refac
 
 ## Tags without a release
 
-Tags that never became a release or a pre-release were removed on 2026-12-11. Each pointed at the commit below, which stays in the history. The development builds of v2.31.2 and of v2.31.1 are listed in their own tables: [v2.31.2](#development-builds), [v2.31.1](#development-builds-1).
+Tags that never became a release or a pre-release were removed on 2026-12-11. Each pointed at the commit below, which stays in the history. The development builds of v2.31.3, v2.31.2 and v2.31.1 are listed in their own tables: [v2.31.3](#development-builds), [v2.31.2](#development-builds-1), [v2.31.1](#development-builds-2).
 
 | Tag | Commit | Date |
 |---|---|---|
@@ -207,6 +208,103 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
 
 ---
+
+## v2.31.3
+
+**Released 2026-12-23**, the stable release after [v2.31.2](#v2312). It holds
+the six development versions since v2.31.2, [dev1](#v2313-dev1) to
+[dev6](#v2313-dev6), whose technical notes follow, and the last fixes after
+them (#1143, #1144). A command line, a preset or a manifest of v2.31.2 makes
+the same files, except in the cases below.
+
+**A smaller copy never replaces its master** (#1111, #1113, #1123). A TIFF
+decoded from a JXL with less than it holds (`--depth 8`, `--none`, `--basic` or
+`--matrix` with another profile, a maker note that did not fit), or a resized or
+converted JPEG or PNG, left where the original was, was encoded over that JXL
+by the next run, exit 0. It is refused now, whatever the flags, in a dry run
+too: exit 1, both files stay, the others are converted. A `--none` TIFF carries
+one mark that says so (#1112). A full decode that was retouched and a new
+export at any depth go through as before.
+[What is refused, what goes through](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it).
+
+**Another photo under the name of an existing output is refused** (#1128,
+#1129, #1139), where the name and the date decided and it was "up to date" or
+written over the older photo's output: rolls that start again at 0001, a second
+camera, a counter past 9999. The capture times are compared, and where they
+differ and the run would write, the pictures: a corrected clock goes through,
+another scene is refused. In a run that deletes, a file or an output without a
+time is compared by its picture (#1130): refused, or written over and named
+with `--undated-other-scene replace`. Two photos with the same time under one
+name are still taken for one.
+[The rule and its limits](behavior_and_limitations.md#another-photo-of-the-same-name).
+
+**Which programs run is a choice** of jxl-photo's own: `jxl_photo.py setup`
+keeps several versions of libjxl, ExifTool and ImageMagick, before the PATH and
+for jxl-photo alone, with libjxl 0.11.2 for masters only. It takes a link, an
+archive or a folder when a download fails, prepares everything that is missing
+with one question, opens in the Windows program (`jxl-photo.exe setup`) and
+speaks JSON to other programs. A choice that cannot be obeyed stops the run
+before anything is written. Without a choice every run is as before.
+[Which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs).
+
+**The check of a lossy page asks for its worst part** (#1131), 64 x 64 pixels,
+up to distance 0.25: an average hid a grey strip. Above distance 1 the
+transcoder's floor is 18 dB, so grainy scans go through (#1132).
+
+**Scans and maker notes.** SilverFast's note in a scan that names a camera is
+carried byte for byte and comes back without a flag (#1118, #1119); a camera's
+note on the first page beside an EXIF on a later one decodes again, from the
+JXLs of v2.31.1 and v2.31.2 too (#1133); a TIFF whose note ExifTool cannot read
+is kept (#1134).
+
+**During a run.** A JPEG or PNG saved again while it is encoded is that file's
+error (#1114), a TIFF saved again is never deleted by that run (#1116), and a
+file rewritten in place is on the disk before it replaces the original (#1115).
+
+**With libjxl 0.11 on the PATH**, a smaller copy of a turned photo lay on its
+side (#1140), and a copy of a scan gave a TIFF with wrong colours (#1144). The
+first is that file's error now, and so is a lossy JXL that holds its profile
+whole; the copy of a lossless scan is right.
+
+**Rare cases closed.** Rows of picture a TIFF's header hides keep the TIFF
+(#1135); a PNG whose `sBIT` is not true is refused in a lossless conversion
+(#1136); a colour test that could not run is that file's error only (#1137); a
+Motion Photo with more than 4.26 MB after its picture is listed as not supported
+(#1125); `setup` never installs a Python (#1124), nor hangs in a folder that
+refuses writes (#1143).
+
+34 bugs, #1111–#1144 (rounds 128 to 131,
+[bug tracker](bug_tracking_since_v1.0.md)). What an existing command line does
+differently:
+[upgrading](upgrading.md#v2313-from-v2312-a-copy-made-from-a-jxl-is-refused-in-its-place-and-so-is-another-photo-of-the-same-name).
+Files earlier versions wrote: a master may have been replaced by a smaller copy
+of itself ([how to find them](known_issues.md#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113)),
+or a photo's JXL by a second photo of the same name
+([known issues](known_issues.md#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129)).
+
+**Verification.** With libjxl 0.13.0: 8279 tests pass (9 skipped); the
+real-photo battery passes all 220 checks, in folders named with Japanese
+characters, `[ ]`, a space and `%`; photo-backup's contract test passes (36).
+v2.31.2 and the last development version ran side by side, with nothing chosen
+in the setup, through five steps of everyday work (masters, JPEGs, sRGB and
+phone copies) over one made library, 11 rounds: the same exit codes, the same
+files. What concerns libjxl 0.11 was tried with the real 0.11.2: six colour
+profiles, a scanner's among them, as lossless and as lossy JXLs. Every round was
+checked by an independent review.
+
+### Development builds
+
+Tagged in git only, never published (no GitHub release, no exe). Each one's
+notes are in its own section below.
+
+| Tag | Commit | Date | What |
+|---|---|---|---|
+| [v2.31.3-dev1](#v2313-dev1) | [`a832467`](https://github.com/rsilvabr/jxl-photo/commit/a8324671e22e97001517c6248b9982bb2edad5d9) | 2026-12-22 | a smaller copy never replaces its master, photos saved during a run (round 128) |
+| [v2.31.3-dev2](#v2313-dev2) | [`5c18aae`](https://github.com/rsilvabr/jxl-photo/commit/5c18aae54a9e248d0d118b50dbbda6e4cf1530ac) | 2026-12-22 | a `--depth 8` decode saved again at 16 bits is refused too; the refusal's words |
+| [v2.31.3-dev3](#v2313-dev3) | [`60d41e7`](https://github.com/rsilvabr/jxl-photo/commit/60d41e74d60e8648d15384a2393be5e3f199c579) | 2026-12-22 | SilverFast's maker note carried as bytes, and seven neighbours (round 129) |
+| [v2.31.3-dev4](#v2313-dev4) | [`5011065`](https://github.com/rsilvabr/jxl-photo/commit/501106521f1ad6f94be60ca8abb90a60f33a41a9) | 2026-12-23 | another photo under a used name; the worst part of a picture (round 130) |
+| [v2.31.3-dev5](#v2313-dev5) | [`d1e45eb`](https://github.com/rsilvabr/jxl-photo/commit/d1e45ebd65ad6c6c37204854bdad9a4bc3d8932c) | 2026-12-23 | the toolkit's own exports beside their masters; `--undated-other-scene` |
+| [v2.31.3-dev6](#v2313-dev6) | [`b89ec08`](https://github.com/rsilvabr/jxl-photo/commit/b89ec081b19946b1f522a1ac1eeb9a6211b0d04d) | 2026-12-23 | which programs run; no copy on its side with libjxl 0.11 (round 131) |
 
 ## v2.31.3-dev6
 

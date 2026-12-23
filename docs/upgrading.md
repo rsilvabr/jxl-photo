@@ -31,8 +31,8 @@ differently:
   without a JXL of its own, or one whose JXL has another time than it; a dry run
   lists them ([what to do](troubleshooting.md#a-file-was-refused)). In a run
   that deletes, a file or an output without a capture time (a scan) is compared
-  by its picture before one replaces another; `--undated-other-scene replace`
-  goes back to writing over, and names each one
+  by its picture before one replaces another, and another scene is refused;
+  `--undated-other-scene replace` goes back to writing over, and names each one
   ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
   Two everyday cases meet it:
   - **a capture time corrected or added in files that keep their date**
@@ -93,6 +93,9 @@ differently:
 - **With libjxl 0.11 on the PATH**, a smaller copy of a turned photo is an error; it
   lay on its side before
   ([known issues](known_issues.md#a-smaller-copy-of-a-turned-photo-lies-on-its-side--with-libjxl-011-before-v2313-1140)).
+  So is a copy of a lossy JXL that holds a scanner's or table profile whole: the TIFF
+  made from it had wrong colours
+  ([known issues](known_issues.md#a-copy-of-a-scan-gives-a-tiff-with-wrong-colours--with-libjxl-011-before-v2313-1144)).
 
 Not new, but worth knowing: **after putting TIFFs back from an old copy, run a dry
 run first.** TIFFs with a new date and other bytes than their JXLs were made from

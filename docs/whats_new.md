@@ -10,7 +10,8 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| **[v2.31.2](version_history.md#v2312)** | 2026-12-20 | The same command lines make the same files. Every photo that did not become a perfect JXL is named, with its reason; on request its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused, `--run-preset` exits 2 for a preset it refuses |
+| **[v2.31.3](version_history.md#v2313)** | 2026-12-23 | A smaller copy (a `--depth 8` or `--none` decode, a resized export) never replaces its master, and another photo under a used name is refused, by capture time and picture; undated scans are asked in a run that deletes (`--undated-other-scene`); the setup chooses which libjxl, ExifTool and ImageMagick run; the lossy pixel check asks for the worst part; SilverFast scans that name a camera come back without a flag |
+| [v2.31.2](version_history.md#v2312) | 2026-12-20 | The same command lines make the same files. Every photo that did not become a perfect JXL is named, with its reason; on request its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused, `--run-preset` exits 2 for a preset it refuses |
 | [v2.31.1](version_history.md#v2311) | 2026-12-11 | Damaged TIFFs, JPEGs and PNGs are errors, never converted nor deleted; every master carries an integrity record of its picture data; deletes compare pixels first; every output is read back and its metadata compared with its source's, and what it cannot hold keeps the source; EXIF and XMP carried as stored; a PNG's chunks and a TIFF's large tags travel in the master; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish |
 | [v2.31.0](version_history.md#v2310) | 2026-11-23 | Faster with the same files (archiving, decoding and deleting about a fifth faster, sRGB copies 8–38 %, recompression 15 %); safer deletes in many edge cases; film scans; exact EXIF values; `--serve` and `--verify-roundtrip` for programs |
 | [v2.31.0-rc8](version_history.md#v2310-rc8) | 2026-11-23 | Pre-release. A run that deletes keeps the original in more edge cases (a Motion Photo, a JXL with extra channels, a copy out of staging that changed, a mark ExifTool could not read, a PNG export the run did not write); multi-page documents stay whole after a Ctrl+C or a page held open; long paths, another program's bare JXL and three wizard combinations no longer stop a run |
@@ -52,6 +53,16 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 | [v2.17.0](version_history.md#v2170) | 2026-10-24 | Film scans archived lossless and never recompressed lossy unless asked; they keep what their scanner software needs (whole XMP, private tags); thumbnail pages kept by default, except Capture One's |
 
 Every release since v1.0: [version_history.md](version_history.md#release-history).
+
+## v2.31.3
+
+2026-12-23. The stable release after [v2.31.2](version_history.md#v2312). Your command lines, presets and manifests make the same files, except where a smaller copy or another photo would have taken a photo's place. One new choice: which programs run.
+
+- **A smaller copy never replaces its master.** A `--depth 8` or `--none` decode, or a resized JPEG or PNG, left beside the JXL it came from is refused, not encoded over it; both files stay, exit code 1 ([what is refused, what goes through](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it)). Your edits and new exports go through as before.
+- **Another photo under a used name is refused too:** a roll that starts again at 0001, a second camera. The capture times are compared, then the pictures. In a run that deletes, scans without a time are compared as well; `--undated-other-scene replace` writes over instead and names each one ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
+- **Choose which libjxl, ExifTool and ImageMagick run,** for jxl-photo alone: `jxl_photo.py setup` keeps several versions and takes a link, an archive or a folder when a download fails, in the Windows program too. Nothing changes until you choose ([how](install.md#which-programs-jxl-photo-runs)).
+- **Closer checks and film scans:** the check of a lossy page asks for its worst part too; SilverFast scans that name a camera, and a camera's maker note beside a second page, come back as TIFFs without a flag; a photo saved again during a run is that file's error.
+- **Worth a look** if you decoded or exported into the original's own place, or used a name twice in a run that deletes: [known issues](known_issues.md#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113) shows how to find such files.
 
 ## v2.31.2
 
