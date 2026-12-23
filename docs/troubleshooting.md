@@ -105,6 +105,11 @@ The two are refused together by design. Delete in a run with the guard on.
 **`libjxl 0.11.2 would turn this photo`.**
 The recompressor runs with a libjxl before 0.12, and the JXL keeps its photo turned (most often a JPEG from a phone or an upright camera). That libjxl would write the copy lying on its side. Use libjxl 0.12 or newer for copies: `py jxl_photo.py setup`. Resized copies and copies with another profile are right with both.
 
+**`libjxl 0.11.2 would lose this photo's colours`.**
+The same, for a lossy JXL that holds its colour profile whole (a scanner's, or one with table curves). Nothing was made from it and the file stays. libjxl 0.12 and newer leave such a file as it is: its copy is the same file.
+
+A dry run does not foretell either of the two: it lists the photo as one it would convert.
+
 ## A file was kept
 
 A source that is kept is not an error: the delete gate did not have the proof it needs. The line says `KEEP` or `KEPT` and the reason. Every kept source is also named again at the end of the run, in the block `Not a perfect JXL (N):` (by class, with its reason), in the file `jxlphoto_not_perfect.txt` of its destination folder, and in the wizard's summary of a folder list. [The list of imperfect outputs](guide_delete_safely.md#the-list-of-imperfect-outputs).

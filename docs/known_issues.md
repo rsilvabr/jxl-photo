@@ -48,6 +48,38 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A copy of a scan gives a TIFF with wrong colours — with libjxl 0.11, before v2.31.3 (#1144)
+
+**What:** some profiles, a scanner's or one with table curves, have no short form in
+JPEG XL. The recompressor treats a JXL with such a profile with care, but did not
+recognise it with libjxl 0.11 on the PATH: it encoded the file straight, exit 0, no
+warning. The new JXL looks right in a viewer. The TIFF or JPEG that jxl-photo makes
+from it does not: too dark, with other colours.
+**Which files:** JXLs the recompressor wrote with libjxl 0.11 (neither resized nor
+converted to another profile), from a JXL that holds such a profile whole. When that one
+was lossy, a run in place replaced it too. A lossless master in place was never
+replaced: the pixel check refused it. sRGB, Adobe RGB, ProPhoto and other profiles with
+a plain curve are not concerned, nor are masters from TIFFs. (ImageMagick's own
+`sRGB.icc` has tables, and is.)
+**How to find them:** this lists what the recompressor wrote with libjxl 0.11 since
+v2.30.0; look for the scans among them. In `cmd`:
+
+```
+exiftool -r -ext jxl -if "$HistoryParameters =~ /jxl_recompressor/ and $HistorySoftwareAgent =~ /libjxl 0\.11/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+In PowerShell:
+
+```
+exiftool -r -ext jxl -if '$HistoryParameters =~ /jxl_recompressor/ and $HistorySoftwareAgent =~ /libjxl 0\.11/' -p '$Directory/$FileName' 'D:\Photos'
+```
+
+**What to do:** make those copies again from their masters with `--overwrite`. When
+the file is all there is, the picture in it is still whole: libjxl's own
+`djxl photo.jxl photo.png` gives it with the right colours.
+Since v2.31.3 a copy of a lossless master is right with libjxl 0.11 too, and a lossy JXL
+that holds its profile whole is an error there; the source stays.
+
 ### A smaller copy of a turned photo lies on its side — with libjxl 0.11, before v2.31.3 (#1140)
 
 **What:** cjxl 0.11 reading a JXL drops the orientation in its picture data. The

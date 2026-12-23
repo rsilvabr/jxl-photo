@@ -3367,7 +3367,9 @@ def _jxlinfo_colour(jxl_path: Path):
     if out is None:
         return None, None
     kind = None
-    if re.search(r"^\d+-byte ICC profile", out, re.M):
+    # libjxl 0.11 writes "Color space: 217872-byte ICC profile, ...": read as an
+    # enum, a scanner's master went straight through cjxl (#1144).
+    if re.search(r"^(?:Color space: )?\d+-byte ICC profile", out, re.M):
         kind = "icc"
     elif re.search(r"^Color space:", out, re.M):
         kind = "enum"
@@ -3537,7 +3539,7 @@ def _recompress_encode(jxl_path: Path, write_path: Path) -> tuple:
     """
     def _cjxl(inp):
         if inp is jxl_path:
-            _refuse_a_turned_copy(jxl_path)
+            _refuse_an_old_libjxl(jxl_path)
         cmd = ([_get_cjxl_cmd() or "cjxl", str(inp), str(write_path),
                 "-d", str(CJXL_DISTANCE), "--effort", str(CJXL_EFFORT),
                 # --container=1 UNCONDITIONALLY: a bare-codestream output is
@@ -3589,6 +3591,7 @@ def _recompress_encode(jxl_path: Path, write_path: Path) -> tuple:
             _decode_png()
         same = _decoded_in_original_space(out_icc, orig_icc)
         if same is False:
+            _refuse_an_old_libjxl(jxl_path)
             return "blob", None
         if same is None:
             raise RuntimeError("djxl did not report the decoded and original colour "
@@ -4329,15 +4332,26 @@ def _origin_marker_lines(jxl_path: Path, has_record: bool) -> list:
     return ["-XMP-dc:Relation+=" + ORIGIN_PREFIX + _argfile_safe(value)]
 
 
-def _refuse_a_turned_copy(jxl_path: Path) -> None:
-    """Round 131: cjxl before 0.12, reading a JXL, takes its pixels as they
-    are stored and drops the orientation in its codestream: the copy lies on
-    its side, exit 0 (measured with 0.11.2, orientations 2 to 8; the routes
-    that decode with djxl first are right). That file's error instead."""
+def _refuse_an_old_libjxl(jxl_path: Path) -> None:
+    """What a re-encode of this JXL would lose without a word with a cjxl
+    before 0.12: that file's error instead.
+    Its colours (#1144): a lossy JXL that holds its profile whole. Its new
+    record would name a profile the pixels are not in (15 dB, exit 0).
+    Its orientation (round 131): such a cjxl takes a JXL's pixels as they are
+    stored and drops the orientation in its codestream (measured with 0.11.2,
+    orientations 2 to 8; the routes that decode with djxl first are right)."""
     exe = _get_cjxl_cmd() or "cjxl"
     v = _tool_version(exe)
     if v is None or v[:2] >= (0, 12):
         return
+    h = _header_fields(jxl_path) or {}
+    if h.get("icc") is not False and h.get("xyb") is not False:
+        raise RuntimeError(
+            f"libjxl {'.'.join(map(str, v))} would lose this photo's colours ("
+            + ("a lossy JXL that holds its colour profile whole" if h.get("icc") and h.get("xyb")
+               else "its colour profile cannot be read")
+            + f"): use libjxl 0.12 or newer for copies ({_common._setup_command()}); nothing was "
+              f"made from it")
     o = _jxl_orientation(jxl_path)
     if o != 1:
         raise RuntimeError(
