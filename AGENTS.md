@@ -2185,8 +2185,8 @@ changes first.
   scripts after a setup (`_refresh_programs`), and tells its children what it
   added (`JXLPHOTO_PROGRAMS_ADDED`), so a choice taken back does not
   live on in them. A test of the current-folder rule must take
-  `NoDefaultCurrentDirectoryInExePath` out of the child's environment
-  (Claude Code's shell sets it).
+  `NoDefaultCurrentDirectoryInExePath` out of the child's environment (some
+  shells set it).
   The setup's half (`# --- The programs jxl-photo runs`): the file is written
   only by `_write_programs_file` (a lock in the temp folder, compared with what
   was read, swapped), nothing there deletes a program's files, and every

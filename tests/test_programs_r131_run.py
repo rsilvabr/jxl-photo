@@ -90,8 +90,8 @@ class World:
         e = dict(os.environ, USERPROFILE=str(self.home), HOME=str(self.home),
                  JXLPHOTO_LOG_DIR=str(self.logs), PYTHONIOENCODING="utf-8",
                  PYTHONDONTWRITEBYTECODE="1")
-        # Claude Code's shell, and maybe another, sets it: Windows then does not
-        # look in the current folder, and the test of that folder proves nothing.
+        # Some shells set it: Windows then does not look in the current folder,
+        # and the test of that folder proves nothing.
         for k in [k for k in e if k.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH"]:
             del e[k]
         e.pop("JXLPHOTO_PROGRAMS", None)
