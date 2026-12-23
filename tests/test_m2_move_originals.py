@@ -425,7 +425,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 # page (written this run or skipped) at the gate's thresholds. dev6 decoded
 # only the perfect photo's JXL in a deleting run, with or without the move.
 _DECODE = r'''
-import importlib.util, os, runpy, sys
+import importlib.util, os, runpy, sys, threading
 from pathlib import Path
 scripts, script, *argv = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
@@ -434,8 +434,9 @@ sys.modules["jxl_photo_common"] = com
 spec.loader.exec_module(com)
 LOG, SPOIL, HOW = (os.environ.get(k, "") for k in ("M2_LOG", "M2_SPOIL", "M2_HOW"))
 real = com._decode_jxl_for_verify
+lock = threading.Lock()         # two appends at once lose a line on Windows
 def decode(g, jxl_path, *a, **k):
-    with open(LOG, "a", encoding="utf-8") as f:
+    with lock, open(LOG, "a", encoding="utf-8") as f:
         f.write(Path(jxl_path).name + "\n")
     if SPOIL and SPOIL in Path(jxl_path).name:
         if HOW == "raise":
