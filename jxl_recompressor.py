@@ -3536,6 +3536,8 @@ def _recompress_encode(jxl_path: Path, write_path: Path) -> tuple:
     encoded tagged sRGB, else None.
     """
     def _cjxl(inp):
+        if inp is jxl_path:
+            _refuse_a_turned_copy(jxl_path)
         cmd = ([_get_cjxl_cmd() or "cjxl", str(inp), str(write_path),
                 "-d", str(CJXL_DISTANCE), "--effort", str(CJXL_EFFORT),
                 # --container=1 UNCONDITIONALLY: a bare-codestream output is
@@ -4325,6 +4327,24 @@ def _origin_marker_lines(jxl_path: Path, has_record: bool) -> list:
     if value is None or inherited:
         return []
     return ["-XMP-dc:Relation+=" + ORIGIN_PREFIX + _argfile_safe(value)]
+
+
+def _refuse_a_turned_copy(jxl_path: Path) -> None:
+    """Round 131: cjxl before 0.12, reading a JXL, takes its pixels as they
+    are stored and drops the orientation in its codestream: the copy lies on
+    its side, exit 0 (measured with 0.11.2, orientations 2 to 8; the routes
+    that decode with djxl first are right). That file's error instead."""
+    exe = _get_cjxl_cmd() or "cjxl"
+    v = _tool_version(exe)
+    if v is None or v[:2] >= (0, 12):
+        return
+    o = _jxl_orientation(jxl_path)
+    if o != 1:
+        raise RuntimeError(
+            f"libjxl {'.'.join(map(str, v))} would turn this photo ("
+            + (f"orientation {o} in its picture data" if o else "its orientation cannot be read")
+            + f"): use libjxl 0.12 or newer for copies ({_common._setup_command()}); nothing was "
+              f"made from it")
 
 
 def _orientation_marker_lines(jxl_path: Path) -> list:

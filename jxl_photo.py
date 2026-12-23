@@ -3763,6 +3763,22 @@ def _choice_label(v, name, note, width: int = 0) -> str:
     return f"d={v:g}".ljust(width) + f" — {name}" + (f" ({note})" if note else "")
 
 
+def _distance_choices():
+    """The distances of the quality step for the libjxl that makes the
+    masters: _DISTANCE_CHOICES, and one line more when that one really
+    encodes below 0.05 (its floor is known, libjxl 0.11)."""
+    if _child_floor_known() is not True or _child_distance_floor() != 0.01:
+        return _DISTANCE_CHOICES
+    mod = importlib.import_module('jxl_tiff_encoder')
+    version = ".".join(map(str, mod._tool_version(_masters_cjxl(mod))))
+    out = [(v, "fine lossy" if v == 0.05 else name, note) for v, name, note in _DISTANCE_CHOICES]
+    # 1.75 times: measured on two photos (docs/file_sizes.md), so no size of
+    # its own in the columns.
+    out.insert(1, (0.01, f"finest lossy with libjxl {version}",
+                   "about 1.75 times the size of d=0.05"))
+    return out
+
+
 def _label_width(choices) -> int:
     return max(len(f"d={v:g}") for v, _n, _x in choices)
 
@@ -7687,15 +7703,15 @@ class InteractiveMenu:
             _set_d = self.config.config.default_distance
             preferred = _sane_distance(_set_d if _set_d is not None else _child_d,
                                        fallback=_sane_distance(_child_d))
-            _w = _label_width(_DISTANCE_CHOICES)
+            _choices = _distance_choices()
+            _w = _label_width(_choices)
             opts = [(str(i), _choice_label(v, name, note, _w)) + _size_cells(v)
-                    for i, (v, name, note) in enumerate(_DISTANCE_CHOICES, 1)]
+                    for i, (v, name, note) in enumerate(_choices, 1)]
             custom = str(len(opts) + 1)
             opts.append((custom, "your distance (0-25) — shows every distance's size")
                         + ("",) * len(_SIZE_COLUMNS))
             # Enter = the default distance of Settings (0.1 unless changed).
-            default_key = next((k for k, (v, _n, _x) in zip([o[0] for o in opts],
-                                                             _DISTANCE_CHOICES)
+            default_key = next((k for k, (v, _n, _x) in zip([o[0] for o in opts], _choices)
                                 if v == preferred), custom)
             # The sizes are a 16-bit TIFF's (the title says so); the note gives
             # an 8-bit TIFF's lossless size, the one that differs, so 173 MB
@@ -7705,7 +7721,7 @@ class InteractiveMenu:
                 note=f"  {_SIZE_NOTE}\n  {_SIZE_NOTE_8BIT}",
                 columns=_SIZE_COLUMNS, columns_title=_SIZE_TITLE)
             if key != custom:
-                workflow['distance'] = _DISTANCE_CHOICES[int(key) - 1][0]
+                workflow['distance'] = _choices[int(key) - 1][0]
             else:
                 self._show_size_table(masters=True)
                 last = self._task_memory(workflow).last_distance
