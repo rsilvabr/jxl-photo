@@ -140,6 +140,7 @@ def run_session(tour, code: Path, work: Path, name: str, ui: str) -> dict:
                JXLPHOTO_NO_UPDATE_CHECK="1", PYTHONIOENCODING="utf-8", COLUMNS="110",
                JXLPHOTO_JXL_THUMB="0", PYTHONDONTWRITEBYTECODE="1")
     env.pop("JXLPHOTO_SETTINGS", None)
+    env.pop("JXLPHOTO_PROGRAMS", None)      # its own home folder's, which is empty
     tour._seed_config(app, home, lib, env)
     keys = tour._sessions(lib)[name]
     record = work / "argv.jsonl"

@@ -9390,7 +9390,8 @@ def _configure_run(parser, args):
     # cjxl availability is checked AFTER the dry-run block (a simulation
     # never invokes cjxl, so it must not require it). See below.
     if not args.dry_run and _get_cjxl_cmd() is None:
-        logger.error("cjxl not found in PATH. Install libjxl and add cjxl to PATH.")
+        logger.error("cjxl not found in PATH. Install libjxl and add cjxl to PATH. "
+                     f"Or choose a copy: {_common._setup_command()}")
         sys.exit(1)
     # exiftool is just as required: without it no ICC/EXIF is preserved and the
     # multi-page/grayscale markers are never written, so the decoder cannot
@@ -9398,7 +9399,8 @@ def _configure_run(parser, args):
     if not args.dry_run and shutil.which(_get_exiftool_cmd()) is None:
         logger.error("exiftool not found in PATH. It is REQUIRED: without it ICC/EXIF "
                      "are not preserved and the round-trip markers are never written. "
-                     "https://exiftool.org")
+                     "https://exiftool.org Or choose a copy: "
+                     f"{_common._setup_command()}")
         sys.exit(1)
     if not args.dry_run:
         _warn_if_libjxl_too_old(_get_cjxl_cmd() or "cjxl")
@@ -10205,6 +10207,10 @@ def main():
     _why = _long_temp_problem()
     if _why:
         parser.error(_why)
+    # The programs chosen in jxl-photo, or none at all (round 131).
+    _why = _common._use_chosen_programs(Path(__file__).resolve().parent, __file__)
+    if _why:
+        parser.exit(2, f"ERROR: {_why}\n")
 
     global ICC_CACHE_DIR_OVERRIDE
     global _gen_divergence_logged

@@ -3018,7 +3018,8 @@ def _tool_version(exe: str):
             # Ctrl+C would leave the version unknown for the files that finish.
             r = subprocess.run([exe, "--version"], capture_output=True, text=True,
                                timeout=timeout, stdin=_VERSION_STDIN,
-                               **(_OWN_GROUP if subprocess.run is _REAL_RUN else {}))
+                               **(_OWN_GROUP if subprocess.run is _REAL_RUN else {}),
+                               **_chosen_exe([exe]))
             out = (r.stdout or "") + " " + (r.stderr or "")
         except Exception:
             continue
@@ -3995,6 +3996,7 @@ def setup_logger(g):
     log.addHandler(ch)
     log.info(f"{g.TOOLKIT_NAME} {g.TOOLKIT_VERSION} | {Path(g.__file__).name}")
     g._log_settings_overlay()
+    _log_programs(g)
     log.info(f"{_script_get(g, '_LOG_SAVED_LABEL', 'Log saved to')}: {log_file}")
     return log_file
 
@@ -7118,9 +7120,9 @@ def _spawn_exiftool_server(exe):
     """One ExifTool kept open (`-stay_open True -@ -`), its three streams on
     pipes that _ExiftoolServer reads in the calling thread — no reader thread
     (communicate() is never called; see _run_captured)."""
-    return subprocess.Popen([exe, *_EXIFTOOL_SERVER_ARGS], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
-                            **_OWN_CONSOLE)
+    return _start_tool([exe, *_EXIFTOOL_SERVER_ARGS], stdin=subprocess.PIPE,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+                       **_OWN_CONSOLE)
 
 
 def _kill_on_close_job():
@@ -7683,6 +7685,403 @@ def _run_exiftool_file(g, path, timeout, text=True):
         return _unread_source_failed(g, lines, via[0])
     return _unread_source_failed(g, lines, g._run_captured(
         [g._get_exiftool_cmd(), "-@", str(path)], timeout, text=text))
+
+
+# === The programs chosen in jxl-photo (round 131) ===
+#
+# `jxl_photo.py setup` keeps which copy of libjxl, ExifTool and ImageMagick
+# jxl-photo runs in .jxl_photo_programs.json: a list of the versions the
+# person registered and, under "use", the folder in use for up to four names:
+# "masters" (libjxl for TIFF to JXL), "libjxl" (for everything else, and for
+# masters when that one is not there), "exiftool" and "magick". A name that is
+# not there runs as it comes: from the PATH, or the Windows program's own
+# tools. No file: nothing here changes anything.
+#
+# _use_chosen_programs decides, once per process, before anything is written:
+# the chosen folders go first in this process's own PATH (every shutil.which
+# then answers with them) AND every place that starts a tool passes the chosen
+# file as `executable` (_chosen_exe). The PATH alone is not proof: Windows
+# looks beside python.exe and in the current folder first, and when a folder
+# is gone the next copy on the PATH runs without a word. A choice that cannot
+# be obeyed stops the run: never another version in its place.
+
+_PROGRAMS_FILE = ".jxl_photo_programs.json"
+_PROGRAMS_ENV = "JXLPHOTO_PROGRAMS"             # another file; empty = no choice
+_PROGRAMS_SCHEMA = 1
+# What a process that chose tells the ones it starts: the folders it put in
+# front of the PATH, and the MAGICK_HOME it took out. A choice taken back while
+# the wizard is open must not live on in its children.
+_PROGRAMS_ADDED_ENV = "JXLPHOTO_PROGRAMS_ADDED"
+_PROGRAMS_MAGICK_HOME_ENV = "JXLPHOTO_PROGRAMS_MAGICK_HOME"
+# The programs of each tool. ExifTool is one program under three names.
+_PROGRAM_NAMES = {"libjxl": ("cjxl", "djxl", "jxlinfo"),
+                  "exiftool": ("exiftool", "exiftool-k", "exiftool(-k)"),
+                  "magick": ("magick",)}
+_PROGRAM_LABELS = {"libjxl": "libjxl", "exiftool": "ExifTool", "magick": "ImageMagick"}
+# The names under "use" -> the tool each one is.
+_PROGRAM_SLOTS = {"masters": "libjxl", "libjxl": "libjxl", "exiftool": "exiftool",
+                  "magick": "magick"}
+# libjxl 0.11 turns a smaller copy of a photo that has an orientation on its
+# side, exit 0 (measured, round 131), and its djxl cannot prove a JPEG
+# archive: such a version is for masters only.
+_LIBJXL_FOR_EVERYTHING = (0, 12, 0)
+_LIBJXL_FOR_MASTERS = (0, 11, 2)
+_PROGRAM_WAIT = 60          # seconds: a tool that says no version by then does not run
+# Windows' "a DLL it needs is not there" (STATUS_DLL_NOT_FOUND).
+_EXIT_DLL_NOT_FOUND = 0xC0000135
+_VCREDIST_COMMAND = "winget install Microsoft.VCRedist.2015+.x64"
+
+_CHOSEN = {}                # the name a script starts -> the file that runs
+# "role": who asked ("masters", "other", "wizard"; None = not decided yet);
+# "why": why this process may not run; "said": one (label, version, folder, for
+# masters, note) per chosen tool; "masters": the masters' cjxl, wizard only.
+_CHOICE = {"role": None, "why": None, "said": [], "masters": None}
+
+
+def _setup_command() -> str:
+    """How the person opens the setup of this copy."""
+    return "jxl-photo.exe setup" if getattr(sys, "frozen", False) else "jxl_photo.py setup"
+
+
+def _programs_file(folder):
+    """The file that says which programs jxl-photo runs (it may not exist), or
+    None when JXLPHOTO_PROGRAMS is set and empty. The settings files' places
+    and order: `folder` (the scripts') first, then the user folder. Never the
+    current folder: a relative JXLPHOTO_PROGRAMS is refused by the reader."""
+    env = os.environ.get(_PROGRAMS_ENV)
+    if env is not None:
+        env = env.strip().strip('"')
+        return Path(env) if env else None
+    beside = Path(folder) / _PROGRAMS_FILE
+    if _path_state(beside) != PATH_ABSENT:
+        return beside
+    home = os.environ.get("USERPROFILE") if os.name == "nt" else None
+    return Path(home or Path.home()) / _PROGRAMS_FILE
+
+
+def _read_programs_file(folder):
+    """(path, its bytes): the bytes None when there is no file. OSError or
+    ValueError when there is one that cannot be read, or when
+    JXLPHOTO_PROGRAMS names one that is not there: "cannot tell" is never
+    "nothing chosen"."""
+    path = _programs_file(folder)
+    if path is None:
+        return None, None
+    named = os.environ.get(_PROGRAMS_ENV) is not None
+    if not path.is_absolute():
+        raise ValueError(f"{_PROGRAMS_ENV} must name a file with its whole path")
+    if not named and _path_state(path) == PATH_ABSENT:
+        return path, None
+    return path, path.read_bytes()
+
+
+def _whole_folder(text) -> bool:
+    """A folder with its drive or share: never read from the current one."""
+    return (isinstance(text, str) and os.path.isabs(text)
+            and (os.name != "nt" or bool(os.path.splitdrive(text)[0])))
+
+
+def _folder_key(folder) -> str:
+    return os.path.normcase(os.path.normpath(str(folder)))
+
+
+def _programs_data(raw):
+    """The content of the file: {"schema", "programs": [entry], "use": {name:
+    folder}}, checked; an empty one for None. ValueError when it is not what
+    this version writes."""
+    if raw is None:
+        return {"schema": _PROGRAMS_SCHEMA, "programs": [], "use": {}}
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except RecursionError:
+        raise ValueError("not JSON") from None
+    if not isinstance(data, dict) or data.get("schema") != _PROGRAMS_SCHEMA:
+        raise ValueError("not a list of programs this version can read")
+    known, use = data.get("programs"), data.get("use")
+    if not isinstance(known, list) or not isinstance(use, dict):
+        raise ValueError("its list of programs is missing")
+    seen = {}
+    for e in known:
+        if (not isinstance(e, dict) or e.get("program") not in _PROGRAM_NAMES
+                or not _whole_folder(e.get("folder")) or not isinstance(e.get("version"), str)):
+            raise ValueError("an entry without its program, version or whole folder")
+        if seen.setdefault((e["program"], _folder_key(e["folder"])), e["version"]) != e["version"]:
+            raise ValueError(f"{e['folder']} is there twice, with two versions")
+    for slot, folder in use.items():
+        if slot not in _PROGRAM_SLOTS:
+            raise ValueError(f"it chooses something for {slot!r}, which this version does not know")
+        if _program_entry(data, _PROGRAM_SLOTS[slot], folder) is None:
+            raise ValueError(f"what it uses for {slot} ({folder}) is not in its own list")
+    return data
+
+
+def _program_entry(data, unit, folder):
+    """The entry of `unit` in `folder` in the list, or None."""
+    if not isinstance(folder, str):
+        return None
+    return next((e for e in data["programs"]
+                 if e["program"] == unit and _folder_key(e["folder"]) == _folder_key(folder)), None)
+
+
+def _libjxl_tuple(version):
+    m = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", str(version or ""))
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)) if m else None
+
+
+def _program_files(unit, folder):
+    """{name: file} of what `folder` holds of `unit`. ExifTool's three names
+    all lead to the one file found: the first name on the PATH must not win
+    over the chosen copy."""
+    ext = ".exe" if os.name == "nt" else ""
+    found = {}
+    for n in _PROGRAM_NAMES[unit]:
+        exe = os.path.join(folder, n + ext)
+        if os.path.isfile(exe):
+            found[n] = exe
+    if unit == "exiftool" and found:
+        exe = next(iter(found.values()))
+        found = {n: exe for n in _PROGRAM_NAMES[unit]}
+    return found
+
+
+@contextlib.contextmanager
+def _no_error_window():
+    """Windows opens a window for a program that cannot start (a DLL that is
+    missing), and a run nobody watches would wait on it. The switch is this
+    process's and what it starts inherits it: on for the start alone."""
+    if os.name != "nt":
+        yield
+        return
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    before = k32.SetErrorMode(0x8007)   # FAILCRITICALERRORS | NOGPFAULT | NOOPENFILE
+    try:
+        yield
+    finally:
+        k32.SetErrorMode(before)
+
+
+def _exit_code_text(rc) -> str:
+    """An exit code in words: what a missing Visual C++ looks like."""
+    if rc is not None and (rc & 0xFFFFFFFF) == _EXIT_DLL_NOT_FOUND:
+        return ("the Microsoft Visual C++ Redistributable (x64) is missing on this PC; "
+                f"to install it: {_VCREDIST_COMMAND}")
+    return f"exit code {rc}"
+
+
+def _program_answers(want):
+    """{key: (its answer or None, why not)} of [(key, first word, file,
+    arguments)], all asked at the same time (ExifTool alone takes 0.3 s)."""
+    live, out = [], {}
+    for key, name, exe, args in want:
+        f = tempfile.TemporaryFile()
+        try:
+            with _no_error_window():
+                p = _REAL_POPEN([name, *args], executable=exe, stdin=_VERSION_STDIN,
+                                stdout=f, stderr=_REAL_SUBPROCESS.STDOUT, **_OWN_CONSOLE)
+        except (OSError, ValueError) as e:
+            f.close()
+            out[key] = (None, str(e))
+            continue
+        live.append((key, f, p))
+    deadline = time.monotonic() + _PROGRAM_WAIT
+    try:
+        for key, f, p in live:
+            try:
+                rc = p.wait(max(0.1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                out[key] = (None, f"no answer in {_PROGRAM_WAIT} s")
+                continue
+            f.seek(0)
+            text = f.read().decode("utf-8", "replace")
+            out[key] = (text, "") if rc == 0 else (None, _exit_code_text(rc))
+    finally:
+        for _key, f, p in live:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            f.close()
+    return out
+
+
+def _version_in(unit, text):
+    """The version a program of `unit` names in its answer, or None."""
+    rx = {"libjxl": r"v?(\d+\.\d+\.\d+)", "exiftool": r"(\d+\.\d+)",
+          "magick": r"ImageMagick\s+(\d+\.\d+\.\d+(?:-\d+)?)"}[unit]
+    m = re.search(rx, text or "")
+    return m.group(1) if m else None
+
+
+def _path_without_chosen(environ=None):
+    """(PATH, MAGICK_HOME) as they were before a choice was put in front."""
+    environ = os.environ if environ is None else environ
+    entries = environ.get("PATH", "").split(os.pathsep)
+    for d in filter(None, environ.get(_PROGRAMS_ADDED_ENV, "").split(os.pathsep)):
+        if d in entries:
+            entries.remove(d)
+    return (os.pathsep.join(entries),
+            environ.get("MAGICK_HOME", environ.get(_PROGRAMS_MAGICK_HOME_ENV)))
+
+
+def _forget_chosen() -> None:
+    """This process as if nothing had been chosen (yet, or any more)."""
+    if _PROGRAMS_ADDED_ENV in os.environ:
+        path, home = _path_without_chosen()
+        os.environ["PATH"] = path
+        if home is not None:
+            os.environ["MAGICK_HOME"] = home
+        os.environ.pop(_PROGRAMS_ADDED_ENV, None)
+    os.environ.pop(_PROGRAMS_MAGICK_HOME_ENV, None)
+    if _CHOSEN:
+        _tool_version.cache_clear()
+    _CHOSEN.clear()
+    _CHOICE.update(role=None, why=None, said=[], masters=None)
+
+
+def _use_chosen_programs(folder, script, again=False):
+    """Decide which programs this process runs, from the file beside `folder`
+    or in the user folder: once per process, asked again only for another kind
+    of script or with `again` (the wizard after its setup). Returns why the
+    run may not start, or None. Called before anything is written."""
+    stem = Path(script).stem
+    role = {"jxl_tiff_encoder": "masters", "jxl_photo": "wizard"}.get(stem, "other")
+    if _CHOICE["role"] == role and not again:
+        return _CHOICE["why"]
+    _forget_chosen()
+    why = _choose_programs(folder, role)
+    if why:
+        _CHOSEN.clear()
+        why = f"{why} Nothing was started. To choose again: {_setup_command()}"
+    _CHOICE.update(role=role, why=why)
+    return why
+
+
+def _choose_programs(folder, role):
+    path = None
+    try:
+        path, raw = _read_programs_file(folder)
+        data = _programs_data(raw)
+    except (OSError, ValueError, RuntimeError) as e:
+        where = path or os.environ.get(_PROGRAMS_ENV) or _PROGRAMS_FILE
+        return (f"{where}, the file that says which programs jxl-photo runs, cannot be used "
+                f"({e}).")
+    use = {slot: _program_entry(data, _PROGRAM_SLOTS[slot], f) for slot, f in data["use"].items()}
+    # The encoder makes the masters: it runs the masters' libjxl when there is
+    # one, and never looks at the other. The wizard makes nothing: it looks at
+    # both, for its menus. The other three never look at the masters' one.
+    if role == "masters" and "masters" in use:
+        use.pop("libjxl", None)
+    elif role == "other":
+        use.pop("masters", None)
+    want, dirs, files = [], [], {}
+    for slot, entry in use.items():
+        unit, d = _PROGRAM_SLOTS[slot], entry["folder"]
+        who = (f"{_PROGRAM_LABELS[unit]} {entry['version']}, chosen in jxl-photo"
+               + (" for masters" if slot == "masters" else ""))
+        if unit == "libjxl":
+            vt = _libjxl_tuple(entry["version"])
+            low = _LIBJXL_FOR_MASTERS if slot == "masters" else _LIBJXL_FOR_EVERYTHING
+            if vt is None:
+                return f"{who}: that is no version of libjxl."
+            if vt < low:
+                return (f"{who}, is too old: 0.11.2 is the oldest that can be used."
+                        if vt < _LIBJXL_FOR_MASTERS else
+                        f"{who} for everything, can be used for masters only (TIFF to JXL).")
+        if os.pathsep in d:
+            return f"{who}, lies in {d}: a folder with {os.pathsep!r} in its name cannot be used."
+        found = _program_files(unit, d)
+        missing = ([n for n in _PROGRAM_NAMES[unit] if n not in found] if unit == "libjxl"
+                   else [] if found else [_PROGRAM_NAMES[unit][0]])
+        if missing:
+            return (f"{who}, is not in {d} any more ({', '.join(missing)} not found"
+                    + ("" if os.path.isdir(d) else
+                       "; a drive that is not connected looks the same") + ").")
+        files[slot] = found
+        for n in (_PROGRAM_NAMES[unit] if unit == "libjxl" else _PROGRAM_NAMES[unit][:1]):
+            args = (("-h",) if n == "jxlinfo" else ("-ver",) if unit == "exiftool"
+                    else ("--version",))
+            want.append(((slot, n), n, found[n], args))
+        if not (role == "wizard" and slot == "masters"):
+            dirs.append(d)
+    answers = _program_answers(want) if want else {}
+    said = []
+    for slot, entry in use.items():
+        unit, d = _PROGRAM_SLOTS[slot], entry["folder"]
+        label, masters = _PROGRAM_LABELS[unit], slot == "masters"
+        mine = [(n, answers[s, n]) for (s, n), _w, _e, _a in want if s == slot]
+        for n, (text, why) in mine:
+            if text is None:
+                return (f"{n} of the {label} {entry['version']} chosen in jxl-photo ({d}) does "
+                        f"not run: {why}.")
+        versions = {_version_in(unit, text) for n, (text, _why) in mine if n != "jxlinfo"}
+        if unit == "libjxl" and versions != {entry["version"]}:
+            return (f"{d} was chosen as libjxl {entry['version']}, and holds "
+                    f"{' and '.join(sorted(str(v or '?') for v in versions))} now.")
+        version = versions.pop()
+        if version is None:
+            return f"{files[slot][_PROGRAM_NAMES[unit][0]]} runs but names no version."
+        said.append((label, version, d, masters,
+                     "" if version == entry["version"] else entry["version"]))
+        if role == "wizard" and masters:
+            _CHOICE["masters"] = files[slot]["cjxl"]
+            continue
+        _CHOSEN.update(files[slot])
+        if unit == "libjxl":
+            # Asked just now: not once more by the first who needs it.
+            for n in ("cjxl", "djxl"):
+                _tool_version._found[n] = _libjxl_tuple(version)
+    _CHOICE["said"] = said
+    if dirs:
+        added = os.pathsep.join(dirs)
+        os.environ[_PROGRAMS_ADDED_ENV] = added
+        os.environ["PATH"] = added + os.pathsep + os.environ.get("PATH", "")
+    if "magick" in _CHOSEN and "MAGICK_HOME" in os.environ:
+        # A magick reads the settings of the folder it names as well, before
+        # its own; a portable one finds its own files.
+        os.environ[_PROGRAMS_MAGICK_HOME_ENV] = os.environ.pop("MAGICK_HOME")
+    return None
+
+
+def _chosen_exe(cmd) -> dict:
+    """{"executable": the chosen file} for a command whose program was
+    chosen, else {}. The command keeps its first word, which the messages and
+    _own_group_for read."""
+    if not _CHOSEN or not cmd:
+        return {}
+    first = str(cmd[0])
+    if first == _CHOICE["masters"]:
+        return {}
+    exe = _CHOSEN.get(os.path.splitext(os.path.basename(first))[0].lower())
+    return {"executable": exe} if exe else {}
+
+
+def _start_tool(cmd, **kw):
+    """subprocess.Popen of a tool: the chosen copy when one was chosen. A
+    chosen copy that cannot be started any more (its folder went away during
+    the run) is that file's error, with the program's path in it."""
+    chosen = _chosen_exe(cmd)
+    try:
+        return subprocess.Popen(cmd, **kw, **chosen)
+    except OSError as e:
+        if not chosen or e.filename:
+            raise
+        raise type(e)(e.errno, f"{e.strerror}: the program chosen in jxl-photo",
+                      chosen["executable"], getattr(e, "winerror", None)) from None
+
+
+def _log_programs(g) -> None:
+    """Which copy runs, and why: a chosen one on the console too, the PATH's
+    in the log file only."""
+    for label, version, folder, masters, other in _CHOICE["said"]:
+        text = (f"Program: {label} {version}, chosen in jxl-photo"
+                f"{' for masters' if masters else ''}: {folder}")
+        if other:
+            g.logger.warning(f"{text} (it was {other} when it was chosen)")
+        else:
+            g.logger.info(text)
+    for name in ("cjxl", "exiftool", "magick"):
+        if name not in _CHOSEN:
+            g.logger.debug(f"Program: {name} from the PATH: {shutil.which(name) or 'not found'}")
 
 
 # === Settings overlay ===
@@ -9209,9 +9608,9 @@ def _run_captured(g, cmd, timeout, text=False, input=None, stall=None):
             # whole input written from this thread, then the wait, the timeout
             # counted from the start.
             deadline = time.monotonic() + timeout
-            p = subprocess.Popen(cmd, stdout=out, stderr=err,
-                                 stdin=g._DEVNULL if input is None else subprocess.PIPE,
-                                 bufsize=0, **_own_group_for(cmd))
+            p = _start_tool(cmd, stdout=out, stderr=err,
+                            stdin=g._DEVNULL if input is None else subprocess.PIPE,
+                            bufsize=0, **_own_group_for(cmd))
             with _tracked_child(g, p):
                 try:
                     if input is not None:
@@ -9237,9 +9636,9 @@ def _run_captured(g, cmd, timeout, text=False, input=None, stall=None):
                     raise
             o = e = None
         else:
-            p = subprocess.Popen(cmd, stdout=out, stderr=err,
-                                 stdin=g._DEVNULL if input is None else subprocess.PIPE,
-                                 **_own_group_for(cmd))
+            p = _start_tool(cmd, stdout=out, stderr=err,
+                            stdin=g._DEVNULL if input is None else subprocess.PIPE,
+                            **_own_group_for(cmd))
             with _tracked_child(g, p):
                 try:
                     if input is not None:
@@ -9385,8 +9784,8 @@ def _run_to_memory(g, cmd, timeout, input=None):
     with tempfile.TemporaryFile(dir=g.TEMP_DIR) as err:
         rfd, wfd = _output_pipe()
         try:
-            p = subprocess.Popen(cmd, stdin=g._DEVNULL if input is None else subprocess.PIPE,
-                                 stdout=wfd, stderr=err, bufsize=0, **_own_group_for(cmd))
+            p = _start_tool(cmd, stdin=g._DEVNULL if input is None else subprocess.PIPE,
+                            stdout=wfd, stderr=err, bufsize=0, **_own_group_for(cmd))
         except BaseException:
             os.close(rfd)
             os.close(wfd)
@@ -17318,6 +17717,10 @@ def _serve(g, main, argv) -> int:
     if why:
         sys.stderr.write(f"--serve refuses {why}: a serve process never deletes, never asks "
                          f"and never runs a maintenance mode\n")
+        return 2
+    why = _use_chosen_programs(Path(g.__file__).resolve().parent, g.__file__)
+    if why:
+        sys.stderr.write(f"--serve cannot start: {why}\n")
         return 2
     # stdin and stdout become the job and answer channels; file descriptors 0
     # and 1 then point at NUL, so nothing a run prints (progress, a summary

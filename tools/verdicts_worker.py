@@ -24,6 +24,7 @@ atexit.register(os.chdir, str(Path(tempfile.gettempdir())))
 for _sub in ("logs", "cwd", "cfg"):
     (_scratch / _sub).mkdir()
 os.environ["JXLPHOTO_SETTINGS"] = ""
+os.environ["JXLPHOTO_PROGRAMS"] = ""
 os.environ["JXLPHOTO_JXL_THUMB"] = "0"
 os.environ.setdefault("JXLPHOTO_LOG_DIR", str(_scratch / "logs"))
 os.chdir(_scratch / "cwd")

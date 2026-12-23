@@ -528,11 +528,13 @@ def _check_external_tools(dry_run: bool = False) -> None:
         return
     for name in missing:
         if name == "djxl":
-            logger.error("djxl not found in PATH. Install libjxl and add djxl to PATH.")
+            logger.error("djxl not found in PATH. Install libjxl and add djxl to PATH. "
+                         f"Or choose a copy: {_common._setup_command()}")
         else:
             logger.error("exiftool not found in PATH. It is REQUIRED: without it the "
                          "multi-page markers cannot be read and every page would decode "
-                         "as a separate single-page TIFF. https://exiftool.org")
+                         "as a separate single-page TIFF. https://exiftool.org "
+                         f"Or choose a copy: {_common._setup_command()}")
     sys.exit(1)
 
 
@@ -7131,6 +7133,10 @@ def main():
     _why = _long_temp_problem()
     if _why:
         parser.error(_why)
+    # The programs chosen in jxl-photo, or none at all (round 131).
+    _why = _common._use_chosen_programs(Path(__file__).resolve().parent, __file__)
+    if _why:
+        parser.exit(2, f"ERROR: {_why}\n")
 
     # (Round 43, D-1 class fix) Restore whatever a PREVIOUS main() call in
     # this process assigned, so every run starts from the settings as the

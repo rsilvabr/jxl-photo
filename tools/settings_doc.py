@@ -234,7 +234,8 @@ def facts():
     with JXLPHOTO_SETTINGS set and empty (no overlay)."""
     global _FACTS
     if _FACTS is None:
-        env = dict(os.environ, JXLPHOTO_SETTINGS="", PYTHONDONTWRITEBYTECODE="1",
+        env = dict(os.environ, JXLPHOTO_SETTINGS="", JXLPHOTO_PROGRAMS="",
+                   PYTHONDONTWRITEBYTECODE="1",
                    PYTHONIOENCODING="utf-8")
         proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--dump-json"],
                               cwd=str(REPO), env=env, stdin=subprocess.DEVNULL,

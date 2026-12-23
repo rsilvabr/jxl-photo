@@ -442,6 +442,7 @@ def run_side(sc: Scenario, code_dir: Path, run_dir: Path, pristine: Path,
         if lane == "w1" and "--workers" not in args:
             args += ["--workers", "1"]
         env = {**os.environ, "JXLPHOTO_LOG_DIR": str(logs), "JXLPHOTO_SETTINGS": "",
+               "JXLPHOTO_PROGRAMS": "",
                "JXLPHOTO_JXL_THUMB": "0", "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1",
                "APPDATA": str(appdata),
                "PYTHONUSERBASE": os.environ.get("PYTHONUSERBASE") or _site.getuserbase()}

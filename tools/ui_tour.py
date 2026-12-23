@@ -130,6 +130,7 @@ def main() -> int:
                # install manager would install a runtime there and register it.
                PYTHON_MANAGER_AUTOMATIC_INSTALL="false")
     env.pop("JXLPHOTO_SETTINGS", None)
+    env.pop("JXLPHOTO_PROGRAMS", None)      # its own home folder's, which is empty
     _seed_config(app, home, lib, env)
 
     sessions = {name: ([], keys) for name, keys in _sessions(lib).items()}

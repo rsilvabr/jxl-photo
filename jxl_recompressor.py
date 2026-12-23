@@ -7036,10 +7036,12 @@ def _configure_run(parser, args):
                                    else name) is None]
         if missing:
             logger.error(f"Missing required tool(s): {', '.join(missing)} — see README "
-                         f"(libjxl and exiftool must be on PATH)")
+                         f"(libjxl and exiftool must be on PATH, or chosen with "
+                         f"{_common._setup_command()})")
             sys.exit(1)
         if _get_cjxl_cmd() is None:
-            logger.error("cjxl not found on PATH — see README")
+            logger.error(f"cjxl not found on PATH — see README, or choose a copy: "
+                         f"{_common._setup_command()}")
             sys.exit(1)
         if _VERIFY_TYPED:
             if shutil.which("djxl") is None:
@@ -7257,6 +7259,10 @@ def main():
     _why = _long_temp_problem()
     if _why:
         parser.error(_why)
+    # The programs chosen in jxl-photo, or none at all (round 131).
+    _why = _common._use_chosen_programs(Path(__file__).resolve().parent, __file__)
+    if _why:
+        parser.exit(2, f"ERROR: {_why}\n")
 
     log_file, _floor, _der_what = _configure_run(parser, args)
     if not args.dry_run:

@@ -3770,6 +3770,8 @@ def main():
     JPEG_JOBS = max(1, args.jpeg_jobs)
     # A real overlay on this PC must not change what the battery checks.
     os.environ["JXLPHOTO_SETTINGS"] = str(args.settings_overlay or "")
+    # Nor the programs chosen on it: the battery runs the PATH's.
+    os.environ["JXLPHOTO_PROGRAMS"] = ""
     # The wrapper's "new release" check never runs in the battery.
     os.environ["JXLPHOTO_NO_UPDATE_CHECK"] = "1"
     if args.fixtures is None or not args.fixtures.is_dir():

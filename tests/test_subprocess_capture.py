@@ -52,8 +52,9 @@ _SUBPROCESS_ATTRS = {"run", "Popen", "call", "check_call", "check_output"}
 # _spawn_exiftool_server (EXIFTOOL_STAY_OPEN) starts the ExifTool kept open:
 # its pipes are read by _ExiftoolServer in the calling thread (PeekNamedPipe,
 # never communicate()), so it starts no reader thread either — N2 runs it.
-_ALLOWED_OWNERS = {"_run_captured", "_run_to_memory", "_tool_version",
-                   "_warn_if_libjxl_too_old", "_spawn_exiftool_server"}
+# _start_tool (round 131) is the one Popen of these three: the chosen copy.
+_STARTERS = {"_run_captured", "_run_to_memory", "_spawn_exiftool_server"}
+_ALLOWED_OWNERS = {"_run_captured", "_start_tool", "_tool_version", "_warn_if_libjxl_too_old"}
 # The scripts' own filenames, for attributing a stack frame to a child script.
 _SCRIPT_FILES = set(_SCRIPTS)
 _PROBE_FUNCS = {"_tool_version", "_warn_if_libjxl_too_old"}
@@ -88,6 +89,14 @@ def test_no_subprocess_call_outside_the_capture_helper(script):
         f"{script}: subprocess call(s) outside _run_captured "
         "(and the two version probes):\n"
         + "\n".join(f"  line {lineno}: {owner}()" for owner, lineno in offenders))
+
+
+def test_only_the_capture_helpers_start_a_tool():
+    tree = ast.parse((REPO / "jxl_photo_common.py").read_text(encoding="utf-8"))
+    owners = {fn.name for fn in tree.body if isinstance(fn, ast.FunctionDef)
+              for c in ast.walk(fn) if isinstance(c, ast.Call)
+              and isinstance(c.func, ast.Name) and c.func.id == "_start_tool"}
+    assert owners == _STARTERS
 
 
 # ---------------------------------------------------------------------------

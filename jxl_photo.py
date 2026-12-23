@@ -1876,7 +1876,7 @@ class DependencyChecker:
         status = {}
 
         for tool_name, test_cmd in tools_to_check.items():
-            path = self._detect_tool(test_cmd[0])
+            path = _common._CHOSEN.get(tool_name) or self._detect_tool(test_cmd[0])
             if path and self._test_tool_execution(path, test_cmd[1:]):
                 detected_paths[tool_name] = path
                 status[tool_name] = True
@@ -1893,6 +1893,9 @@ class DependencyChecker:
         status['pillow'] = self._check_pillow()
         status['rich'] = self._check_rich()
         status['icc_profiles'] = status.get('magick', False)
+        # A libjxl chosen for masters only (checked at the start): TIFF to JXL
+        # works with it even when there is no other.
+        status['masters'] = bool(_common._CHOICE["masters"])
 
         # In-memory either way (the status display reads it); on disk only
         # when the caller did not ask for read-only.
@@ -1960,6 +1963,8 @@ class DependencyChecker:
         if _codec_icon == '✗':
             _missing_codecs = [n for n in ('cjxl', 'djxl') if not status.get(n)]
             parts[0] += f" ({'/'.join(_missing_codecs)} missing)"
+            if status.get('masters'):
+                parts[0] += " (TIFF to JXL has its own)"
         elif status.get('jxlinfo') is False:
             # `is False`: a status saved by an older version has no entry.
             parts[0] = ("[⚠] cjxl/djxl (jxlinfo missing: float/animated JXLs "
@@ -3467,6 +3472,12 @@ def _eight_bit_effective(value, up_to, distance):
     return float(value)
 
 
+def _masters_cjxl(mod) -> str:
+    """The cjxl that makes the masters (`mod`: the encoder): the one chosen
+    for them in the setup, else the one everything runs."""
+    return _common._CHOICE["masters"] or mod._get_cjxl_cmd() or "cjxl"
+
+
 def _child_distance_floor() -> Optional[float]:
     """The installed cjxl's lossy floor as the encoder judges
     MASTER_MAX_DISTANCE with it (its _min_effective_distance: 0.05 from libjxl
@@ -3474,7 +3485,7 @@ def _child_distance_floor() -> Optional[float]:
     encoder cannot be imported: the distances are then compared as given."""
     try:
         mod = importlib.import_module('jxl_tiff_encoder')
-        return float(mod._min_effective_distance(mod._get_cjxl_cmd() or "cjxl"))
+        return float(mod._min_effective_distance(_masters_cjxl(mod)))
     except Exception:
         return None
 
@@ -3557,7 +3568,7 @@ def _child_floor_known():
     be imported."""
     try:
         mod = importlib.import_module('jxl_tiff_encoder')
-        return mod._common._floor_known(mod._get_cjxl_cmd() or "cjxl") is True
+        return mod._common._floor_known(_masters_cjxl(mod)) is True
     except Exception:
         return False
 
@@ -5595,6 +5606,26 @@ def _write_overlay_file(path: Path, data: Dict) -> None:
         raise
 
 
+def _refresh_programs() -> Optional[str]:
+    """After a setup inside the open wizard: choose again, here and in the
+    scripts the wizard has loaded (what they remember of the tools goes).
+    Returns why nothing can run, or None."""
+    _common._tool_version.cache_clear()
+    why = _common._use_chosen_programs(SCRIPT_DIR, __file__, again=True)
+    for name in _VERSIONED_CHILDREN:
+        mod = sys.modules.get(name[:-3])
+        if mod is None or not hasattr(mod, "_EXIFTOOL_POOL"):
+            continue
+        mod._EXIFTOOL_POOL.close_all()
+        mod._EXIFTOOL_BATCH.clear()
+        mod._exiftool_cmd = None
+        if hasattr(mod, "_cjxl_cmd"):
+            mod._cjxl_cmd = None
+        if hasattr(mod, "MAGICK_AVAILABLE"):
+            mod.MAGICK_AVAILABLE = shutil.which("magick") is not None
+    return why
+
+
 def _refresh_child_overlays() -> None:
     """The scripts this wizard has already imported take the overlay file
     again, after menu S changed it. Each one applied the file when it was
@@ -7497,6 +7528,8 @@ class InteractiveMenu:
             need.append('djxl')
         if 'tiff' in (origin, dest):
             need.append('tifffile')
+        if (origin, dest) == ('tiff', 'jxl') and status.get('masters'):
+            need.remove('cjxl')
         missing = [n for n in need if not status.get(n)]
         return ", ".join(missing) if missing else None
 
@@ -15991,9 +16024,22 @@ def _main():
     if (args.overwrite or args.dry_run) and not args.run_preset:
         parser.error("--overwrite and --dry-run only apply together with --run-preset")
 
+    # The programs chosen in the setup, or none at all (round 131). A list of
+    # presets needs none.
+    _why = _common._use_chosen_programs(SCRIPT_DIR, __file__)
+    if _why and args.run_preset:
+        print(f"ERROR: {_why}")
+        sys.exit(2)
+
     config = ConfigManager()
     checker = DependencyChecker(config)
     menu = InteractiveMenu(config, checker)
+    while _why and not args.list_presets:
+        print(f"\nERROR: {_why}")
+        if not menu.ui.confirm("setup.open", "Open the setup now?", default=True):
+            sys.exit(2)
+        _setup_session(menu.ui, _path_store(), _setup_default_args())
+        _why = _refresh_programs()
 
     force_check = args.recheck or not config.config.dependencies_checked
     # --list-presets is documented read-only: detect the tools so the status
@@ -16026,9 +16072,11 @@ def _main():
             print(f"{name}\n    {menu._describe_session(_preset_session(presets[name]))}")
         sys.exit(0)
 
-    if not status.get('cjxl') and not status.get('djxl'):
+    if not (status.get('cjxl') or status.get('djxl') or status.get('masters')):
         print("\nERROR: cjxl/djxl not found!")
-        print(f"Run '{Path(sys.executable).stem} jxl_photo.py setup' to find or install them.")
+        print("Run 'jxl-photo.exe setup' to choose or download them."
+              if getattr(sys, "frozen", False) else
+              f"Run '{Path(sys.executable).stem} jxl_photo.py setup' to find or install them.")
         sys.exit(1)
 
     if args.run_preset:
@@ -16168,6 +16216,9 @@ def _main():
                     "\nFix or change the tools on PATH and the Python packages (setup)? [y/N]: ",
                     False):
                 _setup_session(menu.ui, _path_store(), _setup_default_args())
+                _why = _refresh_programs()
+                if _why:
+                    menu._print_error(_why)
                 status = checker.check_dependencies(force=True)
                 menu.display_status(status)
 

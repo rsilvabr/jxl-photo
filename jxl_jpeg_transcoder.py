@@ -12881,6 +12881,7 @@ def _configure_run(parser, args):
             print(f"ERROR: required tool(s) not found in PATH: {', '.join(_missing)}")
             print("  libjxl (cjxl/djxl): https://github.com/libjxl/libjxl/releases")
             print("  exiftool:           https://exiftool.org")
+            print(f"  or choose a copy:   {_common._setup_command()}")
             sys.exit(1)
         # (0, 11, 2), not (0, 11): the message has always named 0.11.2 as the
         # minimum, and the encoder and decoder both test the patch level. This
@@ -12907,6 +12908,12 @@ def main():
     _why = _long_temp_problem()
     if _why:
         parser.error(_why)
+    # The programs chosen in jxl-photo, or none at all (round 131).
+    _why = _common._use_chosen_programs(Path(__file__).resolve().parent, __file__)
+    if _why:
+        parser.exit(2, f"ERROR: {_why}\n")
+    if "magick" in _common._CHOSEN:
+        globals()["MAGICK_AVAILABLE"] = True      # worked out at import, before the choice
 
     # Every run-scoped global starts from its SCRIPT setting (captured at
     # import) — a second main() in the same process used to inherit the first

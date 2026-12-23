@@ -23,6 +23,7 @@ OLD = sys.argv[1]
 NEW = sys.argv[2] if len(sys.argv) > 2 else "WORKTREE"
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 os.environ["JXLPHOTO_SETTINGS"] = ""
+os.environ["JXLPHOTO_PROGRAMS"] = ""
 os.environ.setdefault("JXLPHOTO_LOG_DIR", tempfile.mkdtemp(prefix="f7_logs_"))
 
 

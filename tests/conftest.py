@@ -52,6 +52,9 @@ os.environ["JXLPHOTO_LOG_DIR"] = _TEST_LOG_DIR
 # in the home folder) must never change what the suite runs. Empty = off;
 # the overlay tests set their own file.
 os.environ["JXLPHOTO_SETTINGS"] = ""
+# Nor the programs chosen on this PC (round 131): the suite runs the PATH's.
+# Empty = no choice; the tests of the choice name their own file.
+os.environ["JXLPHOTO_PROGRAMS"] = ""
 # No "new release" check: a test never asks GitHub.
 os.environ["JXLPHOTO_NO_UPDATE_CHECK"] = "1"
 # The encoder's cautious ICC cache lives in %APPDATA%\jxl-photo\icc-cache: the
