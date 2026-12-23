@@ -16874,12 +16874,13 @@ def _old_copy_same_value(route, name, code, kind, a, abo, b, bbo):
 
 def _toolkit_version_key(text):
     """(major, minor, patch, stage, n) of "2.31.0", "2.31.1-dev19",
-    "2.30.1-rc2", "2.22.0_beta1"; stage dev < beta < rc < the release.
+    "2.30.1-rc2", "3.0.0-beta1" ("2.22.0_beta1" until v2.30.0); stage
+    dev < beta < rc < the release.
     None for anything else."""
-    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:(-dev|_beta|-rc)(\d+))?$", (text or "").strip())
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:(-dev|[_-]beta|-rc)(\d+))?$", (text or "").strip())
     if not m:
         return None
-    stage = {"-dev": 0, "_beta": 1, "-rc": 2}.get(m.group(4), 3)
+    stage = {"-dev": 0, "_beta": 1, "-beta": 1, "-rc": 2}.get(m.group(4), 3)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)), stage, int(m.group(5) or 0))
 
 

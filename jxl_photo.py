@@ -13577,22 +13577,43 @@ _UPDATE_OWNER = "rsilvabr"
 _UPDATE_TIMEOUT = 3          # seconds: a slow or absent network stays silent
 
 
-def _update_repo() -> str:
-    """The repository whose releases this copy follows: the Windows program
-    (a frozen build) follows jxl-photo-exe, the scripts follow jxl-photo."""
-    return "jxl-photo-exe" if getattr(sys, "frozen", False) else "jxl-photo"
+# The first version whose Windows program is published in jxl-photo itself;
+# until then it comes from jxl-photo-exe, a little after the scripts.
+_WINDOWS_PROGRAM_IN_JXL_PHOTO_SINCE = (3, 0, 0)
+
+
+def _update_repo(latest: Optional[str] = None) -> str:
+    """The repository whose page shows the release `latest` to this copy: the
+    scripts' is jxl-photo; the Windows program's (a frozen build) is
+    jxl-photo-exe up to 2.x and jxl-photo from 3.0.0 on."""
+    key = _version_key(latest)
+    if not getattr(sys, "frozen", False) or (
+            key and key[:3] >= _WINDOWS_PROGRAM_IN_JXL_PHOTO_SINCE):
+        return "jxl-photo"
+    return "jxl-photo-exe"
+
+
+def _latest_release_for_this_copy() -> Optional[str]:
+    """The latest release of what this copy is. The Windows program asks
+    jxl-photo first: a release there is news for it only when its program is
+    there too (3.0.0 on), never a 2.x of the scripts, whose program follows in
+    jxl-photo-exe."""
+    tag = _latest_release_tag("jxl-photo")
+    if _update_repo(tag) == "jxl-photo":
+        return tag
+    return _latest_release_tag("jxl-photo-exe")
 
 
 def _version_key(text: Optional[str]):
     """(major, minor, patch, final) of "v2.22.0", "2.30.1-rc1" (a test
     release of 2.30.1), "2.22.0_beta1" (the test releases' name until
-    v2.30.0), "2.31.1-dev1" (a development version: commits run from the
+    v2.30.0), "3.0.0-beta1", "2.31.1-dev1" (a development version: commits run from the
     repo or a local copy before 2.31.1, tagged but never published) or
     "v2.22.0-exe1" (the exe's package revision is ignored: exe2 of the same
     release is not news here), or None. A test or development version sorts
     before its release: a copy running 2.30.1-rc2 is told when 2.30.1 is out
     (GitHub's "latest" never names a test release itself)."""
-    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(_beta\d+|-rc\d+|-dev\d+)?(?:-exe\d+)?$",
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)([_-]beta\d+|-rc\d+|-dev\d+)?(?:-exe\d+)?$",
                  (text or "").strip())
     if not m:
         return None
@@ -13628,9 +13649,8 @@ def _update_notice(config_manager, today: Optional[str] = None) -> Optional[Tupl
         return None
     from datetime import date
     today = today or date.today().isoformat()
-    repo = _update_repo()
     if cfg.update_checked_on != today:
-        tag = _latest_release_tag(repo)
+        tag = _latest_release_for_this_copy()
         thumb = _thumb_latest_if_installed()
         # No answer (no network, a timeout, a rate limit): the day is NOT
         # marked, so the next run asks again (owner's request, 2026-11-08).
@@ -13653,9 +13673,11 @@ def _kept_update_notice(config_manager, checked_before: bool = False
         return None
     latest = cfg.update_latest_seen
     mine, theirs = _version_key(TOOLKIT_VERSION), _version_key(latest)
-    if not mine or not theirs or theirs[:3] < mine[:3] or theirs <= mine:
+    # A test version is never news, whatever GitHub calls it (theirs[3]: a
+    # release; a beta published without its "pre-release" tick is "latest").
+    if not mine or not theirs or not theirs[3] or theirs <= mine:
         return None
-    url = f"https://github.com/{_UPDATE_OWNER}/{_update_repo()}/releases/latest"
+    url = f"https://github.com/{_UPDATE_OWNER}/{_update_repo(latest)}/releases/latest"
     line = (f"A new release is out: {latest} (this copy is {TOOLKIT_VERSION}) — "
             f"[U] in the menu opens its page.")
     if checked_before and cfg.update_checked_on:
@@ -13685,7 +13707,7 @@ def _update_check_start(config_manager):
     fresh: Dict[str, bool] = {"answered": False}
 
     def _ask():
-        tag = _latest_release_tag(_update_repo())
+        tag = _latest_release_for_this_copy()
         thumb = _thumb_latest_if_installed()
         if tag:                          # no answer: the next run asks again
             try:
@@ -13713,7 +13735,7 @@ def _update_check_now(config_manager) -> Tuple[str, Optional[Tuple[str, str]]]:
         return ("Release check: off (check_for_updates in the settings file, "
                 "or JXLPHOTO_NO_UPDATE_CHECK).", None)
     from datetime import date
-    tag = _latest_release_tag(_update_repo())
+    tag = _latest_release_for_this_copy()
     thumb = _thumb_latest_if_installed()
     if not tag:
         return (f"Release check: GitHub did not answer (this copy is "

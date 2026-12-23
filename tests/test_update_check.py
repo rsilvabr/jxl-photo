@@ -57,6 +57,8 @@ def asked(monkeypatch):
     ("2.30.1-rc2", (2, 30, 1, 0)), ("v2.30.1-rc1-exe1", (2, 30, 1, 0)),
     # A development version (tagged, never published) since 2.31.1-dev1.
     ("2.31.1-dev1", (2, 31, 1, 0)), ("2.31.1-dev", None),
+    # The first test release named -betaN (round 131).
+    ("3.0.0-beta1", (3, 0, 0, 0)), ("v3.0.0-beta1-exe1", (3, 0, 0, 0)), ("3.0.0-beta", None),
     ("2.30.1-1", None), ("2.30.1-rc", None),
     ("nonsense", None), (None, None), ("v2.22", None)])
 def test_version_key(text, key):
@@ -74,6 +76,11 @@ def test_version_key(text, key):
     ("2.30.1-rc1", "v2.31.0", True),
     # A development version hears of its release, not of the one before it.
     ("2.31.1-dev1", "v2.31.0", False), ("2.31.1-dev1", "v2.31.1", True),
+    # A beta: before 3.0.0, after 2.31.x; it hears of its release only, and
+    # nobody is ever offered one, not even when GitHub calls it the latest.
+    ("3.0.0-beta1", "v2.31.4", False), ("3.0.0-beta1", "v3.0.0", True),
+    ("2.31.3", "v3.0.0-beta1", False), ("2.31.3", "v3.0.0-rc1", False),
+    ("3.0.0-beta1", "v3.0.0-beta2", False), ("3.0.0", "v3.0.1-beta1", False),
     ("2.22.0", "v2.22.0-exe2", False),          # a new package of the same release
     ("2.22.0", "garbage", False)])
 def test_what_counts_as_news(cfg, asked, monkeypatch, mine, latest, news):
@@ -133,13 +140,47 @@ def test_it_can_be_turned_off(cfg, asked, monkeypatch, how):
     assert asked == []
 
 
-def test_the_windows_program_follows_its_own_releases(cfg, asked, monkeypatch):
+EXE, SCRIPTS_REPO = "jxl-photo-exe", "jxl-photo"
+
+
+@pytest.mark.parametrize("mine,scripts,exe,said,page", [
+    # Round 131. v2.31.3-exe1 on its first day, and with nothing newer.
+    ("2.31.3", "v2.31.3", "v2.31.3-exe1", None, None),
+    # The scripts' v2.31.4 is out and its program not yet: no news for the
+    # program. Then its program is there: its own page.
+    ("2.31.3", "v2.31.4", "v2.31.3-exe1", None, None),
+    ("2.31.3", "v2.31.4", "v2.31.4-exe1", "v2.31.4-exe1", EXE),
+    # From 3.0.0 on the program is on jxl-photo's page, with or without the
+    # notice release in jxl-photo-exe, and also when jxl-photo did not answer.
+    ("2.31.3", "v3.0.0", "v2.31.3-exe1", "v3.0.0", SCRIPTS_REPO),
+    ("2.31.3", "v3.0.1", "v3.0.0-exe1", "v3.0.1", SCRIPTS_REPO),
+    ("2.31.3", None, "v3.0.0-exe1", "v3.0.0-exe1", SCRIPTS_REPO),
+    ("2.31.3", None, "v2.31.4-exe1", "v2.31.4-exe1", EXE),
+    ("2.31.3", None, None, None, None),
+    # The program of a test release, and 3.0.0's own.
+    ("3.0.0-beta1", "v2.31.3", "v2.31.3-exe1", None, None),
+    ("3.0.0-beta1", "v3.0.0", "v2.31.3-exe1", "v3.0.0", SCRIPTS_REPO),
+    ("3.0.0", "v3.0.0", "v3.0.0-exe1", None, None),
+    ("3.0.0", "v3.0.1", "v3.0.0-exe1", "v3.0.1", SCRIPTS_REPO)])
+def test_the_windows_program_hears_of_its_own_releases(cfg, monkeypatch, mine, scripts, exe,
+                                                       said, page):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(wp, "TOOLKIT_VERSION", "2.22.0")
-    asked.answer = "v2.23.0-exe1"
+    monkeypatch.setattr(wp, "TOOLKIT_VERSION", mine)
+    monkeypatch.setattr(wp, "_latest_release_tag",
+                        lambda repo, timeout=3: {SCRIPTS_REPO: scripts, EXE: exe}.get(repo))
     notice = wp._update_notice(cfg, today="2026-11-04")
-    assert asked == ["jxl-photo-exe"]
-    assert "jxl-photo-exe/releases/latest" in notice[1]
+    if said is None:
+        assert notice is None
+    else:
+        assert f"A new release is out: {said} (" in notice[0]
+        assert notice[1] == f"https://github.com/rsilvabr/{page}/releases/latest"   # [U]
+
+
+def test_the_scripts_ask_their_own_repository_only(cfg, asked, monkeypatch):
+    monkeypatch.setattr(wp, "TOOLKIT_VERSION", "2.31.3")
+    asked.answer = "v2.31.4"
+    assert wp._update_notice(cfg, today="2026-11-04")[1].endswith("/jxl-photo/releases/latest")
+    assert asked == ["jxl-photo"]
 
 
 def _main(tmp_path, monkeypatch, argv, picks=("0",)):

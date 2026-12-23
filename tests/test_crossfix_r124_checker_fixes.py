@@ -601,6 +601,10 @@ def test_M_3_versions_in_order():
     assert k("2.22.0_beta1") < k("2.30.1-rc2") < k("2.31.0") < k("2.31.1-dev19") \
         < k("2.31.1-dev22") < k("2.31.1") < k("v2.32.0")
     assert k("2.31.1-dev3") < k("2.31.1-dev19")
+    # Round 131: the first test release named -betaN.
+    assert k("2.31.9") < k("2.99.0") < k("3.0.0-dev1") < k("3.0.0-beta1") < k("3.0.0-beta2") \
+        < k("3.0.0-beta10") < k("3.0.0-rc1") < k("3.0.0")
+    assert k("3.0.0-beta") is None and k("3.0.0beta1") is None
     assert k("unknown") is None and k("") is None and k(None) is None
 
 
