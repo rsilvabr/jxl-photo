@@ -50,6 +50,8 @@ The spread across photos at one distance is 1.1× to 2.1×, so treat any single 
 
 At 0.05 and above both versions write nearly the same file (0.12 is about 1–2% bigger and 0.2 dB better). The scripts read the installed cjxl version: the dead-zone warning and the recompressor's "same distance" check use 0.05 on libjxl 0.12 and later, and 0.01 before it. libjxl 0.13.0 keeps the 0.05 floor and, at the settings of the size table in [file_sizes.md](file_sizes.md), writes byte-identical files to 0.12.0 (measured 2026-11-14).
 
+You can have both: libjxl 0.11.2 for your masters and 0.13.0 for everything else ([which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs)). The wizard's list of distances then has a line for 0.01. Changing the version makes no master again: a master already there at 0.05 becomes a finer one only with `--overwrite`.
+
 ### 8-bit sources: lossless can be *smaller* than lossy
 
 At 8 bits, `--distance 0` produces a **smaller** file than `--distance 0.05` (43 against 47 MB, the median of 20 photos at 45 MP), and `d=0.1` is only about a quarter smaller than lossless. JXL's lossless mode is very efficient at 8 bits, while VarDCT at a very low distance carries overhead it cannot amortise. The encoder therefore archives an 8-bit TIFF lossless whenever the run's distance is 0.1 or less ([details](README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance)).
@@ -69,6 +71,10 @@ The anchor is the first folder matching the marker at or below the input folder;
 ### The scripts' settings: in the file, or in the overlay
 
 Each script's settings are the variables at the top of the file; `jxl_photo.py` can keep them in a JSON overlay instead, and the safety settings (deletion, confirmations, the overwrite guard, verification thresholds, `OVERWRITE`, `STRIP_METADATA`, `EMBED_ICC_IN_JXL`) are never taken from it. [Three ways to change a setting](settings.md#three-ways-to-change-a-setting).
+
+### Which libjxl, ExifTool and ImageMagick run
+
+The copy chosen in `jxl_photo.py setup`, when there is one; else the PATH's, or the Windows program's own. A chosen copy runs even when another lies in the current folder or beside `python.exe`, where Windows looks first. When it is gone or is another version than the one chosen, no run starts; when it goes away during a run, that is each file's error. It is decided once per process: a run already going keeps its copy. [How to choose](install.md#which-programs-jxl-photo-runs).
 
 ## Re-runs
 

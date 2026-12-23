@@ -102,6 +102,9 @@ Two sources would write the same file (the same name in two folders in a flatten
 **Exit code 2 with `--no-overwrite-guard` and a delete.**
 The two are refused together by design. Delete in a run with the guard on.
 
+**`libjxl 0.11.2 would turn this photo`.**
+The recompressor runs with a libjxl before 0.12, and the JXL keeps its photo turned (most often a JPEG from a phone or an upright camera). That libjxl would write the copy lying on its side. Use libjxl 0.12 or newer for copies: `py jxl_photo.py setup`. Resized copies and copies with another profile are right with both.
+
 ## A file was kept
 
 A source that is kept is not an error: the delete gate did not have the proof it needs. The line says `KEEP` or `KEPT` and the reason. Every kept source is also named again at the end of the run, in the block `Not a perfect JXL (N):` (by class, with its reason), in the file `jxlphoto_not_perfect.txt` of its destination folder, and in the wizard's summary of a folder list. [The list of imperfect outputs](guide_delete_safely.md#the-list-of-imperfect-outputs).
@@ -172,7 +175,16 @@ On Windows, a process whose TMP is 261 characters or longer hangs when it starts
 The staging folder (`--staging`, `TEMP2_DIR`) or `TEMP_DIR` is inside the folder being converted: what a stopped run leaves there would be taken as a source by the next run. Choose a folder outside the input.
 
 **`cjxl not found in PATH`, `exiftool not found in PATH`.**
-The tool is missing or its folder is not on PATH (exit code 1). [Installation](#installation). The wizard's first line shows what it found, and `py jxl_photo.py setup --check` diagnoses the PATH without writing anything.
+The tool is missing or its folder is not on PATH (exit code 1), and none was chosen in the setup. [Installation](#installation). The wizard's first line shows what it found, and `py jxl_photo.py setup --check` diagnoses the PATH without writing anything.
+
+**`..., chosen in jxl-photo, is not in ... any more`, `does not run`, `was chosen as libjxl ... and holds ... now`.**
+You chose [which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs), and that copy is not there, does not start, or was replaced by another version. Nothing was started, and the PATH's copy is not taken in its place. Connect the disk, or run `py jxl_photo.py setup` and choose again (`[c]`; "as it comes" is the PATH). A replaced libjxl is added again with `[a]`. An ExifTool or ImageMagick updated in its own folder runs, with a warning until the setup has seen it.
+
+**`... the file that says which programs jxl-photo runs, cannot be used`.**
+`.jxl_photo_programs.json` is damaged, or written by a newer version. The setup offers a new, empty list and keeps the old file as `.bak`. The same line comes when `JXLPHOTO_PROGRAMS` names a file that does not exist.
+
+**`... can be used for masters only`.**
+The file was edited by hand: libjxl 0.11 cannot be chosen for everything. Choose it for masters in the setup.
 
 **`jxl_photo_common.py is missing next to ...` or `is version ...`.**
 Files of two releases were mixed, or only some were copied. Keep the five scripts and `jxl_photo_common.py` of one release together in one folder.

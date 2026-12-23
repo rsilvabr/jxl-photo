@@ -48,6 +48,28 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
 
+### A smaller copy of a turned photo lies on its side — with libjxl 0.11, before v2.31.3 (#1140)
+
+**What:** cjxl 0.11 reading a JXL drops the orientation in its picture data. The
+recompressor wrote the copy of such a photo lying on its side (or mirrored), exit 0.
+**Which files:** copies the recompressor made (JXL to JXL, neither resized nor
+converted to another profile) of photos that came from a turned JPEG, by a run with
+libjxl 0.11. libjxl 0.12 and 0.13 are right, and masters from TIFFs are not concerned.
+In a run that deletes or replaces, the pixel check caught it: the source stayed.
+**How to tell:** look at the copies of upright photos; since v2.30.0 their History
+says `with libjxl 0.11`.
+**What to do:** make those copies again with libjxl 0.12 or newer and `--overwrite`.
+Since v2.31.3 such a photo is an error with libjxl 0.11.
+
+### Copies below distance 0.05 made again at each change of libjxl — with 0.11 on the PATH
+
+**What:** the recompressor compares a copy's recorded distance with what the installed
+cjxl can encode. With libjxl 0.11 and 0.12 or newer taking turns on the PATH, copies
+asked for below 0.05 are made again at each change, and the newer one puts the coarser
+file (0.05) in the place of the finer. Masters are never made again for it.
+**What to do:** choose libjxl 0.11.2 in the setup instead of putting it on the PATH: it
+is offered for masters only, and this cannot happen.
+
 ### A second photo of the same name replaced the first one's JXL — all versions up to v2.31.2 (#1128, #1129)
 
 **What:** a run that deletes archived `Scans\0001.tif`; later another photo was

@@ -2160,6 +2160,43 @@ changes first.
   running python.exe or in the current folder, which Windows starts before
   the PATH, is a finding without a fix (`_prepath_findings`): only PATH
   entries are ever written.
+- **Which programs run (round 131).** `.jxl_photo_programs.json` (beside the
+  scripts, else the user folder; `JXLPHOTO_PROGRAMS` = another file, empty =
+  none, what the suite and the tools set) holds a list of versions and, under
+  `use`, up to four places: `masters` (libjxl for the encoder, 0.11.2 on),
+  `libjxl` (the rest, 0.12 on), `exiftool`, `magick`. Read, checked and obeyed
+  in ONE place, common's `_use_chosen_programs(folder, __file__)`: each
+  script's `main()` right after the temp-folder check, `_serve` before its
+  first line, the wizard's `_main`. Once per process and role (encoder,
+  wizard, other). It puts the chosen folders first in the process's own PATH
+  (for every `shutil.which`) AND every start of a tool names the file:
+  `_start_tool` (`_run_captured`, `_run_to_memory`, `_spawn_exiftool_server`)
+  and `_tool_version` pass `_chosen_exe(cmd)`. The PATH alone is not proof:
+  Windows looks beside python.exe and in the current folder first, and a
+  folder that goes away lets the next copy run without a word. **A new place
+  that starts a tool goes through `_start_tool`**
+  (`test_every_start_of_a_tool_asks_for_the_chosen_file`). `_CHOSEN` maps all
+  three ExifTool names to the one file. A choice that cannot be obeyed is one
+  line and exit 2 before any log folder; "cannot tell" is never "nothing
+  chosen". Never read the file from the current or a photo folder, never take
+  arguments from it. The wizard keeps the masters' cjxl apart
+  (`_CHOICE["masters"]`, `_masters_cjxl`), refreshes itself and its loaded
+  scripts after a setup (`_refresh_programs`), and tells its children what it
+  put in front (`JXLPHOTO_PROGRAMS_ADDED`), so a choice taken back does not
+  live on in them. A test of the current-folder rule must take
+  `NoDefaultCurrentDirectoryInExePath` out of the child's environment
+  (Claude Code's shell sets it).
+  The setup's half (`# --- The programs jxl-photo runs`): the file is written
+  only by `_write_programs_file` (a lock in the temp folder, compared with what
+  was read, swapped), nothing there deletes a program's files, and every
+  question's default is the careful one. An archive or a link
+  (`_take_archive`): known by SHA-256 (`_SETUP_TESTED_TOOLS`,
+  `_SETUP_KNOWN_ARCHIVES`), else judged by its LIST alone
+  (`_look_into_archive`) and nothing of it unpacked or run before the yes.
+  `setup --json` (`JsonLinesUI`) is one more UI over the same functions: a new
+  question works there by itself, its qid is the window's contract. In the
+  Windows program (`sys.frozen`) `report.own` is what runs when nothing is
+  chosen, and neither pip nor the elevated step is ever started.
 - **Wrapper options live in `REGISTRY`** (`jxl_photo.py`, `# === OPTION
   REGISTRY ===`). Both the direct run and every manifest entry build the
   child's argv through `build_child_cmd`; never add a flag to a builder by
@@ -2624,11 +2661,14 @@ known_issues.md or upgrading.md), never a -devN.
 
 ## Releases
 - Stable tags: `vX.Y.Z` (e.g. `v1.7.1`); test releases (GitHub
-  pre-releases): `vX.Y.Z-rcN` since v2.30.1-rc1 — `TOOLKIT_VERSION` carries
+  pre-releases): `vX.Y.Z-rcN` since v2.30.1-rc1, `vX.Y.Z-betaN` for v3.0.0's
+  — `TOOLKIT_VERSION` carries
   the suffix, and it is what every file converted with that release records
   in its history, so `vX.Y.Z` stays for the final and each edited test
   release takes the next `-rcN`. The older `vX.Y.Z_betaN` tags stay as they
-  are; the wizard's update check (`_version_key`) reads both.
+  are; the wizard's update check (`_version_key`) reads all three and offers
+  none of them. The Windows program hears of a 2.x when `jxl-photo-exe` has it,
+  of 3.0.0 on from `jxl-photo` itself (`_latest_release_for_this_copy`).
 - **Development versions `vX.Y.Z-devN` (since 2.31.1-dev1, the owner's call,
   2026-11-27):** commits that run from this repo (photo-backup's backups do)
   and from `jxl-photo_LOCAL` between releases. A git tag only — no GitHub

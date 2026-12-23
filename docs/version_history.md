@@ -16,6 +16,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v2.31.3-dev6](#v2313-dev6) | 2026-12-23 | Development version, not published (tag only). jxl-photo gets its own choice of which libjxl, ExifTool and ImageMagick run, before the PATH, with several registered versions; its setup takes a link or an archive when a download fails, prepares all that is missing, and opens in the Windows program too; with libjxl 0.11 no smaller copy lies on its side any more (#1140) |
 | [v2.31.3-dev5](#v2313-dev5) | 2026-12-23 | Development version, not published (tag only). What the check of v2.31.3-dev4 found: the toolkit's own exports beside their masters are no "other photo" (#1138), a PNG that is the only copy is not written over (#1139); undated photos of another scene are refused or, on request, replaced (`--undated-other-scene`, #1130) |
 | [v2.31.3-dev4](#v2313-dev4) | 2026-12-23 | Development version, not published (tag only). Another photo under the name of an existing output is refused, where it was called up to date or written over the older one (#1128–#1130); the pixel check asks for the worst part of the picture (#1131); a camera's maker note beside an EXIF on a later page comes back, and a TIFF whose note ExifTool cannot read is kept (#1133, #1134); three rare findings (#1135–#1137) and two minors of round 129 (#1126, #1127). |
 | [v2.31.3-dev3](#v2313-dev3) | 2026-12-22 | Development version, not published (tag only). SilverFast's maker note, and one that is plain text, is carried byte for byte whatever camera the scan names (#1118, #1119); what a decode leaves out never stops it (#1120); a note left out is marked in its JXL (#1121); a restamp leaves the EXIF as it is (#1122); the recompressor never replaces a master by a smaller copy of it (#1123); setup never installs a Python (#1124); a long Motion Photo is said as what it is (#1125) |
@@ -204,6 +205,32 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.0-rc6 | [`aac57f1`](https://github.com/rsilvabr/jxl-photo/commit/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8) | 2026-11-22 |
 | v2.31.0-rc7 | [`9fa90a4`](https://github.com/rsilvabr/jxl-photo/commit/9fa90a46ac95c4df40a354d1979fa881a32ce6d7) | 2026-11-23 |
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
+
+---
+
+## v2.31.3-dev6
+
+**Not published: a development version** (2026-12-23), tagged in git with
+no GitHub release and no exe. Every file it writes records `2.31.3-dev6` in
+its `xmpMM:History`. Without a choice in the setup every run is as in dev5.
+
+- **Which programs run** is a choice of jxl-photo's own, kept by
+  `jxl_photo.py setup` in `.jxl_photo_programs.json` and read before the PATH by
+  the four scripts, `--serve`, the wizard and the Windows program
+  ([how](install.md#which-programs-jxl-photo-runs)). libjxl has two places,
+  masters (from 0.11.2 on) and everything else (from 0.12 on). A choice that is
+  gone, broken or another version stops the run, exit 2, before anything is
+  written. The log names the copy that ran.
+- **The setup** keeps a list of versions: add, choose, back to "as it comes",
+  on and off the PATH, out of the list. When a download fails it takes another
+  link, an archive or a folder; `[e]` prepares everything that is missing with one
+  question; a missing Visual C++ is named. It opens in the Windows program too.
+- **`setup --json`** is the same for another program.
+- The wizard's distances have a line for 0.01 when the masters' libjxl is 0.11.
+- **With libjxl 0.11 a smaller copy of a turned photo** is that file's error; it
+  lay on its side (#1140).
+- The Windows program is told of a new release when its own program is out;
+  versions named `-beta1` are understood, and never offered.
 
 ---
 

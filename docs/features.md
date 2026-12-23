@@ -4,7 +4,7 @@ Every function of the toolkit in one or two lines, with the page that explains i
 
 The toolkit is four scripts and a menu that runs them: `jxl_tiff_encoder.py` (TIFF → JXL), `jxl_tiff_decoder.py` (JXL → TIFF), `jxl_jpeg_transcoder.py` (JPEG, PNG and JXL) and `jxl_recompressor.py` (JXL → JXL), driven by `jxl_photo.py`, [the wizard](README_jxl_tools.md). Every job of the wizard is also one command line.
 
-Before the first job: `python jxl_photo.py setup` checks the tools on PATH and the Python packages and fixes them with your yes ([install.md](install.md)). Every setting and flag, with its default: [settings.md](settings.md). The menu checks GitHub for a new release at most once a day and only adds a line; it downloads nothing ([new release notice](README_jxl_tools.md#new-release-notice)).
+Before the first job: `python jxl_photo.py setup` checks the tools and the Python packages, downloads what is missing with your yes, and keeps which libjxl, ExifTool and ImageMagick jxl-photo runs ([install.md](install.md#which-programs-jxl-photo-runs)). Every setting and flag, with its default: [settings.md](settings.md). The menu checks GitHub for a new release at most once a day and only adds a line; it downloads nothing ([new release notice](README_jxl_tools.md#new-release-notice)).
 
 ## Archive TIFFs as JXL masters
 
@@ -137,6 +137,8 @@ Before the first job: `python jxl_photo.py setup` checks the tools on PATH and t
 - **Serve mode** (`--serve`): one process converts many files, one JSON job per line; encoder, decoder and transcoder. [Serve mode](automation.md#serve-mode)
 - **The scripts as subcommands:** `jxl_photo.py encode|decode|recompress|transcode`. [Scripts as subcommands](automation.md#scripts-as-subcommands)
 - **Scheduled runs**, several presets in one task, and a window that stays open on failure. [Scheduling on Windows](automation.md#scheduling-on-windows)
+- **Its own programs:** jxl-photo can run a libjxl, ExifTool and ImageMagick of its own, before the PATH, with another libjxl for masters. [Which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs)
+- **The setup as JSON** (`setup --json`), for a program with its own window. [The setup for programs](automation.md#the-setup-for-programs)
 - **Settings without editing the scripts:** a settings file, read by every script and edited from the wizard's menu 9; empty `JXLPHOTO_SETTINGS` turns it off for a program that must not depend on it. [Three ways to change a setting](settings.md#three-ways-to-change-a-setting)
 
 ## What it does not do

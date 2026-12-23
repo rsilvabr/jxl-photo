@@ -27,6 +27,8 @@ A script looks for it in this order and uses the first that applies:
 
 Each script checks every value again when it starts (type, range, the allowed choices, folder names without a path separator) and ignores anything else, with a warning in the log. Every run's log has one line that names the file and what it changed, for example `Script settings overlay: C:\Users\me\.jxl_script_settings.json: 1 value(s): EXPLORER_THUMBNAIL_SIZE`.
 
+Which copy of libjxl, ExifTool and ImageMagick the scripts run is no setting of a script: `jxl_photo.py setup` keeps it in a file of its own, `.jxl_photo_programs.json`, in the same places and order (`JXLPHOTO_PROGRAMS` names another file; empty turns it off). Unlike a settings file, one that cannot be read stops the run. [Which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs).
+
 ## Safety settings
 
 The settings marked **safety** are never read from the settings file. A file left in your user folder must not be able to switch off the protection of every later run, in every script, without anyone choosing that for the run. They are chosen per run, with the flag, or by a deliberate edit of the script. If the file names one anyway, the script ignores it and logs a warning. The same 23 names are protected in all four scripts (a name a script does not have does nothing there):

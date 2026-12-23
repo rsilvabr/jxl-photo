@@ -118,7 +118,7 @@ One table for the four scripts. A dry run that meets no usage error ends `0`, an
 |---|---|
 | `0` | Done, no errors. A skipped file is not an error |
 | `1` | One or more files failed, or a required tool is missing, or a file was refused because its output's name holds [another photo](behavior_and_limitations.md#another-photo-of-the-same-name) (said at every run until one of the two is moved). In the encoder a TIFF with no readable page is a failure too (it is listed under `Corrupt:` and in the summary's `unreadable_files`). The recompressor also ends `1` when its delete gate refused the whole run |
-| `2` | The run was refused or gave up: an option the script rejects (`--workers 0`, `--distance 99`, a `--mode` that is not 0 to 8), two files on one output, an output folder inside the input, a delete with the overwrite guard off, a temp folder with a `%` in its path or a `TMP` of 261 characters or more, a disk that filled up. It outranks `1`: a run that gave up early is not a run that finished with some bad files, and the first is worth trying again |
+| `2` | The run was refused or gave up: an option the script rejects (`--workers 0`, `--distance 99`, a `--mode` that is not 0 to 8), two files on one output, an output folder inside the input, a delete with the overwrite guard off, a temp folder with a `%` in its path or a `TMP` of 261 characters or more, a [chosen program](install.md#which-programs-jxl-photo-runs) that is gone or does not run, a disk that filled up. It outranks `1`: a run that gave up early is not a run that finished with some bad files, and the first is worth trying again |
 | `3` | The delete confirmation was not given: declined, or no input to read it from (a script started with no terminal and `--delete-source` is cancelled, not deleted). Nothing was deleted |
 | `130` | Ctrl+C. No file started after it, the files in progress finished, nothing was deleted after it, the summary was printed. A second Ctrl+C stops at once. Ctrl+Break or closing the window stops everything at once |
 
@@ -180,6 +180,7 @@ The call is made before the wizard loads, so there is no menu and no dependency 
 |---|---|
 | `JXLPHOTO_LOG_DIR` | Moves every log folder (the wizard's and each script's, with `rejected_files.log`) to this folder instead of `Logs\` next to the scripts. With it set, nothing is written next to the scripts |
 | `JXLPHOTO_SETTINGS` | The settings file to read. Set but **empty**: no settings file, every script uses the values written at its top (what a program that must not depend on one person's settings file sets). A path that does not exist changes nothing, and the log says so. Unset: `.jxl_script_settings.json` next to the scripts, then in the user folder: [three ways to change a setting](settings.md#three-ways-to-change-a-setting) |
+| `JXLPHOTO_PROGRAMS` | The file that says [which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs), with its whole path. Set but **empty**: no choice, the tools the PATH gives. A path that does not exist stops the run (exit 2). Unset: `.jxl_photo_programs.json` next to the scripts, then in the user folder. `JXLPHOTO_SETTINGS` does not turn it off |
 | `JXLPHOTO_JXL_THUMB` | `1` or `0` says whether jxl-thumb is installed as Explorer's `.jxl` handler, in place of looking it up in the registry. It matters when `EXPLORER_THUMBNAIL` is `auto`: a lossy output then gets its Explorer thumbnail only when the handler is there (lossless ones always do). Set `1` for files that will be viewed on another PC that has it |
 | `JXLPHOTO_NO_UPDATE_CHECK` | Any non-empty value stops the wizard asking GitHub for a new release (the menu does it at most once a day; a run with `--run-preset` never does) |
 | `JXLPHOTO_THUMBNAIL_TIP` | Replaces the text of the wizard's menu tip about Explorer thumbnails; empty turns the tip off |
@@ -210,6 +211,33 @@ The line starts with `##JXLSUM## ` and the rest is JSON, one line, UTF-8. The wi
 | `log` | The path of the run's log |
 
 A run that stops before its work (a refused command line, a declined confirmation) may print no summary: read the exit code, and treat a missing line as "no result". The exit code is the verdict; the summary is the detail. [Exit codes](#exit-codes).
+
+## The setup for programs
+
+`jxl_photo.py setup --json` prints what the [setup](install.md#which-programs-jxl-photo-runs) shows as one JSON object (ASCII, one line) and ends: exit 0, or 1 with `{"done": false, "error": ...}`. It asks nothing and writes nothing.
+
+| Key | Holds |
+|---|---|
+| `runs` | One entry per place (`masters` only when one is chosen, `libjxl`, `exiftool`, `magick`): version, folder, `from` (`chosen`, `path`, `own`: the Windows program's, `none`), `ok`, `why` not |
+| `path` | The copy other programs run of each tool, or null |
+| `list` | The versions registered: `ok`, `why`, `masters_only`, `in_use` (the places) |
+| `masters` | The libjxl that makes masters and its lowest real distance (`distance_floor`, null when not known) |
+| `file`, `file_problem` | The file of the choice, and why it cannot be used (then no script starts) |
+| `tested`, `missing`, `findings`, `thumbnails` | The tested versions, the tools that are missing, the findings, Explorer's thumbnail program |
+
+`setup --json --do ACTION [--program NAME] [--value TEXT]` does one thing. NAME is `libjxl`, `exiftool` or `magick`; for `use` and `as-it-comes` also `masters`.
+
+| ACTION | What it does | `--value` |
+|---|---|---|
+| `add` | Adds a version to the list | a folder, an archive or a link |
+| `download` | Downloads the tested version | |
+| `prepare` | Downloads every tool that is missing (no `--program`) | |
+| `use` | A place runs this version of the list | its folder |
+| `as-it-comes` | A place runs what the PATH gives, or the program's own | |
+| `path-on`, `path-off` | On or off the user PATH (never the system PATH) | a folder |
+| `forget` | Out of the list; no file is deleted | its folder |
+
+Out come JSON lines: `{"say": ..., "kind": "line"}` to show, and questions, such as `{"ask": "setup.download", "kind": "confirm", "text": ..., "default": false}`. Each question waits for one line, `{"answer": true}`. A `choose` question brings its `options` and takes one of their keys, a `text` question a string. No answer, a broken line, an answer of another kind or a closed pipe is a no, whatever the default is. The last line is `{"done": true, "changed": true}`.
 
 ## Serve mode
 

@@ -47,7 +47,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-TOOLKIT_VERSION = "2.31.3-dev5"
+TOOLKIT_VERSION = "2.31.3-dev6"
 
 
 class Script:
@@ -7745,8 +7745,9 @@ def _setup_command() -> str:
 
 def _programs_file(folder):
     """The file that says which programs jxl-photo runs (it may not exist), or
-    None when JXLPHOTO_PROGRAMS is set and empty. The settings files' places
-    and order: `folder` (the scripts') first, then the user folder. Never the
+    None: JXLPHOTO_PROGRAMS is set and empty, or this account has no user
+    folder, where nothing can have been chosen. The settings files' places and
+    order: `folder` (the scripts') first, then the user folder. Never the
     current folder: a relative JXLPHOTO_PROGRAMS is refused by the reader."""
     env = os.environ.get(_PROGRAMS_ENV)
     if env is not None:
@@ -7756,7 +7757,10 @@ def _programs_file(folder):
     if _path_state(beside) != PATH_ABSENT:
         return beside
     home = os.environ.get("USERPROFILE") if os.name == "nt" else None
-    return Path(home or Path.home()) / _PROGRAMS_FILE
+    try:
+        return Path(home or Path.home()) / _PROGRAMS_FILE
+    except RuntimeError:
+        return None
 
 
 def _read_programs_file(folder):

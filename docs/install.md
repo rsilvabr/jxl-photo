@@ -27,11 +27,12 @@ It shows what a program started now would run, and what is wrong with it:
   for the Python that runs the setup — run it with the same command you use for
   the scripts (`python` or `py`); it says when `py` starts another Python.
 
-Then it offers the fixes: `[f]` fixes what it suggests; `[1]`, `[2]`, `[3]` open a
-tool, where `[p]` points it at another folder (also to switch to another version
-on purpose, when everything works), `[d]` downloads the tested version and `[r]`
-takes a copy off the PATH; `[p]` installs or upgrades the packages with pip
-(the command is shown first). Every change is shown and asked first.
+Then it offers the fixes. `[e]`, there when a tool is missing, downloads all that
+are missing with one question and puts them to use in jxl-photo; `[f]` goes through
+what it suggests; `[1]`, `[2]`, `[3]` open a tool
+([which programs jxl-photo runs](#which-programs-jxl-photo-runs)); `[p]` installs or
+upgrades the packages with pip (the command is shown first). Every change is shown
+and asked first.
 
 - It writes the **user PATH** only, putting the new folder first. A copy on the
   **system PATH** wins over any user entry (Windows puts the system PATH first):
@@ -45,13 +46,79 @@ takes a copy off the PATH; `[p]` installs or upgrades the packages with pip
 - `[d]` downloads the versions this release was tested with (the ones
   jxl-photo-exe ships, below) into `%LOCALAPPDATA%\jxl-photo\tools\<tool>-<version>`
   (`--tools-dir DIR` for another folder) and checks each file's SHA-256 before
-  anything is extracted or run. Older version folders stay, to go back to.
+  anything is extracted or run. Older version folders stay, to go back to. When a
+  download fails it asks what to do: again, or
+  [a link, an archive or a folder](#a-link-an-archive-or-a-folder) of yours.
 - Programs already open keep their old PATH: open a new window afterwards (a
   scheduled task may need you to sign out and in again).
 - `python jxl_photo.py setup --check` only reports: it asks nothing, writes
   nothing, and exits 1 when something is an ERROR.
 
-The wizard's menu `D` (dependencies) offers the same setup after its check.
+The wizard's menu `D` (dependencies) offers the same setup after its check. The
+Windows program has it too, as `jxl-photo.exe setup`: without the Python packages,
+and with its own tools as the starting point.
+
+## Which programs jxl-photo runs
+
+By default jxl-photo runs the tools the PATH gives (the Windows program: its own).
+The setup can give it a copy of its own instead, which counts **before the PATH**,
+for jxl-photo alone. Open the setup, then a tool (`[1]` libjxl, `[2]` ExifTool, `[3]`
+ImageMagick):
+
+| Key | What it does |
+|---|---|
+| `[c]` | Choose what jxl-photo runs, from its list. The first line is always "as it comes": the PATH's copy, or the Windows program's own |
+| `[a]` | Add a version to the list: a folder, an archive or a link. A libjxl must bring a small test picture back unchanged. Then it asks whether to use it, and whether to put it on the PATH too |
+| `[d]` | Download the tested version, and add it |
+| `[x]` | Take a version out of the list. No file is deleted: the folder is named, delete it yourself |
+| `[p]` | Put a version on your user PATH, for other programs |
+| `[r]` | Take a version off the PATH. It says which copy the other programs run then, or who looks for the tool there |
+
+**Several libjxl.** libjxl has two places: **masters** (TIFF to JXL) and **everything
+else**. libjxl 0.11.2 can be chosen for masters only. It encodes below distance 0.05
+([the distance floor](behavior_and_limitations.md#the-distance-floor-depends-on-your-cjxl-005-from-libjxl-012-on-001-on-011)),
+which newer ones do not. But it lays a smaller copy of a turned photo on its side, and
+it cannot prove a JPEG archive before the JPEG is deleted. Masters you already have
+stay as they are: a version alone makes nothing again.
+
+**A choice that cannot be obeyed stops the run** before anything is written (exit code
+2): the folder is gone, a disk is not connected, a program does not start, the folder
+holds another version. Another version never runs in its place
+([the messages](troubleshooting.md#errors-at-the-start-of-a-run)). Every log names the
+copy that ran: `Program: libjxl 0.11.2, chosen in jxl-photo for masters: C:\...`.
+
+The choice is a small file, `.jxl_photo_programs.json`, in your user folder: every copy
+of jxl-photo of the same Windows user reads it, the Windows program and scheduled runs
+too, from their next run on. A file of that name next to the scripts comes first
+(a portable install), and `JXLPHOTO_PROGRAMS` names another one or, empty, turns the
+choice off ([environment variables](automation.md#environment-variables)). A task that
+runs under another account sees that account's file. It stays as it is when you update
+jxl-photo; versions up to v2.31.2 do not know it and run the PATH's tools.
+
+### A link, an archive or a folder
+
+`[a]` takes any of the three. An archive must be a zip or 7z, at most 400 MB; a link
+must begin with `https://`, and every address it leads to is checked too.
+
+- **The tested archives, and libjxl 0.11.2's `jxl-x64-windows-static.zip`**, are known by
+  their SHA-256, wherever they come from: no more questions about them.
+- **Any other** is only looked at first. The setup says the version the archive names
+  itself, its SHA-256 and where it is from, and asks; nothing of it is unpacked or run
+  before your yes. Say yes only to an archive whose source you trust.
+- An archive with a path that leaves its folder, a link inside, or without the tool's
+  programs is refused. Your own archive file is only read.
+
+### The missing Visual C++
+
+ImageMagick's portable build (the one `[d]` downloads) needs the Microsoft Visual C++
+Redistributable (x64). libjxl and ExifTool do not. Without it `magick.exe` ends with exit
+code 3221225781 (`0xC0000135`), and the setup says so. To install it:
+
+```powershell
+winget install Microsoft.VCRedist.2015+.x64
+```
+
+The copy already downloaded is kept: add its folder with `[a]` afterwards.
 
 ## By hand
 
@@ -100,7 +167,7 @@ The scripts find exiftool under either name, `exiftool.exe` or the download's `e
 
 `jxlinfo.exe` comes in the same libjxl zip, next to `cjxl.exe` and `djxl.exe`: keep the three together. The scripts ask it whether a JXL holds float or animated content (and came from a rotated JPEG); without it they warn once and read both from the JXL's header themselves (a delete that cannot tell keeps the JXL).
 
-Tested with libjxl 0.13.0 (0.12.0 and 0.11.2 still work), exiftool 13.59, ImageMagick 7.1.2-27, numpy 2.5.1, tifffile 2026.6.1, Pillow 12.3.0, imagecodecs 2026.6.26 and rich 15.0.0. The scripts detect the libjxl version and adapt. ExifTool 12.71 is the oldest the scripts are tested with: an older one still runs, but each run warns once, ExifTool then adds EXIF tags the photo did not have, and the metadata check keeps the source of every file where that happened (`python jxl_photo.py setup` shows it as a warning, not an error). numpy and tifffile are needed by the encoder and the decoder to run at all (setup reports them as an error); numpy and imagecodecs are also what the transcoder compares pixels with before it deletes a JPEG or PNG for its lossy JXL: without them that source is kept, with a `KEEP` line. A high `--workers` is safe: the encoder and the recompressor run only as many cjxl at once as the free memory holds ([how much each takes](README_jxl_tiff_encoder.md#ram-per-worker)).
+Tested with libjxl 0.13.0 (0.12.0 still works; 0.11.2: for masters only, [why](#which-programs-jxl-photo-runs)), exiftool 13.59, ImageMagick 7.1.2-27, numpy 2.5.1, tifffile 2026.6.1, Pillow 12.3.0, imagecodecs 2026.6.26 and rich 15.0.0. The scripts detect the libjxl version and adapt. ExifTool 12.71 is the oldest the scripts are tested with: an older one still runs, but each run warns once, ExifTool then adds EXIF tags the photo did not have, and the metadata check keeps the source of every file where that happened (`python jxl_photo.py setup` shows it as a warning, not an error). numpy and tifffile are needed by the encoder and the decoder to run at all (setup reports them as an error); numpy and imagecodecs are also what the transcoder compares pixels with before it deletes a JPEG or PNG for its lossy JXL: without them that source is kept, with a `KEEP` line. A high `--workers` is safe: the encoder and the recompressor run only as many cjxl at once as the free memory holds ([how much each takes](README_jxl_tiff_encoder.md#ram-per-worker)).
 
 ### 3. Add to PATH (PowerShell)
 
@@ -147,8 +214,8 @@ You should see: `[✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffil
 | `jxl_photo_common.py is missing next to ...` or `jxl_photo_common.py is version ... and ... is ...` | Only some of the files were copied, or files from two releases were mixed | Keep every `.py` file of one release together in the same folder: the five scripts and `jxl_photo_common.py`, which holds the code they share |
 | `ModuleNotFoundError` | Packages in different Python version | Run `python -m pip install tifffile numpy pillow rich imagecodecs` with the Python you run the scripts with |
 | PATH not working | Terminal not restarted | Close and reopen PowerShell completely |
-| The setup says `NOT_AN_EXE` | A `.cmd`/`.bat` shim, for example from a package manager, is on PATH instead of the tool: `where` finds it, but the scripts start `cjxl`, `exiftool`, ... directly and Windows then runs only an `.exe` | Put the folder of the `.exe` itself on PATH (`[p]` in the tool's menu); for ExifTool, remove a shim named `exiftool` that sits before a working `exiftool-k.exe` or `exiftool(-k).exe` |
-| The setup says `PYTHON_FOLDER_COPY` | A copy of the tool sits next to `python.exe`: Windows starts it before anything on PATH, so every script runs it | Move or delete that file by hand if it is not the copy you want (the setup never touches files outside PATH) |
+| The setup says `NOT_AN_EXE` | A `.cmd`/`.bat` shim, for example from a package manager, is on PATH instead of the tool: `where` finds it, but the scripts start `cjxl`, `exiftool`, ... directly and Windows then runs only an `.exe` | Put the folder of the `.exe` itself on PATH (`[p]` in the tool's menu), or add it to jxl-photo's list (`[a]`); for ExifTool, remove a shim named `exiftool` that sits before a working `exiftool-k.exe` or `exiftool(-k).exe` |
+| The setup says `PYTHON_FOLDER_COPY` | A copy of the tool sits next to `python.exe`: Windows starts it before anything on PATH, so every script runs it | Move or delete that file by hand if it is not the copy you want (the setup never touches files outside PATH), or choose a copy in the setup (`[c]`): a chosen one always runs |
 | The setup says `CURRENT_FOLDER_COPY` | A copy of the tool is in the folder you start the scripts from: a script started there runs it before anything on PATH | Move or delete it by hand, or start the scripts from another folder |
 | The scripts run another ExifTool than the one the setup shows | One case the setup does not see: the PATH has ExifTool only as `exiftool-k.exe` or `exiftool(-k).exe`, and the folder you start the scripts from holds an `exiftool.exe`. The scripts look for the name `exiftool` first and find it there (unless `NoDefaultCurrentDirectoryInExePath` is set) | Move or delete that `exiftool.exe`, or start the scripts from another folder |
 

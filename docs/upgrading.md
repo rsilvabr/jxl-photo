@@ -69,6 +69,15 @@ differently:
   ([phone photos](guide_jpeg_archive.md#phone-photos)). It was and is an
   error, and the JPEG stays.
 
+- **New, and nothing changes until you use it:** `jxl_photo.py setup` can give
+  jxl-photo its own libjxl, ExifTool and ImageMagick, before the PATH
+  ([which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs)).
+  v2.31.2 and older do not know that choice: with two versions of jxl-photo on one
+  computer, the older one runs the PATH's tools.
+- **With libjxl 0.11 on the PATH**, a smaller copy of a turned photo is an error; it
+  lay on its side before
+  ([known issues](known_issues.md#a-smaller-copy-of-a-turned-photo-lies-on-its-side--with-libjxl-011-before-v2313-1140)).
+
 Not new, but worth knowing: **after putting TIFFs back from an old copy, run a dry
 run first.** TIFFs with a new date and other bytes than their JXLs were made from
 are encoded over those JXLs; the run says how many. Copying with Explorer or

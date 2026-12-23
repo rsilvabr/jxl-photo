@@ -2,13 +2,25 @@
 
 ## jxl-photo as a Windows program
 
-[jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe) packages this toolkit as `jxl-photo.exe`: no Python to install, and cjxl/djxl, ExifTool, ImageMagick and jxl-thumb come in the same folder. Unzip and double-click for the wizard, or use the same command lines as here (`jxl-photo.exe encode ...`). The five scripts inside are byte-for-byte those of a jxl-photo release, and it passes the same real-photo battery.
+[jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe) packages this toolkit as `jxl-photo.exe`: no Python to install, and cjxl/djxl, ExifTool, ImageMagick and jxl-thumb come in the same folder. Unzip and double-click for the wizard, or use the same command lines as here (`jxl-photo.exe encode ...`, `jxl-photo.exe setup`). The five scripts inside are byte-for-byte those of a jxl-photo release, and it passes the same real-photo battery.
 
 This Python version, the one I run on my own archive every day, remains by far the more tested. Use the program if you would rather not install Python; otherwise use the scripts here. Everything in these docs applies to both: the program runs the same scripts, and nothing here depends on it. Every function, with the guide that explains it: [features.md](features.md).
 
 ## Fast JXL thumbnails in Explorer
 
 [jxl-thumb](https://github.com/rsilvabr/jxl-thumb) is a Windows thumbnail provider for the archives this toolkit writes (and any other JPEG XL). It reads only the small 1:8 image a lossy JXL stores at the start of the file and converts it to sRGB, so Explorer thumbnails come out about 40× faster than with the Microsoft extension on 25–45 MP masters (the preview pane about 14×), with the right colours for ProPhoto and Adobe RGB. Existing files work as they are; install is per user, no admin rights. The two are made to work together: when jxl-thumb is installed, the masters and copies this toolkit writes carry a small sRGB preview in their own box, which jxl-thumb shows at once — a lossless master, which has no small image of its own, included — and the wizard's menu 6 adds that preview to JXLs you already have.
+
+## Who finds the tools on the PATH
+
+The setup of jxl-photo can keep its tools to itself. These programs look for them on the PATH (their Windows programs bring their own):
+
+| Tool | Programs |
+|---|---|
+| ExifTool | tiff-workflow, film-metadata-injector, photo-origin-tag, photo-backup |
+| ImageMagick | tiff-workflow |
+| `djxl` | photo-backup: it rebuilds JPEGs with it, and keeps no TIFF as JXL when it is not on the PATH, even if jxl-photo has its own |
+
+So leave libjxl on the PATH when you use photo-backup's Python version ([how](install.md#which-programs-jxl-photo-runs), `[p]`). photo-backup runs jxl-photo with your choice: with libjxl 0.11.2 chosen for masters, the masters it makes are made with it too.
 
 ## A simpler, TIFF-only alternative
 

@@ -78,7 +78,7 @@ Everything else it does, one line each with its link: [docs/features.md](docs/fe
 pip install tifffile numpy pillow rich imagecodecs
 ```
 
-plus three tools on PATH: [cjxl / djxl / jxlinfo](https://github.com/libjxl/libjxl/releases) (the `jxl-x64-windows-static` archive), [ExifTool](https://exiftool.org) and [ImageMagick](https://imagemagick.org). Then run `py jxl_photo.py`: its first line shows what it found. Step by step, with the PATH setup and troubleshooting: [docs/install.md](docs/install.md). `python jxl_photo.py setup` checks and fixes the tools on PATH and the Python packages.
+plus three tools on PATH: [cjxl / djxl / jxlinfo](https://github.com/libjxl/libjxl/releases) (the `jxl-x64-windows-static` archive), [ExifTool](https://exiftool.org) and [ImageMagick](https://imagemagick.org). Then run `py jxl_photo.py`: its first line shows what it found. Step by step, with the PATH setup and troubleshooting: [docs/install.md](docs/install.md). `python jxl_photo.py setup` checks the tools and the Python packages, downloads what is missing, and can give jxl-photo a libjxl, ExifTool or ImageMagick of its own.
 
 ---
 

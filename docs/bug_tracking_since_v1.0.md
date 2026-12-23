@@ -181,6 +181,13 @@ new in v2.31.3-dev4): `..._own_products.py`.
 | 1138 | medium | Transcoder, v2.31.3-dev4 only: a JPEG or PNG the toolkit had exported beside its master was "another photo" (the JXL's record names `foto.tif`), exit 1 at every run: the same command twice was enough. The encoder said the same of a TIFF decoded beside the JXL of a JPEG | A source that carries this toolkit's own mark is no photo of its own: that rule does not speak of it |
 | 1139 | medium | Transcoder: JXL to 16-bit PNG with `--delete-source`, a name used again: the PNG, by then the only copy, was written over, exit 0 | In a run that deletes the JXL its PNG is asked like every other output (#1129, #1130) |
 
+## Round-131 — which programs run (2026-12-23)
+
+| # | Severity | Bug | Fix |
+|---|---|---|---|
+| 1140 | medium | Recompressor with libjxl 0.11: cjxl drops the orientation in a JXL's picture data, so a smaller copy of a turned photo lay on its side, exit 0 (orientations 2 to 8; resized or converted copies and libjxl 0.12 and 0.13 were right; a deleting or in-place run's pixel check caught it) | That file's error, which names libjxl 0.12 and the setup |
+| 1141 | low | A copy of `cjxl.exe`, `djxl.exe`, `exiftool.exe` or `magick.exe` in the current folder or beside `python.exe` ran before the PATH's, with no word in the log | A copy chosen in the setup always runs; without a choice the log file names the PATH's copy |
+
 ## Round-129 — SilverFast's maker note carried as bytes, and seven neighbours (2026-12-22)
 
 Found by round 128's check on a scan film-metadata-injector had written a

@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3-dev5"
+TOOLKIT_VERSION = "2.31.3-dev6"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -16765,11 +16765,13 @@ def _setup_unit_menu(ui, store, report: _SetupReport, unit_key: str, args, probe
     prog = _programs_now()
     listed = [e for e in prog.data["programs"] if e["program"] == unit_key]
     ui.section(unit.label)
-    for r in _what_runs(report, prog, probe):
-        if r.unit == unit_key:
-            ui.line(f"jxl-photo runs{' for masters' if r.slot == 'masters' else ''}: "
-                    + (f"{r.version}, {r.folder} ({r.source})" if r.folder else "nothing")
-                    + (f" - {r.why}" if r.why and r.folder else ""))
+    here = [r for r in _what_runs(report, prog, probe) if r.unit == unit_key]
+    for r in here:
+        place = (" for masters" if r.slot == "masters" else
+                 " for everything else" if len(here) > 1 else "")
+        ui.line(f"jxl-photo runs{place}: "
+                + (f"{r.version}, {r.folder} ({r.source})" if r.folder else "nothing")
+                + (f" - {r.why}" if r.why and r.folder else ""))
     if listed:
         ui.line("In jxl-photo's list:")
         for e in listed:

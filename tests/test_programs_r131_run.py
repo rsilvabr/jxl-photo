@@ -428,6 +428,12 @@ def test_the_variable_names_another_file(w):
     assert r.returncode == 0 and maker(w.made()[0]) == "0.11.2", r.said
 
 
+def test_an_account_without_a_user_folder_has_chosen_nothing(hw):
+    env = {k: None for k in ("USERPROFILE", "HOME", "HOMEPATH", "HOMEDRIVE")}
+    r = hw.encode(env=dict(env, APPDATA=hw.root / "appdata"))
+    assert r.returncode == 0 and hw.made(), r.said
+
+
 def test_a_file_with_a_bom_is_read(hw):
     hw.choose(masters=hw.root / "gone")
     hw.file.write_bytes(b"\xef\xbb\xbf" + hw.file.read_bytes())

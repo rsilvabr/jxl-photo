@@ -447,7 +447,7 @@ The bar at the top says which tools the wizard found (`[✓]` or `[✗]`), and i
 | `pillow` | The JPEG preview in a decoded TIFF, copies |
 | `rich` | The coloured screens; without it the wizard runs in plain text |
 
-`D` in the main menu looks again, asks GitHub about a new release, then asks "Fix or change the tools on PATH and the Python packages (setup)?" (default no): yes opens the [setup](#setup-the-tools-on-path-and-the-python-packages), and the bar is checked again when it ends. At start the wizard also warns, without stopping, when a script in its folder carries another version than itself (a file forgotten in an update): copy all the scripts of one release together.
+`D` in the main menu looks again, asks GitHub about a new release, then asks "Fix or change the tools on PATH and the Python packages (setup)?" (default no): yes opens the [setup](#setup-the-tools-on-path-and-the-python-packages), and the bar is checked again when it ends. A tool chosen in the setup is what the bar and every job then use. When a chosen one is gone, the wizard says so at its start and offers the setup; without it, it ends (exit code 2). At start the wizard also warns, without stopping, when a script in its folder carries another version than itself (a file forgotten in an update): copy all the scripts of one release together.
 
 ### Explorer thumbnail tip (Windows)
 
@@ -455,7 +455,7 @@ Windows Explorer shows no thumbnail for a JXL unless a thumbnail handler for `.j
 
 ### New release notice
 
-When the menu starts, it asks GitHub whether a newer release is out, at most once a day, with a 3-second limit; without a network it says nothing and the next run asks again. The menu waits half a second at most: the answer is kept in the settings file as soon as it arrives, so the next start shows it at once with its date. A newer release adds a line at the top (`A new release is out: ...`) and a `U` entry that opens its page; nothing is downloaded or installed. Test releases are ignored. When jxl-thumb is installed, the same daily question compares its version with the latest one, and `T` opens its releases page. `--run-preset` and `--list-presets` never ask. It is one anonymous request to `api.github.com/repos/rsilvabr/jxl-photo/releases/latest`. Turn it off in menu 9 → 1, with `"check_for_updates": false` in the settings file, or with the environment variable `JXLPHOTO_NO_UPDATE_CHECK` set to any non-empty value.
+When the menu starts, it asks GitHub whether a newer release is out, at most once a day, with a 3-second limit; without a network it says nothing and the next run asks again. The menu waits half a second at most: the answer is kept in the settings file as soon as it arrives, so the next start shows it at once with its date. A newer release adds a line at the top (`A new release is out: ...`) and a `U` entry that opens its page; nothing is downloaded or installed. Test releases are ignored. When jxl-thumb is installed, the same daily question compares its version with the latest one, and `T` opens its releases page. `--run-preset` and `--list-presets` never ask. It is one anonymous request to `api.github.com/repos/rsilvabr/jxl-photo/releases/latest` (the Windows program also asks for `jxl-photo-exe`: a release of the scripts is no news for it until its program is out). Turn it off in menu 9 → 1, with `"check_for_updates": false` in the settings file, or with the environment variable `JXLPHOTO_NO_UPDATE_CHECK` set to any non-empty value.
 
 * * *
 
@@ -466,12 +466,13 @@ python jxl_photo.py setup            # report, then fix / switch / download
 python jxl_photo.py setup --check    # report only
 ```
 
-The setup shows which copy of the libjxl tools, ExifTool and ImageMagick a program started now would run (folder, version, user or system PATH), the Python packages, and every problem it finds with its fix. It writes your user PATH only, each change shown, asked and backed up first; `[z]` undoes the last change. It is for the Python version (the Windows program carries its own tools). Step by step: [install.md](install.md#the-easy-way-python-jxl_photopy-setup).
+The setup shows which copy of the libjxl tools, ExifTool and ImageMagick a program started now would run (folder, version, user or system PATH), the Python packages, and every problem it finds with its fix. It also keeps which copy jxl-photo itself runs, before the PATH ([which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs)). It writes your user PATH only when you ask for it, each change shown, asked and backed up first; `[z]` undoes the last change of the PATH. The Windows program has it too (`jxl-photo.exe setup`), without the Python packages. Step by step: [install.md](install.md#the-easy-way-python-jxl_photopy-setup).
 
 | Flag | What it does |
 |---|---|
 | `--check` | Report only: asks nothing, writes nothing. Exit 0, or 1 when a finding is an ERROR |
 | `--tools-dir DIR` | Where the tested downloads go (default: `%LOCALAPPDATA%\jxl-photo\tools`) |
+| `--json`, `--do ACTION`, `--program NAME`, `--value TEXT` | For other programs: [the setup for programs](automation.md#the-setup-for-programs) |
 | `--apply-system-path FILE` | Internal: used by the setup's own elevated step |
 | `--sha256 HEX` | Internal: used by the setup's own elevated step |
 
@@ -489,7 +490,7 @@ The setup shows which copy of the libjxl tools, ExifTool and ImageMagick a progr
 | `--dry-run` | With `--run-preset`: a simulation (default: off) |
 | `--overwrite` | With `--run-preset`: redo every output (default: sync, only what is newer) |
 
-`--dry-run` and `--overwrite` without `--run-preset` are refused (exit 2), never ignored. The four setup flags are in the [setup](#setup-the-tools-on-path-and-the-python-packages) table.
+`--dry-run` and `--overwrite` without `--run-preset` are refused (exit 2), never ignored. The setup flags are in the [setup](#setup-the-tools-on-path-and-the-python-packages) table.
 
 **One script through the wizard's file.** `jxl_photo.py encode|decode|recompress|transcode ARGS` runs `jxl_tiff_encoder.py`, `jxl_tiff_decoder.py`, `jxl_recompressor.py` or `jxl_jpeg_transcoder.py` with `ARGS`, exactly as if started directly: the same options, output and exit code. `jxl_photo.py encode -h` lists that script's options. `jxl_photo.py setup` is the setup above.
 
