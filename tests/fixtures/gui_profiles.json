@@ -1,0 +1,884 @@
+[
+{
+"calls_itself": "Adobe RGB (1998)",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+39960,
+20389,
+1276
+],
+[
+13453,
+41004,
+3989
+],
+[
+9777,
+4143,
+48796
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAABAjM="
+],
+"name": "Adobe RGB"
+},
+{
+"calls_itself": "sRGB IEC61966-2.1",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14581,
+912
+],
+[
+25241,
+46981,
+6362
+],
+[
+9376,
+3972,
+46799
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAFAAoADsATwBjAHcAiwCfALIAxgDbAPABBwEfATgBUgFuAYoBqAHIAegCCwIuAlMCeQKhAsoC9AMgA04DfQOsA94EEQRGBHwEtATuBSkFZQWjBeIGJAZnBqwG8gc6B4MHzggbCGoIugkMCWAJtQoMCmUKwAsdC3sL2ww9DKENBg1tDdcOQg6vDx0PjhABEHYQ7BFkEd8SWxLZE1kT2xRgFOUVbRX4FoQXEReiGDMYyBleGfYakBstG8scbB0PHbMeWh8DH64gWyELIbwicCMlI90kmCVUJhMm0yeWKFspIinsKrgrhixWLSkt/i7UL64wijFnMkgzKjQPNPY14DbMN7k4qjmdOpI7iTyDPX8+fj9/QIJBiEKQQ5tEqEW4RslH3kj1Sg5LKkxITWhOjE+xUNlSBFMxVGBVk1bHV/5ZOFp0W7Jc8143X35gx2ISY2BksWYEZ1posmoNa2tsy24ub5Nw+3Jmc9N1Q3a2eCx5o3sefJt+G3+egSOCq4Q2hcSHVIjminyMFI2wj06Q7ZKRlDeV4JeLmTqa65yenlWgD6HLo4qlTKcQqNeqoqxvrj+wErHns7+1m7d4uVq7Pr0kvw7A+sLpxNzG0MjJysPMwc7C0MXSzNTV1uLY8dsE3RjfMeFL42rliuev6dXsAO4s8Fzyj/TF9v35Ovt4/bv//w=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "Adobe RGB (1998)",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+39960,
+20389,
+1276
+],
+[
+13453,
+41004,
+3989
+],
+[
+9777,
+4143,
+48796
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAABAjM="
+],
+"name": "Adobe RGB"
+},
+{
+"calls_itself": "sRGB IEC61966-2.1",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14581,
+912
+],
+[
+25241,
+46981,
+6362
+],
+[
+9376,
+3972,
+46799
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAFAAoADsATwBjAHcAiwCfALIAxgDbAPABBwEfATgBUgFuAYoBqAHIAegCCwIuAlMCeQKhAsoC9AMgA04DfQOsA94EEQRGBHwEtATuBSkFZQWjBeIGJAZnBqwG8gc6B4MHzggbCGoIugkMCWAJtQoMCmUKwAsdC3sL2ww9DKENBg1tDdcOQg6vDx0PjhABEHYQ7BFkEd8SWxLZE1kT2xRgFOUVbRX4FoQXEReiGDMYyBleGfYakBstG8scbB0PHbMeWh8DH64gWyELIbwicCMlI90kmCVUJhMm0yeWKFspIinsKrgrhixWLSkt/i7UL64wijFnMkgzKjQPNPY14DbMN7k4qjmdOpI7iTyDPX8+fj9/QIJBiEKQQ5tEqEW4RslH3kj1Sg5LKkxITWhOjE+xUNlSBFMxVGBVk1bHV/5ZOFp0W7Jc8143X35gx2ISY2BksWYEZ1posmoNa2tsy24ub5Nw+3Jmc9N1Q3a2eCx5o3sefJt+G3+egSOCq4Q2hcSHVIjminyMFI2wj06Q7ZKRlDeV4JeLmTqa65yenlWgD6HLo4qlTKcQqNeqoqxvrj+wErHns7+1m7d4uVq7Pr0kvw7A+sLpxNzG0MjJysPMwc7C0MXSzNTV1uLY8dsE3RjfMeFL42rliuev6dXsAO4s8Fzyj/TF9v35Ovt4/bv//w=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "sRGB v1.31 (Canon)",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28576,
+14578,
+911
+],
+[
+25238,
+46986,
+6362
+],
+[
+9376,
+3973,
+46788
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAEwAnADsATwBjAHYAigCeALIAxgDaAPABBgEeATcBUgFtAYoBqAHHAegCCgIuAlICeQKgAskC9AMgA00DfAOsA90EEQRFBHwEtATtBSgFZQWiBeIGIwZmBqsG8Qc5B4IHzQgaCGkIugkMCV8JtAoMCmUKwAscC3oL2gw8DKANBg1tDdYOQg6vDx0PjhABEHUQ6xFkEd4SWhLYE1kT2xRfFOUVbRX3FoMXERehGDMYxxleGfYakBstG8ocax0OHbMeWR8DH60gWyEKIbsibyMlI90klyVTJhIm0yeVKFopIinrKrcrhixVLSgt/S7UL60wiTFnMkczKTQONPU13zbKN7k4qjmcOpE7iTyDPX8+fj9/QIJBiEKQQ5tEqEW3RslH3Uj0Sg1LKUxHTWhOi0+xUNlSA1MwVGBVklbGV/5ZN1pzW7Jc8143X31gxmISY2BksWYEZ1posmoNa2psy24tb5Nw+3Jlc9N1Q3a2eCt5o3sdfJt+G3+egSOCq4Q1hcOHU4jminuMFI2vj02Q7ZKQlDeV35eLmTma65yenlWgDqHKo4mlS6cQqNeqoaxvrj6wEbHns7+1mrd4uVm7Pb0jvw3A+sLpxNvG0MjIysPMwc7C0MXSzNTV1uLY8NsD3RjfMOFL42nliueu6dXr/+4r8FzyjvTF9v35Oft4/br//w=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "Display",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+26808,
+15260,
+2404
+],
+[
+26250,
+43687,
+5210
+],
+[
+10131,
+6588,
+46447
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAFAAoADsATwBjAHcAiwCfALIAxgDbAPABBwEfATgBUgFuAYoBqAHIAegCCwIuAlMCeQKhAsoC9AMgA04DfQOsA94EEQRGBHwEtATuBSkFZQWjBeIGJAZnBqwG8gc6B4MHzggbCGoIugkMCWAJtQoMCmUKwAsdC3sL2ww9DKENBg1tDdcOQg6vDx0PjhABEHYQ7BFkEd8SWxLZE1kT2xRgFOUVbRX4FoQXEReiGDMYyBleGfYakBstG8scbB0PHbMeWh8DH64gWyELIbwicCMlI90kmCVUJhMm0yeWKFspIinsKrgrhixWLSkt/i7UL64wijFnMkgzKjQPNPY14DbMN7k4qjmdOpI7iTyDPX8+fj9/QIJBiEKQQ5tEqEW4RslH3kj1Sg5LKkxITWhOjE+xUNlSBFMxVGBVk1bHV/5ZOFp0W7Jc8143X35gx2ISY2BksWYEZ1posmoNa2tsy24ub5Nw+3Jmc9N1Q3a2eCx5o3sefJt+G3+egSOCq4Q2hcSHVIjminyMFI2wj06Q7ZKRlDeV4JeLmTqa65yenlWgD6HLo4qlTKcQqNeqoqxvrj+wErHns7+1m7d4uVq7Pr0kvw7A+sLpxNzG0MjJysPMwc7C0MXSzNTV1uLY8dsE3RjfMeFL42rliuev6dXsAO4s8Fzyj/TF9v35Ovt4/bv//w=="
+],
+"name": "Display"
+},
+{
+"calls_itself": "Display P3",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+33759,
+15807,
+-69
+],
+[
+19135,
+45367,
+2745
+],
+[
+10296,
+4363,
+51385
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8qcAAA1ZAAAT0AAACls="
+],
+"name": "Display P3"
+},
+{
+"calls_itself": "Display P3",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+33759,
+15807,
+-69
+],
+[
+19135,
+45367,
+2745
+],
+[
+10296,
+4363,
+51385
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8rAAAA1QAAATtgAACfw="
+],
+"name": "Display P3"
+},
+{
+"calls_itself": "EPSON  Gray - Gamma 1.8",
+"space": "GRAY",
+"tables": false,
+"name": "EPSON Gray - Gamma 1.8"
+},
+{
+"calls_itself": "sRGB IEC61966-2.1",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28576,
+14581,
+912
+],
+[
+25239,
+46983,
+6361
+],
+[
+9375,
+3972,
+46787
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8qcAAA1ZAAAT0AAACls="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "sRGB IEC61966-2.1",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28576,
+14581,
+912
+],
+[
+25239,
+46983,
+6361
+],
+[
+9375,
+3972,
+46787
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8qcAAA1ZAAAT0AAACls="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "sRGB",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14581,
+912
+],
+[
+25241,
+46981,
+6362
+],
+[
+9376,
+3972,
+46799
+]
+],
+"curves": [
+"cGFyYQAAAAAABAAAAAJmZgAA8qcAAA1ZAAAT0AAAClsAAAAAAAAAAA=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "Nikon Adobe RGB 4.0.0.3001",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+39961,
+20390,
+1276
+],
+[
+13451,
+41003,
+3989
+],
+[
+9778,
+4143,
+48800
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAABAjM="
+],
+"name": "Adobe RGB"
+},
+{
+"calls_itself": "Nikon sRGB 4.0.0.3002",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14582,
+912
+],
+[
+25236,
+46981,
+6361
+],
+[
+9375,
+3972,
+46792
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAEwAnADsATwBjAHYAigCeALIAxgDaAO8BBgEeATcBUQFtAYoBqAHIAegCCgIuAlMCeQKhAsoC9AMgA00DfAOsA94EEQRGBHwEtATtBSgFZAWiBeIGIwZmBqsG8Qc5B4IHzggaCGkIuQkLCV8JtQoMCmUKwAscC3sL2ww9DKANBg1tDdYOQQ6uDx0PjhABEHUQ7BFkEd4SWxLZE1kT2xReFOUVbRX3FoMXERehGDMYxxleGfUakBssG8ocax0OHbMeWR8CH64gWyEKIbwibyMlI90klyVTJhIm0yeVKFopIinrKrcrhSxVLSgt/S7UL60wiTFnMkczKTQONPY13zbKN7g4qTmcOpE7iTyDPX8+fj9+QIJBiEKQQ5tEqEW4RslH3Uj0Sg5LKUxITWhOi0+xUNlSA1MwVF9VklbGV/5ZN1pzW7Jc8143X31gxmIRY2BksGYDZ1losmoNa2psy24tb5Nw+3Jmc9N1Q3a2eCt5o3sefJt+Gn+dgSOCqoQ1hcOHU4jminuMFI2vj02Q7ZKRlDeV35eLmTma6pyenlSgDqHKo4mlS6cQqNeqoqxvrj+wEbHms7+1mrd4uVm7Pb0kvw7A+sLpxNvG0MjIysPMwc7C0MXSzNTV1uHY8NsD3RjfMOFL42rli+eu6dXr/+4s8Fzyj/TF9v75Oft4/br//w=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "sRGB",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14581,
+912
+],
+[
+25241,
+46981,
+6362
+],
+[
+9376,
+3972,
+46799
+]
+],
+"curves": [
+"cGFyYQAAAAAABAAAAAJmZgAA8qcAAA1ZAAAT0AAAClsAAAAAAAAAAA=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "c2",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14581,
+912
+],
+[
+25241,
+46981,
+6362
+],
+[
+9376,
+3972,
+46799
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAAaAAAAywHJA2MFkghrC/YQPxVRGzQh8SmQMhg7kkYFUXdd7WtwegWJsZp8rGm/fdPD6TD//w=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "ProPhoto RGB",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+52276,
+18877,
+0
+],
+[
+8860,
+46654,
+0
+],
+[
+2054,
+6,
+54061
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAABAc0="
+],
+"name": "ProPhoto"
+},
+{
+"calls_itself": "sRGB IEC61966-2-1 black scaled",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14581,
+912
+],
+[
+25241,
+46981,
+6362
+],
+[
+9376,
+3972,
+46799
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAFAAoADsATwBjAHcAiwCfALIAxgDbAPABBwEfATgBUgFuAYoBqAHIAegCCwIuAlMCeQKhAsoC9AMgA04DfQOsA94EEQRGBHwEtATuBSkFZQWjBeIGJAZnBqwG8gc6B4MHzggbCGoIugkMCWAJtQoMCmUKwAsdC3sL2ww9DKENBg1tDdcOQg6vDx0PjhABEHYQ7BFkEd8SWxLZE1kT2xRgFOUVbRX4FoQXEReiGDMYyBleGfYakBstG8scbB0PHbMeWh8DH64gWyELIbwicCMlI90kmCVUJhMm0yeWKFspIinsKrgrhixWLSkt/i7UL64wijFnMkgzKjQPNPY14DbMN7k4qjmdOpI7iTyDPX8+fj9/QIJBiEKQQ5tEqEW4RslH3kj1Sg5LKkxITWhOjE+xUNlSBFMxVGBVk1bHV/5ZOFp0W7Jc8143X35gx2ISY2BksWYEZ1posmoNa2tsy24ub5Nw+3Jmc9N1Q3a2eCx5o3sefJt+G3+egSOCq4Q2hcSHVIjminyMFI2wj06Q7ZKRlDeV4JeLmTqa65yenlWgD6HLo4qlTKcQqNeqoqxvrj+wErHns7+1m7d4uVq7Pr0kvw7A+sLpxNzG0MjJysPMwc7C0MXSzNTV1uLY8dsE3RjfMeFL42rliuev6dXsAO4s8Fzyj/TF9v35Ovt4/bv//w=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "sRGB Transfer with Display P3 Gamut",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+33757,
+15806,
+-69
+],
+[
+19135,
+45367,
+2745
+],
+[
+10299,
+4363,
+51403
+]
+],
+"curves": [
+"cGFyYQAAAAAABAAAAAJmZgAA8qcAAA1ZAAAT0AAAClsAAAAAAAAAAA=="
+],
+"name": "Display P3"
+},
+{
+"calls_itself": "sRGB built-in",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28576,
+14581,
+912
+],
+[
+25239,
+46983,
+6361
+],
+[
+9375,
+3972,
+46787
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8qcAAA1ZAAAT0AAACls="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "uP3",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+33759,
+15807,
+-69
+],
+[
+19135,
+45367,
+2745
+],
+[
+10296,
+4362,
+51385
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAAqAAAAfAD4AZwCdQODBMkGTggSChgMYg70Ec8U9hhqHC4gQySsKWoufjPrObM/1kZXTTZUdlwXZB1shnVWfo2ILJI2nKunjLLbvpnKx9dl5Hfx+f//"
+],
+"name": "Display P3"
+},
+{
+"calls_itself": "uRGB",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28576,
+14578,
+911
+],
+[
+25238,
+46985,
+6362
+],
+[
+9376,
+3973,
+46788
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAAqAAAAfAD4AZwCdQODBMkGTggSChgMYg70Ec8U9hhqHC4gQySsKWoufjPrObM/1kZXTTZUdlwXZB1shnVWfo2ILJI2nKunjLLbvpnKx9dl5Hfx+f//"
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "sRGB EOTF with DCI-P3 Color Gamut",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+33759,
+15807,
+-69
+],
+[
+19135,
+45367,
+2745
+],
+[
+10296,
+4363,
+51385
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8qcAAA1ZAAAT0AAACls="
+],
+"name": "Display P3"
+},
+{
+"calls_itself": "Display",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+26808,
+15260,
+2404
+],
+[
+26250,
+43687,
+5210
+],
+[
+10131,
+6588,
+46447
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAFAAoADsATwBjAHcAiwCfALIAxgDbAPABBwEfATgBUgFuAYoBqAHIAegCCwIuAlMCeQKhAsoC9AMgA04DfQOsA94EEQRGBHwEtATuBSkFZQWjBeIGJAZnBqwG8gc6B4MHzggbCGoIugkMCWAJtQoMCmUKwAsdC3sL2ww9DKENBg1tDdcOQg6vDx0PjhABEHYQ7BFkEd8SWxLZE1kT2xRgFOUVbRX4FoQXEReiGDMYyBleGfYakBstG8scbB0PHbMeWh8DH64gWyELIbwicCMlI90kmCVUJhMm0yeWKFspIinsKrgrhixWLSkt/i7UL64wijFnMkgzKjQPNPY14DbMN7k4qjmdOpI7iTyDPX8+fj9/QIJBiEKQQ5tEqEW4RslH3kj1Sg5LKkxITWhOjE+xUNlSBFMxVGBVk1bHV/5ZOFp0W7Jc8143X35gx2ISY2BksWYEZ1posmoNa2tsy24ub5Nw+3Jmc9N1Q3a2eCx5o3sefJt+G3+egSOCq4Q2hcSHVIjminyMFI2wj06Q7ZKRlDeV4JeLmTqa65yenlWgD6HLo4qlTKcQqNeqoqxvrj+wErHns7+1m7d4uVq7Pr0kvw7A+sLpxNzG0MjJysPMwc7C0MXSzNTV1uLY8dsE3RjfMeFL42rliuev6dXsAO4s8Fzyj/TF9v35Ovt4/bv//w=="
+],
+"name": "Display"
+},
+{
+"calls_itself": "SFprofT (PerfectionV700)",
+"space": "RGB",
+"tables": true,
+"name": "SFprofT (PerfectionV700)"
+},
+{
+"calls_itself": "SFprofT (Multiple Frame Scanner SF)",
+"space": "RGB",
+"tables": true,
+"name": "SFprofT (Multiple Frame Scanner SF)"
+},
+{
+"calls_itself": "LargeRGB-elle-V4-g22.icc",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+52279,
+18878,
+0
+],
+[
+8858,
+46653,
+1
+],
+[
+2053,
+5,
+54060
+]
+],
+"curves": [
+"cGFyYQAAAAAAAAAAAAIzAA=="
+],
+"name": "ProPhoto"
+},
+{
+"calls_itself": "LargeRGB-elle-V2-g22.icc",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+52279,
+18878,
+0
+],
+[
+8858,
+46653,
+1
+],
+[
+2053,
+5,
+54060
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAABAjM="
+],
+"name": "ProPhoto"
+},
+{
+"calls_itself": "EPSON  Gray - Gamma 2.2",
+"space": "GRAY",
+"tables": false,
+"name": "EPSON Gray - Gamma 2.2"
+},
+{
+"calls_itself": "EPSON  sRGB",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14581,
+912
+],
+[
+25241,
+46981,
+6362
+],
+[
+9376,
+3972,
+46799
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAFAAoADsATwBjAHcAiwCfALIAxgDaAPABBwEfATgBUgFuAYoBqQHIAekCCwIuAlMCeQKhAsoC9QMgA04DfQOtA94EEgRGBHwEtATtBSgFZQWjBeIGJAZnBqsG8Qc5B4MHzggbCGoIugkMCWAJtQoMCmUKwAsdC3sL2ww9DKENBg1tDdcOQg6vDx4PjhABEHYQ7BFlEd8SWxLZE1oT3BRgFOUVbRX3FoMXEReiGDQYyBleGfYakBstG8scbB0OHbMeWh8DH64gWyELIbwicCMmI90klyVUJhIm0yeWKFspIinsKrgrhixWLSkt/i7UL64wiTFnMkczKjQPNPY14DbMN7k4qTmcOpI7iTyDPYA+fj9/QIJBiEKRQ5tEqUW4RslH3kj1Sg5LKkxITWhOi0+xUNlSBFMwVGBVklbHV/5ZOFpzW7Jc9F43X35gxmISY2BksWYEZ1posmoNa2tsy24ub5Nw+3Jmc9R1RHa2eCx5o3sefJx+G3+egSOCq4Q2hcOHU4jminyMFI2vj02Q7pKRlDeV4JeMmTma6pyenlWgDqHLo4qlTKcQqNiqoqxvrj+wEbHns7+1mrd5uVq7Pr0kvw7A+8LqxNvG0MjIysPMwc7C0MbSzNTW1uHY8dsD3RjfMeFM42rli+ev6dXr/+4s8Fzyj/TF9v75Oft4/br//w=="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "EPSON  Standard RGB - Gamma 1.8",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28578,
+14581,
+912
+],
+[
+25241,
+46981,
+6362
+],
+[
+9376,
+3972,
+46799
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAABAc0="
+],
+"name": "EPSON Standard RGB - Gamma 1.8"
+},
+{
+"calls_itself": "ProPhoto RGB",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+52276,
+18877,
+0
+],
+[
+8860,
+46654,
+0
+],
+[
+2054,
+6,
+54061
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAABAc0="
+],
+"name": "ProPhoto"
+},
+{
+"calls_itself": "sRGB IEC61966-2.1",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28576,
+14581,
+912
+],
+[
+25239,
+46983,
+6361
+],
+[
+9375,
+3972,
+46787
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8qcAAA1ZAAAT0AAACls="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "Adobe RGB (1998)",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+39960,
+20389,
+1276
+],
+[
+13453,
+41004,
+3989
+],
+[
+9777,
+4143,
+48796
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAABAjM="
+],
+"name": "Adobe RGB"
+},
+{
+"calls_itself": "sRGB IEC61966-2.1",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28576,
+14581,
+912
+],
+[
+25239,
+46983,
+6361
+],
+[
+9375,
+3972,
+46787
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8qcAAA1ZAAAT0AAACls="
+],
+"name": "sRGB"
+},
+{
+"calls_itself": "DELL U2520DR Color Profile,D6500",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+32413,
+14635,
+93
+],
+[
+20815,
+46675,
+4244
+],
+[
+9966,
+4224,
+49732
+]
+],
+"curves": [
+"Y3VydgAAAAAAAAEBAAAAFAAoADwAUABjAHcAiwCfALIAxgDbAPABBwEfATgBUgFuAYoBqAHIAegCCwIuAlMCeQKhAsoC9AMgA04DfQOsA94EEQRGBHwEtATuBSkFZQWjBeIGJAZnBqwG8gc6B4MHzggbCGoIugkMCWAJtQoMCmUKwAsdC3sL2ww9DKENBg1tDdcOQg6vDx0PjhABEHYQ7BFkEd8SWxLZE1kT2xRgFOUVbRX4FoQXEReiGDMYyBleGfYakBstG8scbB0PHbMeWh8DH64gWyELIbwicCMlI90kmCVUJhMm0yeWKFspIinsKrgrhixWLSkt/i7UL64wijFnMkgzKjQPNPY14DbMN7k4qjmdOpI7iTyDPX8+fj9/QIJBiEKQQ5tEqEW4RslH3kj1Sg5LKkxITWhOjE+xUNlSBFMxVGBVk1bHV/5ZOFp0W7Jc8143X35gx2ISY2BksWYEZ1posmoNa2tsy24ub5Nw+3Jmc9N1Q3a2eCx5o3sefJt+G3+egSOCq4Q2hcSHVIjminyMFI2wj06Q7ZKRlDeV4JeLmTqa65yenlWgD6HLo4qlTKcQqNeqoqxvrj+wErHns7+1m7d4uVq7Pr0kvw7A+sLpxNzG0MjJysPMwc7C0MXSzNTV1uLY8dsE3RjfMeFL42rliuev6dXsAO4s8Fzyj/TF9v35Ovt4/bv//w=="
+],
+"name": "DELL U2520DR Color Profile,D6500"
+},
+{
+"calls_itself": "sRGB IEC61966-2.1",
+"space": "RGB",
+"tables": false,
+"xyz": [
+[
+28576,
+14581,
+912
+],
+[
+25239,
+46983,
+6361
+],
+[
+9375,
+3972,
+46787
+]
+],
+"curves": [
+"cGFyYQAAAAAAAwAAAAJmZgAA8qcAAA1ZAAAT0AAACls="
+],
+"name": "sRGB"
+}
+]
