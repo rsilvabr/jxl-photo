@@ -1,0 +1,143 @@
+# Builds what a release has, on GitHub's own Windows machine, from the code of the
+# tag: the Windows zip, the zip with the Python scripts, and their SHA-256 sums. An
+# attestation is kept for both zips and both programs, so anyone can check that a
+# file came from here (GitHub does this for public repositories; for a private one only
+# in its Enterprise Cloud plan):
+#
+#   gh attestation verify jxl-photo-VERSION-windows-x64.zip --repo rsilvabr/jxl-photo
+#
+# A pushed tag (v3 and later) also makes a DRAFT release. Nothing is published here:
+# the photos the last checks need are not on GitHub, so they run on the draft's zip.
+# Started by hand (Actions, "Run workflow") it builds and keeps the files with the run.
+#
+# Three jobs, so that each may do only its own part: the one that installs packages
+# and runs them may read this repository and write nothing at all. Its files are stored
+# before the tests run, so no test can change what is signed.
+#
+# To try it in a private copy: push a tag there. "attest" is passed over, and "draft"
+# goes on without it. In a public repository it never does.
+
+name: Release
+
+on:
+  push:
+    tags: ["v[3-9]*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: The tag is the version of the scripts
+        id: version
+        run: |
+          $v = python gui\package\build.py --version
+          if ($LASTEXITCODE -or -not $v) { throw "the scripts do not say one version" }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$v") { throw "the tag is $env:GITHUB_REF_NAME, the scripts are v$v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        run: |
+          python gui\package\build.py --fetch --deps build\deps
+          if ($LASTEXITCODE) { throw "the build stopped" }
+
+      - name: The sums
+        run: Get-Content dist\SHA256SUMS.txt; Get-FileHash dist\jxl-photo\*.exe | Format-Table Hash, Path -AutoSize -Wrap
+
+      # Stored now: what the tests bring along and do comes after it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: package
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Tests that need no photos, and the built programs
+        run: |
+          .venv\Scripts\python.exe -m pip install --quiet --disable-pip-version-check --require-hashes -r gui\package\requirements-test.txt
+          if ($LASTEXITCODE) { throw "pytest could not be installed" }
+          $env:PATH = "$PWD\dist\jxl-photo\tools\libjxl;$PWD\dist\jxl-photo\tools\exiftool;$PWD\dist\jxl-photo\tools\imagemagick;$env:PATH"
+          .venv\Scripts\python.exe -m pytest -q -p no:cacheprovider -rfs tests\test_toolkit_version.py tests\test_docs_structure.py tests\test_docs_consistency.py tests\test_metadata_doc.py tests\test_gui_menu.py tests\test_gui_thumbs.py tests\test_gui_parts.py tests\test_gui_server.py tests\test_gui_package.py
+          if ($LASTEXITCODE) { throw "a test failed" }
+
+  attest:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') && !github.event.repository.private
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: package
+          path: package
+
+      - name: The two programs, out of the zip
+        shell: pwsh
+        run: |
+          $zip = @(Get-Item package\jxl-photo-*-windows-x64.zip)
+          if ($zip.Count -ne 1) { throw "one Windows zip expected, there are $($zip.Count)" }
+          Expand-Archive $zip[0].FullName programs
+          if (@(Get-Item programs\jxl-photo\*.exe).Count -ne 2) { throw "two programs expected" }
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: |
+            package/*.zip
+            programs/jxl-photo/*.exe
+
+  draft:
+    needs: [build, attest]
+    # Signed, or in a private copy where nothing is signed. "Passed over" is no pass in a public one.
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.build.result == 'success' &&
+      (needs.attest.result == 'success' || (needs.attest.result == 'skipped' && github.event.repository.private))
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: package
+          path: package
+
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $files = @(Get-Item package\*.zip, package\SHA256SUMS.txt | ForEach-Object FullName)
+          if ($files.Count -ne 3) { throw "three files expected, there are $($files.Count)" }
+          $more = @(if ($env:VERSION -match "-") { "--prerelease" })
+          gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --draft --verify-tag @more --title $env:GITHUB_REF_NAME --notes "Built from $env:GITHUB_SHA. Notes to follow."
+          if ($LASTEXITCODE) { throw "no draft was made" }
