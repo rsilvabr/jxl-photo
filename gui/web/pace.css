@@ -1,0 +1,15 @@
+/* how much of the computer to use: in Convert, in Settings, on the page of a run and beside Sync's */
+.ctl.pace { grid-template-columns: minmax(0, 1fr); } .pace-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; max-width: 100%; } .pace .seg { flex-wrap: wrap; } .pace .more i { font-style: normal; font-size: .8em; margin-left: 6px; } .pace .more { padding: 0; }
+.numbers { margin-top: 6px; padding: 2px 16px; border: 1px solid var(--line); border-radius: 8px; width: min(calc(370px * var(--t)), 100%); }
+.numbers > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; align-items: center; padding: 8px 0; } .numbers > div + div { border-top: 1px solid var(--line); } .numbers span { color: var(--ink2); }
+.count { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; } .count output { min-width: 2.2em; text-align: center; font-weight: 600; } .count span { margin-left: 6px; } .by { width: calc(28px * var(--t)); height: calc(28px * var(--t)); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line2); } .by:hover { background: var(--hover); }
+/* beside its label, or below it where the room is narrow or the text large */
+#cv .line:has(> .ctl.pace) { display: flex; flex-wrap: wrap; } #cv .line > .label:has(+ .ctl.pace) { flex: 0 0 170px; } #cv .line > .ctl.pace { flex: 1 1 calc(300px * var(--t)); min-width: 0; }
+@media (max-width: 1080px) { #cv .line > .label:has(+ .ctl.pace) { flex-basis: 104px; } }
+.numbers select { max-width: 100%; }
+.foot .pace { display: grid; gap: 8px; justify-items: start; padding-bottom: 8px; min-height: 0; overflow-y: auto; } .foot .pace .seg { display: flex; width: 100%; } .foot .pace .seg button { flex: 1 1 auto; padding-inline: 6px; } /* as high as the longest sentence: else the buttons above it move away under the pointer when it changes */
+.foot .pace small { min-height: 2lh; } .foot .pace small.long { min-height: 3lh; } .foot .pace .numbers { width: 100%; padding-inline: 12px; margin: 0; }
+/* in a low window this part scrolls, and Pause and Stop stay in reach */
+.foot:has(> .pace) { flex: 0 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr) repeat(2, auto); max-height: 78%; } .panel:has(.foot > .pace) .scroll { flex: 1 1 0; min-height: 22%; }
+@media (forced-colors: active) { .by { border: 1px solid ButtonBorder; } .by:disabled { border-color: GrayText; } }
+#st .line.dim .label, #st .line.dim .ctl { opacity: .5; }

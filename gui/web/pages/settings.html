@@ -1,0 +1,33 @@
+<button data-go="settings"><svg viewBox="0 0 24 24"><path d="M4 7.5h9M17 7.5h3M4 16.5h3M11 16.5h9"/><circle cx="15" cy="7.5" r="2"/><circle cx="9" cy="16.5" r="2"/></svg><span data-s="nav.settings"></span></button>
+<link rel="stylesheet" href="/settings.css?t=%TOKEN%">
+<link rel="stylesheet" href="/programs.css?t=%TOKEN%">
+  <div id="strips"></div>
+  <section id="settings" class="screen" hidden>
+    <div class="stage">
+      <nav id="st-nav" class="seg" data-label="nav.settings"><button data-to="look" data-s="set.look"></button><button data-to="cmp" data-s="nav.compare"></button><button data-to="pace" data-s="set.pace"></button><button data-to="work" data-s="set.work"></button><button data-to="kit" data-s="nav.today"></button><button data-to="data" data-s="set.data"></button><button data-to="tools" data-s="set.tools"></button></nav>
+      <div id="st">
+      <section id="st-look"><h2 data-s="set.look"></h2>
+        <div class="line"><div class="label"><b data-s="set.lang"></b><small data-s="set.lang.why"></small></div><div class="ctl"><div class="seg" id="set-lang" role="group"><button data-v="en">English</button><button data-v="pt">Português</button></div></div></div>
+        <div class="line"><div class="label"><b data-s="set.theme"></b><small data-s="set.theme.why"></small></div><div class="ctl"><div class="seg" id="set-theme" role="group"><button data-v="dark" data-s="set.dark"></button><button data-v="light" data-s="set.light"></button></div></div></div>
+        <div class="line"><div class="label"><b data-s="set.text"></b><small data-s="set.text.why"></small></div><div class="ctl"><div class="seg" id="set-text" role="group"><button data-v="normal" data-s="text.normal"></button><button data-v="large" data-s="text.large"></button></div></div></div>
+        <div class="line"><div class="label"><b data-s="set.around"></b><small data-s="set.around.why"></small></div><div class="ctl"><div class="seg" id="set-around" role="group"><button data-v="dark" data-s="around.dark"></button><button data-v="mid" data-s="around.mid"></button><button data-v="light" data-s="around.light"></button></div></div></div>
+      </section>
+      <section id="st-cmp"><h2 data-s="nav.compare"></h2>
+        <div class="line"><div class="label"><b data-s="set.ahead"></b><small data-s="set.ahead.why"></small></div><div class="ctl"><div class="seg" id="set-ahead" role="group"><button data-v="auto" data-s="ahead.auto"></button><button data-v="always" data-s="ahead.always"></button><button data-v="never" data-s="ahead.never"></button></div><p class="sub" id="ahead-now" role="status"></p></div></div>
+      </section>
+      <section id="st-pace"><h2 data-s="set.pace"></h2><div id="pace-box"></div></section>
+      <section id="st-work"><h2 data-s="set.work"></h2><p class="intro" data-s="work.intro"></p><div id="work-box"></div></section>
+      <section id="st-kit"><h2 data-s="nav.today"></h2>
+        <div class="line kit"><div class="label"><b data-s="set.toolkit"></b><small data-s="set.toolkit.why"></small></div><div class="ctl"><p class="out"></p><div class="links"><button class="plain" id="kit-pick" data-s="set.toolkit_pick"></button><button class="link" id="kit-forget" data-s="set.toolkit_forget"></button></div></div></div>
+        <div class="line"><div class="label"><b data-s="set.menu"></b><small data-s="set.menu.why"></small></div><div class="ctl"><button class="plain" id="open-menu" data-s="way.menu"></button></div></div>
+      </section>
+      <section id="st-data"><h2 data-s="set.data"></h2>
+        <div class="line"><div class="label"><b data-s="set.logs"></b><small data-s="set.logs.why"></small></div><div class="ctl"><button class="plain" id="open-logs" data-s="set.open"></button></div></div>
+        <div class="line"><div class="label"><b data-s="set.keeps"></b><small data-s="set.keeps.why"></small></div><div class="ctl"><p class="out" id="data-at"></p><button class="plain" id="open-data" data-s="set.open"></button></div></div>
+      </section>
+      <section id="st-tools"><h2 data-s="set.tools"></h2><p id="about"></p><div id="prog-box"></div><div id="opt-box"></div><dl id="versions"></dl><p class="note" id="versions-differ" data-s="ver.differ" hidden></p><div id="news-box"></div></section>
+      </div>
+    </div>
+  </section>
+<script defer src="/settings.js?t=%TOKEN%"></script>
+<script defer src="/programs.js?t=%TOKEN%"></script>

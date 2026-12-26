@@ -1,0 +1,65 @@
+<button data-go="compare" role="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 2.5v19"/><path d="M12 5.2a6.8 6.8 0 0 1 0 13.6z" class="solid"/></svg><span data-s="nav.compare"></span></button>
+<link rel="stylesheet" href="/compare.css?t=%TOKEN%">
+  <section id="compare" class="screen" hidden>
+    <div class="stage">
+      <div id="view">
+        <canvas id="gl" tabindex="0" role="img"></canvas>
+        <div id="split" hidden role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><i></i><b class="l"></b><b class="r"></b></div>
+        <div id="frame" hidden><span></span></div>
+        <div id="rubber" hidden></div>
+        <div id="badge" aria-live="polite"><b></b><span></span></div>
+        <div id="working" hidden><i class="spin"></i><span></span></div>
+        <div id="loading" hidden><img alt="" draggable="false"><p><i class="spin"></i><span data-s="cmp.opening"></span></p></div>
+        <div id="legend" hidden><span></span><i></i><span></span></div>
+        <div id="nav" hidden><img alt="" draggable="false"><i></i></div>
+        <div id="coach" hidden role="status"><svg viewBox="0 0 32 32"><circle class="wave" cx="13" cy="11" r="8"/><path class="solid" d="M11 9.5a2 2 0 0 1 4 0v7l6.6 1.5a3 3 0 0 1 2.3 3.4l-.9 5.6h-9.6l-5-6.6a1.9 1.9 0 0 1 2.6-2.7z"/></svg><p><b data-s="coach.hold"></b><span data-s="coach.sub"></span></p></div>
+        <div id="veil" hidden></div>
+        <div id="blind" role="dialog" aria-label="X / Y" hidden></div>
+        <div id="cmp-none" hidden><p data-s="cmp.none"></p><button class="primary" data-go="photos" data-s="cmp.none_go"></button></div>
+      </div>
+      <div id="sheet" hidden>
+        <header><h2 data-s="sheet.title"></h2><p id="sheet-of" class="sub"></p></header>
+        <div id="tiles" role="group"></div>
+      </div>
+      <div id="pushed" role="status" hidden></div>
+      <div id="bar" role="toolbar">
+        <div class="seg" id="zooms"><button data-zoom="fit" data-s="cmp.fit" data-tip="tip.fit"></button><button data-zoom="1" data-tip="tip.100">100%</button><button data-zoom="2" data-tip="tip.200">200%</button><button data-zoom="4" data-tip="tip.400">400%</button></div>
+        <div class="seg" id="modes" role="radiogroup"><button data-mode="hold" role="radio" data-s="cmp.hold" data-tip="tip.hold"></button><button data-mode="split" role="radio" data-s="cmp.split" data-tip="tip.split"></button><button data-mode="diff" role="radio" data-s="cmp.diff" data-tip="tip.diff"></button></div>
+        <div class="seg" id="lens" role="radiogroup" hidden><button data-lens="map" role="radio" data-s="lens.map" data-tip="tip.lens_map"></button><button data-lens="raw" role="radio" data-s="lens.raw" data-tip="tip.lens_raw"></button></div>
+        <label id="gain" hidden><span data-s="cmp.gain"></span><input type="range" min="1" max="6" step="1" value="3"><output></output></label>
+        <div class="seg" id="push" role="group"><button data-push="e" data-s="push.e" data-tip="tip.push_e" aria-pressed="false"></button><button data-push="s" data-s="push.s" data-tip="tip.push_s" aria-pressed="false"></button></div>
+        <button class="tool" id="mark" data-tip="tip.mark" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span data-s="cmp.mark"></span></button>
+        <p id="hint"></p><p id="sheet-hint"></p>
+        <span id="where"></span>
+        <button class="icon bare" id="fold" aria-controls="strip" data-tip="strip.fold" hidden><svg viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg></button>
+      </div>
+      <div id="strip" hidden></div>
+    </div>
+    <aside class="panel" id="cmp-panel">
+      <div class="scroll">
+        <div class="seg wide" id="scope" role="radiogroup"><button data-scope="photo" role="radio" data-s="scope.photo" data-tip="tip.scope_photo"></button><button data-scope="copy" role="radio" data-s="scope.copy" data-tip="tip.scope_copy"></button><button data-scope="folder" role="radio" data-s="scope.folder" data-tip="tip.scope_folder"></button></div>
+        <p id="cmp-kind" class="note" hidden></p>
+        <div id="resize" hidden></div>
+        <h2 data-s="cmp.how"></h2><p class="sub how"></p>
+        <div id="ladder" role="radiogroup"></div>
+        <p id="step-says"></p>
+        <button class="link" id="all-steps" data-s="cmp.all" data-tip="tip.all" hidden></button>
+        <div id="exact"><label for="d-range" data-s="cmp.exact"></label><input id="d-range" type="range" min="0" max="100" step="0.5"><input id="d-num" type="text" inputmode="decimal" size="4" maxlength="5"></div>
+        <details id="cmp-more"><summary data-s="more"></summary>
+          <div class="field"><label for="effort"><span data-s="cmp.effort"></span><output id="effort-out"></output></label><input id="effort" type="range" min="1" max="9" step="1" value="7"><small data-s="cmp.effort_sub"></small></div>
+        </details>
+        <div id="cost"></div>
+        <details id="cmp-card"><summary data-s="card.title"></summary><div></div></details>
+      </div>
+      <div class="foot">
+        <div id="verdict" aria-live="polite"></div>
+        <div id="worst"><button class="loud" id="worst-go" data-tip="tip.worst"></button><button class="icon" id="worst-prev" data-tip="tip.worst_prev"><svg viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></svg></button><button class="icon" id="worst-next" data-tip="tip.worst_next"><svg viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></svg></button></div>
+        <button class="loud" id="others" data-tip="tip.others" hidden></button>
+        <button class="plain" id="use"></button><p class="safe" id="use-note" hidden></p>
+      </div>
+    </aside>
+  </section>
+<script defer src="/viewer.js?t=%TOKEN%"></script>
+<script defer src="/blind.js?t=%TOKEN%"></script>
+<script defer src="/sheet.js?t=%TOKEN%"></script>
+<script defer src="/compare.js?t=%TOKEN%"></script>

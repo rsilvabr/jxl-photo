@@ -1,0 +1,35 @@
+/* photos */
+#empty { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: center; justify-items: center; gap: 40px; padding: 32px; }
+#recent { width: min(680px, 100%); } #recent h2 { color: var(--ink2); margin-bottom: 6px; } #recent ul { list-style: none; padding: 0; }
+#recent button { width: 100%; text-align: left; padding: 8px 10px; margin-left: -10px; border-radius: 6px; display: flex; gap: 14px; align-items: baseline; } #recent button:hover { background: var(--hover); } #recent b { font-weight: 600; white-space: nowrap; } #recent span { color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#grid { flex: 1; min-height: 0; overflow-y: scroll; overflow-anchor: none; padding: 18px; background: var(--surround); position: relative; }
+#grid h3 { font-size: calc(13px * var(--t)); font-weight: 600; margin: 20px 2px 10px; } #grid h3:first-child { margin-top: 0; }
+
+/* where each photo stands is grid.js's: rows that fill the width */
+.cells { position: relative; } h3 + .cells { margin-top: 0; } .cells + .cells { margin-top: 18px; }
+.cell { position: absolute; text-align: left; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; align-content: start; contain: strict; content-visibility: auto; overflow-clip-margin: 8px; } .probe { contain: none; content-visibility: visible; visibility: hidden; }
+.pic { display: block; margin-bottom: 6px; } .pic img { width: 100%; height: 100%; object-fit: contain; object-position: left center; display: block; opacity: 0; transition: opacity .18s; border-radius: 1px; } .pic img.in { opacity: 1; } .cell:not(.narrow) .pic img.exact { object-fit: fill; } .pic:has(img:not(.in)) { background: color-mix(in srgb, var(--panel) 55%, transparent); }
+.cell:hover .pic img { box-shadow: 0 0 0 2px var(--surround), 0 0 0 4px var(--accent); } .cell:focus-visible { outline: none; } .cell:focus-visible .pic { outline: 3px solid var(--accent); outline-offset: 2px; } .cell .facts { color: var(--ink2); font-size: calc(12px * var(--t)); white-space: nowrap; overflow: hidden; height: 1.45em; }
+/* The name, and at the right edge of the photo its format. The ending of a name that does not fit goes into a second line
+   nobody sees; what is left gets its dots. --tag-line: 1 draws the thin line around every label, not only under the pointer. */
+.cell .name { white-space: nowrap; height: 1.45em; overflow: hidden; } .named { display: flex; gap: 10px; align-items: baseline; min-width: 0; height: 1.45em; }
+.named .name { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; } .named .name > :first-child { flex: 0 1 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tag { flex: none; position: relative; font-size: calc(10.5px * var(--t)); font-weight: 600; letter-spacing: .07em; margin-right: -.07em; line-height: 1.3; }
+.tag::after { content: ""; position: absolute; inset: -1px -5px; border: 1px solid; border-radius: 3px; opacity: calc(var(--tag-line) * .5); }
+#grid { --tag-line: 0; } .cell:hover, .cell:focus-visible { --tag-line: 1; }
+:root[data-around=dark] #grid { --tiff: #e9b567; --jpeg: #9fc3e6; --png: #b9a7e8; --jxl: #8fd0a5; } :root[data-around=mid] #grid { --tiff: #fff; --jpeg: #fff; --png: #fff; --jxl: #fff; } :root[data-around=light] #grid { --tiff: #633f00; --jpeg: #17426b; --png: #48358a; --jxl: #174b2d; }
+/* The line below: the bits under the format. What has no room goes to a line nobody sees: first the MP, then the bits; the size stays. */
+.cell .facts { display: flex; flex-wrap: wrap; column-gap: 10px; } .much { flex: 1 1 min-content; max-width: 100%; height: 1.45em; display: flex; flex-wrap: wrap-reverse; align-content: flex-end; column-gap: 7px; } .much > * { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.bits { flex: none; font-size: calc(10.5px * var(--t)); font-weight: 500; letter-spacing: .03em; margin-right: -.03em; line-height: calc(12px * var(--t) * 1.45); }
+/* The word of a JXL ("lossless" and the like) or of a film scan stays longest: the MP go first, then its bits, then the size. */
+.cell .facts.worded { column-gap: 7px; flex-wrap: wrap-reverse; align-content: flex-end; align-items: flex-end; } .stored { flex: 1000 0 min-content; max-width: max-content; margin-left: auto; height: 1.45em; overflow: hidden; display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.word, .stored .bits { flex: none; white-space: pre; margin: 0; font-size: calc(10.5px * var(--t)); font-weight: 500; letter-spacing: .03em; line-height: calc(12px * var(--t) * 1.45); } .stored.jxl { color: var(--jxl); } .stored.tiff { color: var(--tiff); }
+:is(.tag, .bits).tiff { color: var(--tiff); } .tag.jpeg { color: var(--jpeg); } :is(.tag, .bits).png { color: var(--png); } :is(.tag, .bits).jxl { color: var(--jxl); } .cell.bad :is(.tag, .bits) { color: var(--ink2); }
+#grid-bar { display: flex; gap: 12px; align-items: center; padding: 5px 18px; border-top: 1px solid var(--line); color: var(--ink2); } #grid-bar input { width: 170px; } #grid-bar .tool { margin-left: 4px; }
+
+/* the words under the photos stand on the grey around them, whatever the theme */
+:root[data-around=dark] #grid { --ink: #ececec; --ink2: #ababab; } :root[data-around=mid] #grid { --ink: #fff; --ink2: #fff; } :root[data-around=light] #grid { --ink: #111; --ink2: #333; } #grid { color: var(--ink); }
+.cell.bad .pic { background: var(--panel); border: 1px dashed var(--line2); } .cell.bad .pic img { display: none; }
+.kinds { display: grid; gap: 2px; margin: 16px -8px 4px; }
+@media (max-height: 740px) { #empty { gap: 20px; padding: 18px; } }
+#found-colours { margin-top: 14px; }

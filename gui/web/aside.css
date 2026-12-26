@@ -1,0 +1,51 @@
+/* freeing space: one column, as wide as History's */
+#as { flex: 1; overflow-y: auto; padding: 32px 40px; } #as > * { max-width: calc(1080px * var(--t)); margin-inline: auto; }
+#as header { margin-bottom: 22px; } #as .sub { color: var(--ink2); overflow-wrap: anywhere; }
+#as section + section { margin-top: 22px; }
+#as .act, #as-now .act { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 14px; } .act small, .act .first { flex: 1 1 24em; }
+#as .warn { color: var(--accent-text); } #as .notice.bad h2 { color: inherit; }
+
+/* a preset, its folders behind it */
+.offer { border-top: 1px solid var(--line); } .offer:last-child { border-bottom: 1px solid var(--line); }
+.offer .top { display: flex; align-items: center; gap: 4px 16px; } .offer .top > .link { flex: none; } .offer .more i { font-style: normal; font-size: .8em; margin-left: 6px; }
+.tick-line { flex: 1; min-width: 0; display: grid; grid-template-columns: 17px minmax(0, 1fr); gap: 11px; align-items: center; padding: 8px 6px; border-radius: 6px; } .tick-line:hover { background: var(--hover); } .tick-line.no > i { opacity: .6; } .tick-line.no b { color: var(--ink2); } .tick-line.no:hover { background: none; }
+.tick-line input { position: absolute; opacity: 0; } .tick-line > span { min-width: 0; } .tick-line b { font-weight: 600; } .tick-line small { display: block; } .tick-line small:empty { display: none; } .tick-line.no small { white-space: normal; }
+.tick-line > i { width: 17px; height: 17px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--line2); display: grid; place-items: center; } .tick-line input:focus-visible + i { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tick-line input:checked + i { background: var(--accent); box-shadow: none; } .tick-line input:checked + i::after { content: ""; width: 4px; height: 8px; border: solid var(--accent-ink); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-.5px, -1px); }
+.tick-line input:checked + i.some { background: none; box-shadow: inset 0 0 0 1.5px var(--accent); } .tick-line input:checked + i.some::after { width: 9px; height: 0; border-width: 0 0 2px; border-color: var(--accent); transform: none; }
+.offer .of { max-height: calc(232px * var(--t)); overflow-y: auto; padding: 0 0 8px 28px; } .offer .of .tick-line { padding-block: 4px; } .offer .of b { font-weight: 400; }
+.offer.other { padding: 8px 6px 8px 34px; } .offer.other b { display: block; font-weight: 600; color: var(--ink2); } .offer.other small { display: block; }
+#as-looked { margin-bottom: 6px; }
+
+/* what the look found: a word at the left, its numbers beside it */
+#as .as-part { display: grid; grid-template-columns: calc(112px * var(--t)) minmax(0, 1fr); gap: 4px 18px; padding: 11px 0; border-bottom: 1px solid var(--line); align-items: baseline; } #as .as-part h2 { color: var(--ink2); font-weight: 400; }
+#as .sum b { font: 600 calc(22px * var(--t))/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -.01em; margin-right: 14px; } #as .sum span { font-size: calc(15px * var(--t)); color: var(--ink2); }
+.as-ways { list-style: none; padding: 0; margin: 2px 0; } .as-ways > li { display: grid; grid-template-columns: minmax(calc(38px * var(--t)), max-content) minmax(0, 1fr); gap: 0 12px; padding: 2px 0; } .as-ways > li > b { text-align: right; font-weight: 600; } .as-ways > li > span { color: var(--ink2); } .as-ways .link { padding: 0; margin-left: 16px; }
+.as-ways .names { grid-column: 2; margin: 4px 0 8px; } .as-ways + .links { margin-top: 2px; } #as .where { font-weight: 600; } #as p.none { padding: 4px 0 10px; font-weight: 600; } #as .refused { margin: 12px 0; } #as .refused + .refused { margin-top: 0; }
+#as .notice h2 { font-size: calc(15px * var(--t)); } #as .notice p { margin-top: 4px; } #as .notice .as-ways { margin-top: 4px; }
+
+#as-done h2 { font-size: calc(15px * var(--t)); } #as-done ul { list-style: none; padding: 0; margin-top: 8px; } #as-done li { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 4px 20px; padding: 10px 0; border-top: 1px solid var(--line); align-items: baseline; } #as-done time { color: var(--ink2); } #as-done li small { display: block; } #as-done li .links { gap: 4px 16px; } #as-done li .link { padding: 0; }
+
+/* at work: what one sees first, as in Sync */
+#as-now { flex: none; padding: 26px 40px 22px; border-bottom: 1px solid var(--line); background: var(--rail); } #as-now > div { max-width: calc(1080px * var(--t)); margin-inline: auto; }
+#as-now .step { font-size: calc(17px * var(--t)); font-weight: 600; } #as-now h1 { height: calc(60px * var(--t)); display: flex; align-items: baseline; gap: 12px; font-weight: 400; color: var(--ink2); letter-spacing: 0; } #as-now h1 b { font-size: calc(48px * var(--t)); line-height: calc(60px * var(--t)); font-weight: 600; color: var(--ink); letter-spacing: -.02em; } #as-now h1 span { line-height: calc(60px * var(--t)); }
+#as-now .track { height: calc(18px * var(--t)); border-radius: 6px; margin: 10px 0 12px; } #as-now .track i { border-radius: 0; } :root[data-theme=light] #as-now .track { background: #cfcfcf; }
+#as-now .time { font-size: calc(17px * var(--t)); min-height: 1.45em; } #as-now .more { color: var(--ink2); min-height: 1.45em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#as-pace { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; } #as-pace h2 { font-weight: 400; color: var(--ink2); }
+@media (max-width: 1240px) { #as { padding: 24px 26px; } #as-now { padding: 18px 26px 16px; } }
+@media (max-width: 1080px) { #as-done li { grid-template-columns: 116px minmax(0, 1fr); } #as-done li .links { grid-column: 2; } }
+@media (max-height: 800px) { #as { padding-top: 16px; } #as header { margin-bottom: 12px; } #as section + section { margin-top: 14px; } #as .as-part { padding: 7px 0; } }
+@media (forced-colors: active) { .tick-line > i { border: 1px solid ButtonBorder; } }
+
+/* for good: the one red thing of the page is its last button */
+.question { box-shadow: inset 0 0 0 1px var(--line2); border-radius: 8px; padding: 18px 20px 20px; } .question > h2 { font: 600 calc(20px * var(--t))/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif; } .question p { margin-top: 7px; max-width: 96ch; } .question .what { font-weight: 600; margin-top: 12px; }
+.question .as-part { margin-top: 8px; } .question .type { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 18px; } .question .type input { width: calc(110px * var(--t)); font-size: calc(16px * var(--t)); } .question .type .plain { margin-left: auto; }
+.danger { min-height: 36px; padding: 7px 16px; border-radius: 6px; font-weight: 600; background: #b3261e; color: #fff; transition: background .12s; } .danger:hover { background: #c9352c; } .danger:active { background: #97190f; }
+#as .later { margin-top: 2px; } #as .backup { margin-top: 12px; } #as .backup .link { padding: 0; margin-left: 10px; }
+.question > h2:focus { outline: none; }      /* (it takes the focus so that it is read out; it does nothing) */
+/* a low window, as at 200 %: what is asked and the button stay in view together, the rest goes by between them */
+@media (max-height: 480px) {
+  #as:has(.question) { padding-block: 0; } #as:has(.question) > header { display: none; } .question { padding: 0 14px; } .question > h2, .question .type { position: sticky; z-index: 1; background: var(--panel); }
+  .question > h2 { top: 0; padding: 8px 0 6px; font-size: calc(16px * var(--t)); border-bottom: 1px solid var(--line); } .question .type { bottom: 0; margin-top: 8px; padding: 8px 0; border-top: 1px solid var(--line); gap: 6px 8px; }
+  .question .type label { flex: 1 0 100%; } .question .type input { width: calc(72px * var(--t)); } .question .type button { padding-inline: 11px; }
+}

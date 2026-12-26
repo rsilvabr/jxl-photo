@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en" translate="no" data-theme="dark" data-token="%TOKEN%">
+<head>
+<meta charset="utf-8">
+<title>JXL Photo</title>
+<meta name="viewport" content="width=device-width">
+<meta name="google" content="notranslate">
+<meta name="theme-color" content="#161616">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/icon.ico?t=%TOKEN%">
+<link rel="stylesheet" href="/app.css?t=%TOKEN%">
+<script defer src="/core.js?t=%TOKEN%"></script>
+</head>
+<body>
+<nav id="rail" aria-label="JXL Photo">
+  <div class="go" role="tablist" aria-orientation="vertical">
+    <!--page sync-->
+    <!--page lists-->
+    <!--page photos-->
+    <!--page compare-->
+    <!--page convert-->
+    <!--page history-->
+    <!--page aside-->
+  </div>
+  <!--page settings-->
+</nav>
+
+<main>
+<!--pages-->
+  <div id="runbar" hidden><button></button></div>
+</main>
+
+<div id="dropping" hidden><p data-s="photos.release"></p></div>
+<dialog id="closing"><h2 data-s="close.title"></h2><p></p><div class="row"><button class="plain" id="closing-go" data-s="close.go"></button><button class="primary" id="closing-stay" autofocus data-s="close.stay"></button></div><p id="closing-wait" class="note busy" hidden><i class="spin"></i><span data-s="close.wait"></span></p><div id="closing-cut" hidden><p class="note" data-s="close.now"></p><div class="row"><button class="plain" id="closing-now" data-s="today.stop_now"></button></div></div></dialog>
+<div id="tip" role="tooltip" hidden></div>
+<div id="toast" role="alert" hidden><p></p><button class="link" data-s="close"></button></div>
+
+<script defer src="/main.js?t=%TOKEN%"></script>
+</body>
+</html>

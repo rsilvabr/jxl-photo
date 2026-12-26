@@ -1,0 +1,10 @@
+/* Settings, "Programs": one line, and folds for those who want more; the two lines above every page */
+main { grid-template-rows: auto minmax(0, 1fr) auto; } #strips { order: -1; min-width: 0; }
+.strip { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; padding: 8px 16px 8px 13px; background: var(--rail); border-bottom: 1px solid var(--line); border-left: 3px solid var(--accent); } .strip .link { padding: 0; }
+#prog-line.all b { font-weight: 600; } #prog-line small { display: block; margin-top: 3px; } #prog-line.all small { margin-left: 23px; } #prog-box > .note, #prog-line { margin: 8px 0 10px; } #prog-box .note p + p { margin-top: 4px; } #prog-box .links { margin-top: 10px; }
+.its { display: block; margin-top: 6px; max-width: 90ch; color: var(--ink3); }
+.talk .track { margin: 8px 0; width: min(360px, 60vw); } .note.busy.talk { align-items: flex-start; } .note.busy.talk > .spin { margin-top: 3px; flex: none; }
+#st .ctl > details { justify-self: stretch; } #prog-other > .links { padding-top: 6px; } #st details .note { margin-top: 8px; max-width: 78ch; }
+.pick-one { display: grid; justify-items: start; gap: 2px; padding: 5px 0; } .pick-one > button[role=radio] { display: flex; gap: 9px; align-items: center; text-align: left; padding: 3px 0; } .pick-one > small, .pick-one > .link { margin-left: 24px; } .pick-one > .link { padding: 0; }
+.pick-one i { width: 15px; height: 15px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1.5px var(--line2); } .pick-one button:hover i { box-shadow: inset 0 0 0 1.5px var(--ink2); } .pick-one .on i { box-shadow: inset 0 0 0 4.5px var(--accent); }
+.typed-link { display: grid; gap: 6px; justify-items: start; margin-top: 10px; } .typed-link input { width: min(560px, 100%); }
