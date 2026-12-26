@@ -153,7 +153,9 @@ JXL Photo is used on its author's own archive of about 9,000 photos. The TIFFs a
 
 ## License
 
-MIT for JXL Photo. The programs in the zip have their own licenses, in its `licenses` folder.
+MIT for JXL Photo: the program, the scripts and the texts. The programs in the zip have their own licenses, in its `licenses` folder.
+
+**The photos are not part of it.** All photos shown here are my own, © rsilvabr, all rights reserved. Please ask before you use them anywhere else. You may show the pictures of the program as they are, with the photos in them, when you write or speak about JXL Photo.
 
 ## Acknowledgments
 
