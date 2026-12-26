@@ -34,7 +34,7 @@ def _of_length(base: str, n: int, filler: str = "x") -> str:
     p = base
     while _u16(p) < n:
         room = n - _u16(p) - 1
-        p = p + "\\" + (filler * 40)[:max(1, min(room, 40))]
+        p = p + "\\" + (filler * 40)[:max(1, 39 if room == 41 else min(room, 40))]      # (one place left holds no name)
     assert _u16(p) == n
     return p
 

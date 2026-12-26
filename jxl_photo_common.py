@@ -41,13 +41,15 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 import zlib
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from stat import S_ISDIR, S_ISLNK
 
-TOOLKIT_VERSION = "2.31.3"
+TOOLKIT_VERSION = "3.0.0-beta1"
 
 
 class Script:
@@ -1472,6 +1474,16 @@ def _log_codesum_none(g) -> None:
                       f"be checked")
 
 
+def _dry_run_replaced(g, outputs) -> int:
+    """How many of `outputs`, the files a real run would WRITE (no skip, no
+    refusal), exist now: the dry run says it, and its summary carries it as
+    `overwritten`, the count the real run gives for the same files."""
+    n = sum(1 for p in outputs if _path_state(p) == PATH_PRESENT)
+    if n:
+        g.logger.info(f"Dry run: {n} of the outputs would REPLACE the one that is there now.")
+    return n
+
+
 def _codesum_tokens_of(info):
     """The tokens argument of _codesum_problem from an entry of
     _read_source_markers_batch: None (read again) when the batch did not
@@ -1881,6 +1893,7 @@ def _abort_on_duplicate_outputs(g, pairs):
     run: a clash between two manifest entries is the wrapper's to catch.
     """
     from collections import Counter, defaultdict
+    _refuse_into_aside(g, pairs)
     norm = {}
     by_dest = defaultdict(list)
     for src, dst in pairs:
@@ -1991,6 +2004,35 @@ def _ansi_encodable(text) -> bool:
     return True
 
 
+def _exclude_names(value) -> tuple:
+    """The folder names, lower-cased, of --exclude-folders ("a;b") or of the
+    setting EXCLUDE_FOLDERS (a tuple or list of names; a text with ';' does too,
+    alone or in the tuple: `("_EXPORT")` without its comma is one). ValueError with the words for
+    a path or anything else that is no name."""
+    if value is None:
+        return ()
+    names = value.split(";") if isinstance(value, str) else value
+    if not isinstance(names, (tuple, list, set, frozenset)) or any(
+            not isinstance(n, str) for n in names):
+        raise ValueError(f"takes folder NAMES, as (\"_EXPORT\", \"temp\"): {value!r}")
+    names = [n.strip() for text in names for n in text.split(";") if n.strip()]
+    for n in names:
+        if "\\" in n or "/" in n:
+            raise ValueError(f"takes folder NAMES, not paths: {n!r} (use a ';'-separated list of "
+                             f"bare names, e.g. --exclude-folders \"_EXPORT;temp\")")
+    return tuple(n.lower() for n in names)
+
+
+def _run_exclude_names(g, parser, args) -> tuple:
+    """This run's: the flag when it was given (given empty = none), else the
+    script's setting. One that is not made of names ends the run (exit 2)."""
+    said = args.exclude_folders
+    try:
+        return _exclude_names(g.EXCLUDE_FOLDERS if said is None else said)
+    except ValueError as e:
+        parser.error(f"{'EXCLUDE_FOLDERS' if said is None else '--exclude-folders'} {e}")
+
+
 def _path_excluded_below_root(file_path: Path, root, names) -> bool:
     """True when any folder segment of file_path BELOW root matches one
     of `names` (lower-cased). Relative to root, segment match,
@@ -2005,6 +2047,46 @@ def _path_excluded_below_root(file_path: Path, root, names) -> bool:
         except (ValueError, OSError):
             rel = file_path.parent  # fail closed, like _is_tool_output_path
     return any(seg.lower() in names for seg in rel.parts)
+
+
+def _new_in(folder, prefix: str, suffix: str, make):
+    """(what `make` returned, the path): a file or folder of this process's own
+    in `folder`, under a name nothing had. Not tempfile's mkstemp and mkdtemp:
+    in a folder that refuses writes they try again without end on Windows
+    before Python 3.13 (#1143). OSError at once here."""
+    for _ in range(100):
+        path = os.path.join(str(folder), f"{prefix}{os.urandom(5).hex()}{suffix}")
+        try:
+            return make(path), path
+        except FileExistsError:
+            pass
+    raise FileExistsError(f"no free name in {folder}")
+
+
+def _new_file_in(folder, prefix: str, suffix: str) -> tuple:
+    """(open descriptor, path) of a new file, as tempfile.mkstemp gives them."""
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    return _new_in(folder, prefix, suffix, lambda p: os.open(p, flags, 0o600))
+
+
+def _new_folder_in(folder, prefix: str, suffix: str = "") -> Path:
+    """A new folder, as tempfile.mkdtemp makes it."""
+    return Path(_new_in(folder, prefix, suffix, lambda p: os.mkdir(p, 0o700))[1])
+
+
+def _takes_no_file(folder, folders=False):
+    """Why no file (with `folders`: or no folder) can be made in `folder`, or
+    None: a drive that is read-only, a folder without the right to write. One
+    is made and removed."""
+    try:
+        fd, name = _new_file_in(folder, ".jxlphoto_", ".tmp")
+        os.close(fd)
+        os.unlink(name)
+        if folders:
+            os.rmdir(_new_folder_in(folder, ".jxlphoto_"))
+    except OSError as e:
+        return str(e)
+    return None
 
 
 def _work_dir_problem(path, label, dry_run, dry_run_uses_it=False):
@@ -2026,11 +2108,16 @@ def _work_dir_problem(path, label, dry_run, dry_run_uses_it=False):
                 return (f"{label} does not exist: {path}. A dry run creates no "
                         f"folders: create it, or run without --dry-run (a real "
                         f"run creates it).")
-            return None
-        p.mkdir(parents=True, exist_ok=True)
+            if not dry_run_uses_it:
+                return None
+        else:
+            p.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         return f"{label} is not usable: {path} ({e})"
-    return None
+    # Asked here, once: in a folder that refuses writes, tempfile (Python 3.12
+    # and older, Windows) tries again without end at the run's first temp.
+    why = _takes_no_file(p, folders=dry_run_uses_it)
+    return f"{label} is not usable, nothing can be made in it: {path} ({why})" if why else None
 
 
 def _percent_temp_problem(temp_dir):
@@ -2190,6 +2277,151 @@ def _run_collapses_structure(mode, output_arg, source_root) -> bool:
                 != os.path.normcase(os.path.abspath(str(source_root))))
     except (OSError, ValueError):
         return True     # cannot tell -> assume it collapses (fail closed)
+
+
+# === --keep-folders: mode 2 with the subfolders of the input ===
+
+KEEP_FOLDERS_HELP = ("Mode 2 with an output folder: keep the subfolders of the input there "
+                     "(<output>/<subfolder>/<name>) instead of writing every file into one "
+                     "folder. The output folder lies outside the input. Not with a delete")
+
+
+def _keep_folders_problem(mode, source, output, deletes):
+    """Why a run with --keep-folders cannot start, or None. Asked by the four
+    scripts and, before anything starts, by the wizard."""
+    if mode != 2:
+        return (f"--keep-folders is for mode 2 (one output folder); this is mode {mode}, which "
+                f"has a layout of its own")
+    if not output:
+        return "--keep-folders needs an output folder"
+    if deletes:
+        return "--keep-folders never runs with a delete: drop one of the two"
+    if os.path.isfile(str(source)):
+        return None
+    src, out = _real_key(source), _real_key(output)
+    if _in_folder(src, out):
+        return (f"--keep-folders needs an output folder that is not the input folder nor "
+                f"one above it ({output}): its subfolders would mix with the originals")
+    typed_src, typed_out = (os.path.normcase(_without_prefix(os.path.abspath(str(p))))
+                            for p in (source, output))
+    inside = _in_folder(out, src) or _in_folder(typed_out, typed_src)
+    link = None if inside else _link_into(source, src, out)
+    back = None if inside or link else _link_into(output, out, src)
+    if not (inside or link or back):
+        return None
+    through = (f", which the input holds through {link}" if link else
+               f", which leads back into the input through {back}" if back else "")
+    near = Path(os.path.abspath(str(source)))
+    example = f", for example {near.with_name(near.name + ' - converted')}" if near.name else ""
+    return (f"--keep-folders needs an output folder outside the input folder, not {output}"
+            f"{through}: choose one beside it{example}")
+
+
+def _link_into(source, src: str, out: str):
+    """The junction or symlink in the folder `source` through which a search
+    of it comes to the output folder, or to a file in it; else None. `src`
+    and `out`: their _real_key. The other way round, the one in the output
+    folder through which an output would land in the input."""
+    junction = 0xA0000003           # stat.IO_REPARSE_TAG_MOUNT_POINT, on Windows alone
+    seen, folders = {src}, [str(source)]
+
+    def is_link(e):
+        return e.is_symlink() or os.name == "nt" and (
+            e.stat(follow_symlinks=False).st_reparse_tag == junction)
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as it:
+                entries = list(it)
+        except OSError:
+            continue                # the search can't read it either
+        for e in entries:
+            try:
+                if is_link(e):
+                    real = _real_key(e.path)
+                    if _in_folder(out, real) or _in_folder(real, out):
+                        return e.path
+                    if real in seen:
+                        continue
+                    seen.add(real)
+                if e.is_dir():
+                    folders.append(e.path)
+            except OSError:
+                continue
+    return None
+
+
+def _real_key(path) -> str:
+    """A file's or folder's real place as one spelling: a junction, a subst
+    drive, a short name, the \\\\?\\ form or a share of this computer gives the
+    same. Compare with _in_folder. What is not there yet is taken by the
+    folder above it that is; a share elsewhere stays the share."""
+    p = os.path.realpath(str(path))
+    if os.name == "nt":
+        p = _without_prefix(p)
+        if p.startswith("\\\\"):
+            local = _local_side_of_share(p)
+            if local:
+                p = _without_prefix(os.path.realpath(local))
+    return os.path.normcase(p)
+
+
+def _in_folder(key: str, folder: str) -> bool:
+    """Is this _real_key the folder's, or one below it?"""
+    return key == folder or key.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def _without_prefix(p: str) -> str:
+    if p.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + p[8:]
+    return p[4:] if p.startswith("\\\\?\\") and p[5:6] == ":" else p
+
+
+def _shared_folder(name: str):
+    """The folder this computer shares under that name, or None (cannot tell
+    included). X$ is a drive; the others stand in the registry."""
+    if re.fullmatch(r"[A-Za-z]\$", name):
+        return name[0] + ":\\"
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SYSTEM\CurrentControlSet\Services\LanmanServer\Shares") as k:
+            for line in winreg.QueryValueEx(k, name)[0]:
+                if line[:5].lower() == "path=":
+                    return line[5:]
+    except (OSError, ImportError, TypeError):
+        pass
+    return None
+
+
+def _local_side_of_share(p: str):
+    """The local path of \\\\host\\share\\..., only when both lead to one folder
+    (volume and file id of the deepest part that is there): another computer
+    may share a drive under the same name. Else None."""
+    parts = [x for x in p[2:].split("\\") if x]
+    root = _shared_folder(parts[1]) if len(parts) > 1 else None
+    if not root:
+        return None
+    share, rest = "\\\\" + "\\".join(parts[:2]) + "\\", parts[2:]
+    for n in range(len(rest), -1, -1):
+        try:
+            there = os.stat(os.path.join(share, *rest[:n]))
+        except OSError:
+            continue
+        try:
+            here = os.stat(os.path.join(root, *rest[:n]))
+        except OSError:
+            return None
+        return (os.path.join(root, *rest) if there.st_ino and os.path.samestat(there, here)
+                else None)
+    return None
+
+
+def _kept_root(src: Path, args, single_file: bool = False) -> Path:
+    """The folder mode 2 writes src's output into: the output folder and,
+    with --keep-folders, src's own subfolder of the input below it."""
+    if single_file or not getattr(args, "keep_folders", False):
+        return args.output
+    return args.output / src.parent.relative_to(args.input)
 
 
 # Backport of Path.is_relative_to for Python < 3.9
@@ -3215,6 +3447,7 @@ class _HeldFile(os.PathLike):
     _GENERIC_READ, _DELETE, _SHARE_READ = 0x80000000, 0x00010000, 0x1
     _OPEN_EXISTING, _SEQUENTIAL = 3, 0x08000000
     _FILE_DISPOSITION_INFO = 4
+    _FILE_RENAME_INFO = 3
     # Round dev8 (N1 of the M2 check): FileDispositionInfoEx with
     # FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS:
     # the name goes when this handle closes, even while another program
@@ -3293,6 +3526,29 @@ class _HeldFile(os.PathLike):
         flag = ctypes.c_ubyte(1)
         if not self._k32.SetFileInformationByHandle(self._handle, self._FILE_DISPOSITION_INFO,
                                                     ctypes.byref(flag), 1):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def rename_to(self, target) -> None:
+        """Rename the file, on the same volume, through the handle held since
+        it was read: the file proven is the file that leaves. Never over a
+        file, and never as a copy to another volume (OSError: 183 or 80, 17)."""
+        target = os.path.abspath(str(target))
+        if self._handle is None:
+            os.link(self.path, target)      # refuses a name that is taken
+            os.unlink(self.path)
+            return
+        import ctypes
+        from ctypes import wintypes
+        name = _long_path(target).encode("utf-16-le", "surrogatepass")
+
+        class _RenameInfo(ctypes.Structure):
+            _fields_ = [("replace", wintypes.DWORD), ("root", wintypes.HANDLE),
+                        ("length", wintypes.DWORD), ("name", ctypes.c_byte * (len(name) + 2))]
+        info = _RenameInfo()                # replace 0, root None
+        info.length = len(name)
+        ctypes.memmove(info.name, name, len(name))
+        if not self._k32.SetFileInformationByHandle(self._handle, self._FILE_RENAME_INFO,
+                                                    ctypes.byref(info), ctypes.sizeof(info)):
             raise ctypes.WinError(ctypes.get_last_error())
 
     def close(self) -> None:
@@ -3603,8 +3859,7 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
 
     def _undo(why):
         g.logger.error(f"  MOVE FAILED, kept in staging | {write_path.name} -> "
-                       f"{final_path} | {why} — the output name changed while the file "
-                       f"was moved; nothing was overwritten")
+                       f"{final_path} | {why} — nothing was overwritten")
         if renamed:
             try:
                 os.rename(str(tmp), str(write_path))
@@ -3645,6 +3900,9 @@ def _promote_from_staging(g, write_path, final_path, changed=None) -> bool:
         why = changed(final_path) if changed is not None else None
         if why:
             return _undo(why)
+        # What was there may have been set aside just now (the checker's doing):
+        # the place is then an empty one, and nothing is replaced there.
+        existed = existed and _path_state(final_path) != PATH_ABSENT
         try:
             _rename_into_place(tmp, final_path, existed)
         except FileExistsError:
@@ -4179,6 +4437,7 @@ def _note_kept(g, source, cls, reason, output=None) -> None:
     "source kept". `cls` None: the source already has its entries (a
     finding said before, _record_unarchived): their action becomes "source
     kept" -- every gate names the photo it kept."""
+    _aside_note_stay(g, source, reason, cls)
     if cls is not None:
         _note_not_perfect(g, source, cls, reason, output=output, action="source kept")
         return
@@ -4836,8 +5095,8 @@ def _jxl_plain_boxes_walk(path, want, found):
 _MOMENT_RE = re.compile(r"(?!0000)\d{4}:\d\d:\d\d \d\d:\d\d:\d\d")
 # What an output says of itself (_jxl_says): its moment, the ids of its
 # jxlphoto-src, its jxlphoto-leftout marks and why they could not be read
-# (_read_leftout_marks' two answers).
-_JxlSays = collections.namedtuple("_JxlSays", "moment srcs marks why")
+# (_read_leftout_marks' two answers), and the ids of its jxlphoto-srcsum.
+_JxlSays = collections.namedtuple("_JxlSays", "moment srcs marks why sums", defaults=((),))
 
 
 def _moment_in(exif_ifd):
@@ -4936,7 +5195,9 @@ def _jxl_says(path):
             moment = None
     srcs = tuple(m.decode("ascii")
                  for m in re.findall(rb"jxlphoto-src:([0-9a-f]{16})", xmp or b""))
-    return _JxlSays(moment, srcs, _leftout_marks_in(xmp), why)
+    sums = tuple(m.decode("ascii")
+                 for m in re.findall(rb"jxlphoto-srcsum:([0-9a-f]{16})", xmp or b""))
+    return _JxlSays(moment, srcs, _leftout_marks_in(xmp), why, sums)
 
 
 def _record_names_path(ids, path) -> bool:
@@ -5056,6 +5317,30 @@ def _other_scene_why(read_mine, read_theirs):
             ("their pictures hold too little to compare", False))
 
 
+_NOT_PROVEN = "neither its bytes nor its picture are what that file was made from"
+
+
+def _same_picture(a, b, lossless) -> bool:
+    """Are these pixels, read alike, one picture? Equal; or, against a lossy
+    one, apart by no more than a thousandth of the picture's own contrast (30 dB
+    below it: more than a master at 0.05 to 0.2 loses). By its contrast, not by
+    a fixed floor: two blank or two dark frames are always near each other."""
+    import numpy as np
+    if a.shape != b.shape or not a.size:
+        return False
+    if np.array_equal(a, b):
+        return True
+    if lossless:
+        return False
+    apart = own = 0.0
+    mean = float(a.mean(dtype=np.float64))
+    for i in range(0, a.shape[0], 256):             # a few rows at a time: a scan is large
+        x, y = a[i:i + 256].astype(np.float64), b[i:i + 256].astype(np.float64)
+        apart += float(((x - y) ** 2).sum())
+        own += float(((x - mean) ** 2).sum())
+    return apart * 1000 <= own
+
+
 # One output that is there: `key` its source as the caller counts it (a TIFF
 # of three pages gives three cases of one key), `src`, `out`, `skip` whether
 # the run would call it up to date, `data` the caller's own.
@@ -5067,10 +5352,15 @@ _OutputCase = collections.namedtuple("_OutputCase", "key src out skip data")
 _OtherPhoto = collections.namedtuple("_OtherPhoto", "out why undated more", defaults=((),))
 _SCENE_THREADS = 4
 _CLOCK_WORDS = "the time of one of the two was changed since"
+# Why the output of a source may be the only copy of an older photo, though this
+# run deletes nothing (_aside_left): code -> words for the log.
+_LEFT_WORDS = {"left": "the original that lay here was set aside or deleted since, and the file "
+                       "that is there can be the only copy of its photo",
+               "unread": "whether an original that lay here was set aside or deleted cannot be read"}
 
 
 def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped=(),
-                       workers=1, deleting=False, names=None):
+                       workers=1, deleting=False, names=None, left=None, proof=None):
     """Which existing outputs hold ANOTHER photo than the source the run
     pairs them with (round 130). Returns ({key: _OtherPhoto}, how many sources
     have an up-to-date output that records another path).
@@ -5089,6 +5379,16 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
        _say_other_photos), and only an output whose record names this very
        source, or none, is asked (`names(case, says)`): the overwrite guard
        refuses the others.
+       The same in EVERY run where an original left this place (`left(case,
+       says)`, _aside_left: "left", "unread" or ""): set aside, or deleted for
+       good since, it freed its name, and a scanner counts from 0001 again.
+       There a skip is asked too, for a scan with an older date is no photo of
+       that output either, and one of another moment as well. And there no
+       likeness counts, for the loss is on one side: scans that show the same
+       film edge or white border are alike whatever they show (0.3 to 0.9 on
+       _scene_correlation). `proof(case)`: None where the file is PROVEN to be
+       what the output was made from, by its bytes or its picture, else why
+       not. What is not proven is refused.
     3. A skip that is certainly made from another file (`twin(case, says)` ->
        why or None). Never where the source is this toolkit's own product (its
        mark names a JXL): foto.jpg exported from the foto.jxl of foto.tif lies
@@ -5097,6 +5397,9 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
     whose record names another path (a renamed folder, or another photo) is
     only counted; `restamped`: outputs whose record this run has mended."""
     names = names or (lambda c, s: not s.srcs or _record_names_path(s.srcs, c.src))
+    left = left if left and proof else (lambda c, s: "")
+    ours = lambda c, s: names(c, s) or _record_names_kind(s.srcs, c.src)
+    proven = lambda c: (proof(c), True)
     other, todo, elsewhere, mine = {}, [], set(), {}
     for c in cases:
         if c.key in other:
@@ -5110,50 +5413,59 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
             if c.skip:
                 other[c.key] = _OtherPhoto(
                     c.out, f"{when}: another photo of the same name, or {_CLOCK_WORDS}", False)
+            elif (gone := left(c, s)) and ours(c, s):
+                todo.append((c, f"{when}; {_LEFT_WORDS[gone]}", False, False, proven))
             elif scene is not None:
-                todo.append((c, when, False))
+                todo.append((c, when, False, False, scene))
             continue
-        if (deleting and scene is not None and not c.skip
-                and (not mine[c.key] or s.moment is None) and names(c, s)):
+        why = twin(c, s) if c.skip and c.out not in restamped and twin is not None else None
+        if why:
+            other[c.key] = _OtherPhoto(c.out, why, False)
+            continue
+        undated = not mine[c.key] or s.moment is None
+        gone = left(c, s) if undated and not (c.skip and c.out in restamped) else ""
+        if undated and (deleting and scene and not c.skip or gone) and (
+                ours(c, s) if gone else names(c, s)):
             theirs = f"the photo in {Path(c.out).name}"
+            # A skip is never "replace"'s: this run would not write over it.
             todo.append((c, (
                 f"it was taken {_moment_words(mine[c.key][0])}, {theirs} names no capture time"
                 if mine[c.key] else
                 f"it names no capture time, {theirs} was taken {_moment_words(s.moment)}"
-                if s.moment is not None else "neither names a capture time"), True))
+                if s.moment is not None else "neither names a capture time")
+                + (f"; {_LEFT_WORDS[gone]}" if gone else ""),
+                not c.skip, not gone, proven if gone else scene))
             continue
         if not c.skip or c.out in restamped:
             continue
-        why = twin(c, s) if twin is not None else None
-        if why:
-            other[c.key] = _OtherPhoto(c.out, why, False)
-        elif s.srcs and not _record_names_path(s.srcs, c.src):
+        if s.srcs and not _record_names_path(s.srcs, c.src):
             elsewhere.add(c.key)
 
     todo = [t for t in todo if t[0].key not in other]
     if todo:
-        g.logger.info(f"{len(todo)} file(s) name another capture time than the output they "
-                      f"would replace{', or one of the two names none' if deleting else ''}: "
-                      f"comparing the pictures...")
+        g.logger.info(f"{len(todo)} file(s) name another capture time than the output they would "
+                      f"replace{', or one of the two names none' if any(t[2] or t[0].skip for t in todo) else ''}"
+                      f": comparing the pictures...")
         prog = g._batch_read_state("Same picture?", len(todo))
         with g.ThreadPoolExecutor(max(1, min(_SCENE_THREADS, workers, len(todo)))) as pool:
-            futures = {pool.submit(scene, t[0]): t for t in todo}
+            futures = {pool.submit(t[4], t[0]): t for t in todo}
             try:
                 for done, fut in enumerate(_as_completed(futures), 1):
-                    c, when, undated = futures[fut]
+                    c, when, undated, only_certain, _ask = futures[fut]
                     why, certain = fut.result()
+                    certain = certain or not only_certain
                     # Pages of one TIFF: two different times come first, no
                     # choice of the user's writes over that one.
                     had = other.get(c.key)
                     if why and certain and undated and had and had.undated:
                         first, *more = sorted((had.out, *had.more, c.out), key=str)
                         other[c.key] = had._replace(out=first, more=tuple(more))
-                    elif why and (certain or not undated) and (
+                    elif why and certain and (
                             had is None or had.undated and not undated):
                         other[c.key] = _OtherPhoto(
                             c.out, f"{when}, and {why}: another photo of the same name, or this "
-                                   f"one cropped, turned, corrected for the lens or scanned "
-                                   f"again since",
+                                   f"one {'edited, ' if _ask is proven else ''}cropped, turned, "
+                                   f"corrected for the lens or scanned again since",
                             undated)
                     g._batch_read_tick(prog, done)
             except BaseException:       # a Ctrl+C in the planning stops at once
@@ -5200,7 +5512,7 @@ def _say_other_photos(g, other, head, advice, clock_advice) -> dict:
                        "writes over it (where one of the two files names no capture time).")
     for key in sorted(other):
         _note_not_perfect(g, key, NP_SAFETY,
-                          f"refused: {other[key].out} is there, and {other[key].why}",
+                          f"refused: {other[key].out} is there, and {other[key].why}. {advice}",
                           action="not converted")
     return other
 
@@ -6742,6 +7054,7 @@ def _iter_jxls(g, paths, root=None):
     files = []
     excluded = 0
     error_named = 0
+    sieve = _AsideSieve()
     _scan = g._scan_state(root)
     for f in paths:
         g._scan_tick(_scan, len(files), f)
@@ -6756,6 +7069,8 @@ def _iter_jxls(g, paths, root=None):
             key = f.resolve()
         except OSError:
             continue
+        if sieve.passes_over(os.path.dirname(f), file=key):
+            continue
         if exclude is not None and _path_excluded_below_root(f, root, exclude):
             excluded += 1
             continue
@@ -6763,6 +7078,7 @@ def _iter_jxls(g, paths, root=None):
             seen.add(key)
             files.append(f)
     g._scan_done(_scan, len(files))
+    sieve.say(g)
     if excluded > 0:
         g.logger.info(f"Excluded {excluded} file(s) under: {', '.join(exclude)}")
     if error_named:
@@ -6818,6 +7134,2565 @@ def find_jxls_mode7(g, input_path):
             filtered.append(j)
     g._log_other_tool_skips(skipped_other)
     return sorted(filtered)
+
+
+# === Setting originals aside (3.0.0) ===
+#
+# An original whose JXL was proven is RENAMED, on the same volume, into
+#   <base>\jxl-photo set aside\<date hour-minute>\<its path below base>
+# with base the volume's root, or the user's own Windows folder for a photo in
+# there. Four words, for a program (jxl-photo's window), hidden from --help
+# (AGENTS.md says why). The first three delete no photo:
+#   --set-aside-look OUT    plans as --sync does and writes what may go, and
+#                           why the rest stays, into OUT (JSON);
+#   --set-aside LIST        only the photos of LIST, only while they are what
+#                           the look saw, and only after the delete gate as it
+#                           is: then the held rename. Never converts;
+#   --set-aside-back FOLDER renames them back, never over a file;
+#   --set-aside-delete FOLDER deletes them for good, see "Deleting for good".
+# The journal in the folder is written BEFORE the rename ("going", flushed),
+# so whatever stops a run, a photo is whole in one of its two places and the
+# journal names both. People will delete that folder by hand: whatever enters
+# it has been proven at that moment.
+ASIDE_FOLDER = "jxl-photo set aside"
+ASIDE_JOURNAL = "jxlphoto_set_aside.jsonl"
+ASIDE_LOCK = "jxlphoto_set_aside.lock"
+ASIDE_LIST_KIND = "jxl-photo set aside look"
+ASIDE_FORMAT = 1
+# What a dated folder holds: said by every "start" line of its journal, never
+# by the folder's name (somebody may rename it). "originals": proven against
+# their JXLs, all of a press. "older_jxls": what --new-export replaced, each
+# the ONLY file that gives an older JPEG back -- never to be deleted for good
+# by a program. One folder never holds both (_aside_only).
+ASIDE_ORIGINALS, ASIDE_OLDER = "originals", "older_jxls"
+ASIDE_OLDER_NAME = " older JXLs, keep"      # behind the date and time
+# A preset or an expert flag that holds one of them is refused.
+ASIDE_OPTIONS = ("--set-aside-look", "--set-aside", "--set-aside-back", "--set-aside-delete")
+# Explorer's own limit, in UTF-16 units: people must be able to open, move and
+# delete what lies in the folder.
+_ASIDE_PATH_MAX = 259
+
+# code -> words. The code is for the program that asks, the words for the log.
+ASIDE_WHY = {
+    "not_converted": "it has no JXL yet, or not for every page",
+    "changed_since": "it changed after its JXL was made: convert (sync) first",
+    "exported_again": "its JXL holds an earlier JPEG of this name, which a sync never replaces: "
+                      "give it another name, or move that JXL to another folder, then convert (sync)",
+    "above_limit": "its JXL is a smaller copy, not an archive of it",
+    "distance_unknown": "its JXL does not say how it was encoded",
+    "no_marks": "its JXL does not say which photo it came from",
+    "no_record": "its JXL has no integrity record: this master was made before v2.31.1 and can't be "
+                 "proven; made again, it can",
+    "other_place": "its JXL names a file of another folder or name",
+    "other_photo": "the JXL's name is another photo's",
+    "reduced_copy": "it holds less than its JXL",
+    "two_for_one": "two photos would share one JXL name, so the whole folder is refused",
+    "left_out": "its JXL leaves something out",
+    "not_lossless": "its JXL is no exact copy of the JPEG",
+    "made_from_master": "it is a copy made from a master",
+    "unreadable": "the photo is damaged or cannot be read",
+    "cannot_tell": "its JXL could not be read",
+    "jxl_damaged": "its JXL is damaged",
+    "cloud": "it is in a folder a cloud program keeps: taking it out would delete it there too",
+    "name_too_long": "its name would be too long in the other folder",
+    "name_not_openable": "a folder or file name in its path ends in a dot or a space",
+    "link": "it is a link to a file that lies elsewhere",
+    "second_name": "the same file has a second name (hard link) elsewhere",
+    "other_volume": "it lies on another volume than the folder for it",
+    "in_aside_folder": "it lies in a set-aside folder already",
+    # only at the press
+    "not_offered": "the look did not offer it",
+    "not_in_plan": "this folder's run does not take it",
+    "gone": "it is no longer there",
+    "changed_since_look": "it changed since the look",
+    "jxl_changed": "its JXL is gone or changed since the look",
+    "open_elsewhere": "it is open in another program",
+    "jxl_open_elsewhere": "its JXL is open in another program",
+    "not_proven": "its JXL did not prove itself",
+    "place_taken": "a file already lies at its place",
+    "rename_failed": "Windows refused the rename",
+    "stopped": "the run was stopped before it",
+    # only when they are to be deleted for good
+    "unknown_file": "no line of the journal names it",
+    "no_line": "its line in the journal is not whole",
+    "other_script": "the other script deletes this kind of photo",
+    "changed_in_folder": "it was changed since it was set aside",
+    "read_only": "it is write-protected",
+    "jxl_gone": "its JXL is not where it was",
+    "jxl_other": "the JXL at that place was not made from this photo",
+    "data_differs": "the data in its JXL was not found equal to the original's (a rating given to "
+                    "the JXL is enough), so the original stays",
+    "jxl_in_aside": "its JXL lies in a set-aside folder itself",
+    "delete_refused": "Windows refused to delete it",
+}
+
+
+def _long_path(path) -> str:
+    """`path` with Windows' long-path prefix (the length limit does not
+    count then); as it is elsewhere, or with the prefix already."""
+    s = str(path)
+    if os.name != "nt" or s.startswith("\\\\?\\"):
+        return s
+    s = os.path.abspath(s)
+    return "\\\\?\\UNC\\" + s[2:] if s.startswith("\\\\") else "\\\\?\\" + s
+
+
+def _plain_path(path):
+    """`path` absolute and without that prefix; None when it would then name
+    another file or none (a folder whose name ends in a dot, a volume id)."""
+    s = str(path)
+    if os.name == "nt" and s.startswith("\\\\?\\"):
+        s = "\\\\" + s[8:] if s[4:8].upper() == "UNC\\" else s[4:]
+        full = os.path.abspath(s)
+        return full if os.path.normcase(full).rstrip("\\") == os.path.normcase(s).rstrip("\\") \
+            else None
+    return os.path.abspath(s)
+
+
+def _under(path, folder) -> bool:
+    """Does the plain path `path` lie in `folder`, or is it `folder`?"""
+    a = os.path.normcase(str(path)).rstrip("\\/")
+    b = os.path.normcase(str(folder)).rstrip("\\/")
+    return a == b or a.startswith(b + os.sep)
+
+
+def _utf16_units(text) -> int:
+    return len(str(text).encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _is_aside_folder(folder) -> bool:
+    """Does `folder` hold the journal? "Cannot look" counts as yes: a photo in
+    there is not taken for a source of the library."""
+    return _path_state(_long_path(os.path.join(str(folder), ASIDE_JOURNAL))) != PATH_ABSENT
+
+
+class _AsideSieve:
+    """What every search for photos asks of each folder it met: does it lie in
+    a folder of originals set aside -- <ASIDE_FOLDER>\\<date>, or ASIDE_FOLDER
+    itself, with the journal in it? A folder beside it without a journal is
+    somebody's own and is searched, whatever its parent is called. By the path
+    as walked and as it really is (a junction with another name). Asked once
+    per folder, never per photo."""
+
+    def __init__(self):
+        self.count = 0
+        self._tops, self._folders = {}, {}
+
+    def _holds(self, folder) -> bool:
+        if ASIDE_FOLDER not in str(folder).lower():
+            return False
+        parts = Path(str(folder)).parts
+        for i, part in enumerate(parts):
+            if part.lower() != ASIDE_FOLDER:
+                continue
+            for end in (i + 1, i + 2)[:len(parts) - i]:
+                top = os.path.join(*parts[:end])
+                key = os.path.normcase(top)
+                if key not in self._tops:
+                    self._tops[key] = _is_aside_folder(top)
+                if self._tops[key]:
+                    return True
+        return False
+
+    def passes_over(self, folder, real=None, file=None) -> bool:
+        """`folder`, or its real path: `real`, or where `file`, the real path
+        of a file in it, lies; asked here when neither is given."""
+        key = str(folder)
+        hit = self._folders.get(key)
+        if hit is None:
+            hit = self._holds(folder)
+            if not hit:
+                if file is not None:
+                    real = os.path.dirname(str(file))
+                elif real is None:
+                    try:
+                        real = os.path.realpath(key)
+                    except (OSError, ValueError):
+                        real = key
+                hit = str(real) != key and self._holds(real)
+            self._folders[key] = hit
+        self.count += hit
+        return hit
+
+    def say(self, g) -> None:
+        if self.count:
+            g.logger.info(f"Passed over {self.count} file(s) in '{ASIDE_FOLDER}': originals set "
+                          f"aside by jxl-photo")
+            aside = _script_get(g, "_ASIDE")
+            if aside:
+                aside["passed_over"] = aside.get("passed_over", 0) + self.count
+
+
+_NO_RUN_WRITES_THERE = "originals set aside by jxl-photo lie there, and no run writes there"
+
+
+def _aside_input_problem(source, deletes, replaces=False, output=None):
+    """Why a run may not take the file `source`, named by hand, or None. A
+    search passes over the originals set aside; a file somebody names is taken
+    -- but not by a run that deletes it, or puts another file in its place:
+    only the journal knows where it lay, and it could never go back. Nor does
+    any run write into such a folder (`output`; `_refuse_into_aside` asks of
+    every planned output): the way back and --set-aside-delete are the only ways
+    out of it."""
+    if output and _AsideSieve().passes_over(os.path.abspath(str(output))):
+        return f"{output}: {_NO_RUN_WRITES_THERE}. Choose another output folder"
+    if not (deletes or replaces) or not os.path.isfile(str(source)) or not (
+            _AsideSieve().passes_over(os.path.dirname(os.path.abspath(str(source))))):
+        return None
+    return (f"{source} is an original set aside by jxl-photo: a run that deletes its sources, or "
+            f"replaces them, never takes one. Copy it to another folder first")
+
+
+# --- cloud folders -------------------------------------------------------------
+
+# As the programs name their folders; Google's two in English, Portuguese
+# (Brazil, Portugal), German, Spanish, French, Italian and Japanese.
+_CLOUD_NAMES = frozenset({
+    "onedrive", "dropbox", "google drive", "googledrive", "iclouddrive", "icloud drive",
+    "my drive", "meu drive", "o meu disco", "meine ablage", "mi unidad", "mon drive",
+    "il mio drive", "マイドライブ",
+    "shared drives", "drives compartilhados", "discos partilhados", "geteilte ablagen",
+    "unidades compartidas", "drive partagés", "drives partagés", "drive condivisi", "共有ドライブ"})
+
+
+def _cloud_folders() -> list:
+    """The folders a cloud program of this user keeps, as Windows and Dropbox
+    name them (the window's work.py has the same list)."""
+    out = [os.environ.get(k) for k in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")]
+    for base in ("APPDATA", "LOCALAPPDATA"):
+        if not os.environ.get(base):
+            continue
+        try:
+            d = json.loads((Path(os.environ[base]) / "Dropbox" / "info.json").read_text("utf-8"))
+            out += [v.get("path") for v in d.values() if isinstance(v, dict)]
+        except (OSError, ValueError, AttributeError):
+            pass
+    try:
+        import winreg
+        top = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, top) as k:
+            for i in range(winreg.QueryInfoKey(k)[0]):
+                try:
+                    with winreg.OpenKey(k, winreg.EnumKey(k, i) + r"\UserSyncRoots") as u:
+                        out += [winreg.EnumValue(u, n)[1] for n in range(winreg.QueryInfoKey(u)[1])]
+                except OSError:
+                    pass
+    except (ImportError, OSError):
+        pass
+    return [p for p in out if isinstance(p, str) and os.path.isabs(p)]
+
+
+def _in_cloud(folder, roots=None) -> bool:
+    """Does a cloud program keep `folder`? By its list, by the folder's own
+    name (a share, another user's), by the volume's name (Google Drive is a
+    drive of its own) and by Windows' mark of a file that waits in the cloud."""
+    roots = _cloud_folders() if roots is None else roots
+    seen = {str(folder)}
+    try:
+        real = _real_key(folder)
+        if any(_in_folder(real, _real_key(r)) for r in roots):
+            return True
+        seen.add(real)
+    except (OSError, ValueError):
+        pass
+    for p in seen:
+        if any(_under(p, r) for r in roots):
+            return True
+        for part in Path(p).parts[1:]:
+            low = unicodedata.normalize("NFC", part).lower()
+            if low in _CLOUD_NAMES or low.startswith(("onedrive - ", "dropbox (")):
+                return True
+        if os.name == "nt":
+            try:
+                import ctypes
+                k = ctypes.WinDLL("kernel32", use_last_error=True)
+                name = ctypes.create_unicode_buffer(261)
+                k.GetVolumeInformationW(os.path.splitdrive(p)[0] + "\\", name, 261, None, None,
+                                        None, None, 0)
+                at = k.GetFileAttributesW(_long_path(p)) & 0xFFFFFFFF
+            except (AttributeError, OSError):
+                continue
+            # RECALL_ON_DATA_ACCESS, RECALL_ON_OPEN
+            if "google drive" in name.value.lower() or (at != 0xFFFFFFFF and at & 0x440000):
+                return True
+    return False
+
+
+# --- the place -----------------------------------------------------------------
+
+def _aside_base(folder) -> str:
+    """The folder that gets ASIDE_FOLDER for the photos below `folder` (a
+    plain path): the user's own Windows folder for what lies in there, else
+    the top of the volume `folder` is on -- of the volume the FILES are on: one
+    mounted as a folder ends at that folder. Raises OSError."""
+    dev = os.stat(folder).st_dev
+    try:
+        home = _plain_path(Path.home())
+        if home and _under(folder, home) and os.stat(home).st_dev == dev:
+            return home
+    except (OSError, RuntimeError):
+        pass
+    top = folder
+    while True:
+        up = os.path.dirname(top)
+        try:
+            if up == top or os.stat(up).st_dev != dev:
+                return top
+        except OSError:
+            return top
+        top = up
+
+
+def _aside_place_problem(folder, args):
+    """(why, words) when the originals of a run with these arguments may not go
+    into `folder` (<base>\\ASIDE_FOLDER\\<name>), or None. Asked at the look and
+    again at the press, whose list is only a file."""
+    source = _plain_path(args.input)
+    plain = _plain_path(folder)
+    if source is None or plain is None or os.path.normcase(plain) != os.path.normcase(
+            str(folder).rstrip("\\/")):
+        return "place", f"not a plain folder path: {folder}"
+    top = args.input if Path(args.input).is_dir() else Path(args.input).parent
+    try:
+        base = _aside_base(_plain_path(top))
+    except OSError as e:
+        return "place", f"the input folder cannot be looked at ({e})"
+    where = os.path.dirname(plain)
+    parent = os.path.dirname(where)
+    try:
+        other = os.stat(parent).st_dev != os.stat(source).st_dev
+    except OSError as e:
+        return "place", f"the folder {parent} cannot be looked at ({e})"
+    if other:
+        return "other_volume", (f"{folder} is on another volume than the photos: they would be "
+                                f"copied, not renamed")
+    if _in_cloud(source) or _in_cloud(parent):
+        return "cloud", (f"{source} is in a folder a cloud program keeps (OneDrive, Dropbox, "
+                         f"Google Drive): taking photos out of it would delete them in the "
+                         f"cloud and on every other device")
+    if (os.path.normcase(parent) != os.path.normcase(base)
+            or os.path.basename(where).lower() != ASIDE_FOLDER
+            or not os.path.basename(plain)):
+        return "place", (f"originals of {source} go into a folder of "
+                         f"{os.path.join(base, ASIDE_FOLDER)}, not into {folder}")
+    if _AsideSieve().passes_over(top):
+        return "in_aside_folder", f"{source} is itself a folder of originals set aside"
+    for d in (top, getattr(args, "output", None)):
+        if d and _in_folder(_real_key(where), _real_key(d)):
+            return "inside_run", (f"{where} would lie inside {d}, a folder of this very run: "
+                                  f"choose the folders below it instead")
+    return None
+
+
+def _aside_outer_why(src, folder, cloud, devs):
+    """(why, place below the base) of one photo by its place and kind alone;
+    why "" = nothing against it. No photo is opened. `cloud` and `devs`
+    remember the answer per folder."""
+    base = os.path.dirname(os.path.dirname(folder))
+    plain = _plain_path(src)
+    if plain is None or any(p[-1:] in (" ", ".") for p in Path(plain).parts[1:]):
+        return "name_not_openable", None
+    if not _under(plain, base):
+        return "other_volume", None
+    rel = os.path.relpath(plain, base)
+    parent = os.path.dirname(plain)
+    if parent not in cloud:
+        cloud[parent] = _in_cloud(parent, devs.setdefault("cloud", _cloud_folders()))
+    if cloud[parent]:
+        return "cloud", rel
+    try:
+        st = os.lstat(_long_path(plain))
+        if "base" not in devs:
+            devs["base"] = os.stat(base).st_dev
+    except FileNotFoundError:
+        return "gone", rel
+    except OSError:
+        return "unreadable", rel
+    # A link: what Windows calls a name surrogate, never a mere mark of a
+    # file (deduplication, compression).
+    if S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) & 0x20000000:
+        return "link", rel
+    if getattr(st, "st_file_attributes", 0) & 0x440000:
+        return "cloud", rel
+    if st.st_nlink > 1:
+        return "second_name", rel
+    if st.st_dev != devs["base"]:
+        return "other_volume", rel
+    if _utf16_units(os.path.join(folder, rel)) > _ASIDE_PATH_MAX:
+        return "name_too_long", rel
+    return "", rel
+
+
+# --- the command line ----------------------------------------------------------
+
+def _aside_command(argv):
+    """("set-aside" | "set-aside-back" | "set-aside-delete", path or None,
+    options) when this command line is one of the three, else None. The whole
+    shape of the first two is the word and one path: what the run does stands
+    in the list, so that no word typed beside it can change it. The third:
+    _aside_delete_words."""
+    words = {"--set-aside", "--set-aside-back", "--set-aside-delete"}
+    hit = next((a for a in argv if a.split("=", 1)[0] in words), None)
+    if hit is None:
+        return None
+    word = hit.split("=", 1)[0]
+    rest = list(argv)
+    at = rest.index(hit)
+    if "=" in hit:
+        value, rest = hit.split("=", 1)[1], rest[:at] + rest[at + 1:]
+    else:
+        value, rest = (rest[at + 1] if at + 1 < len(rest) else None), rest[:at] + rest[at + 2:]
+    return word[2:], value, rest
+
+
+# What may not stand beside a look, by the parser's names: it deletes,
+# overwrites, moves or converts something, or writes into a file.
+_ASIDE_REFUSED = ("delete_source", "delete_skipped", "delete_confirm_off", "overwrite",
+                  "no_overwrite_guard", "move_originals", "restamp_moved", "clear_icc_cache",
+                  "clean_staging", "serve", "repair_jbrd", "auto_repair_jbrd", "decode",
+                  "from_jxl", "force_convert", "format", "bit_depth", "icc_profile", "to_srgb",
+                  "resize_long", "resize_short", "resize_percent", "strip")
+# Of these, what a saved job may say all the same, and the wizard leaves out of
+# its look (_aside_job_command): without it the look is the stricter one. The
+# overwrite guard counts as on, a JXL that lacks metadata keeps its photo, no
+# archive is repaired and no staging folder cleaned. `--provenance adopt` too:
+# a JXL without a record of its photo is no proof. The press gets the look's own
+# command line, so it is judged the same way. Typed by hand they are refused.
+_ASIDE_LEFT_OUT = ("no_overwrite_guard", "strip", "clean_staging", "auto_repair_jbrd")
+# Said by a preset for its conversions: they change nothing here.
+_ASIDE_IDLE = {"restamp_then_sync": False, "on_imperfect": None, "on_left_out": None,
+               "on_content_out": None, "on_failed": None, "staging": None,
+               "summary_json": False, "new_export": None}
+
+
+def _aside_line_problem(args):
+    """The option that may not stand beside a look, or None."""
+    for dest in _ASIDE_REFUSED:
+        if getattr(args, dest, None) not in (None, False):
+            return "--" + dest.replace("_", "-")
+    if (getattr(args, "sharpen", None) or "none") != "none":
+        return "--sharpen"
+    if getattr(args, "provenance", None) == "adopt":
+        return "--provenance adopt"
+    return None
+
+
+def _aside_job_command(parser, argv) -> tuple:
+    """(the arguments of a saved job's run, as a look may have them; the words
+    left out; why no look can be made with the rest, or None). The wizard asks,
+    for --run-preset NAME --set-aside-look."""
+    away = {s for a in parser._actions if a.dest in _ASIDE_LEFT_OUT for s in a.option_strings}
+    kept, left, words = [], [], [str(a) for a in argv]
+    while words:
+        t = words.pop(0)
+        if t in away:
+            left.append(t)
+        elif t == "--provenance=adopt" or t == "--provenance" and words[:1] == ["adopt"]:
+            left.append("--provenance adopt")
+            words = words if "=" in t else words[1:]
+        else:
+            kept.append(t)
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            bad = _aside_line_problem(parser.parse_args(kept))
+    except SystemExit:
+        said = [x for x in err.getvalue().splitlines() if x.strip()]
+        return kept, left, said[-1].split("error: ", 1)[-1] if said else "its command line is refused"
+    return kept, left, bad and (f"this job runs with {bad}: its JXLs are not what proves an "
+                                f"original, or it would write them anew")
+
+
+def _aside_argv(parser, args) -> list:
+    """The command line that says what `args` says, without the words of the
+    look: the list carries it, and the press plans with it again."""
+    # The two folders first: argparse of Python 3.12 and older loses the second
+    # one behind an option.
+    out, seen = [], set()
+    for a in sorted(parser._actions, key=lambda a: bool(a.option_strings)):
+        value = getattr(args, a.dest, None)
+        if a.dest in ("set_aside_look", "dry_run", "help", "version") or a.dest in _ASIDE_IDLE:
+            continue
+        if not a.option_strings:
+            if value is not None:
+                out.append(str(value))
+        elif a.nargs == 0:                  # a flag; two may share one name (--ram, --no-ram)
+            if a.const is not None and value == a.const and a.default != a.const:
+                out.append(a.option_strings[0])
+        elif value is not None and value != a.default and a.dest not in seen:
+            out.append(f"{a.option_strings[0]}={value}")
+            seen.add(a.dest)
+    return out
+
+
+def _aside_begin(g, parser, args) -> None:
+    """Right after the command line is read: turn this run into a look or a
+    press (g._ASIDE), or into neither. It plans as a dry run of --sync."""
+    armed = g._ASIDE.pop("armed", False)
+    if not armed:
+        g._ASIDE.clear()
+    out = getattr(args, "set_aside_look", None)
+    if out is None and not g._ASIDE:
+        return
+    bad = _aside_line_problem(args)
+    if bad:
+        parser.error(f"{bad} cannot stand beside --set-aside-look or in its list: setting "
+                     f"originals aside converts, overwrites and deletes nothing")
+    if out is not None:
+        if g._ASIDE:
+            parser.error("a list cannot hold a look")
+        if args.input is None:
+            parser.error("--set-aside-look needs an input folder")
+        out = os.path.abspath(str(out))
+        why = _aside_out_problem(out)
+        if why:
+            parser.error(f"--set-aside-look: {why}")
+        g._ASIDE.update(look=out, argv=_aside_argv(parser, args))
+    for dest, value in _ASIDE_IDLE.items():
+        if hasattr(args, dest):
+            setattr(args, dest, value)
+    args.sync, args.dry_run = True, True
+
+
+def _aside_settings(g) -> None:
+    """After the per-run reset: the script's own settings that delete, overwrite
+    or judge a JXL more mildly say nothing here."""
+    if not g._ASIDE:
+        return
+    for name, value in (("DELETE_SOURCE", False), ("DELETE_SKIPPED", False),
+                        ("OVERWRITE", "smart"), ("ON_IMPERFECT", "list"),
+                        ("OVERWRITE_GUARD", True)):
+        if name in g._g:
+            setattr(g, name, value)
+    if g._g.get("PROVENANCE_CHECK") == "adopt":
+        g.PROVENANCE_CHECK = "path"
+
+
+def _aside_out_problem(out, kind=ASIDE_LIST_KIND):
+    """Why the look may not write its answer to `out`, or None. An answer of
+    an earlier look goes at once: a look that fails must not leave it to be
+    read as its own. Any other file there stays."""
+    if not out.lower().endswith(".json"):
+        return f"its file must end in .json: {out}"
+    state = _path_state(out)
+    if state == PATH_ABSENT:
+        return None if os.path.isdir(os.path.dirname(out)) else f"no such folder: {out}"
+    try:
+        with open(out, encoding="utf-8") as f:
+            ours = json.load(f).get("kind") == kind
+    except (OSError, ValueError, AttributeError, RecursionError):
+        ours = False
+    if not ours:
+        return f"a file that is no earlier look is there: {out}"
+    try:
+        os.unlink(out)
+    except OSError as e:
+        return f"the earlier look cannot be replaced ({e})"
+    return None
+
+
+def _aside_write_list(out, runs) -> None:
+    """The look's answer. Raises OSError."""
+    _aside_write_json(out, {
+        "kind": ASIDE_LIST_KIND, "format": ASIDE_FORMAT, "version": TOOLKIT_VERSION,
+        "made": datetime.now().isoformat(timespec="seconds"), "runs": runs})
+
+
+def _aside_write_json(out, data) -> None:
+    """Whole or not at all. Raises OSError."""
+    tmp = f"{out}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+        os.rename(tmp, out)
+    except BaseException:
+        _unlink_own_temp(tmp)
+        raise
+
+
+def _aside_read_list(path) -> list:
+    """The runs of a list, every field of them checked, without the ones the
+    look refused as a whole. Raises ValueError with the words, OSError."""
+    with open(path, encoding="utf-8-sig") as f:
+        try:
+            d = json.load(f)
+        except (ValueError, RecursionError) as e:
+            raise ValueError(f"it is not JSON ({e})") from None
+    if not isinstance(d, dict) or d.get("kind") != ASIDE_LIST_KIND:
+        raise ValueError("it was not written by --set-aside-look")
+    if type(d.get("format")) is not int or d["format"] != ASIDE_FORMAT:
+        raise ValueError("another version of jxl-photo wrote it")
+    runs = d.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise ValueError("it holds no run")
+
+    def whole(v):
+        return type(v) is int and v >= 0
+    runs = [r for r in runs if not (isinstance(r, dict) and r.get("refused"))]
+    if not runs:
+        raise ValueError("the look refused every folder of it")
+    for r in runs:
+        ok = (isinstance(r, dict) and isinstance(r.get("script"), str)
+              and isinstance(r.get("args"), list) and r["args"]
+              and all(isinstance(a, str) for a in r["args"])
+              and isinstance(r.get("photos"), list))
+        ok = ok and isinstance(r.get("folder"), str) and r["folder"]
+        for p in r["photos"] if ok else ():
+            ok = ok and (isinstance(p, dict) and isinstance(p.get("source"), str)
+                         and os.path.isabs(p["source"]) and isinstance(p.get("why"), str)
+                         and whole(p.get("size")) and whole(p.get("mtime_ns"))
+                         and isinstance(p.get("outputs"), list)
+                         and all(isinstance(o, dict) and isinstance(o.get("path"), str)
+                                 and whole(o.get("size")) and whole(o.get("mtime_ns"))
+                                 for o in p["outputs"]))
+        if not ok:
+            raise ValueError("a run or a photo in it is not whole")
+    return runs
+
+
+# --- the journal ---------------------------------------------------------------
+
+class _AsideStays(OSError):
+    """One photo stays: its code (ASIDE_WHY) and the words."""
+
+    def __init__(self, why, words=""):
+        super().__init__(words or ASIDE_WHY.get(why, why))
+        self.why = why
+        self.words = words or ASIDE_WHY.get(why, why)
+
+    def __str__(self):
+        return self.words
+
+
+class _AsideJournal:
+    """The folder's journal, one JSON object per line. A line that cannot be
+    written and flushed raises OSError: then no photo moves, that one or any
+    later one (`dead`)."""
+
+    def __init__(self, folder):
+        self.dead = False
+        self._lock = threading.Lock()
+        self.path = os.path.join(str(folder), ASIDE_JOURNAL)
+        self._f = open(_long_path(self.path), "ab")
+        try:
+            # A line cut short by a kill: the next one starts on its own.
+            if self._f.tell():
+                with open(_long_path(self.path), "rb") as f:
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":
+                        self._f.write(b"\n")
+        except BaseException:
+            self._f.close()
+            raise
+
+    def write(self, at, **fields) -> None:
+        line = json.dumps({"at": at, **fields}, ensure_ascii=False)
+        with self._lock:
+            if self.dead:
+                raise OSError("an earlier line of the journal could not be written")
+            try:
+                self._f.write(line.encode("utf-8", "surrogatepass") + b"\n")
+                self._f.flush()
+                os.fsync(self._f.fileno())
+            except OSError:
+                self.dead = True
+                raise
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            self._f.close()
+
+
+def _aside_journal_lines(folder) -> list:
+    """The journal's lines as objects; one that cannot be read (cut short by a
+    kill, damaged) is left out. Raises OSError."""
+    return _aside_journal_read(os.path.join(str(folder), ASIDE_JOURNAL))[0]
+
+
+def _aside_journal_read(path) -> tuple:
+    """(the lines of the journal `path` that can be read, how many cannot).
+    Raises OSError."""
+    out, bad = [], 0
+    with open(_long_path(path), "rb") as f:
+        for raw in f:
+            try:
+                e = json.loads(raw.removeprefix(b"\xef\xbb\xbf").decode("utf-8", "surrogatepass"))
+            except (ValueError, RecursionError):
+                bad += bool(raw.strip())
+                continue
+            if isinstance(e, dict) and isinstance(e.get("at"), str):
+                out.append(e)
+            else:
+                bad += 1
+    return out, bad
+
+
+def _aside_only(folder, holds) -> None:
+    """Raises OSError when the journal that lies in `folder` already is one of
+    the other kind, or does not say of which. The caller holds the lock."""
+    if _path_state(_long_path(os.path.join(str(folder), ASIDE_JOURNAL))) == PATH_ABSENT:
+        return
+    lines = _aside_journal_lines(folder)
+    kinds = {e.get("holds") for e in lines if e["at"] == "start"} or ({None} if lines else set())
+    if kinds - {holds}:
+        words = {ASIDE_ORIGINALS: "originals set aside", ASIDE_OLDER: "older JXLs to keep"}
+        raise OSError(f"{folder} is a folder of " + " and ".join(sorted(
+            words.get(k, "another kind") if isinstance(k, str) else "another kind"
+            for k in kinds - {holds})) + ", and the two are never mixed")
+
+
+def _aside_plain_rel(rel) -> bool:
+    """Is it a plain path below a folder, as this code writes them?"""
+    return (isinstance(rel, str) and bool(rel) and not os.path.isabs(rel)
+            and not os.path.splitdrive(rel)[0] and rel == os.path.normpath(rel)
+            and not rel.startswith("..") and ":" not in rel and min(rel) >= " ")
+
+
+def _aside_ledger(folder) -> tuple:
+    """What the journal of `folder` says: ({key: its lines that say the file of
+    this path LEFT the library, in order}, the keys that it says did not come
+    back). Key: normcase(path below the base). A help, never the truth: which
+    file lies in the folder is asked of the folder (_aside_lying), and a "kept"
+    of a later press takes no line back of a photo that went (B1 of the check
+    of 3.0.0-dev3). Raises OSError."""
+    left, out, erased = {}, {}, {}
+    for e in _aside_journal_lines(folder):
+        rel, at = e.get("source"), e["at"]
+        if not _aside_plain_rel(rel):
+            continue
+        key = os.path.normcase(rel)
+        if at in ("going", "done", "replaced"):
+            left.setdefault(key, []).append(e)
+            if at != "going" or key not in out:
+                out[key] = at != "going"        # True: it did leave
+        elif at == "deleting":              # written before the delete: gone, or it lies there
+            erased[key] = out.pop(key, None)
+        elif at == "delete_kept":
+            if erased.get(key) is not None:
+                out[key] = erased.pop(key)
+        elif at in ("back", "deleted") or at == "kept" and out.get(key) is False:
+            out.pop(key, None)
+    return left, set(out)
+
+
+# --- where an original lay that left ------------------------------------------------
+
+# The folder where a program that starts the scripts keeps a copy of each
+# journal, receipt-*.jsonl (jxl-photo's window, gui/paths.py): people delete the
+# dated folder by hand, and its journal goes with it.
+ASIDE_RECEIPTS_ENV = "JXLPHOTO_ASIDE_RECEIPTS"
+_ASIDE_DATED = re.compile(r"\d{4}-\d\d-\d\d \d\d-\d\d")
+# foto.tif and foto.tiff are one name for the JXL made from them.
+_ASIDE_SAME_KIND = {".tiff": ".tif", ".jpeg": ".jpg", ".jpe": ".jpg", ".jfif": ".jpg"}
+
+
+def _aside_kind_key(path) -> str:
+    stem, end = os.path.splitext(os.path.normcase(str(path)))
+    return stem + _ASIDE_SAME_KIND.get(end, end)
+
+
+def _record_names_kind(ids, path) -> bool:
+    """_record_names_path, whichever way the ending of `path` is written."""
+    end = Path(path).suffix.lower()
+    kind = _ASIDE_SAME_KIND.get(end, end)
+    return any(_record_names_path(ids, Path(path).with_suffix(e))
+               for e in (kind, *(k for k, v in _ASIDE_SAME_KIND.items() if v == kind)) if e)
+
+
+def _aside_went(path) -> tuple:
+    """({path below the base: {(size, date, the jxlphoto-srcsum of a JXL made
+    from it, the sizes and dates of its JXLs that day)}}, why the journal `path` does not tell everything, or "", its last
+    "start" line) of what left by its lines, set aside or deleted since, and was
+    not put back. Raises OSError."""
+    lines, bad = _aside_journal_read(path)
+    went, sure = {}, set()
+    for e in lines:
+        rel, at = e.get("source"), e["at"]
+        if at not in ("going", "done", "deleting", "deleted", "delete_kept", "back", "kept"):
+            continue
+        if not _aside_plain_rel(rel):
+            bad += at not in ("back", "kept")
+            continue
+        key = os.path.normcase(rel)
+        if at == "back" or at == "kept" and key not in sure and e.get("why") != "gone":
+            went.pop(key, None)
+            sure.discard(key)
+        elif at != "kept":
+            if at != "going":                   # "going" alone: stopped in that moment
+                sure.add(key)
+            was = went.setdefault(key, set())
+            if e.get("size") is not None:       # ("done" and "deleted" hold only the name)
+                try:
+                    of = hashlib.sha256(bytes.fromhex(e["sha256"])).hexdigest()[:16]
+                except (KeyError, TypeError, ValueError):
+                    of = None
+                outs = e.get("outputs")
+                was.add((e.get("size"), e.get("mtime_ns"), of, frozenset(
+                    (str(o.get("size")), str(o.get("mtime_ns")))
+                    for o in (outs if isinstance(outs, list) else ()) if isinstance(o, dict))))
+    starts = [e for e in lines if e["at"] == "start"]
+    why = (f"{bad} line(s) of it cannot be read" if bad else
+           "it has no first line" if not starts else
+           "a later version of jxl-photo wrote it"
+           if any(e.get("format") != ASIDE_FORMAT for e in starts) else "")
+    return went, why, starts[-1] if starts else {}
+
+
+def _aside_receipts() -> list:
+    """[(what left, why it does not tell everything, its "start" line, path)] of
+    the copies in ASIDE_RECEIPTS_ENV."""
+    top, out = os.environ.get(ASIDE_RECEIPTS_ENV), []
+    if not top:
+        return out
+    try:
+        with os.scandir(_long_path(top)) as it:
+            files = sorted(os.path.join(top, e.name) for e in it
+                           if re.fullmatch(r"receipt-.*\.jsonl", e.name, re.I))
+    except (FileNotFoundError, NotADirectoryError):
+        return out
+    except OSError as x:
+        return [({}, str(x), {}, top)]
+    for f in files:
+        try:
+            out.append((*_aside_went(f), f))
+        except FileNotFoundError:
+            continue
+        except OSError as x:
+            out.append(({}, str(x), {}, f))
+    return out
+
+
+def _aside_receipt_of(start, top, st) -> bool:
+    """Is `top` (its os.stat, or None) the base of the journal with this "start"
+    line? By the disk and the folder's number, or by its path there: the letter
+    may be another one."""
+    was = start.get("base")
+    if not isinstance(was, str) or not was:
+        return True                             # nobody knows whose it is
+    if os.path.normcase(was).rstrip("\\/") == os.path.normcase(top).rstrip("\\/"):
+        return True
+    if st is None:
+        return False
+    vol, ident = start.get("volume"), start.get("base_id")
+    if type(vol) is int and vol and st.st_dev and (vol ^ st.st_dev) & 0xFFFFFFFF:
+        return False
+    return type(ident) is int and ident != 0 and ident == st.st_ino or (
+        os.path.normcase(os.path.splitdrive(was)[1].strip("\\/"))
+        == os.path.normcase(os.path.splitdrive(top)[1].strip("\\/")))
+
+
+def _aside_went_below(top, receipts) -> tuple:
+    """({path below `top`: what left, as _aside_went}, [(path, why)] of what
+    cannot be read) by the journals in `top`\\ASIDE_FOLDER and by the copies of those
+    that are not there any more."""
+    went, unread, there = {}, [], set()
+    where = os.path.join(top, ASIDE_FOLDER)
+
+    def add(more):
+        for key, was in more.items():
+            went.setdefault(key, set()).update(was)
+    nameless = []
+    try:
+        with os.scandir(_long_path(where)) as it:
+            names = [e.name for e in it if e.is_dir() or e.name.lower() == ASIDE_JOURNAL]
+    except (FileNotFoundError, NotADirectoryError):
+        names = []
+    except OSError as x:
+        names = []
+        unread.append((where, str(x)))
+    for name in names:
+        folder = os.path.join(where, name) if name.lower() != ASIDE_JOURNAL else where
+        journal = os.path.join(folder, ASIDE_JOURNAL)
+        try:
+            more, why, _start = _aside_went(journal)
+        except (FileNotFoundError, NotADirectoryError):
+            nameless.append((name, folder))
+            continue
+        except OSError as x:
+            more, why = {}, str(x)
+        add(more)
+        there.add(name.lower())
+        if why:
+            unread.append((journal, why))
+    told, st = set(), None
+    if receipts:
+        with contextlib.suppress(OSError):
+            st = os.stat(_long_path(top))
+    for more, why, start, path in receipts:
+        name = start.get("folder")
+        name = name.lower() if isinstance(name, str) else None
+        if name in there or not _aside_receipt_of(start, top, st):
+            continue
+        told.add(name)
+        add(more)
+        if why:
+            unread.append((path, why))
+    for name, folder in nameless:
+        # Without its journal a folder is somebody's own, or an empty one is like
+        # one that was deleted; but one of our names that holds something was ours.
+        if name.lower() in told or not _ASIDE_DATED.match(name):
+            continue
+        files, shut = _aside_lying(folder)
+        if files or shut:
+            unread.append((folder, f"it holds no {ASIDE_JOURNAL}"))
+    return went, unread
+
+
+def _aside_left(g, paths):
+    """Which of these files stand where an original lay that was set aside, or
+    deleted for good, and did not come back? The output of that name can be the
+    only copy of it. Returns the question `ask(path, skip, says)`: "left", ""
+    or "unread": nobody can say it, for a journal below that folder cannot be
+    read ("could not read" is not "nothing left"); that is said in the log.
+    Where the run would only skip (`skip`) it saves the reading of pictures: the
+    very file that left (its size and date, moved back by hand), or an output
+    whose record (`says`) names other bytes than those that left, so that it was
+    made since, is "". An output that would be written over is always "left".
+
+    The journals lie at the top of the volume, or of the user's folder, or of a
+    `subst` letter or share the photos were reached by that day: every folder
+    above a photo is asked, by the path as it is and as it really is. A library
+    without such a folder costs one question a folder."""
+    if not paths or "erase" in (_script_get(g, "_ASIDE") or {}):
+        return lambda *_: ""            # planned from the journal itself, and proven anew
+    of, lost = _aside_places(paths)
+
+    def answer(path, skip, says):
+        was, unread = of(path)
+        if was is None:
+            return "unread" if unread else ""
+        if skip:
+            if _aside_came_home(path, was):
+                return ""
+            made = {w[2] for w in was}
+            if says.sums and made and None not in made and not made & set(says.sums):
+                return ""
+        return "left"
+    for path, why in lost:
+        g.logger.warning(f"Which originals were set aside cannot be told whole: {path} ({why}). "
+                         f"So every file there that names no capture time is compared with what its "
+                         f"JXL was made from, in every run: that takes time")
+    return answer
+
+
+def _aside_came_home(path, was) -> bool:
+    """Has the file `path` the size and the date of one that left (`was`)?"""
+    try:
+        st = os.stat(_long_path(path))
+    except OSError:
+        return False
+    return (st.st_size, st.st_mtime_ns) in {w[:2] for w in was}
+
+
+def _aside_not_by_date(pairs) -> set:
+    """For a look by names and dates alone: the sources of these (source, its
+    JXL) that stand where an original left, are not that one, and have still the
+    JXL of that day. Its date says nothing of them."""
+    of, out = _aside_places([s for s, _j in pairs])[0], set()
+    for source, jxl in pairs:
+        was = of(source)[0]
+        if was is None or _aside_came_home(source, was):
+            continue
+        with contextlib.suppress(OSError):
+            st = os.stat(_long_path(jxl))
+            if any((str(st.st_size), str(st.st_mtime_ns)) in w[3] for w in was):
+                out.add(source)
+    return out
+
+
+def _aside_places(paths) -> tuple:
+    """(a function of one of `paths`: (what left at its place, as _aside_went
+    has it, or None; could something above it not be read), [(what could not be
+    read, why)])."""
+    folders, tops, left, lost, receipts = {}, {}, {}, {}, _aside_receipts()
+
+    def real(folder):
+        try:
+            return os.path.realpath(folder)
+        except (OSError, ValueError):
+            return folder
+
+    def ask(folder):
+        """The folders `folder` is known by, and those tops above it that say something."""
+        names, said = {os.path.normcase(p): p for p in (real(folder), folder)}, False
+        for up in names.values():
+            while True:
+                key = os.path.normcase(up)
+                if key not in tops:
+                    went, unread = _aside_went_below(up, receipts)
+                    tops[key] = bool(unread)
+                    dirs = {}
+                    for rel, was in went.items():
+                        d, f = os.path.split(rel)
+                        if d not in dirs:
+                            at = os.path.join(up, d)
+                            dirs[d] = {os.path.normcase(os.path.normpath(p)) for p in (at, real(at))}
+                        for at in dirs[d]:
+                            left.setdefault(_aside_kind_key(os.path.join(at, f)), set()).update(was)
+                    for path, why in unread:
+                        lost.setdefault(os.path.normcase(real(path)), (path, why))
+                said = said or tops[key]
+                if os.path.dirname(up) == up:
+                    break
+                up = os.path.dirname(up)
+        return tuple(names), said
+    plain = {str(p): _plain_path(p) for p in paths}
+    for folder in {os.path.dirname(p) for p in plain.values() if p}:
+        folders[folder] = ask(folder)
+
+    def of(path):
+        p = plain.get(str(path))
+        if not p:
+            return None, False
+        names, unread = folders[os.path.dirname(p)]
+        was = [left[k] for n in names
+               if (k := _aside_kind_key(os.path.join(n, os.path.basename(p)))) in left]
+        return (set().union(*was) if was else None), unread
+    return of, list(lost.values())
+
+
+# What lies in a dated folder and is no photo: ours, and Windows' own.
+_ASIDE_NO_PHOTO = frozenset({"checksums.md5", "checksums.md5.lock", "thumbs.db", "desktop.ini",
+                             ".ds_store"})
+_ASIDE_HALF_LINES = re.compile(r"[0-9a-f]{32}_[^.]*\.tmp")     # checksums.md5, being written
+
+
+def _aside_lying(folder) -> tuple:
+    """(the path below `folder` of every file that lies in it, [(a folder that
+    could not be looked into, the error)]). A link is named like a file and
+    never entered."""
+    files, shut, todo, root = [], [], [""], _long_path(folder)
+    while todo:
+        d = todo.pop()
+        try:
+            with os.scandir(os.path.join(root, d)) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as x:
+            shut.append((d, x))
+            continue
+        for e in entries:
+            rel = os.path.join(d, e.name)
+            try:
+                st = e.stat(follow_symlinks=False)
+                inner = S_ISDIR(st.st_mode) and not getattr(st, "st_reparse_tag", 0) & 0x20000000
+            except OSError:
+                inner = False
+            if inner:
+                todo.append(rel)
+            elif rel != ASIDE_JOURNAL and e.name.lower() not in _ASIDE_NO_PHOTO and (
+                    not _ASIDE_HALF_LINES.fullmatch(e.name)):
+                files.append(rel)
+    return files, shut
+
+
+@contextlib.contextmanager
+def _aside_locked(top):
+    """One run at a time renames in or out of a volume's ASIDE_FOLDER. Never
+    waits: OSError when another one is at it."""
+    lock = os.path.join(str(top), ASIDE_LOCK)
+    fd = os.open(_long_path(lock), os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0))
+    try:
+        if not _ledger_lock_taken(fd):
+            raise OSError(f"another run is setting originals aside, putting them back or deleting "
+                          f"them, in {top}")
+        yield
+    finally:
+        os.close(fd)            # ends the lock
+        if os.name == "nt":     # refused while another run has it open
+            with contextlib.suppress(OSError):
+                os.unlink(_long_path(lock))
+
+
+def _aside_hold(path, delete=False):
+    """_HeldFile of `path`, tried a few times: a virus scanner or Explorer has
+    a file open for an instant."""
+    for left in (2, 1, 0):
+        try:
+            return _HeldFile(_long_path(path), delete=delete)
+        except OSError as e:
+            if not left or getattr(e, "winerror", None) != 32:
+                raise
+            time.sleep(0.25)
+
+
+def _aside_sha256(held):
+    h = hashlib.sha256()
+    f = held.held_reader()
+    f.seek(0)
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+        h.update(chunk)
+    return h
+
+
+def _aside_open_words(e, jxl=False):
+    """_AsideStays of a file that could not be held."""
+    code = getattr(e, "winerror", None)
+    if code == 32:
+        return _AsideStays("jxl_open_elsewhere" if jxl else "open_elsewhere")
+    if isinstance(e, FileNotFoundError):
+        return _AsideStays("jxl_changed" if jxl else "gone")
+    if code == 5 and not jxl:
+        return _AsideStays("rename_failed", f"Windows does not let it be taken away ({e})")
+    return _AsideStays("cannot_tell" if jxl else "unreadable",
+                       f"{ASIDE_WHY['cannot_tell' if jxl else 'unreadable']} ({e})")
+
+
+# --- how a source leaves -------------------------------------------------------
+
+def _let_source_go(g, source, finals) -> str:
+    """The one place where a delete gate lets a proven source go. How was
+    chosen once, at the start of the run (g._LET_GO): "delete" by a run that
+    deletes, "aside" by --set-aside, "erase" by --set-aside-delete. Nothing
+    chosen = nothing goes, loudly.
+    Returns the word for the log; raises OSError when the source stays."""
+    how = g._LET_GO.get("how")
+    if how == "delete":
+        Path(source).unlink()
+        return "DELETED"
+    if how == "aside":
+        _run_with_ctrl_c_held(lambda: _aside_move(g, source, finals))
+        return "SET ASIDE"
+    if how == "erase":
+        _run_with_ctrl_c_held(lambda: _aside_erase(g, source, finals))
+        return "DELETED FOR GOOD"
+    raise RuntimeError(f"nothing was chosen for the sources of this run: {source} stays")
+
+
+def _aside_rename(held, rel, folder, journal, stat_, **line) -> None:
+    """The step itself, for a file that is held and proven: its line in the
+    journal, on the disk; the rename through the handle; the second line.
+    Raises _AsideStays, or OSError of the journal."""
+    place = os.path.join(folder, rel)
+    if os.path.lexists(_long_path(place)):
+        raise _AsideStays("place_taken")
+    try:
+        os.makedirs(_long_path(os.path.dirname(place)), exist_ok=True)
+    except OSError as e:
+        raise _AsideStays("rename_failed", f"its folder could not be made ({e})") from e
+    journal.write("going", source=rel, size=stat_.st_size, mtime_ns=stat_.st_mtime_ns, **line)
+    try:
+        held.rename_to(place)
+    except OSError as e:
+        code = getattr(e, "winerror", None) or getattr(e, "errno", None)
+        if code == 17 or getattr(e, "errno", None) == 18:
+            raise _AsideStays("other_volume") from e
+        if isinstance(e, FileExistsError):
+            raise _AsideStays("place_taken") from e
+        raise _AsideStays("rename_failed", f"{ASIDE_WHY['rename_failed']} ({e})") from e
+    # It left, and its first line says where to: when this one cannot be
+    # written the next start looks at the disk (and nothing else moves).
+    with contextlib.suppress(OSError):
+        journal.write("done", source=rel)
+
+
+def _aside_move(g, source, finals) -> None:
+    """Set one proven source aside."""
+    def go(a, e, src, st, digest, jxls):
+        _aside_rename(src, e["rel"], a["folder"], a["journal"], st, sha256=digest.hexdigest(),
+                      full=str(source), kind=e["kind"], proof=e["proof"],
+                      distance=e.get("distance"), outputs=jxls)
+    _aside_step(g, source, finals, go)
+
+
+def _aside_step(g, source, finals, go) -> None:
+    """One proven source leaves, by `go(run, entry, held source, its stat, its
+    SHA-256, its JXLs)`. The gate has just compared it with its JXLs; now the
+    JXLs are held and must be byte for byte the ones the gate looked at, and
+    the source is held, must be the photo of the list, and must hold the bytes
+    that were proven (`bytes_proven`)."""
+    a = g._ASIDE
+    e = a["press"][_np_key(source)]
+    held = []
+    try:
+        if a["journal"].dead:
+            raise _AsideStays("stopped")
+        if {os.path.normcase(str(f)) for f in finals} != set(e["sums"]):
+            raise _AsideStays("not_proven", "not every page of it was proven")
+        jxls = []
+        for f in sorted(str(x) for x in finals):
+            try:
+                h = _aside_hold(f)
+            except OSError as x:
+                raise _aside_open_words(x, jxl=True) from x
+            held.append(h)
+            st = h.stat()
+            digest = _aside_sha256(h).hexdigest()
+            if digest != e["sums"][os.path.normcase(f)]:
+                raise _AsideStays("jxl_changed", "its JXL changed while it was checked")
+            jxls.append({"path": _aside_shown(f, a["base"]), "size": st.st_size,
+                         "mtime_ns": st.st_mtime_ns, "sha256": digest})
+        try:
+            src = _aside_hold(source, delete=True)
+        except OSError as x:
+            raise _aside_open_words(x) from x
+        held.append(src)
+        st = src.stat()
+        if (st.st_size, st.st_mtime_ns) != (e["size"], e["mtime_ns"]):
+            raise _AsideStays("changed_since_look")
+        if st.st_nlink > 1:
+            raise _AsideStays("second_name")
+        digest = _aside_sha256(src)
+        if not a["bytes_proven"](e, digest):
+            raise _AsideStays("changed_since_look",
+                              "it does not hold the bytes its JXL was made from")
+        go(a, e, src, st, digest, jxls)
+        a["away"][_np_key(source)] = st.st_size
+    except _AsideStays as x:
+        a["stay"][_np_key(source)] = (x.why, x.words)
+        raise
+    except OSError as x:
+        a["stay"][_np_key(source)] = (
+            ("stopped", f"the journal could not be written ({x})") if a["journal"].dead
+            else ("cannot_tell", f"it or its JXL could not be read to the end ({x})"))
+        raise
+    finally:
+        for h in held:
+            h.close()
+
+
+def _aside_shown(path, base) -> str:
+    """A path as the journal keeps it: below the base, so that another drive
+    letter does no harm; whole when it lies elsewhere."""
+    plain = _plain_path(path) or str(path)
+    return os.path.relpath(plain, base) if _under(plain, base) else plain
+
+
+# --- look and press ------------------------------------------------------------
+
+def _aside_refused_whole(g, args, why, words, photos=()) -> None:
+    """A folder that is refused as a whole: the look names every photo of it
+    all the same. A press moves nothing (the caller exits 2)."""
+    if "erase" in g._ASIDE:             # said by --set-aside-delete itself
+        g._ASIDE["erase"]["refused"] = why, words
+        return
+    if g._ASIDE.get("look"):
+        _aside_write_list(g._ASIDE["look"], [{
+            "script": Path(g.__file__).name, "args": g._ASIDE["argv"], "input": str(args.input),
+            "folder": "", "refused": {"why": why, "words": words},
+            "passed_over": g._ASIDE.get("passed_over", 0),
+            "photos": [{"source": str(s), "size": 0, "mtime_ns": 0, "kind": "", "why": why,
+                        "words": ASIDE_WHY.get(why, words), "outputs": [str(o)]}
+                       for s, o in photos]}])
+    g.logger.error(f"Setting originals aside is refused for {args.input}: {words}. Nothing was "
+                   f"moved.")
+
+
+def _aside_duplicates(g, args, pairs) -> None:
+    """_abort_on_duplicate_outputs of a look or a press: the look's answer
+    names the photos before the run ends (exit 2). A photo that lies in the
+    folder already (named by hand) is refused as that, not as a pair. Photos
+    to be deleted for good are planned from the journal, not by name: each one
+    has to be what its own JXL was made from."""
+    if "erase" in g._ASIDE:
+        return
+    if g._ASIDE and _lands_in_aside(pairs):
+        _aside_refused_whole(g, args, "in_aside_folder", ASIDE_WHY["in_aside_folder"], pairs)
+        sys.exit(2)
+    try:
+        g._abort_on_duplicate_outputs(pairs)
+    except SystemExit:
+        if g._ASIDE:
+            _aside_refused_whole(g, args, "two_for_one", ASIDE_WHY["two_for_one"], pairs)
+        raise
+
+
+def _aside_new_folder(args) -> str:
+    top = args.input if Path(args.input).is_dir() else Path(args.input).parent
+    base = _aside_base(_plain_path(top) or str(top))
+    return os.path.join(base, ASIDE_FOLDER, datetime.now().strftime("%Y-%m-%d %H-%M"))
+
+
+def _aside_finish(g, args, entries, prove) -> int:
+    """The end of a look or a press, once the script has judged each source:
+    `entries` = [{"source", "kind", "outputs", "why", "words", "distance",
+    "proof"}], one for EVERY source found (a press: for those of its list).
+    `prove(entries)` runs the script's own delete gate over some of them; the
+    ones it lets go leave through _let_source_go. Returns the exit code."""
+    if "erase" in g._ASIDE:
+        return _aside_erase_judged(g, args, entries, prove)
+    folder = g._ASIDE.get("folder") or _aside_new_folder(args)
+    problem = _aside_place_problem(folder, args)
+    if problem:
+        _aside_refused_whole(g, args, *problem, photos=[
+            (e["source"], (e["outputs"] or [""])[0]) for e in entries])
+        return 2
+    cloud, devs = {}, {}
+    for e in entries:
+        why, e["rel"] = _aside_outer_why(e["source"], folder, cloud, devs)
+        if why:
+            e["why"], e["words"] = why, ""
+    return (_aside_look if g._ASIDE.get("look") else _aside_press)(g, args, entries, folder, prove)
+
+
+def _aside_stat(path):
+    st = os.stat(_long_path(path))
+    return {"path": str(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
+def _aside_look(g, args, entries, folder, _prove) -> int:
+    photos = []
+    for e in entries:
+        p = {"source": str(e["source"]), "size": 0, "mtime_ns": 0, "kind": e["kind"],
+             "why": e["why"], "words": e.get("words") or ASIDE_WHY.get(e["why"], ""),
+             "distance": e.get("distance"), "proof": e.get("proof", ""), "outputs": []}
+        try:
+            st = _aside_stat(e["source"])
+            p["size"], p["mtime_ns"] = st["size"], st["mtime_ns"]
+        except OSError:
+            p["why"], p["words"] = "gone", ASIDE_WHY["gone"]
+        for o in e["outputs"]:
+            try:
+                p["outputs"].append(_aside_stat(o))
+            except OSError:
+                p["outputs"].append({"path": str(o), "size": 0, "mtime_ns": 0})
+                p["why"] = p["why"] or "not_converted"
+                p["words"] = p["words"] or ASIDE_WHY["not_converted"]
+        photos.append(p)
+    _aside_write_list(g._ASIDE["look"], [{
+        "script": Path(g.__file__).name, "args": g._ASIDE["argv"], "input": str(args.input),
+        "folder": folder, "refused": None, "passed_over": g._ASIDE.get("passed_over", 0),
+        "photos": photos}])
+    may = [p for p in photos if not p["why"]]
+    g.logger.info(f"May be set aside: {len(may)} of {len(photos)} original(s), "
+                  f"{_fmt_size(sum(p['size'] for p in may))}. Each one is checked against its JXL "
+                  f"before it leaves; nothing was moved.")
+    stay = collections.Counter(p["why"] for p in photos if p["why"])
+    for why, n in stay.most_common():
+        g.logger.info(f"  {n} stay(s): {ASIDE_WHY.get(why, why)}")
+    return 0
+
+
+def _aside_make_folder(folder, base) -> None:
+    """Make the folder and look where it really is: its parent may be a
+    junction somebody made to another disk or into a cloud folder. OSError."""
+    os.makedirs(_long_path(folder), exist_ok=True)
+    if os.stat(_long_path(folder)).st_dev != os.stat(base).st_dev:
+        raise OSError(f"{folder} leads to another volume")
+    if _in_cloud(folder):
+        raise OSError(f"{folder} leads into a cloud folder")
+
+
+def _aside_press(g, args, entries, folder, prove) -> int:
+    a = g._ASIDE
+    top, base = os.path.dirname(folder), os.path.dirname(os.path.dirname(folder))
+    try:
+        _aside_make_folder(folder, base)
+        with _aside_locked(top):
+            _aside_only(folder, ASIDE_ORIGINALS)
+            journal = _AsideJournal(folder)
+            try:
+                st = os.stat(base)
+                journal.write("start", format=ASIDE_FORMAT, holds=ASIDE_ORIGINALS,
+                              version=TOOLKIT_VERSION,
+                              script=Path(g.__file__).name, base=base, volume=st.st_dev,
+                              folder=os.path.basename(folder),
+                              base_id=st.st_ino, input=str(args.input), listed=len(a["listed"]),
+                              when=datetime.now().isoformat(timespec="seconds"))
+                a.update(folder=folder, base=base, journal=journal, press={}, stay={}, away={})
+                return _aside_press_locked(g, args, entries, prove)
+            finally:
+                journal.close()
+    except OSError as e:
+        away = len(a.get("away") or ())
+        g.logger.error(f"Setting originals aside could not start or go on: {e}. "
+                       + (f"{away} original(s) had left and are in {folder}, everything else is "
+                          f"where it was." if away else "Nothing was moved."))
+        return 2
+
+
+def _aside_press_locked(g, args, entries, prove) -> int:
+    a, journal = g._ASIDE, g._ASIDE["journal"]
+    found = {_np_key(e["source"]): e for e in entries}
+    total, answered, kept, already, go = len(a["listed"]), 0, 0, 0, []
+
+    def answer(key, name, why="", words=""):
+        nonlocal answered, kept, already
+        answered += 1
+        if not why:
+            g.logger.info(f"[{answered}/{total}] SET ASIDE | {name}")
+            return
+        words = words or ASIDE_WHY.get(why, why)
+        # A photo an earlier press of this list took out: never written, nor
+        # counted, as one that stayed.
+        there = why == "in_aside_folder"
+        already += there
+        kept += not there
+        g.logger.warning(f"[{answered}/{total}] {'ALREADY THERE' if there else 'STAYS'} ({words}) "
+                         f"| {name}")
+        if not journal.dead:
+            e = found.get(key) or {}
+            journal.write("already" if there else "kept",
+                          source=e.get("rel") or _aside_shown(name, a["base"]), why=why,
+                          words=words)
+
+    for key, want in a["listed"].items():
+        e, name = found.get(key), want["source"]
+        state = _path_state(name)
+        if want["why"]:
+            answer(key, name, "not_offered")
+        elif state == PATH_ABSENT:
+            there = os.path.join(a["folder"], _aside_shown(name, a["base"]))
+            answer(key, name, "in_aside_folder" if _path_state(_long_path(there)) == PATH_PRESENT
+                   else "gone")
+        elif e is None:
+            answer(key, name, "not_in_plan")
+        elif e["why"]:
+            answer(key, name, e["why"], e.get("words"))
+        else:
+            try:
+                now = _aside_stat(name)
+                jxls = [_aside_stat(o) for o in e["outputs"]]
+            except OSError:
+                answer(key, name, "jxl_changed")
+                continue
+            if (now["size"], now["mtime_ns"]) != (want["size"], want["mtime_ns"]):
+                answer(key, name, "changed_since_look")
+            elif (sorted((os.path.normcase(o["path"]), o["size"], o["mtime_ns"]) for o in jxls)
+                  != sorted((os.path.normcase(o["path"]), o["size"], o["mtime_ns"])
+                            for o in want["outputs"])):
+                answer(key, name, "jxl_changed")
+            else:
+                e.update(size=want["size"], mtime_ns=want["mtime_ns"])
+                go.append((key, e))
+    _aside_prove_and_go(g, args, go, answer, prove, "aside")
+    size = sum(a["away"].values())
+    if not journal.dead:
+        journal.write("end", away=len(a["away"]), kept=kept, already=already,
+                      stopped=bool(g._interrupted()), size=size)
+    g.logger.info(f"Set aside: {len(a['away'])} original(s), {_fmt_size(size)}, in {a['folder']} | "
+                  f"{kept} stayed"
+                  + (f" | {already} were in that folder already" if already else "")
+                  + ". The space is free only when that folder is deleted.")
+    if journal.dead:
+        g.logger.error("The journal could not be written any more: no photo moves without its "
+                       "line, so the run stopped there.")
+        return 2
+    return 1 if kept else 0
+
+
+def _aside_prove_and_go(g, args, go, answer, prove, how) -> None:
+    """Prove the photos `go` = [(key, entry)] and let each proven one leave by
+    `how` (_let_source_go). `answer(key, name, why, words)` gets one answer
+    for each. Few at a time: what has been proven leaves at once, so a stop
+    loses little work and no proof grows old."""
+    a, journal = g._ASIDE, g._ASIDE["journal"]
+    step = max(1, int(a.get("workers") or args.workers)) * 2
+    before = g._LET_GO.get("how")
+    g._LET_GO["how"] = how
+    try:
+        for i in range(0, len(go), step):
+            part = []
+            for key, e in go[i:i + step]:
+                if g._interrupted() or journal.dead:
+                    answer(key, str(e["source"]), "stopped")
+                    continue
+                try:
+                    # Open elsewhere is said as such, before the checks fail
+                    # on it with other words.
+                    _aside_hold(e["source"], delete=True).close()
+                    e["sums"] = {}
+                    for o in e["outputs"]:
+                        try:
+                            h = _aside_hold(o)
+                        except OSError as x:
+                            raise _aside_open_words(x, jxl=True) from x
+                        with h:
+                            e["sums"][os.path.normcase(str(o))] = _aside_sha256(h).hexdigest()
+                except _AsideStays as x:
+                    answer(key, str(e["source"]), x.why, x.words)
+                    continue
+                except OSError as x:
+                    x = _aside_open_words(x)
+                    answer(key, str(e["source"]), x.why, x.words)
+                    continue
+                a["press"][key] = e
+                part.append((key, e))
+            if part:
+                prove([e for _k, e in part])
+            for key, e in part:
+                if key in a["away"]:
+                    answer(key, str(e["source"]))
+                    continue
+                why, words = a["stay"].get(key) or ("not_proven", "")
+                if g._interrupted() and key not in a["stay"]:
+                    why, words = "stopped", ""
+                answer(key, str(e["source"]), why, words)
+    finally:
+        g._LET_GO["how"] = before
+
+
+# What a delete gate advises: an option, a setting, or to run or make something
+# again. Right in a run that deletes, wrong here (a press has no such options).
+_ASIDE_ADVICE = re.compile(r"(?:^|\W)--[a-z]|\b[A-Z]{2,}(?:_[A-Z0-9]+)+\b"
+                           r"|(?i:\b(?:re-?run|run (?:it |this )?again|re-?encode|convert it|move it)\b)")
+
+
+def _aside_finding(reason) -> str:
+    """What a delete gate found, without what it advises; "" when nothing else
+    is in its words."""
+    text = " ".join(str(reason or "").split())
+    text = re.sub(r"\s*\([^()]*\)", lambda m: "" if _ASIDE_ADVICE.search(m[0]) else m[0], text)
+    parts, out = re.split(r"( \| | — | -- |; |\. )", text), ""
+    for i in range(0, len(parts), 2):
+        if _ASIDE_ADVICE.search(parts[i]):
+            break
+        out += (parts[i - 1] if i else "") + parts[i]
+    return out.strip()
+
+
+def _aside_differs(g, jxls, finding) -> tuple:
+    """(why, words) for a photo whose JXLs' data was not found equal to its own
+    (`finding`), one of the JXLs being another file than on the day it was set
+    aside. It does not say what somebody did to the JXL, nor whether that is
+    harmless: a star, a lost capture date and a file that could not be read
+    all end here, and the finding is named. Only a picture that its integrity
+    record does not vouch for has a word of its own."""
+    marks = g._read_source_markers_batch(list(jxls))
+    for j in jxls:
+        other = _codesum_refusal(g, Path(j), _codesum_tokens_of(marks.get(str(j))))
+        if other:
+            return "jxl_damaged", f"its JXL was damaged or its picture was changed: {other}"
+    return "data_differs", f"{ASIDE_WHY['data_differs']} ({finding})"
+
+
+def _aside_note_stay(g, source, reason, cls=None) -> None:
+    """The delete gate's own words for a photo it kept, from its KEEP."""
+    a = _script_get(g, "_ASIDE")
+    if a and "stay" in a and "erase" in a and cls in (NP_METADATA, NP_UNEXPECTED) and not (
+            _interrupted(g) or "could not run" in str(reason)):
+        # Its data was equal on the day it was set aside. Another JXL since:
+        # somebody rated it, or worse.
+        key = _np_key(source)
+        was = a["erase"]["photos"][key]["jxls"]
+        if any(was.get(f, {}).get("sha256") != d for f, d in a["press"][key]["sums"].items()):
+            a["stay"].setdefault(key, _aside_differs(g, list(a["press"][key]["sums"]),
+                                                     _aside_finding(reason)))
+    if a and "stay" in a:
+        a["stay"].setdefault(_np_key(source), ("stopped", "") if _interrupted(g) else (
+            "left_out" if cls in (NP_PICTURE, NP_METADATA) else "not_proven",
+            _aside_finding(reason)))
+
+
+# --- an old JXL that makes room for a new one (the transcoder's --new-export) -------
+
+class _AsideForRun:
+    """The folder of a converting run for the older JXLs that made room, opened
+    at its first need and held (the volume's lock) until close(): the journal
+    of what it took out. Its own, never a press's: those originals can be
+    deleted, these JXLs cannot."""
+
+    def __init__(self, g, near):
+        base = _aside_base(_plain_path(near) or str(near))
+        self.g, self.base = g, base
+        name = datetime.now().strftime("%Y-%m-%d %H-%M") + ASIDE_OLDER_NAME
+        # A folder of its own: an export can be made twice within a minute.
+        self.folder = next(f for n in range(1, 1000) for f in [os.path.join(
+            base, ASIDE_FOLDER, name + (f" ({n})" if n > 1 else ""))]
+            if not os.path.lexists(_long_path(f)))
+        self.journal = self._lock = None
+        self.asked = ({}, {})           # _aside_outer_why's answers for this volume
+
+    def open(self) -> None:
+        """Raises OSError: then nothing is taken out."""
+        if self.journal is not None:
+            return
+        _aside_make_folder(self.folder, self.base)
+        lock = _aside_locked(os.path.dirname(self.folder))
+        lock.__enter__()
+        journal = None
+        try:
+            _aside_only(self.folder, ASIDE_OLDER)
+            journal = _AsideJournal(self.folder)
+            st = os.stat(self.base)
+            journal.write("start", format=ASIDE_FORMAT, holds=ASIDE_OLDER,
+                          version=TOOLKIT_VERSION,
+                          script=Path(self.g.__file__).name, base=self.base, volume=st.st_dev,
+                          base_id=st.st_ino, when=datetime.now().isoformat(timespec="seconds"))
+        except BaseException:
+            if journal is not None:
+                journal.close()
+            lock.__exit__(None, None, None)
+            raise
+        self._lock, self.journal = lock, journal
+
+    def close(self) -> None:
+        if self.journal is not None:
+            self.journal.close()
+            self._lock.__exit__(None, None, None)
+            self.journal = self._lock = None
+
+
+def _aside_waiting(base) -> tuple:
+    """({normcase(path below base): (folder, path)} of the JXLs that made room
+    for a new one which never came (the run was stopped between the two
+    steps), [the folders that could not be asked]). By what lies there, not by
+    what the journal still says of it."""
+    out, shut, top = {}, [], os.path.join(base, ASIDE_FOLDER)
+    try:
+        with os.scandir(_long_path(top)) as it:
+            folders = sorted(os.path.join(top, e.name) for e in it if e.is_dir())
+    except FileNotFoundError:
+        return out, shut
+    except OSError:
+        return out, [top]
+    for folder in folders:
+        try:
+            lines = _aside_journal_lines(folder)
+        except FileNotFoundError:
+            continue                    # somebody's own, or nothing moved yet
+        except OSError:
+            shut.append(folder)
+            continue
+        if lines and all(e.get("holds") == ASIDE_ORIGINALS for e in lines if e["at"] == "start") \
+                and any(e["at"] == "start" for e in lines):
+            continue
+        done = {os.path.normcase(e["source"]) for e in lines
+                if e["at"] == "replaced" and isinstance(e.get("source"), str)}
+        files, closed = _aside_lying(folder)
+        shut += [os.path.join(folder, d) for d, _x in closed]
+        out.update({os.path.normcase(f): (folder, f) for f in files
+                    if f.lower().endswith(".jxl") and os.path.normcase(f) not in done})
+    return out, shut
+
+
+# --- the commands without a conversion's command line -----------------------------
+
+def _aside_main(g, main, command) -> int:
+    """--set-aside LIST, --set-aside-back FOLDER and --set-aside-delete FOLDER
+    (_aside_delete: "deleted" for "went"). Returns the exit code:
+    0 every photo went (or came back), 1 some stayed, 2 refused or stopped by
+    an error, 130 stopped with Ctrl+C."""
+    word, value, rest = command
+    if word == "set-aside-delete":
+        return _aside_delete(g, main, value, rest)
+    if rest:
+        print(f"ERROR: nothing else may stand beside --{word}: {rest[0]}", file=sys.stderr)
+        return 2
+    if not value:
+        print(f"ERROR: --{word} needs a path", file=sys.stderr)
+        return 2
+    g._ASIDE.clear()
+    if word == "set-aside-back":
+        g.setup_logger()
+        try:
+            return _aside_back(g, value)
+        except OSError as e:
+            g.logger.error(f"Putting back could not start or go on: {e}. What has not come back "
+                           f"still lies in {value}")
+            return 2
+    try:
+        runs = _aside_read_list(value)
+        other = sorted({r["script"] for r in runs} - {Path(g.__file__).name})
+        if other:
+            raise ValueError(f"it is for {', '.join(other)}")
+    except (OSError, ValueError) as e:
+        print(f"ERROR: the list cannot be used: {value}: {e}. Nothing was moved.",
+              file=sys.stderr)
+        return 2
+    argv, code = sys.argv, 0
+    try:
+        for r in runs:
+            listed = {}
+            for p in r["photos"]:
+                listed.setdefault(_np_key(p["source"]), p)
+            g._ASIDE.clear()
+            g._ASIDE.update(armed=True, listed=listed, folder=r["folder"].rstrip("\\/"))
+            sys.argv = [argv[0], *r["args"]]
+            try:
+                main()
+                one = 0
+            except SystemExit as e:
+                one = e.code if isinstance(e.code, int) else (0 if e.code is None else 2)
+            code = max(code, one)
+            if one == 130 or g._interrupted():
+                return 130
+    finally:
+        sys.argv = argv
+        g._ASIDE.clear()
+    return code
+
+
+def _aside_back(g, folder) -> int:
+    """Rename every photo that lies in `folder` back to where it was, never
+    over a file. The folder is asked what is in it, the journal only where each
+    one lay: a file no line speaks of stays and is NAMED, whatever the journal
+    is (pressed twice, cut, foreign, a later version's, gone). "0 stayed" is
+    said of a folder that holds none. 0: all came back; 1: some stayed, came
+    back changed or are nowhere, each one named; 2: refused; 130: Ctrl+C."""
+    given, folder = folder, _plain_path(folder)
+    if folder is None or not os.path.isdir(_long_path(folder)):
+        g.logger.error(f"No such folder, or not a plain path: {given}. Nothing was moved.")
+        return 2
+    top, base = os.path.dirname(folder), os.path.dirname(os.path.dirname(folder))
+    journal_is = _path_state(_long_path(os.path.join(folder, ASIDE_JOURNAL)))
+    if journal_is == PATH_ABSENT and os.path.basename(top).lower() != ASIDE_FOLDER:
+        g.logger.error(f"This is no folder of photos set aside, it holds no {ASIDE_JOURNAL}: "
+                       f"{folder}. Nothing was moved." + (
+                           " Name one of the dated folders in it."
+                           if os.path.basename(folder).lower() == ASIDE_FOLDER else ""))
+        return 2
+    lines = [] if journal_is == PATH_ABSENT else _aside_journal_lines(folder)
+    code, why, was = _aside_not_from_here(lines, base, top)
+    if why:
+        why = why if journal_is != PATH_ABSENT else f"it holds no {ASIDE_JOURNAL}"
+        files, shut = _aside_lying(folder)
+        for f in files:
+            g.logger.warning(f"STAYS IN THE FOLDER (nothing says safely where it was) | "
+                             f"{os.path.join(folder, f)}")
+        _aside_say_shut(g, folder, shut)
+        g.logger.error(f"Nothing here can be put back by itself: {why}. Nothing was moved."
+                       + (f" The path of each file below this folder is the one it had below "
+                          f"{was or 'the folder this one was made in'}: they can be moved back "
+                          f"by hand." if files else ""))
+        g.logger.info(f"Put back: 0 file(s) | {_aside_stayed(files, shut)} in {folder}")
+        return code if code == 2 or files or shut else 0
+    back = changed = gone = 0
+    named = set()
+    with g._ctrl_c_finishes_the_run(), _aside_locked(top):
+        left, out = _aside_ledger(folder)
+        files, _shut = _aside_lying(folder)
+        # Photos come back also when their journal can't be written: a later
+        # way back asks the folder again.
+        try:
+            journal = _AsideJournal(folder)
+        except OSError as x:
+            journal = None
+            g.logger.warning(f"The journal cannot be written ({x}): the files come back all the "
+                             f"same, it only does not say so")
+        try:
+            for f in files:
+                says = left.get(os.path.normcase(f))
+                new = False
+                if g._interrupted():
+                    why = "the run was stopped before it"
+                elif not says:
+                    why = "no line of the journal says where it was"
+                else:
+                    why, new = _run_with_ctrl_c_held(
+                        lambda f=f, says=says: _aside_one_back(g, folder, base, f, says, journal))
+                if why is None:
+                    back += 1
+                    changed += new
+                    g.logger.info(f"BACK | {os.path.join(base, f)}")
+                    if new:
+                        g.logger.warning(f"CHANGED while it lay in the folder: it is not, byte for "
+                                         f"byte, the file that was set aside | "
+                                         f"{os.path.join(base, f)}")
+                else:
+                    named.add(f)
+                    g.logger.warning(f"STAYS IN THE FOLDER ({why}) | {os.path.join(folder, f)}")
+            there = {os.path.normcase(f) for f in files}
+            gone = _aside_nowhere(g, folder, base, {k: left[k][-1]["source"] for k in out}, there)
+            untold = _aside_erased(folder, base, there, _shut)[1]
+            _aside_say_untold(g, base, untold)
+            # The last word is the folder's: what still lies in it now.
+            files_now, shut = _aside_lying(folder)
+            for f in files_now:
+                if f not in named:
+                    g.logger.warning(f"STAYS IN THE FOLDER (it came in meanwhile) | "
+                                     f"{os.path.join(folder, f)}")
+            _aside_say_shut(g, folder, shut)
+            if journal is not None:
+                with contextlib.suppress(OSError):
+                    journal.write("back_end", back=back, stayed=len(files_now), gone=gone,
+                                  untold=len(untold))
+        finally:
+            if journal is not None:
+                journal.close()
+        _aside_empty_folders(folder, [*files, *(left[k][-1]["source"] for k in left)])
+    g.logger.info(f"Put back: {back} file(s) | {_aside_stayed(files_now, shut)} in {folder}"
+                  + (f" | {gone} not found" if gone else "")
+                  + (f" | {len(untold)} could not be told" if untold else "")
+                  + (f" | {changed} came back changed" if changed else ""))
+    if g._interrupted():
+        return 130
+    return 1 if files_now or shut or gone or untold or changed else 0
+
+
+def _aside_not_from_here(lines, base, top) -> tuple:
+    """(exit code, why, the base its journal names) when nothing in a dated
+    folder may be put back below `base`; (0, "", base) else."""
+    start = next((e for e in reversed(lines) if e["at"] == "start"), None)
+    if start is None or not isinstance(start.get("base"), str) or not start["base"]:
+        return 1, "its journal has no first line that says where it was made", ""
+    vol, ident, was = start.get("volume"), start.get("base_id"), start["base"]
+    st = os.stat(base)
+    here = os.path.splitdrive(base)[1].strip("\\/")
+    # Another drive letter or a share is the same folder; a copy on another
+    # disk, or the folder moved elsewhere, is not: its photos would come back
+    # into a tree that was never theirs.
+    if type(vol) is int and vol and st.st_dev and (vol ^ st.st_dev) & 0xFFFFFFFF:
+        return 2, f"it was made on another disk ({was})", was
+    if not (type(ident) is int and ident and ident == st.st_ino) and os.path.normcase(
+            os.path.splitdrive(was)[1].strip("\\/")) != os.path.normcase(here):
+        return 2, f"it was moved from {os.path.join(was, ASIDE_FOLDER)}", was
+    if os.path.basename(top).lower() != ASIDE_FOLDER:
+        return 2, f"it is not in a folder named '{ASIDE_FOLDER}'", was
+    return 0, "", was
+
+
+def _aside_stayed(files, shut) -> str:
+    """"0 stayed" is a promise: never where something could not be looked into."""
+    return f"{len(files)} {'and what could not be looked into ' if shut else ''}stayed"
+
+
+def _aside_say_shut(g, folder, shut) -> None:
+    for d, x in shut:
+        g.logger.warning(f"STAYS IN THE FOLDER, whatever lies in there (it cannot be looked into: "
+                         f"{x}) | {os.path.join(folder, d)}")
+
+
+def _aside_other_folders(folder) -> list:
+    """The other dated folders beside `folder`; [] when they cannot be listed."""
+    top = os.path.dirname(folder)
+    try:
+        with os.scandir(_long_path(top)) as it:
+            return [os.path.join(top, e.name) for e in it if e.is_dir()
+                    and os.path.normcase(e.name) != os.path.normcase(os.path.basename(folder))]
+    except OSError:
+        return []
+
+
+def _aside_erased(folder, base, there, shut) -> tuple:
+    """({key: path} of the photos of `folder` that were deleted for good, the
+    same of those that nobody can tell). Deleted is what has its "deleted"
+    line. A "deleting" without one: the run was stopped right before the delete
+    or right after it, so the disk is asked. The photo itself, by size and
+    SHA-256, in the folder (`there`: keys), at its old place (somebody took it
+    home by hand) or in another dated folder: it is there. Found nowhere, it
+    may have been deleted by us or moved by a person. One whose folder could
+    not be looked into (`shut`, of _aside_lying) is in neither."""
+    closed = _aside_closed(shut)
+    last, gone, untold, others = {}, {}, {}, None
+    for x in _aside_journal_lines(folder):
+        if x["at"] in ("going", "back", "deleting", "deleted", "delete_kept") and (
+                _aside_plain_rel(x.get("source"))):
+            last[os.path.normcase(x["source"])] = x
+    for key, x in last.items():
+        if key in there or x["at"] not in ("deleting", "deleted"):
+            continue
+        if x["at"] == "deleted":
+            gone[key] = x["source"]
+            continue
+        if key.startswith(closed):
+            continue
+        if others is None:
+            others = _aside_other_folders(folder)
+        if not any(_aside_is_it(os.path.join(d, x["source"]), x) for d in (base, *others)):
+            untold[key] = x["source"]
+    return gone, untold
+
+
+def _aside_closed(shut) -> tuple:
+    """What the key of a photo in a folder that could not be looked into begins with."""
+    return tuple(os.path.normcase(os.path.join(d, "")) for d, _x in shut)
+
+
+def _aside_is_it(path, line) -> bool:
+    """Is the file at `path` the photo of this journal line, byte for byte? One
+    that cannot be read is not found."""
+    try:
+        if os.stat(_long_path(path)).st_size != line.get("size"):
+            return False
+        with _aside_hold(path) as held:
+            return _aside_sha256(held).hexdigest() == line.get("sha256")
+    except OSError:
+        return False
+
+
+def _aside_say_untold(g, base, untold) -> None:
+    for rel in sorted(untold.values()):
+        g.logger.warning(f"COULD NOT BE TOLD: a run that was deleting it for good was stopped in "
+                         f"that moment, and it was not found under its name, whole and readable, in "
+                         f"the folder, at its old place or in another dated folder | "
+                         f"{os.path.join(base, rel)}")
+
+
+def _aside_nowhere(g, folder, base, out, there) -> int:
+    """Name what the journal says left and is neither in the folder (`there`)
+    nor at its old place; how many. One that never came in, because the run was
+    stopped right before its rename, lies in a later dated folder: said, not
+    counted."""
+    gone, others = 0, None
+    for key, rel in sorted(out.items()):
+        if key in there or _path_state(_long_path(os.path.join(base, rel))) == PATH_PRESENT:
+            continue
+        if others is None:
+            others = _aside_other_folders(folder)
+        other = next((p for o in others for p in [os.path.join(o, rel)]
+                      if os.path.lexists(_long_path(p))), None)
+        if other:
+            g.logger.info(f"NOT IN THIS FOLDER, it lies in another one | {other}")
+        else:
+            gone += 1
+            g.logger.warning(f"NOT FOUND, neither in the folder nor at its old place (moved or "
+                             f"deleted by hand?) | {os.path.join(base, rel)}")
+    return gone
+
+
+def _aside_one_back(g, folder, base, rel, says, journal) -> tuple:
+    """(None when the file at `rel` in the folder came back, else the words of
+    why it stays; whether it is another one than its lines `says` name)."""
+    place, home = os.path.join(folder, rel), os.path.join(base, rel)
+    there = _path_state(_long_path(home))
+    if there == PATH_PRESENT:
+        return "a file lies at its old place already", False
+    if there == PATH_UNREADABLE:
+        return "its old place cannot be looked at", False
+    try:
+        held = _aside_hold(place, delete=True)
+    except OSError as x:
+        return str(_aside_open_words(x)), False
+    with held:
+        try:
+            says, jxl = _aside_lines_of_this(held, says), any(e.get("kind") == "jxl" for e in says)
+        except OSError as x:
+            return f"it cannot be read to the end ({x})", False
+        try:
+            os.makedirs(_long_path(os.path.dirname(home)), exist_ok=True)
+        except OSError as x:
+            return f"its old folder cannot be made ({x})", False
+        undo = None
+        if jxl:
+            # Before the file: it never stands under another JXL's checksum.
+            lines = next((e["lines"] for e in reversed(says) if isinstance(e.get("lines"), list)),
+                         None if says else [])
+            why, undo = _aside_lines_home(g, place, home, lines)
+            if why:
+                return why, False
+        try:
+            held.rename_to(home)
+        except OSError as x:
+            if undo:
+                undo()
+            return ("a file lies at its old place already" if isinstance(x, FileExistsError)
+                    else f"{ASIDE_WHY['rename_failed']} ({x})"), False
+    if jxl:
+        _aside_lines_leave(g, place)
+    if journal is not None:
+        with contextlib.suppress(OSError):          # the folder has the word, not the journal
+            journal.write("back", source=rel)
+    return None, not says
+
+
+def _aside_lines_of_this(held, says) -> list:
+    """Those of the journal's lines `says` that speak of the very file `held`;
+    [] = it was changed, or another file took its name. An original with the
+    size and date of its line is not read again (a way back is a rename, also
+    of a whole library); a JXL always is, its checksum line goes with it. A
+    line without a word on the content (the first one is lost) agrees."""
+    st = held.stat()
+    if not any(e.get("kind") == "jxl" for e in says):
+        same = [e for e in says if (e.get("size"), e.get("mtime_ns")) == (
+            st.st_size, st.st_mtime_ns)]
+        if same:
+            return same
+    known = [e for e in says if isinstance(e.get("sha256"), str)]
+    if not known:
+        return says
+    digest = _aside_sha256(held).hexdigest()
+    return [e for e in known if e["sha256"] == digest]
+
+
+def _aside_transcoder(g):
+    """The transcoder's module (its code for checksums.md5), whichever script
+    was asked to put back."""
+    if "_edit_checksum_lines" in g._g:
+        return g
+    import importlib
+    sys.path.insert(0, str(Path(g.__file__).resolve().parent))
+    try:
+        return importlib.import_module("jxl_jpeg_transcoder")
+    finally:
+        sys.path.pop(0)
+
+
+def _aside_lines_home(g, place, home, lines) -> tuple:
+    """Make checksums.md5 beside `home` say `lines` of that name and nothing
+    else, before the old JXL at `place` goes back there (None: the lines that
+    lie beside it). (why it may not go, how to undo it): it may not under a
+    line of ANOTHER JXL that can't be taken out; without any line it may (then
+    its JPEG is its proof)."""
+    home, there = Path(home), None
+    try:
+        tra = _aside_transcoder(g)
+        there = tra._checksum_lines_of(home)
+        if lines is None:
+            lines = tra._checksum_lines_of(Path(place))
+        lines = [x for x in lines if isinstance(x, str)]
+        if there == lines:
+            return None, None
+        tra._edit_checksum_lines(home, add=lines, drop=bool(there))
+    except Exception as x:
+        if there is None or there:
+            return f"checksums.md5 at its old place cannot be changed now ({x})", None
+        g.logger.warning(f"  the checksum line of {home.name} stayed behind ({x})")
+        return None, None
+
+    def undo():
+        with contextlib.suppress(Exception):
+            tra._edit_checksum_lines(home, add=there, drop=True)
+    return None, undo
+
+
+def _aside_lines_leave(g, place) -> None:
+    """The JXL has gone back: its lines in the folder go too, when they can."""
+    with contextlib.suppress(Exception):
+        tra = _aside_transcoder(g)
+        if tra._checksum_lines_of(Path(place)):
+            tra._edit_checksum_lines(Path(place), drop=True)
+
+
+def _aside_empty_folders(folder, files) -> None:
+    """Remove the folders below `folder` that are empty now, only those its
+    `files` lay in; the journal itself stays, as the receipt."""
+    todo = set()
+    for f in files:
+        d = os.path.dirname(f)
+        while d:
+            todo.add(d)
+            d = os.path.dirname(d)
+    for d in sorted(todo, key=len, reverse=True):
+        path = _long_path(os.path.join(folder, d))
+        try:
+            if not getattr(os.lstat(path), "st_reparse_tag", 0):
+                os.rmdir(path)              # refuses a folder that holds anything
+        except OSError:
+            pass
+
+
+# --- deleting for good (--set-aside-delete) ----------------------------------------
+#
+# The one place where originals that a person set aside are deleted. A look,
+#   --set-aside-delete FOLDER --set-aside-look OUT
+# and then, once a person has seen it and typed how many photos,
+#   --set-aside-delete FOLDER --only LIST --photos N
+# FOLDER is ONE dated folder, LIST the look's answer (a program may take photos
+# out of it), N the number of photos on it that may go. Each photo is proven
+# anew by the script's own delete gate against its JXL where that stands now
+# (TIFF: decoded and compared; JPEG: rebuilt and compared), then both are held,
+# read whole again, and it is deleted through that handle. The journal only
+# says which JXLs to look at and what the photo's bytes were; it proves
+# nothing. What cannot be told stays, and is named. Never the Recycle Bin: on a
+# share, and with a long path, Windows deletes for good and says "done".
+
+ASIDE_ERASE_KIND = "jxl-photo set aside delete look"
+# script -> (the kind of photo it deletes, the command line it plans with)
+_ASIDE_ERASE_AS = {
+    "jxl_tiff_encoder.py": ("tiff", ["--mode", "0", "--multipage-mode", "split_all"]),
+    "jxl_jpeg_transcoder.py": ("jpeg", ["--mode", "3", "--force-transcode"])}
+# What a line of this journal can be; another one is a later version's.
+_ASIDE_LINES = frozenset({"start", "going", "done", "kept", "already", "end", "back", "back_end",
+                          "replaced", "delete_begin", "deleting", "deleted", "delete_kept",
+                          "delete_end"})
+# The gate and the plan speak to a run that converts; here the same finding
+# means something else.
+_ASIDE_ERASE_WHY = {"not_converted": "jxl_gone", "changed_since": "jxl_other",
+                    "exported_again": "jxl_other",
+                    "other_place": "jxl_other", "other_photo": "jxl_other",
+                    "reduced_copy": "jxl_other"}
+_ASIDE_ERASE_WORDS = {"no_record": "its JXL has no integrity record: nothing proves how it was "
+                                   "encoded"}
+
+
+def _aside_delete_words(rest):
+    """{word: value} of what stands beside --set-aside-delete FOLDER: a look,
+    or a list and a number, nothing else. Raises ValueError with the words."""
+    got, rest = {}, list(rest)
+    while rest:
+        word, eq, value = rest.pop(0).partition("=")
+        if word not in ("--set-aside-look", "--only", "--photos") or word in got:
+            raise ValueError(f"nothing else may stand beside --set-aside-delete: {word}")
+        if not eq:
+            value = rest.pop(0) if rest else ""
+        if not value:
+            raise ValueError(f"{word} needs a value")
+        got[word] = value
+    if set(got) not in ({"--set-aside-look"}, {"--only", "--photos"}):
+        raise ValueError("--set-aside-delete FOLDER takes --set-aside-look OUT, and after a "
+                         "person has seen it --only LIST --photos N")
+    if "--photos" in got and not re.fullmatch(r"[0-9]{1,9}", got["--photos"]):
+        raise ValueError("--photos takes the number of photos that a person typed")
+    return got
+
+
+def _aside_delete(g, main, folder, rest) -> int:
+    """--set-aside-delete. The exit code: 0 (look: done; press: every photo of
+    the list was deleted, or was already), 1 some stayed, 2 refused or stopped
+    by an error, 130 Ctrl+C."""
+    try:
+        if not folder:
+            raise ValueError("--set-aside-delete needs the path of one dated folder")
+        words = _aside_delete_words(rest)
+        look = words.get("--set-aside-look")
+        plain = _plain_path(folder)
+        if look:
+            look = os.path.abspath(look)
+            why = ("it may not lie in that folder" if plain and _under(look, plain)
+                   else _aside_out_problem(look, ASIDE_ERASE_KIND))
+            if why:
+                raise ValueError(f"--set-aside-look: {why}")
+    except ValueError as e:
+        print(f"ERROR: {e}. Nothing was deleted.", file=sys.stderr)
+        return 2
+    argv, run = sys.argv, {"judged": False, "away": {}}
+    try:
+        try:
+            if look:
+                return _aside_erase_look(g, main, folder, plain, look, run)
+            wanted = _aside_erase_list(g, words["--only"], plain, int(words["--photos"]))
+            _aside_erasable(folder, plain)          # before a lock is made there
+            with _aside_locked(os.path.dirname(plain)):
+                return _aside_erase_press(g, main, folder, plain, wanted, run)
+        except (_AsideStays, OSError) as e:
+            if not run["judged"]:
+                g.setup_logger()
+            if look and isinstance(e, _AsideStays):
+                _aside_erase_answer(g, look, plain or folder, refused=e)
+            gone = len(run["away"])
+            g.logger.error((f"Deleting could not go on: {e}. {gone} original(s) had been deleted, "
+                            f"everything else is where it was." if gone else
+                            f"Nothing was deleted: {e}.") + f" | {folder}")
+            return 2
+    finally:
+        sys.argv = argv
+        g._ASIDE.clear()
+
+
+def _aside_erasable(given, folder) -> tuple:
+    """(journal lines, base) of a folder whose originals may be asked for.
+    Raises _AsideStays when it is refused as a whole: unless EVERY start line
+    of its journal says "originals", nothing in there is touched, and what
+    cannot be told is a no."""
+    def no(why, words):
+        raise _AsideStays(why, words)
+    if folder is None or not os.path.isdir(_long_path(folder)):
+        no("place", f"no such folder, or not a plain path: {given}")
+    top, base = os.path.dirname(folder), os.path.dirname(os.path.dirname(folder))
+    if os.path.basename(folder).lower() == ASIDE_FOLDER:
+        no("place", "it holds the dated folders; name one of them")
+    journal = os.path.join(folder, ASIDE_JOURNAL)
+    if _path_state(_long_path(journal)) == PATH_ABSENT:
+        no("no_journal", f"it holds no {ASIDE_JOURNAL}")
+    if getattr(os.lstat(_long_path(folder)), "st_reparse_tag", 0) & 0x20000000:
+        no("link", "it is a link to another folder")
+    if os.stat(_long_path(folder)).st_dev != os.stat(base).st_dev:
+        no("other_volume", "it lies on another volume than its parent folder")
+    if _in_cloud(folder):
+        no("cloud", "it is in a folder a cloud program keeps: deleting there deletes in the "
+                    "cloud too")
+    with open(_long_path(journal), "rb") as f:
+        raw = f.read()
+    if b"\0" in raw:                    # they can have swallowed whole lines
+        no("journal_damaged", "its journal has a hole (zeros), so nothing says what the folder "
+                              "holds")
+    lines = []
+    for n, b in enumerate(raw.removeprefix(b"\xef\xbb\xbf").split(b"\n"), 1):
+        if not b.strip():
+            continue
+        try:
+            e = json.loads(b.decode("utf-8", "surrogatepass"))
+        except (ValueError, RecursionError):
+            # A line cut short by a kill is no harm when it shows that it was
+            # not a start line: that one says what the folder holds.
+            m = re.match(rb'\{"at": "([a-z_]+)', b)
+            if (not m or b"start".startswith(m[1]) or b.count(b'"at"') > 1
+                    or b'"holds"' in b):
+                no("journal_damaged", f"line {n} of its journal cannot be read, so nothing says "
+                                      f"what the folder holds")
+            continue
+        if not isinstance(e, dict) or e.get("at") not in _ASIDE_LINES:
+            no("newer", f"line {n} of its journal is none that this version writes")
+        lines.append(e)
+    starts = [e for e in lines if e["at"] == "start"]
+    if not starts:
+        no("no_start", "its journal has no first line that says what the folder holds")
+    for e in starts:
+        if e.get("holds") != ASIDE_ORIGINALS:
+            no("not_originals", "it holds older JXLs, each the only file that gives an older "
+                                "JPEG back" if e.get("holds") == ASIDE_OLDER else
+                                "its journal does not say that it holds originals")
+        wrote = _toolkit_version_key(e.get("version") if isinstance(e.get("version"), str) else "")
+        if type(e.get("format")) is not int or e["format"] != ASIDE_FORMAT or not wrote or (
+                wrote > _toolkit_version_key(TOOLKIT_VERSION)):
+            no("newer", "another version of jxl-photo wrote its journal")
+        _code, why, _was = _aside_not_from_here([e], base, top)
+        if why:
+            no("moved", why)
+    if len({str(e.get("folder")) for e in starts}) > 1:
+        no("merged", "its journal is that of several folders")
+    for f in _aside_lying(folder)[0]:
+        name = os.path.basename(f).lower()
+        if name.startswith("jxlphoto_set_aside") and name.endswith(".jsonl"):
+            no("merged", f"a second journal lies in it ({f}): several folders were put together")
+        if name.rstrip(" .").endswith(".jxl"):
+            no("merged", f"a JXL lies in it ({f}). No original is one, so it was put there from "
+                         f"elsewhere, and it may be the only file that gives an older JPEG back")
+    return lines, base
+
+
+def _aside_erase_photos(g, folder, base) -> tuple:
+    """([an entry for every file that lies in the folder], [(folder that could
+    not be looked into, error)], the two answers of _aside_erased). `why` "" =
+    its JXLs may be asked."""
+    kind = _ASIDE_ERASE_AS[Path(g.__file__).name][0]
+    left, _out = _aside_ledger(folder)
+    files, shut = _aside_lying(folder)
+    photos = []
+    for f in files:
+        place = os.path.join(folder, f)
+        e = {"file": f, "source": place, "size": 0, "mtime_ns": 0, "kind": "", "why": "",
+             "words": "", "distance": None, "proof": "", "outputs": []}
+        photos.append(e)
+        try:
+            _aside_erase_first(e, left.get(os.path.normcase(f)), base, kind)
+        except _AsideStays as x:
+            e["why"], e["words"] = x.why, x.words
+        except OSError as x:
+            e["why"], e["words"] = "unreadable", f"it cannot be looked at ({x})"
+    return photos, shut, *_aside_erased(folder, base, {os.path.normcase(f) for f in files},
+                                       shut)
+
+
+def _aside_erase_first(e, says, base, kind) -> None:
+    """What the place, the journal and the file's own entry say against one
+    file of the folder, before any JXL is opened. Raises _AsideStays."""
+    st = os.lstat(_long_path(e["source"]))
+    e["size"], e["mtime_ns"] = st.st_size, st.st_mtime_ns
+    if not says:
+        raise _AsideStays("unknown_file")
+    line = next((x for x in reversed(says) if x["at"] == "going"), {})
+    e["kind"] = line.get("kind") if isinstance(line.get("kind"), str) else ""
+    jxls = line.get("outputs")
+    if not (e["kind"] and isinstance(line.get("full"), str) and isinstance(line.get("sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", line["sha256"]) and isinstance(jxls, list) and jxls
+            and all(isinstance(j, dict) and isinstance(j.get("path"), str) and j["path"]
+                    for j in jxls)):
+        raise _AsideStays("no_line")
+    if e["kind"] != kind:
+        raise _AsideStays("other_script")
+    if S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) & 0x20000000:
+        raise _AsideStays("link")
+    if st.st_nlink > 1:
+        raise _AsideStays("second_name")
+    if getattr(st, "st_file_attributes", 0) & 1:
+        raise _AsideStays("read_only")
+    e["sha256"] = line["sha256"]
+    if st.st_size != line.get("size"):
+        raise _AsideStays("changed_in_folder")
+    if st.st_mtime_ns != line.get("mtime_ns"):          # else the press reads it whole
+        with _aside_hold(e["source"]) as held:
+            if _aside_sha256(held).hexdigest() != e["sha256"]:
+                raise _AsideStays("changed_in_folder")
+    # Where it was converted: the marks of its JXLs name that place.
+    e["homes"] = [line["full"], os.path.join(base, e["file"])]
+    e["jxls"] = {os.path.normcase(os.path.join(base, j["path"])): j for j in jxls}
+    for j in jxls:
+        path = os.path.join(base, j["path"])            # as it is, when it is whole
+        state = _path_state(_long_path(path))
+        e["outputs"].append(path)
+        if state != PATH_PRESENT:
+            raise _AsideStays("jxl_gone" if state == PATH_ABSENT else "cannot_tell")
+        for p in (path, os.path.realpath(path)):
+            if ASIDE_FOLDER in [x.lower() for x in Path(p).parts]:
+                raise _AsideStays("jxl_in_aside")
+
+
+def _aside_jxl_touched(photo, jxl) -> bool:
+    """Is this JXL of a photo that is to be deleted another file, by size or
+    date, than on the day it was set aside?"""
+    was = photo["jxls"].get(os.path.normcase(str(jxl))) or {}
+    st = os.stat(_long_path(jxl))
+    return (st.st_size, st.st_mtime_ns) != (was.get("size"), was.get("mtime_ns"))
+
+
+def _aside_erase_judge(g, main, dated, photos, run, **more) -> bool:
+    """The script's own plan and judgement of these photos (main(), as for a
+    look at the library), which ends in _aside_erase_judged. False when there
+    is none to judge; OSError when it could not come that far."""
+    todo = {_np_key(e["source"]): e for e in photos if not e["why"]}
+    if not todo:
+        g.setup_logger()
+        run["judged"] = True
+        return False
+    g._ASIDE.clear()
+    g._ASIDE.update(armed=True, erase=run, homes={k: e["homes"] for k, e in todo.items()}, **more)
+    run["photos"] = todo
+    sys.argv = [sys.argv[0], dated, *_ASIDE_ERASE_AS[Path(g.__file__).name][1]]
+    with contextlib.suppress(SystemExit):
+        main()
+    if not run["judged"]:
+        why, words = run.get("refused") or (
+            "not_judged", "the script ended before it had judged them (see above)")
+        raise _AsideStays(why, words)
+    return True
+
+
+def _aside_erase_judged(g, args, entries, prove) -> int:
+    """_aside_finish of these photos."""
+    run = g._ASIDE["erase"]
+    for e in entries:
+        mine = run["photos"][_np_key(e["source"])]
+        why = _ASIDE_ERASE_WHY.get(e["why"], e["why"])
+        words = _ASIDE_ERASE_WORDS.get(why) or (e.get("words") if why == e["why"] else "") or (
+            ASIDE_WHY.get(why, ""))
+        mine.update(why=why, words=words, distance=e.get("distance"), proof=e.get("proof", ""),
+                    found=e, judged=True, outputs=[str(o) for o in e["outputs"]])
+    for mine in run["photos"].values():
+        if not mine.pop("judged", False):
+            mine["why"], mine["words"] = "cannot_tell", "the script gave no answer for it"
+    run["judged"] = True
+    return run["press"](args, prove) if "press" in run else 0
+
+
+def _aside_erase_look(g, main, given, folder, out, run) -> int:
+    _lines, base = _aside_erasable(given, folder)
+    photos, shut, gone, untold = _aside_erase_photos(g, folder, base)
+    _aside_erase_judge(g, main, folder, photos, run)
+    _aside_erase_answer(g, out, folder, photos, shut, gone, untold)
+    may = [e for e in photos if not e["why"]]
+    g.logger.info(f"May be deleted: {len(may)} of {len(photos)} file(s) in {folder}, "
+                  f"{_fmt_size(sum(e['size'] for e in may))}. FOR GOOD: the Recycle Bin is never "
+                  f"used, on any drive. Each one is compared with its JXL again right before; "
+                  f"nothing was deleted now.")
+    for why, n in collections.Counter(e["why"] for e in photos if e["why"]).most_common():
+        g.logger.info(f"  {n} stay(s): {_ASIDE_ERASE_WORDS.get(why) or ASIDE_WHY.get(why, why)}")
+    if gone:
+        g.logger.info(f"  {len(gone)} original(s) of this folder were deleted for good before")
+    _aside_say_untold(g, base, untold)
+    _aside_say_shut(g, folder, shut)
+    return 0
+
+
+def _aside_erase_answer(g, out, folder, photos=(), shut=(), gone=(), untold=(),
+                        refused=None) -> None:
+    """The look's answer. A folder that is refused names every file in it."""
+    shown = []
+    if refused is not None and os.path.isdir(_long_path(folder)):
+        files, shut = _aside_lying(folder)
+        photos = [{"file": f, "size": 0, "mtime_ns": 0, "kind": "", "why": refused.why,
+                   "words": refused.words, "distance": None, "proof": "", "outputs": []}
+                  for f in files]
+    for e in photos:
+        e = {k: e[k] for k in ("file", "size", "mtime_ns", "kind", "why", "words", "distance",
+                               "proof", "outputs")}
+        try:
+            e["outputs"] = [_aside_stat(o) for o in e["outputs"]]
+        except OSError:
+            e["outputs"] = []
+            e["why"] = e["why"] or "jxl_gone"
+        e["words"] = e["words"] or ASIDE_WHY.get(e["why"], "")
+        shown.append(e)
+    _aside_write_json(out, {
+        "kind": ASIDE_ERASE_KIND, "format": ASIDE_FORMAT, "version": TOOLKIT_VERSION,
+        "made": datetime.now().isoformat(timespec="seconds"), "script": Path(g.__file__).name,
+        "folder": folder, "refused": refused and {"why": refused.why, "words": refused.words},
+        "recycle_bin": False, "deleted": len(gone), "untold": len(untold),
+        "not_looked_into": [os.path.join(folder, d) for d, _x in shut], "photos": shown})
+
+
+def _aside_erase_list(g, path, folder, number) -> dict:
+    """{key: the photo as the look showed it} of those that may go by a look's
+    answer, for this folder and this script, when there are `number` of them.
+    Raises _AsideStays with the words, OSError."""
+    def no(words):
+        raise _AsideStays("list", f"the list cannot be used: {path}: {words}")
+    with open(path, encoding="utf-8-sig") as f:
+        try:
+            d = json.load(f)
+        except (ValueError, RecursionError) as e:
+            no(f"it is not JSON ({e})")
+    if not isinstance(d, dict) or d.get("kind") != ASIDE_ERASE_KIND:
+        no("it was not written by --set-aside-delete FOLDER --set-aside-look")
+    if type(d.get("format")) is not int or d["format"] != ASIDE_FORMAT:
+        no("another version of jxl-photo wrote it")
+    if d.get("refused") is not None:
+        no("the look refused this folder")
+    if d.get("script") != Path(g.__file__).name:
+        no(f"it is for {d.get('script')}")
+    if not isinstance(d.get("folder"), str) or folder is None or (
+            os.path.normcase(d["folder"]) != os.path.normcase(folder)):
+        no("it is the look at another folder")
+
+    def whole(v):
+        return type(v) is int and v >= 0
+    out = {}
+    for p in d["photos"] if isinstance(d.get("photos"), list) else [None]:
+        if not (isinstance(p, dict) and _aside_plain_rel(p.get("file"))
+                and isinstance(p.get("why"), str) and whole(p.get("size"))
+                and whole(p.get("mtime_ns")) and isinstance(p.get("outputs"), list)
+                and all(isinstance(o, dict) and isinstance(o.get("path"), str)
+                        and whole(o.get("size")) and whole(o.get("mtime_ns"))
+                        for o in p["outputs"])):
+            no("a photo in it is not whole")
+        if out.setdefault(_np_key(os.path.join(folder, p["file"])), p) is not p:
+            no(f"a photo stands in it twice: {p['file']}")
+    may = {k: p for k, p in out.items() if not p["why"]}
+    if not may:
+        no("no photo on it may be deleted")
+    if len(may) != number:
+        no(f"{len(may)} photo(s) on it may be deleted, and {number} was typed")
+    return may
+
+
+def _aside_erase_press(g, main, given, folder, wanted, run) -> int:
+    """The lock is held. Everything the look asked is asked again."""
+    _lines, base = _aside_erasable(given, folder)
+    photos, shut, gone, untold = _aside_erase_photos(g, folder, base)
+    mine = {_np_key(e["source"]): e for e in photos}
+    for key, e in mine.items():
+        if key not in wanted:
+            e["why"] = "not_offered"                        # neither planned nor opened
+    journal = _AsideJournal(folder)
+    try:
+        journal.write("delete_begin", version=TOOLKIT_VERSION, script=Path(g.__file__).name,
+                      listed=len(wanted), when=datetime.now().isoformat(timespec="seconds"))
+        a = {"folder": folder, "base": base, "journal": journal, "press": {}, "stay": {},
+             "away": run["away"]}
+        count = collections.Counter()
+        run["press"] = lambda args, prove: _aside_erase_go(g, args, prove, mine, wanted,
+                                                           (gone, untold, _aside_closed(shut)),
+                                                           count)
+        if not _aside_erase_judge(g, main, folder, photos, run, listed=wanted, **a):
+            g._ASIDE.update(a)
+            run["press"](None, None)
+        size = sum(a["away"].values())
+        stopped = bool(g._interrupted())
+        if not journal.dead:
+            journal.write("delete_end", deleted=len(a["away"]), kept=count["kept"],
+                          already=count["already"], untold=count["untold"], stopped=stopped,
+                          size=size)
+        # Only the folders that held what is gone from them, now or before.
+        rels = [mine[k]["file"] for k in a["away"]] + [*gone.values(), *untold.values()]
+        _aside_empty_folders(folder, rels)
+        others = len(set(mine) - set(wanted))
+        g.logger.info(
+            f"Deleted for good: {len(a['away'])} original(s), {_fmt_size(size)}, from {folder} | "
+            f"{count['kept']} stayed"
+            + (f" | {count['already']} were deleted before" if count["already"] else "")
+            + (f" | {count['untold']} could not be told" if count["untold"] else "")
+            + (f" | {others} more file(s) lie there, nobody asked for them" if others else ""))
+        if journal.dead:
+            g.logger.error("The journal could not be written any more: no photo is deleted "
+                           "without its line, so the run stopped there.")
+            return 2
+        return 130 if stopped else 1 if count["kept"] or count["untold"] else 0
+    finally:
+        journal.close()
+
+
+def _aside_erase_go(g, args, prove, mine, wanted, absent, count) -> int:
+    """One answer for each photo of the list; the ones that are still what the
+    look showed are proven and deleted. `absent`: what _aside_erased says, and
+    the folders that could not be looked into."""
+    a, total, go = g._ASIDE, len(wanted), []
+    gone, untold, shut = absent
+
+    def answer(key, name, why="", words=""):
+        count["n"] += 1
+        if not why:
+            g.logger.info(f"[{count['n']}/{total}] DELETED FOR GOOD | {name}")
+            return
+        words = words or ASIDE_WHY.get(why, why)
+        if why == "already":
+            count["already"] += 1
+            g.logger.info(f"[{count['n']}/{total}] DELETED BEFORE | {name}")
+            return
+        if why == "untold":             # no line: "deleting" stays the last word on it
+            count["untold"] += 1
+            g.logger.warning(f"[{count['n']}/{total}] COULD NOT BE TOLD (a run that was deleting "
+                             f"it was stopped in that moment, and it was not found under its name, "
+                             f"whole and readable) | {name}")
+            return
+        count["kept"] += 1
+        g.logger.warning(f"[{count['n']}/{total}] STAYS ({words}) | {name}")
+        if not a["journal"].dead:
+            a["journal"].write("delete_kept", source=wanted[key]["file"], why=why, words=words)
+
+    for key, want in wanted.items():
+        e, name = mine.get(key), os.path.join(a["folder"], want["file"])
+        rel = os.path.normcase(want["file"])
+        if e is None and rel.startswith(shut):
+            answer(key, name, "unreadable", "its folder cannot be looked into")
+        elif e is None:
+            answer(key, name, "already" if rel in gone else "untold" if rel in untold else "gone")
+        elif e["why"]:
+            answer(key, name, e["why"], e["words"])
+        else:
+            try:
+                jxls = [_aside_stat(o) for o in e["outputs"]]
+            except OSError:
+                answer(key, name, "jxl_gone")
+                continue
+
+            def shown(outputs):
+                return sorted((os.path.normcase(o["path"]), o["size"], o["mtime_ns"])
+                              for o in outputs)
+            if (e["size"], e["mtime_ns"]) != (want["size"], want["mtime_ns"]):
+                answer(key, name, "changed_since_look")
+            elif shown(jxls) != shown(want["outputs"]):
+                answer(key, name, "jxl_changed")
+            else:
+                e["found"].update(size=want["size"], mtime_ns=want["mtime_ns"], rel=e["file"],
+                                  sha256=e["sha256"])
+                go.append((key, e["found"]))
+    if go:
+        _aside_prove_and_go(g, args, go, answer, prove, "erase")
+    return 0
+
+
+def _aside_erase(g, source, finals) -> None:
+    """Delete one original that was proven just now. Its line in the journal
+    is on the disk first; its JXLs are held until its name is gone."""
+    def go(a, e, src, st, digest, jxls):
+        if digest.hexdigest() != e["sha256"]:
+            raise _AsideStays("changed_in_folder")
+        a["journal"].write("deleting", source=e["rel"], size=st.st_size, mtime_ns=st.st_mtime_ns,
+                           sha256=digest.hexdigest(), kind=e["kind"], proof=e["proof"],
+                           distance=e.get("distance"), outputs=jxls)
+        try:
+            src.delete()
+        except OSError as x:
+            raise _AsideStays("delete_refused", f"{ASIDE_WHY['delete_refused']} ({x})") from x
+        src.close()
+        with contextlib.suppress(OSError):
+            a["journal"].write("deleted", source=e["rel"])
+    _aside_step(g, source, finals, go)
+
+
+def _refuse_into_aside(g, pairs) -> None:
+    """Exit 2 before anything is written when an output of the planned `pairs`
+    (source, output) would land in a folder of originals set aside: below the
+    output folder, or beside a source in there that was named by hand (no
+    search finds one) -- its folder, or any other of ASIDE_FOLDER."""
+    hit = _lands_in_aside(pairs)
+    if hit:
+        g.logger.error(f"NOT STARTED: {hit[1]} (from {hit[0]}): {_NO_RUN_WRITES_THERE}. Choose "
+                       f"another output folder.")
+        sys.exit(2)
+
+
+def _lands_in_aside(pairs):
+    """The first of these pairs whose output would land there, or None."""
+    sieve, sources = _AsideSieve(), {str(src) for src, _out in pairs}
+    top = _aside_top(sources.pop()) if len(sources) == 1 else None
+    for src, out in pairs:
+        folder = os.path.dirname(os.path.abspath(str(out)))
+        if sieve.passes_over(folder) or top and _in_folder(_real_key(folder), top):
+            return src, out
+    return None
+
+
+def _aside_top(source):
+    """The _real_key of the ASIDE_FOLDER `source` lies in, or None."""
+    folder = os.path.dirname(os.path.abspath(str(source)))
+    if not _AsideSieve().passes_over(folder):
+        return None
+    for p in (Path(folder), Path(os.path.realpath(folder))):
+        for q in (p, *p.parents):
+            if q.name.lower() == ASIDE_FOLDER:
+                return _real_key(q)
+    return None
 
 
 # === Several exiftool commands in one process ===
@@ -7131,6 +10006,122 @@ def _spawn_exiftool_server(exe):
     return _start_tool([exe, *_EXIFTOOL_SERVER_ARGS], stdin=subprocess.PIPE,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
                        **_OWN_CONSOLE)
+
+
+class _Processes:
+    """What Windows says of the processes there are, each asked by a handle."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ct, self.types = ctypes, wintypes
+        k32 = self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.query = ctypes.WinDLL("ntdll").NtQueryInformationProcess
+        self.query.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG,
+                               ctypes.c_void_p]
+        k32.CreateToolhelp32Snapshot.restype = k32.OpenProcess.restype = wintypes.HANDLE
+        k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+
+    def everybody(self) -> list:
+        """(number, parent's number) of each process there is now."""
+        ctypes, wintypes = self.ct, self.types
+
+        class _Entry(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                        ("heap", ctypes.c_size_t), ("module", wintypes.DWORD),
+                        ("threads", wintypes.DWORD), ("parent", wintypes.DWORD),
+                        ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+                        ("exe", wintypes.WCHAR * 260)]
+        snap = self.k32.CreateToolhelp32Snapshot(0x2, 0)
+        if snap is None or snap == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            entry, found = _Entry(size=ctypes.sizeof(_Entry)), []
+            snap = wintypes.HANDLE(snap)
+            more = self.k32.Process32FirstW(snap, ctypes.byref(entry))
+            while more:
+                found.append((entry.pid, entry.parent))
+                more = self.k32.Process32NextW(snap, ctypes.byref(entry))
+            return found
+        finally:
+            self.k32.CloseHandle(snap)
+
+    def hold(self, pid: int):
+        """A handle that may end the process and wait for it, or None."""
+        return self.k32.OpenProcess(0x0001 | 0x1000 | 0x00100000, False, pid)
+
+    def began(self, handle) -> int:
+        t = [self.types.FILETIME() for _ in range(4)]
+        if not self.k32.GetProcessTimes(handle, *map(self.ct.byref, t)):
+            raise self.ct.WinError(self.ct.get_last_error())
+        return t[0].dwHighDateTime << 32 | t[0].dwLowDateTime
+
+    def parent(self, handle) -> int:
+        """PROCESS_BASIC_INFORMATION: six fields of a pointer's size, the last one."""
+        b = (self.ct.c_size_t * 6)()
+        if self.query(handle, 0, b, self.ct.sizeof(b), None):
+            raise OSError("no parent told")
+        return b[5]
+
+    def end(self, handle) -> None:
+        self.k32.TerminateProcess(handle, 1)
+
+    def ended(self, handle, seconds: float = 0) -> bool:
+        return self.k32.WaitForSingleObject(handle, max(0, int(seconds * 1000))) == 0
+
+    def let_go(self, handle) -> None:
+        self.k32.CloseHandle(handle)
+
+
+def _end_process_tree(process) -> None:
+    """End a program this one started (a Popen) and everything it started, each
+    through a handle of its own. Never by number alone, as `taskkill /T` does:
+    Windows gives the number of a process that ended to the next one, and a
+    stranger could carry it, or name as its parent a number that is ours today.
+
+    The Popen holds its process, and each one found is held before it is ended,
+    so none of these numbers is given again until the last line here. Whoever
+    names a held process as its parent and began after it is its child: nobody
+    else had the number since. The parent ends first, so it starts no more; the
+    search goes on until it finds nobody new. A program whose own parent had
+    ended before this began is not found (taskkill did not find it either).
+    OSError: Windows did not answer; the caller still has process.kill()."""
+    look, root = _Processes(), int(process._handle)
+    ours, held = {process.pid: look.began(root)}, []        # number -> when it began
+    try:
+        look.end(root)
+        new = True
+        while new:
+            new = False
+            for pid, parent in look.everybody():
+                if parent not in ours or pid in ours or pid == os.getpid():
+                    continue
+                h = look.hold(pid)
+                if not h:
+                    continue                    # it ended meanwhile, or is not ours to end
+                held.append(h)
+                try:
+                    # Asked of the process that is held, no more of its number.
+                    parent, began = look.parent(h), look.began(h)
+                except OSError:
+                    continue
+                if parent in ours and began >= ours[parent]:
+                    ours[pid] = began
+                    look.end(h)
+                    new = True
+                else:
+                    look.let_go(held.pop())
+        until = time.monotonic() + 5            # for them to let go of their files
+        for h in (root, *held):
+            look.ended(h, until - time.monotonic())
+    finally:
+        for h in held:
+            look.let_go(h)
 
 
 def _kill_on_close_job():
@@ -8422,6 +11413,10 @@ def _pam_array(data):
 
 # Rows filtered and compressed at a time by make_png_bytes (#569).
 _PNG_BLOCK_ROWS = 256
+# cjxl refuses a PNG with an IDAT chunk of 1 GiB or more ("Getting pixel data
+# failed"): 16-bit RGB from some 178 megapixels on. What reaches that is
+# written as several chunks, which every PNG reader takes for one stream.
+_PNG_IDAT_LIMIT = 1 << 30
 
 
 def make_png_bytes(img, icc_bytes=None):
@@ -8496,9 +11491,15 @@ def make_png_bytes(img, icc_bytes=None):
              chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, bit_depth, color_type, 0, 0, 0))]
     if icc_bytes:
         parts.append(chunk(b"iCCP", b"ICC Profile\x00\x00" + zlib.compress(icc_bytes)))
-    parts.append(struct.pack(">I", idat_len) + b"IDAT")
-    parts.extend(idat)
-    parts.append(struct.pack(">I", idat_crc & 0xFFFFFFFF))
+    if idat_len < _PNG_IDAT_LIMIT:
+        parts.append(struct.pack(">I", idat_len) + b"IDAT")
+        parts.extend(idat)
+        parts.append(struct.pack(">I", idat_crc & 0xFFFFFFFF))
+    else:
+        step = max(1, _PNG_IDAT_LIMIT // 4)
+        for piece in idat:
+            for at in range(0, len(piece), step):
+                parts.append(chunk(b"IDAT", piece[at:at + step]))
     parts.append(chunk(b"IEND", b""))
     return b"".join(parts)
 
@@ -9018,7 +12019,11 @@ def _provenance_ok(g, info: dict, src_paths, mode_check: str) -> bool:
     would refuse a legitimately re-exported file and break the sync workflow.
     """
     first = src_paths[0] if isinstance(src_paths, (list, tuple)) else src_paths
-    if info.get("src") and info["src"] == g._source_path_id(first):
+    # A photo that lies in a set-aside folder is asked for where it was
+    # converted, or by its bytes: its library can have been renamed before.
+    homes = (_script_get(g, "_ASIDE") or {}).get("homes", {}).get(_np_key(first))
+    places, mode_check = homes or (first,), "content" if homes else mode_check
+    if info.get("src") and info["src"] in [g._source_path_id(p) for p in places]:
         return True
     if mode_check == "content" and info.get("srcsum"):
         try:
@@ -10500,7 +13505,7 @@ def _batch_on_stubs(g, head, chunk):
             s = str(p)
             if s.lower().endswith(".jxl"):
                 if stub_dir is None:
-                    stub_dir = Path(tempfile.mkdtemp(prefix="jxlstub_", dir=g.TEMP_DIR))
+                    stub_dir = _new_folder_in(g.TEMP_DIR or tempfile.gettempdir(), "jxlstub_")
                 stub = stub_dir / f"{k}.jxl"
                 try:
                     _write_metadata_stub(s, stub, drop_thumbnail=True)
@@ -11390,6 +14395,7 @@ def _jxlinfo_text(g, jxl_path):
 # changed on one side only dropped the deletions from that block silently
 # (the recompressor's "deleted sources" once did).
 SUMMARY_PREFIX = "##JXLSUM## "
+SUMMARY_NEW_EXPORT = "Replaced by a new export (the old JXL set aside)"
 SUMMARY_DELETED = "Sources deleted"
 SUMMARY_DELETED_ARCHIVED = "Sources deleted (already archived)"
 SUMMARY_KEPT = "Sources KEPT by a delete gate"
@@ -12090,7 +15096,11 @@ def _tiff_structure_problem(path, inflate=True, chunk=1 << 20):
 # Shift-JIS, for one (U+677E starts with 0x8F) — is kept as bytes with this line
 # (tifffile 2026.11.26: TiffTag and read_tags). A sound file; every other
 # record still counts (fail closed: the list stays short and explicit).
-_TIFFFILE_BENIGN = ("coercing invalid ASCII to bytes",)
+# So is an Orientation of 0: "none" to the program that wrote it (phones'
+# screenshots, a camera's JPEG), no value TIFF knows, and the page is whole.
+# Any other number there stays a damage.
+_TIFFFILE_BENIGN = ("coercing invalid ASCII to bytes",
+                    "raised ValueError('0 is not a valid ORIENTATION')")
 
 
 # tifffile's own logger, watched (round 113). tifffile says "truncated strip",
@@ -12331,6 +15341,17 @@ def _jpeg_frame(path):
     image -- the first frame header before its first scan --, or None when
     there is none (a file cut before it, or not a JPEG). Raises OSError when
     the file cannot be read."""
+    head = _jpeg_frame_header(path)
+    return None if head is None else (head[0], head[1][0], head[1][5])
+
+
+def _jpeg_size(path):
+    """(width, height) of that image as it is stored, or None."""
+    head = _jpeg_frame_header(path)
+    return None if head is None else struct.unpack(">HH", head[1][1:5])[::-1]
+
+
+def _jpeg_frame_header(path):
     with open(path, "rb") as f:
         if f.read(2) != b"\xff\xd8":
             return None
@@ -12354,7 +15375,7 @@ def _jpeg_frame(path):
                 data = f.read(size - 2)
                 if len(data) < 6:
                     return None
-                return marker, data[0], data[5]
+                return marker, data
             f.seek(size - 2, 1)
 
 
@@ -14189,7 +17210,7 @@ def _exif_blob_via_exiftool(g, path, tag="Exif"):
     -<tag>`."""
     if g is None:
         raise _RawTiffError(f"a Brotli {tag} box and no ExifTool to read it")
-    fd, argfile = tempfile.mkstemp(suffix=".args", dir=g.TEMP_DIR or None)
+    fd, argfile = _new_file_in(g.TEMP_DIR or tempfile.gettempdir(), "tmp", ".args")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as af:
             af.write(g._ARGFILE_CHARSET)
@@ -14235,6 +17256,25 @@ def _exif_dirs(path, page=0, g=None):
         raise _RawTiffError(f"cannot read the file ({e})") from e
     except Exception as e:
         raise _RawTiffError(f"cannot read the EXIF ({type(e).__name__}: {e})") from e
+
+
+def _pixel_sum(arrays) -> str:
+    """`jxlphoto-pixsum:` value for pixel pages, in page order: "<pages>:<md5>".
+
+    Hashes each page's shape, dtype and samples (little-endian), so the sum
+    of the arrays the decoder writes equals the sum of the same pages read
+    back with tifffile — and an edit to any sample changes it."""
+    import numpy as np
+    h = hashlib.md5()
+    n = 0
+    for a in arrays:
+        a = np.ascontiguousarray(a)
+        if a.dtype.byteorder == '>':
+            a = np.ascontiguousarray(a.astype(a.dtype.newbyteorder('<')))
+        h.update(f"{a.shape}|{a.dtype.str}|".encode("ascii"))
+        h.update(memoryview(a).cast('B'))
+        n += 1
+    return f"{n}:{h.hexdigest()}"
 
 
 def _tiff_page_tags(path, page):
@@ -15148,6 +18188,86 @@ def _xmp_text_map(packets):
                     key = tuple(prop.tag[1:].split("}", 1))
                     values.setdefault(key, _xmp_text_value(prop))
     return {k: v for k, v in values.items() if v is not None}, prefixes
+
+
+def _xmp_doubled_values(packets) -> str:
+    """'' when every property the XMP packets name twice has ONE value and can
+    be kept once, else what the first other one is and what to do. A structure,
+    or a field twice inside one, counts whatever its values (the metadata check
+    reads the two as a list); the items of a list never. ValueError when a
+    packet is not XML."""
+    import itertools
+    import xml.etree.ElementTree as ET
+    lists = (_RDF + "Bag", _RDF + "Seq", _RDF + "Alt")
+
+    def fields(nodes):
+        """(name, value, element or None) of one structure's fields."""
+        for node in nodes:
+            for name, text in node.attrib.items():
+                if name.startswith("{") and not name.startswith((_RDF, "{http://www.w3.org/XML/")):
+                    yield name, text.strip(), None
+            for child in node:
+                yield child.tag, value_of(child), child
+
+    def value_of(node):
+        """A text, or ("list" or "struct", its items) however it is written."""
+        first = next(iter(node), None)
+        inner = first if first is not None and first.tag == _RDF + "Description" else node
+        if first is not None and first.tag in lists:
+            value = ("list", first.tag, tuple(value_of(li) for li in first))
+        elif inner is not node or len(node) or node.get(_RDF + "parseType") == "Resource" or any(
+                True for _f in fields([node])):
+            value = ("struct", "", tuple(sorted(((n, v) for n, v, _e in fields([inner])), key=repr)))
+        else:
+            value = (node.text or "").strip() or node.get(_RDF + "resource") or ""
+        lang = node.get(_XML_LANG)
+        return value if lang is None else ("list", lang, (lang, value))
+
+    def texts(value):
+        if isinstance(value, str):
+            return [value]
+        kind, _more, items = value
+        return [t for i in items for t in (texts(i) if kind == "list" else texts(i[1]))]
+
+    def is_struct(value):
+        return not isinstance(value, str) and (
+            value[0] == "struct" or any(is_struct(i) for i in value[2]))
+
+    def problem(nodes, inside=False):
+        seen = {}
+        for name, value, element in fields(nodes):
+            same = seen.get(name) == value
+            if name in seen and (inside or not same or is_struct(value)):
+                uri, _, local = name[1:].partition("}")
+                what = f"it holds {prefixes.get(uri, uri)}:{local} twice"
+                if same:
+                    return (f"{what}, with the same value: take one of the two out of the "
+                            f"photo's XMP, nothing is lost by it")
+                one, two = next(((x, y) for x, y in itertools.zip_longest(
+                    texts(seen[name]), texts(value), fillvalue="") if x != y),
+                    ("one way", "another way"))
+                return (f"{what} ({_first_words(one)} and {_first_words(two)}), and programs "
+                        f"differ in which one they show; take one out of the photo's XMP")
+            seen[name] = value
+            if element is not None:
+                for part in ([element] if element.tag not in lists else element):
+                    why = problem([part], True) if len(part) else ""
+                    if why:
+                        return why
+        return ""
+
+    for packet in packets:
+        data = _xmp_packet_utf8(bytes(packet)).rstrip(b"\x00 \t\r\n")
+        prefixes = _xmp_text_map([packet])[1]
+        for rdf in ET.fromstring(data).iter(_RDF + "RDF"):
+            why = problem(rdf.findall(_RDF + "Description"))
+            if why:
+                return why
+    return ""
+
+
+def _first_words(value) -> str:
+    return repr(value if len(value) <= 40 else value[:40] + "...")
 
 
 def _xmp_text_value(prop):
@@ -17029,6 +20149,206 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
         if problem:
             add("MakerNotes", _VERIFY_MAKER_NOTE, "bytes", f"{mn_bytes}; {problem}")
     return diffs
+
+
+# --- What a decoded TIFF carries that the decoder did not write ------------
+
+# The tags that say how a page's samples lie in the file. The pixel sum sees all
+# they can change; what they MEAN (262, 254, 338) has a rule in _decode_additions.
+_DECODED_LAYOUT_TAGS = frozenset({254, 256, 257, 258, 259, 262, 273, 277, 278, 279, 284, 317,
+                                  338, 339})
+# The only tags of the decoder's JPEG preview page (_preview_page_kwargs, tifffile).
+_PREVIEW_PAGE_TAGS = frozenset({254, 256, 257, 258, 259, 262, 273, 277, 278, 279, 282, 283,
+                                284, 296, 339, 530, 532})
+
+
+def _decoder_pages(tokens, raw, recorded, asked):
+    """{page: "preview" or "rebuilt"} of a decoded TIFF: the pages the decoder
+    made itself, for which there is no JXL and no photo. `tokens`: the first
+    JXL's; `raw`: the TIFF's _raw_tiff; `recorded`: how many pages its
+    jxlphoto-pixsum counts; `asked`: how many JXLs. ValueError when the TIFF has
+    another number of pages than the decoder wrote."""
+    tv = _token_values(tokens)
+    dropped = [int(t[len(DROPPEDPAGE_PREFIX):].split(":")[0]) for t in tv.get("jxlphoto-droppedpage", ())]
+    group = (_token_numbers(tv.get("jxlphoto-pages"), "jxlphoto-pages") or (
+        asked if "jxlphoto-mpg" in tv else 1,))[0]
+    out = {}
+    if dropped and recorded == group + len(dropped):
+        out = {p: "rebuilt" for p in dropped}
+    elif recorded != group:
+        raise ValueError(f"{recorded} page(s) decoded, {group} JXL(s) recorded")
+    if recorded == 1 and len(raw.pages) == 2 and _is_decoder_preview(raw.pages[1].tags, raw.byteorder):
+        out[1] = "preview"
+    elif len(raw.pages) != recorded:
+        raise ValueError(f"{len(raw.pages)} page(s), {recorded} decoded")
+    return out
+
+
+def _is_decoder_preview(tags, bo) -> bool:
+    """Is this page as the decoder's own JPEG preview page is: reduced,
+    JPEG-compressed, and with no tag but the ones that page has?"""
+    def first(code):
+        return (_raw_numbers(tags[code], bo) or [None])[0] if code in tags else None
+    return (set(tags) <= _PREVIEW_PAGE_TAGS and first(254) == 1 and first(259) == 7
+            and first(262) in (1, 6) and first(282) in (None, 1) and first(283) in (None, 1)
+            and first(296) in (None, 1))
+
+
+def _iim_datasets(data):
+    """How often each (record, dataset) stands in an IPTC record, without the
+    versions and the character set, which ExifTool writes by itself. ValueError
+    for bytes that are no such record."""
+    out, at = {}, 0
+    data = bytes(data)
+    while at + 5 <= len(data) and data[at] == 0x1C:
+        rec, ds, size = data[at + 1], data[at + 2], int.from_bytes(data[at + 3:at + 5], "big")
+        at += 5
+        if size & 0x8000:
+            n = size & 0x7FFF
+            size, at = int.from_bytes(data[at:at + n], "big"), at + n
+        at += size
+        if ds != 0 and (rec, ds) != (1, 90):
+            out[rec, ds] = out.get((rec, ds), 0) + 1
+    if at > len(data) or data[at:].strip(b"\0"):
+        raise ValueError("the IPTC record cannot be read to its end")
+    return out
+
+
+def _decode_additions(g, tiff_path, jxls, without=()):
+    """What the TIFF carries that the decoder did not write when it made it from
+    `jxls` [(JXL, page of the TIFF)], page 0's first: a list of (page, group, key,
+    detail), [] for nothing. The other half of _metadata_diff "jxl->tiff", which
+    asks what of the JXL is in the TIFF and passes over the tags of a page that
+    are no EXIF. Here the question goes from the TIFF: EVERY tag of every page is
+    one that this function knows the decoder writes, with a value it writes, or it
+    is on the list. A tag nobody has thought of is therefore an addition.
+
+    Per tag (the raw IFDs, no program; "diff" = compared by _metadata_diff):
+      layout (_DECODED_LAYOUT_TAGS)   the pixel sum, and here what they mean:
+                                      262, 254, 338
+      any other layout tag, 330, 513, 514, a pointer where none belongs: added
+      33723, 34377                    added unless the JXL has one (its token,
+                                      its tag box, its EXIF); then diff
+      700, 34675                      diff; here XMP properties the JXL lacks
+      34665, 34853 and all in them,
+      every other tag                 diff, both ways
+      274, 40962, 40963 of a turned   diff allows any change; here only the
+      picture                         decoder's own values
+    Pages the decoder made itself (_decoder_pages) have their layout and nothing
+    else; a page more is an addition. A page of its own without a JXL in `jxls`
+    (--multipage-mode ignore) is not asked; one of `without` (pages that a run
+    planned and that have no JXL) must be one the decoder made. Not seen: another PICTURE in the
+    preview page, and bytes outside every IFD.
+
+    Asks nothing about the pixels, and not whether the TIFF was made from these
+    JXLs: the caller's (the encoder's _own_decode; the window's own). Never raises:
+    what cannot be read is on the list."""
+    out = []
+    try:
+        raw = _raw_tiff(tiff_path)
+        tag0 = raw.pages[0].tags.get(700)
+        ours = _xmp_text_map([bytes(tag0.value)])[0].get((_DC_NS, "relation"), ()) if (
+            tag0 is not None and tag0.value) else ()
+        ours = [str(t).strip() for t in ((ours,) if isinstance(ours, str) else ours)]
+        sums = [t for t in ours if t.startswith("jxlphoto-pixsum:")]
+        if len(sums) != 1:
+            return [(0, "tokens", "jxlphoto-pixsum", f"{len(sums)} records of the decoded pixels")]
+        if any(t.startswith("jxlphoto-reduced") for t in ours):
+            out.append((0, "ICC", "profile", "a reduced decode: a change of its profile cannot be told"))
+        packets = {str(j): _xmp_packets(g, "jxl", str(j), {}) for j, _p in jxls}
+        tokens = {}
+        for j, _p in jxls:
+            rel = _xmp_text_map(packets[str(j)])[0].get((_DC_NS, "relation"), ())
+            tokens[str(j)] = [str(t).strip() for t in ((rel,) if isinstance(rel, str) else rel)]
+        made = _decoder_pages(tokens[str(jxls[0][0])], raw, int(sums[0].split(":")[1]), len(jxls))
+        out += [(p, "pages", p, "a page without its JXL") for p in without if p not in made]
+        for page, what in sorted(made.items()):
+            if what == "rebuilt":
+                out += [(page, "IFD0", code, "a tag on a page the decoder rebuilt")
+                        for code in sorted(set(raw.pages[page].tags) - _DECODED_LAYOUT_TAGS)]
+        for j, page in jxls:
+            out += [(page, *x) for x in _page_additions(
+                g, tiff_path, raw, page, j, tokens[str(j)], packets[str(j)])]
+    except Exception as e:
+        out.append((0, "read", str(Path(tiff_path).name), f"cannot tell ({type(e).__name__}: {e})"))
+    return out
+
+
+def _page_additions(g, tiff_path, raw, page, jxl_path, tokens, packets):
+    """_decode_additions of one page and its JXL: [(group, key, detail)]."""
+    out, bo, tags = [], raw.byteorder, raw.pages[page].tags
+    src_bo, src = _exif_dirs(jxl_path, 0, g)
+    _bo, dst = _exif_dirs(tiff_path, page, g)
+    carried = set(_tifftag_tokens(tokens)) | set(src["IFD0"]) | {
+        code for code, *_ in _tagbox_records(jxl_path) or ()}
+    ctx = {"tv": _token_values(tokens), "tags": tags, "bo": bo, "page": page}
+    for code in sorted(tags):
+        if code in _DECODED_LAYOUT_TAGS or code in (700, 34675, 34665, 34853):
+            if code in (262, 700, 34675) and tags[code].value is None:
+                out.append(("IFD0", code, "too large to read"))
+        elif code in (33723, 34377):
+            if code not in carried:
+                out.append(({33723: "IPTC", 34377: "Photoshop"}[code], code,
+                            f"{tags[code].size} bytes, the JXL has none"))
+        elif code in _TIFF_STRUCTURAL_TAGS or code in _VERIFY_OTHER_POINTERS or code in _VERIFY_EXIF_POINTERS:
+            out.append(("IFD0", code, "a tag the decoder does not write"))
+    for name in ("ExifIFD", "GPS", "Interop"):
+        for code in sorted(set(dst[name]) & (set(_VERIFY_EXIF_POINTERS) | _VERIFY_OTHER_POINTERS)):
+            if (name, code) != ("ExifIFD", 40965):
+                out.append((name, code, "a pointer the decoder does not write"))
+    samples = (_st_nums(ctx, 277) or [1])[0]
+    if _st_nums(ctx, 262) != [1 if samples < 3 else 2]:
+        out.append(("IFD0", 262, f"PhotometricInterpretation {_st_nums(ctx, 262)} of {samples} sample(s)"))
+    out += [("tokens", name, detail) for name, _kind, detail in _st_subfiletype(ctx)]
+    if 338 in tags and samples not in (2, 4):
+        out.append(("IFD0", 338, f"ExtraSamples on a page of {samples} sample(s)"))
+    # Without a token (another program's JXL) the decoder says "unassociated alpha".
+    out += [("tokens", name, detail) for name, kind, detail in _st_extrasamples(ctx)
+            if not (kind == "lost" and _st_nums(ctx, 338) == [2])]
+    # The IPTC of a JPEG's EXIF is compared by what ExifTool reads of it, and it
+    # does not read a dataset it does not know.
+    if 33723 in tags and 33723 in src["IFD0"] and 33723 not in _tifftag_tokens(tokens):
+        was, now = (_iim_datasets(t.value) for t in (src["IFD0"][33723], tags[33723]))
+        out += [("IPTC", f"{r}:{d}", "a dataset the JXL's record lacks")
+                for (r, d), n in sorted(now.items()) if n > was.get((r, d), 0)]
+    # What a quarter turn changes (_TURN_MAY_CHANGE), by its exact value.
+    def swapped(other, layout):                 # the other side as recorded, or the page's own
+        t = src["ExifIFD"].get(other)
+        return {*((_raw_numbers(t, src_bo) or ()) if t is not None else ()), *(_st_nums(ctx, layout) or ())}
+    for name, code, good in (("IFD0", 274, {1}), ("ExifIFD", 40962, swapped(40963, 256)),
+                             ("ExifIFD", 40963, swapped(40962, 257))):
+        a, b = src[name].get(code), dst[name].get(code)
+        if a is None or b is None:
+            continue                            # (one alone: the diff's)
+        a, b = (_raw_numbers(t, o) for t, o in ((a, src_bo), (b, bo)))
+        if b != a and (not b or len(b) != 1 or b[0] not in good):
+            out.append((name, code, f"{a} -> {b}, not the decoder's"))
+    own = tags.get(700)
+    first = raw.pages[0].tags.get(700)
+    if own is not None and own.value and (page == 0 or first is None or bytes(own.value) != bytes(first.value or b"")):
+        mine = [bytes(own.value)]
+        have, prefixes = _xmp_text_map(mine)
+        was = _xmp_text_map(packets)[0]
+        out += [("XMP-tiff", "Orientation", f"{v!r}, not the decoder's") for k, v in have.items()
+                if k[1] == "Orientation" and v != was.get(k)]
+        for uri, name in sorted(set(_xmp_property_names(mine)) - set(_xmp_property_names(packets))):
+            key = _xmp_text_key(uri, name, prefixes)
+            if _OWN_KEYS.get(key) is None and have.get((uri, name), "-") not in ("", ()):
+                out.append((key.split(":")[0], key, "a property the JXL lacks"))
+    return out
+
+
+def _has_decoder_preview(tiff_path) -> bool:
+    """Is page 1 of this TIFF the preview that the decoder made of page 0, its only
+    photo? By the decoder's own record of one page. Never True on a doubt."""
+    try:
+        raw = _raw_tiff(tiff_path)
+        tag = raw.pages[0].tags.get(700)
+        return (len(raw.pages) == 2 and tag is not None and bool(tag.value)
+                and re.search(rb"jxlphoto-pixsum:1:[0-9a-f]{32}", bytes(tag.value)) is not None
+                and _is_decoder_preview(raw.pages[1].tags, raw.byteorder))
+    except (_RawTiffError, OSError, ValueError, MemoryError):
+        return False
 
 
 class _MetadataMismatch(RuntimeError):

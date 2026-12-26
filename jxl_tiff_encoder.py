@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import time  # noqa: F401 (tests reach the clock through the script: mod.time, AGENTS.md)
 from typing import Any, Dict, Optional
+import contextlib
 import argparse
 import numpy as np
 import tifffile
@@ -29,7 +30,7 @@ from PIL import Image
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3"
+TOOLKIT_VERSION = "3.0.0-beta1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -199,6 +200,20 @@ _CODESUM_PROOF_WHY = {}
 # _lossy_psnr_floor: 32/25/22/20 dB), with
 # or without --no-adopt-scan (_gate_check_args). Cleared per run.
 _ADOPTED_OUTPUTS = set()
+
+# {normcase(existing output): the distance its own encode record names, 0.0 for
+# one that is lossless}: what the gate's pixel check of a skipped output goes by
+# (_gate_check_args). Run state, filled by _master_limit_reasons.
+_RECORDED_DISTANCES = {}
+
+# How this run lets a proven source go ("delete", "aside" or nothing), read by
+# the gate through _let_source_go; and a run that sets originals aside, or only
+# looks (jxl_photo_common, "Setting originals aside"). Run state.
+_LET_GO = {"how": None}
+_ASIDE = {}
+
+
+def _let_source_go(*a, **k): return _common._let_source_go(_G, *a, **k)
 
 
 def _record_planned_outputs(*a, **k): return _common._record_planned_outputs(_G, *a, **k)
@@ -1182,14 +1197,17 @@ OVERWRITE_GUARD = True
 # folders and the overwrite guard".
 
 UNDATED_OTHER_SCENE = "refuse"
-# Only in a run that deletes its sources, and only where the file or the
+# Only in a run that deletes its sources, or where an original was set aside
+# ("jxl-photo set aside") or deleted from there, and only where the file or the
 # output it would write over names no capture time (film scans): the two
 # pictures are compared, because that output can be the only copy of an older
 # photo. The same scene goes on, whatever its tones or size. Another scene:
 # "refuse"  - nothing is written, both files stay, the run ends with exit 1.
 # "replace" - the older one is written over; the log names each (WARNING).
 # Two different capture times are refused with either. Per run:
-# --undated-other-scene. Not taken from the settings overlay. Details:
+# --undated-other-scene. Where an original was set aside no likeness counts: what
+# is not proven to be the file the output was made from counts as another scene.
+# Not taken from the settings overlay. Details:
 # docs/behavior_and_limitations.md, "Another photo of the same name".
 
 
@@ -1231,7 +1249,7 @@ JXL_SUFFIX_REPLACE     = "JXL"
 
 # || MODES 6 and 7 SETTINGS ||
 EXPORT_MARKER     = "_EXPORT"
-EXCLUDE_FOLDERS: tuple = ()   # lower-cased folder names excluded from discovery
+EXCLUDE_FOLDERS: tuple = ()   # folder names left out of discovery, e.g. ("_EXPORT", "temp")
 EXPORT_JXL_FOLDER = "16B_JXL"
 # [MODE 6/7] Uses EXPORT_MARKER as an anchor in the path.
 # All JXLs go into EXPORT_MARKER/EXPORT_JXL_FOLDER/.
@@ -1331,7 +1349,7 @@ _SETTINGS_OVERLAY_FILE = ".jxl_script_settings.json"
 _SETTINGS_OVERLAY_ENV = "JXLPHOTO_SETTINGS"
 _OVERLAY_SAFETY_SETTINGS = frozenset({
     "DELETE_SOURCE", "DELETE_CONFIRM", "DELETE_SKIPPED", "DELETE_SOURCE_REQUIRE_MD5",
-    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "VERIFY_ROUNDTRIP",
+    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "NEW_EXPORT", "VERIFY_ROUNDTRIP",
     "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
@@ -1489,9 +1507,7 @@ _master_limit_kept = {"count": 0}
 # the recompressor got exactly this reset in the same round). The reset must
 # restore THESE values and not hardcoded literals: a user who edits a setting
 # in the file must not have it silently revert at the top of every run; the
-# `if args.x:` overrides then apply per flag below. (EXCLUDE_FOLDERS is not
-# here only because it is rewritten unconditionally from --exclude-folders a
-# few lines into main(), so it cannot leak between runs as-is.)
+# `if args.x:` overrides then apply per flag below.
 _RUN_DEFAULTS = {
     "OVERWRITE": OVERWRITE,
     "CJXL_DISTANCE": CJXL_DISTANCE,
@@ -1525,6 +1541,7 @@ _RUN_DEFAULTS = {
     "EXPORT_TIFF_SUBFOLDER": EXPORT_TIFF_SUBFOLDER,
     "EXPORT_JXL_FOLDER": EXPORT_JXL_FOLDER,
     "EXPORT_MARKER": EXPORT_MARKER,
+    "EXCLUDE_FOLDERS": EXCLUDE_FOLDERS,
     "STRIP_METADATA": STRIP_METADATA,
     "EXPLORER_THUMBNAIL": EXPLORER_THUMBNAIL,
 }
@@ -1937,7 +1954,8 @@ _SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST
                       "_METADATA_LEFT_OUT", "_METADATA_LEFT_OUT_FILES",
                       "_METADATA_UNEXPECTED_FILES")         # round 124: per run
 _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
-_SERVE_REFUSED = ("restamp_moved", "restamp_then_sync", "clear_icc_cache")
+_SERVE_REFUSED = ("restamp_moved", "restamp_then_sync", "clear_icc_cache",
+                  "set_aside_look")
 # Per thread: while --verify-roundtrip checks every page (_VERIFY_EACH_PAGE),
 # the Explorer thumbnail's decode of the page is kept (`kept`) for the check of
 # the same codestream (_take_kept_decode): one decode per page, not two.
@@ -2206,7 +2224,7 @@ def _save_icc_cache(cache: Dict[str, Any]) -> None:
         # Atomic write: unique temp file + os.replace so a concurrent reader
         # (or ANOTHER jxl-photo process — the thread lock is per-process)
         # never sees a truncated JSON file.
-        fd, tmp_name = tempfile.mkstemp(suffix=".tmp", dir=str(path.parent))
+        fd, tmp_name = _common._new_file_in(path.parent, "tmp", ".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(cache, f, indent=2)
@@ -2325,6 +2343,7 @@ def _drop_sent_originals(*a, **k): return _common._drop_sent_originals(_G, *a, *
 def _drop_redundant_copies(*a, **k): return _common._drop_redundant_copies(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
+def _dry_run_replaced(*a, **k): return _common._dry_run_replaced(_G, *a, **k)
 def _read_creator_and_relation(*a, **k): return _common._read_creator_and_relation(_G, *a, **k)
 
 
@@ -2396,7 +2415,7 @@ def _cautious_test_icc_depth(icc_bytes: bytes, depth: int, distance=None):
 
     # TEMP_DIR, the setting, like every other temp of the run (A-047; the
     # system's temp folder when it is empty).
-    tmp = Path(tempfile.mkdtemp(prefix="jxl_icc_test_", dir=TEMP_DIR or None))
+    tmp = _common._new_folder_in(TEMP_DIR or tempfile.gettempdir(), "jxl_icc_test_")
     try:
         # Build a PNG with the ICC embedded in iCCP, matching the real encoder path.
         png_path = tmp / "test.png"
@@ -4895,7 +4914,7 @@ def _sample_one_ratio(tiff_path: Path, distance: float, effort: int):
     crop = np.ascontiguousarray(img[y:y + n, x:x + n])
     del img
 
-    tmp = Path(tempfile.mkdtemp(prefix="jxl_preflight_", dir=TEMP_DIR))
+    tmp = _common._new_folder_in(TEMP_DIR or tempfile.gettempdir(), "jxl_preflight_")
     try:
         crop_tif = tmp / "s.tif"
         kw = {"photometric": "rgb" if (crop.ndim == 3 and crop.shape[2] >= 3) else "minisblack"}
@@ -5130,6 +5149,13 @@ _content_id_cache = {}
 # the JXL carries (a backup restored with a new date). Filled by
 # _mark_sync_same_bytes before anything reads _would_skip; run-scoped.
 _SYNC_SAME_BYTES: set = set()
+# The same pairs, for a TIFF that is this toolkit's own decode of that JXL and was
+# not changed since (_own_decode). Filled at the same place; run-scoped.
+_SYNC_OWN_DECODE: set = set()
+# Of these TIFFs, the pages that the decoder made itself and that a run with
+# --thumbnail-mode include or split_all planned: (TIFF, the JXL it would have).
+# They leave the plan. Run-scoped.
+_SYNC_NO_PHOTO: set = set()
 
 # True when this run checks every page it writes in convert_one, before the
 # page takes its final name: --verify-roundtrip typed without --delete-source
@@ -5160,9 +5186,88 @@ def _verify_page_here(tiff_path) -> bool:
 
 def _sync_same_bytes(tiff_path, final_path) -> bool:
     """Did this run prove that `final_path` was made from the bytes `tiff_path`
-    holds now? Only ever True after _mark_sync_same_bytes read both sides."""
-    return (os.path.normcase(str(tiff_path)),
-            os.path.normcase(str(final_path))) in _SYNC_SAME_BYTES
+    holds now, or that this TIFF was made from that JXL and holds nothing else?
+    Only ever True after _mark_sync_same_bytes read both sides."""
+    pair = (os.path.normcase(str(tiff_path)), os.path.normcase(str(final_path)))
+    return pair in _SYNC_SAME_BYTES or pair in _SYNC_OWN_DECODE
+
+
+_OWN_DECODE_RE = re.compile(rb"jxlphoto-pixsum:(\d+:[0-9a-f]{32})")
+_MADE_FROM_RE = re.compile(rb"jxlphoto-srcsum:([0-9a-f]{16})(?![0-9a-f])")
+
+
+def _own_decode(tiff_path, jxls, marks=None, without=()) -> bool:
+    """Is this TIFF what our decoder wrote from these JXLs ([(path, page of the
+    TIFF)], page 0's first), and unchanged since? Then it holds nothing they lack,
+    and encoding it again could only cost: a lossy master in the place of one
+    without loss, one more generation in that of a lossy one. A TIFF that comes back beside
+    its JXL is newer than it, so the date alone said "a new export".
+
+    Every one of these, and any doubt is a No (the TIFF is encoded, as ever):
+    the TIFF carries the decoder's record of its pixels and they still give that
+    sum; it was made from THIS master and not from an earlier one of the same photo:
+    its jxlphoto-srcsum names the bytes these JXLs have now (every decoder since
+    2.8.1 writes it; the better proof, and the only one for a master or a TIFF from
+    before the History, 2.15), or, where a JXL was tagged since, its History is the
+    first JXL's and the decode, nothing more, and the other pages' JXLs are of the
+    same split; and it carries of each JXL what the
+    decoder gives it, tag by tag, with nothing changed (_metadata_diff) and nothing
+    the decoder did not write (_common._decode_additions: from the TIFF's side, and
+    every page of it). A JXL that is not what its integrity record names is no
+    master to keep: a No too. `marks`: _read_source_markers_batch of these JXLs, when the caller has it;
+    `without`: planned pages of the TIFF that have no JXL.
+    Asked first is what costs nothing: an export of another program has no such
+    record, and no program is started for it."""
+    try:
+        tag = _common._tiff_page_tags(tiff_path, 0)[0].get(700)
+        packet = bytes(tag.value) if tag is not None and tag.value else b""
+        found = _OWN_DECODE_RE.search(packet)
+        named = {s.decode("ascii") for s in _MADE_FROM_RE.findall(packet)}
+        if not found or not (named or b"jxl_tiff_decoder: from image/jxl" in packet):
+            return False
+        recorded = found.group(1).decode("ascii")
+        pages = int(recorded.split(":", 1)[0])
+        added = _common._decode_additions(_G, tiff_path, jxls, without)
+        if added:
+            logger.debug(f"  >own decode: not as the decoder wrote it ({added[:3]}) | {Path(tiff_path).name}")
+            return False
+        by_bytes = bool(named) and _file_content_id([j for j, _p in jxls]) in named
+        if not by_bytes:
+            r = _run_exiftool_argfile(["-j", "-XMP-xmpMM:HistoryWhen", "-XMP-xmpMM:HistoryParameters",
+                                       str(tiff_path), str(jxls[0][0])], timeout=EXIFTOOL_TIMEOUT)
+            (t_when, t_what), (j_when, j_what) = [
+                [v if isinstance(v, list) else [v] for v in (
+                    e.get("HistoryWhen", []), e.get("HistoryParameters", []))]
+                for e in json.loads(r.stdout)]
+            if not j_when or (t_when[:-1], t_what[:-1]) != (j_when, j_what) or not str(
+                    t_what[-1]).startswith("jxl_tiff_decoder:"):
+                return False
+        if not by_bytes and len(jxls) > 1:
+            groups = {(m["group"], m["pages"]) for m in _read_page_markers_batch([j for j, _p in jxls]).values()}
+            if len(groups) != 1 or None in (split := groups.pop()) or split[1] != len(jxls):
+                return False
+        with tifffile.TiffFile(str(tiff_path)) as tif:
+            if len(tif.pages) < pages or _common._pixel_sum(
+                    tif.pages[i].asarray() for i in range(pages)) != recorded:
+                return False
+        if marks is None:
+            marks = _read_source_markers_batch(sorted({str(j) for j, _p in jxls}))
+        if any(_codesum_problem(j, _codesum_tokens_of(marks.get(str(j))), count=False)[0] in ("bad", "unread")
+               for j, _p in jxls):
+            return False
+        # One that holds less than its JXL goes on being refused, and named.
+        if _decode_over_master_why(
+                Path(tiff_path), jxls, [j for j, _p in jxls], _tiff_marks(str(tiff_path), [p for _j, p in jxls]),
+                marks):
+            return False
+        # (How many pages: _decode_additions, which knows the rebuilt ones.) What an
+        # older decoder wrote in its own way, the value the same, is nobody's change:
+        # said only of a TIFF that names these very bytes.
+        return not any(d[0] != "pages" and not (by_bytes and str(d[3]).endswith(_common._OLD_COPY_MARK))
+                       for j, p in jxls for d in _metadata_diff(j, tiff_path, "jxl->tiff", 0, p))
+    except Exception as e:
+        logger.debug(f"  >own decode: cannot tell ({type(e).__name__}: {e}) | {Path(tiff_path).name}")
+        return False
 
 
 def _prove_same_bytes(tiff_path, final_path) -> bool:
@@ -5178,7 +5283,8 @@ def _prove_same_bytes(tiff_path, final_path) -> bool:
         info = _read_source_markers_batch([Path(final_path)])[str(final_path)]
         want = info.get("srcsum")
         if info.get("unread") or not want or _file_content_id(tiff_path) != want:
-            return False
+            # (Not kept: _mark_sync_same_bytes asks it of all the pages.)
+            return not _ASIDE and _own_decode(tiff_path, [(Path(final_path), 0)])
     except OSError:
         return False
     _SYNC_SAME_BYTES.add((os.path.normcase(str(tiff_path)),
@@ -5554,6 +5660,37 @@ def _mark_sync_same_bytes(items: list, dry_run: bool) -> int:
             continue
         _SYNC_SAME_BYTES.add((os.path.normcase(str(t)), os.path.normcase(str(j))))
         proven.append((t, j, tiff_mtime_ns))
+    # What is left: is it a TIFF that was made from that very JXL? Not asked for a
+    # look or a press of --set-aside: there it changed after its JXL was made.
+    rest = {} if _ASIDE else {
+        os.path.normcase(str(t)): t for t, j in cands if not _sync_same_bytes(t, j)}
+    pages_of, bare = {k: [] for k in rest}, {k: [] for k in rest}
+    for it in items:
+        k = os.path.normcase(str(it[0]))
+        if k in pages_of:
+            thumb = len(it) > 3 and it[3] and _path_state(it[1]) == _PATH_ABSENT
+            (bare if thumb else pages_of)[k].append((it[1], it[2] if len(it) > 2 else 0))
+    if rest:
+        with ThreadPoolExecutor(max_workers=min(_SYNC_HASH_THREADS, len(rest))) as pool:
+            futures = {pool.submit(_own_decode, rest[k], sorted(pages_of[k], key=lambda p: p[1]),
+                                   marks if all(str(j) in marks for j, _p in pages_of[k]) else None,
+                                   [p for _j, p in bare[k]]): k for k in rest}
+            own = []
+            try:
+                for fut in _as_completed(futures):
+                    if fut.result():
+                        own.append(futures[fut])
+            except BaseException:           # a Ctrl+C: the queued ones do not start
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+        for k in own:
+            _SYNC_OWN_DECODE.update((k, os.path.normcase(str(j))) for j, _p in pages_of[k])
+            _SYNC_NO_PHOTO.update((k, os.path.normcase(str(j))) for j, _p in bare[k])
+        if own:
+            logger.info(f"Sync: {len(own)} newer TIFF(s) were decoded from their own JXL and not "
+                        f"changed since — kept as up to date (--overwrite encodes them all the same)")
+            if not proven:
+                return len(own)
     if proven:
         logger.info(f"Sync: {len(proven)} of {len(cands)} newer TIFF(s) are the same "
                     f"bytes — kept as up to date")
@@ -5879,7 +6016,10 @@ def convert_one(tiff_path: Path, write_path: Path, final_path: Path, page_idx: i
                 return ((str(tiff_path), page_idx), "skipped", str(final_path), None)
             if _sync_same_bytes(tiff_path, final_path):
                 n, total = next_count()
-                logger.info(f"[{n}/{total}] SKIP (sync: same TIFF bytes, JXL kept) | {tiff_path.name}")
+                _why = ("decoded from this JXL and not changed" if (
+                    os.path.normcase(str(tiff_path)), os.path.normcase(str(final_path)))
+                    in _SYNC_OWN_DECODE else "same TIFF bytes")
+                logger.info(f"[{n}/{total}] SKIP (sync: {_why}, JXL kept) | {tiff_path.name}")
                 return ((str(tiff_path), page_idx), "skipped", str(final_path), None)
             logger.info(f"  >SYNC: TIFF newer than JXL, reconverting | {tiff_path.name}")
 
@@ -6876,6 +7016,12 @@ def convert_multipage(tiff_path: Path, output_dir: Path, mode: int = 0) -> list:
     _record_scan(tiff_path, _scan_kind(page_info), _scan_reason(page_info),
                  ((page_info or {}).get(0) or {}).get('bits'))
 
+    if (real_pages, thumb_pages) == ([0], [1]) and (
+            mp_mode == "split_all" or mp_mode == "split" and THUMBNAIL_MODE.lower() == "include"
+            ) and _common._has_decoder_preview(tiff_path):
+        # The preview the decoder made of page 0 is no page of the photo's.
+        thumb_pages = []
+
     pages_to_encode = []
 
     if mp_mode == "skip":
@@ -7496,7 +7642,10 @@ def _gate_check_args(tiff_key, final, status):
     pixel-identical, lossy or unknown = this run's distance) against
     ADOPT_MIN_PSNR — with or without --no-adopt-scan, never at the floor of an
     output this run wrote (by distance, _lossy_psnr_floor: 32/25/22/20 dB). Any other page: this run's distance, the default
-    floor, no keyword (the call every test double knows)."""
+    floor, no keyword (the call every test double knows) — but a SKIPPED output
+    whose own record says lossless must be pixel-identical whatever this run's
+    distance is, and a run that sets originals aside goes by the recorded
+    distance of every output (it has none of its own)."""
     if (status == "skipped"
             and os.path.normcase(str(final)) in _ADOPTED_OUTPUTS):
         lossless = _jxl_is_lossless(Path(final))
@@ -7507,6 +7656,10 @@ def _gate_check_args(tiff_key, final, status):
         else:
             d = _distance_for(tiff_key)
         return d, {"min_psnr": ADOPT_MIN_PSNR}
+    if status == "skipped":
+        recorded = _RECORDED_DISTANCES.get(os.path.normcase(str(final)))
+        if recorded is not None and (recorded == 0 or _ASIDE):
+            return recorded, {}
     return _distance_for(tiff_key), {}
 
 
@@ -7757,7 +7910,7 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
     cannot be read, or does not parse, keeps the TIFF; no record keeps it unless jxlinfo says the output
     is lossless. Per TIFF, all or nothing. {} when the limit is off (None)."""
     limit = _master_limit()
-    if limit is None:
+    if limit is None and not _ASIDE:
         return {}
     to_read = set()
     if DELETE_SKIPPED:
@@ -7767,6 +7920,15 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
                         (os.path.normcase(tiff_key), os.path.normcase(r[2])), False):
                     to_read.add(str(r[2]))
     recorded = _read_encode_distance_batch(sorted(to_read)) if to_read else {}
+    for out, d in recorded.items():
+        if d is None and _jxl_is_lossless(Path(out)) is True:
+            d = 0.0
+        if d is None or d is False:
+            _RECORDED_DISTANCES.pop(os.path.normcase(out), None)
+        else:
+            _RECORDED_DISTANCES[os.path.normcase(out)] = float(d)
+    if limit is None:
+        return {}
     reasons = {}
     for tiff_key, trs in results_by_tiff.items():
         key = os.path.normcase(tiff_key)
@@ -7798,7 +7960,7 @@ def _master_limit_reasons(results_by_tiff, skip_proof) -> dict:
                     f"folder, or {_limit_fix(limit, again=True, judged=False)}")
                 break
             if d is None:
-                if _jxl_is_lossless(Path(r[2])) is True:
+                if _RECORDED_DISTANCES.get(os.path.normcase(str(r[2]))) == 0:
                     continue
                 reasons[key] = (
                     f"its existing output {name} carries no encode record and is not "
@@ -8504,7 +8666,7 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             _note_kept(tiff_key, NP_ENVIRONMENT, "interrupted with Ctrl+C")
             continue
         try:
-            src_tiff.unlink()
+            _verb = _let_source_go(src_tiff, sorted({str(r[2]) for r in tiff_results}))
             deleted += 1
             # A dropped thumbnail does not block the delete (it is taken for a
             # reduced copy of a page in the output), but the decoded TIFF
@@ -8521,17 +8683,19 @@ def _delete_checked_sources(results_by_tiff, tasks, moved_finals, use_staging, c
             if _all_skipped:
                 deleted_skipped += 1
                 _delete_stats["deleted_archived"] += 1
-                logger.info(f"  DELETED source (already archived) | "
-                            f"{src_tiff.name}{thumb_note}")
+                if _verb == "DELETED":
+                    logger.info(f"  DELETED source (already archived) | "
+                                f"{src_tiff.name}{thumb_note}")
             else:
                 _note = " (partly already archived)" if skipped_finals else ""
                 logger.info(f"  DELETED source{_note} | {src_tiff.name}{thumb_note}")
             _delete_stats["deleted"] += 1
         except OSError as e:
             _delete_stats["kept"] += 1
-            logger.warning(f"  KEEP (could not delete source) | {src_tiff.name}: {e}")
+            if not _ASIDE:              # else said once, with its answer
+                logger.warning(f"  KEEP (could not delete source) | {src_tiff.name}: {e}")
             _note_kept(tiff_key, NP_ENVIRONMENT, f"could not delete source: {e}")
-    if deleted:
+    if deleted and not _ASIDE:
         _sk = (f" ({deleted_skipped} already archived)" if deleted_skipped else "")
         logger.info(f"  -> Deleted {deleted} source TIFF(s){_sk}")
 
@@ -8549,6 +8713,7 @@ def _iter_tiffs(paths, root=None):
     seen = set()
     files = []
     excluded = 0
+    sieve = _common._AsideSieve()
     _scan = _scan_state(root)
     for f in paths:
         _scan_tick(_scan, len(files), f)
@@ -8560,6 +8725,8 @@ def _iter_tiffs(paths, root=None):
             key = f.resolve()
         except OSError:
             continue
+        if sieve.passes_over(os.path.dirname(f), file=key):
+            continue
         if _path_excluded_below_root(f, root, EXCLUDE_FOLDERS):
             excluded += 1
             continue
@@ -8567,6 +8734,7 @@ def _iter_tiffs(paths, root=None):
             seen.add(key)
             files.append(f)
     _scan_done(_scan, len(files))
+    sieve.say(_G)
     if excluded > 0:
         logger.info(f"Excluded {excluded} file(s) under: {', '.join(EXCLUDE_FOLDERS)}")
     return sorted(files)
@@ -8837,10 +9005,12 @@ def build_parser():
                              "never deleted; refused together with --delete-source. "
                              "Same as OVERWRITE_GUARD = False.")
     parser.add_argument("--undated-other-scene", choices=["refuse", "replace"], default=None,
-                        help="Only in a run that deletes its sources, and only where the "
+                        help="Only in a run that deletes its sources, or where an "
+                             "original was set aside since, and only where the "
                              "file or the output it would write over names no capture "
                              "time (scans): the two pictures are compared. When they show "
-                             "another scene, refuse (default) keeps both files and the "
+                             "another scene (where an original was set aside: when "
+                             "they are not the same picture), refuse (default) keeps both files and the "
                              "run ends with exit code 1; replace writes over the older "
                              "one and names it in the log. Two different capture times "
                              "are refused with either. Same as UNDATED_OTHER_SCENE.")
@@ -8941,6 +9111,11 @@ def build_parser():
     parser.add_argument("--summary-json",    action="store_true",
                         help="Print one machine-readable line at the end, ##JXLSUM## {...}, "
                              "for a program to read (the wizard's folder list reads it)")
+    # For a program (jxl-photo's window), not for a person: AGENTS.md says why
+    # the help does not name it. Its brothers, --set-aside LIST, --set-aside-back
+    # FOLDER and --set-aside-delete FOLDER, never reach the parser
+    # (_common._aside_command).
+    parser.add_argument("--set-aside-look", metavar="OUT", help=argparse.SUPPRESS)
     parser.add_argument("--serve",           action="store_true",
                         help="Serve mode, for a program that converts many files one at "
                              "a time (photo-backup): read one job per line on stdin (JSON: "
@@ -8951,13 +9126,16 @@ def build_parser():
                         help="Staging directory for output JXLs (reduces HDD seek contention)")
     parser.add_argument("--export-marker",  type=str, default=None,
                         help="Folder name marker for modes 6/7 (default: script setting EXPORT_MARKER)")
-    parser.add_argument("--exclude-folders", default="",
-                        help="';'-separated folder NAMES skipped during discovery, in every "
+    parser.add_argument("--exclude-folders", default=None,
+                        help="';'-separated folder NAMES skipped during discovery (default: script "
+                             "setting EXCLUDE_FOLDERS; given empty: none), in every "
                              "mode. Segment match (case-insensitive), evaluated relative to "
                              "the input folder: '_EXPORT' skips any <input>\\...\\_EXPORT\\... "
                              "tree but never 'My_EXPORT_photos', and never a folder above the "
                              "input — pointing the input AT an excluded name still works. "
                              "Names only: entries containing '\\' or '/' are rejected.")
+    parser.add_argument("--keep-folders", action="store_true",
+                        help=_common.KEEP_FOLDERS_HELP)
     parser.add_argument("--export-jxl-folder", type=str, default=None,
                         help="[Modes 6/7] Output folder created under the export marker "
                              "(default: script setting EXPORT_JXL_FOLDER, '16B_JXL'). "
@@ -9127,9 +9305,18 @@ def _configure_run(parser, args):
     # Run-scoped (tests call main() repeatedly in one process): the pairs
     # proved to be the same bytes, see _mark_sync_same_bytes.
     _SYNC_SAME_BYTES.clear()
+    _SYNC_OWN_DECODE.clear()
+    _SYNC_NO_PHOTO.clear()
 
     if args.delete_source:
         DELETE_SOURCE = True
+    _why = _common._aside_input_problem(args.input, DELETE_SOURCE, output=args.output)
+    if _why:
+        parser.error(_why)
+    if args.keep_folders:
+        _why = _common._keep_folders_problem(args.mode, args.input, args.output, DELETE_SOURCE)
+        if _why:
+            parser.error(_why)
     if args.delete_confirm_off:
         DELETE_CONFIRM = False
     if args.verify_roundtrip:
@@ -9209,15 +9396,11 @@ def _configure_run(parser, args):
     # kept the script default instead — the modes 6/7 run behaved as if the
     # flag had not been passed (bug #433's encoder twin).
     if args.export_marker is not None:
-        global EXPORT_MARKER, EXCLUDE_FOLDERS
+        global EXPORT_MARKER
         EXPORT_MARKER = args.export_marker
 
-    _excl_raw = [n.strip() for n in args.exclude_folders.split(";") if n.strip()]
-    for _n in _excl_raw:
-        if "\\" in _n or "/" in _n:
-            parser.error(f"--exclude-folders takes folder NAMES, not paths: {_n!r} "
-                         "(use a ';'-separated list of bare names, e.g. --exclude-folders \"_EXPORT;temp\")")
-    EXCLUDE_FOLDERS = tuple(n.lower() for n in _excl_raw)
+    global EXCLUDE_FOLDERS
+    EXCLUDE_FOLDERS = _common._run_exclude_names(_G, parser, args)
 
     if args.mode in (6, 7):
         _why = _validate_export_folder_name(EXPORT_JXL_FOLDER, EXPORT_MARKER,
@@ -9578,6 +9761,8 @@ def _find_sources(args, read=True):
     Round 127: an original sent earlier into its JXL's folder, still the
     same bytes as its TIFF, is not a photo of its own (_drop_sent_originals;
     `read` False: the wizard's plan, which compares sizes only)."""
+    if "erase" in _ASIDE:           # named by the journal of the folder they lie in
+        return sorted(Path(e["source"]) for e in _ASIDE["erase"]["photos"].values()), args.input
     tiffs, root = _find_sources_found(args)
     return _drop_sent_originals(tiffs, lambda t: _planned_output(t, args), read=read,
                                 single=args.input.is_file()), root
@@ -9636,7 +9821,8 @@ def _planned_output(t: Path, args):
         main_jxl = t.parent / CONVERTED_JXL_FOLDER / t.with_suffix(".jxl").name
     elif args.mode == 2:
         if args.output is not None:
-            main_jxl = output_root / t.with_suffix(".jxl").name
+            main_jxl = (_common._kept_root(t, args, args.input.is_file())
+                        / t.with_suffix(".jxl").name)
         elif args.input.is_file():
             main_jxl = t.parent / CONVERTED_JXL_FOLDER / t.with_suffix(".jxl").name
         else:
@@ -9950,13 +10136,34 @@ def _refuse_another_photo(all_items, restamped, workers):
         return ("it is a lossless JPEG archive (jbrd): it holds a JPEG, not this TIFF"
                 if not s.srcs and _jbrd_box_state(c.out) else None)
 
+    def proof(c):
+        """Is this TIFF what its JXL was made from? By its bytes, else by its
+        picture (only its metadata was changed, or it came back from the JXL)."""
+        with contextlib.suppress(OSError):
+            if _file_content_id(c.src) in says(c).sums:
+                return None
+        try:
+            with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
+                theirs = _canon_for_compare(_decode_jxl_for_verify(
+                    c.out, Path(tmp), require_original_space=True))
+            if _common._same_picture(_canon_for_compare(my_pixels(c)), theirs,
+                                     _jxl_is_lossless(c.out) is not False):
+                return None
+        except Exception as e:
+            return f"nothing proves that it is what that file was made from ({e})"
+        return _common._NOT_PROVEN
+
+    # "Free up space" (--set-aside) takes originals away without a run that
+    # deletes: the JXL of that name can then be the only copy of the older photo.
+    left = _common._aside_left(_G, {str(c.src) for c in cases})
     other, elsewhere = _common._find_other_photos(
         _G, cases, lambda c: _common._picture_moments(c.src), says,
         scene=lambda c: _common._other_scene_why(
             lambda: my_pixels(c), lambda: _common._jxl_picture(_G, c.out)),
         twin=lambda c, s: (None if (why := twin(c, s)) and _common._made_by_this_decoder(c.src)
                            else why),
-        restamped=restamped, workers=workers, deleting=DELETE_SOURCE)
+        restamped=restamped, workers=workers, deleting=DELETE_SOURCE,
+        left=lambda c, s: left(c.src, c.skip, s), proof=proof)
     if elsewhere:
         logger.info(f"{elsewhere} TIFF(s) have an up-to-date JXL that records another folder: "
                     f"a renamed or moved folder, or another photo of the same name. "
@@ -10195,13 +10402,197 @@ def _guard_existing_outputs(args, all_items, _restamped, failed_files):
     return all_items, provenance_blocked, provenance_failures, provenance_to_stamp
 
 
+def _aside_erase_pages(t) -> list:
+    """The items of a TIFF that lies in a set-aside folder: each of its pages
+    with the JXL the journal names for it. By the names this encoder gives
+    pages; a real page the journal names no JXL for gets the name it would
+    have, so that it is missed; a thumbnail without one was left out when it
+    was converted. Which JXL holds which page is proven by the pixels."""
+    outputs = _ASIDE["erase"]["photos"][_common._np_key(t)]["outputs"]
+    items = convert_multipage(t, Path(outputs[0]).parent)
+    names = {os.path.normcase(Path(o).name): o for o in outputs}
+    real = [it for it in items if not it[3]]
+    alone = len(outputs) == len(real) == 1 and os.path.normcase(f"{t.stem}.jxl") in names
+    found = []
+    for it in sorted(items, key=lambda it: it[3]):          # the thumbnails last
+        name = f"{t.stem}.jxl" if alone and not it[3] else _page_output_name(t.stem, it[2], it[3])
+        out = names.pop(os.path.normcase(name), None)
+        if out is None and it[3]:
+            # Another --thumbnail-suffix than this run's.
+            base = os.path.normcase(Path(_page_output_name(t.stem, it[2], False)).stem)
+            key = next((k for k in names if re.match(re.escape(base) + r"(?!\d|_page\d)", k)), None)
+            if key is None:
+                continue
+            out = names.pop(key)
+        found.append((t, Path(out) if out else Path(outputs[0]).parent / name, *it[2:]))
+    if names:
+        raise ValueError(f"its pages are not the ones {', '.join(sorted(names))} was made from")
+    return found
+
+
+def _aside_judge(tiffs, results_by_index, planned, not_reduced, left) -> list:
+    """For --set-aside-look and --set-aside: what may be asked of each TIFF this
+    run found (of the listed ones in a press), from the plan and the JXLs' own
+    marks. No TIFF is read whole. `planned`, `not_reduced` and `left` are the
+    plan's items before and after the two refusals of main(). A why that is
+    empty is no proof: that is the delete gate's, at the press."""
+    listed = _ASIDE.get("listed")
+    pages = {}
+    for it in planned:
+        pages.setdefault(str(it[0]), []).append(it)
+    whole, mine = {str(it[0]) for it in not_reduced}, {str(it[0]) for it in left}
+    entries = []
+    for i, t in enumerate(tiffs):
+        if listed is not None and _common._np_key(t) not in listed:
+            continue
+        kind, payload = results_by_index[i]
+        items = pages.get(str(t), [])
+        e = {"source": t, "kind": "tiff", "items": items, "outputs": [it[1] for it in items],
+             "why": "", "words": "", "distance": None, "proof": ""}
+        entries.append(e)
+        key = os.path.normcase(str(t))
+        states = {_path_state(j) for j in e["outputs"]}
+        if kind in ("error", "unreadable"):
+            e["why"], e["words"] = "unreadable", f"{_common.ASIDE_WHY['unreadable']} ({payload})"
+        elif kind == "skipped_by_mode":
+            e["why"] = "not_in_plan"
+        elif not items or _PATH_ABSENT in states:
+            e["why"] = "not_converted"
+        elif states != {_PATH_PRESENT}:
+            e["why"] = "cannot_tell"
+        elif str(t) not in whole:
+            e["why"] = "reduced_copy"
+        elif str(t) not in mine:
+            e["why"] = "other_photo"
+        elif not all(_would_skip(t, j) for j in e["outputs"]):
+            e["why"] = "changed_since"
+        elif (key in _discarded_real_page_sources or _unarchived_content_sources.get(key)
+                or STRIP_METADATA
+                or _common._np_has_class(_G, t, (NP_PICTURE, NP_METADATA))):
+            e["why"] = "left_out"
+            what = _unarchived_content_sources.get(key) or "; ".join(
+                n["reason"] for (k, c), n in _NOT_PERFECT.items()
+                if k == _common._np_key(t) and c in (NP_PICTURE, NP_METADATA))
+            e["words"] = f"{_common.ASIDE_WHY['left_out']}" + (f": {what}" if what else "")
+        elif _common._np_has_class(_G, t, (_common.NP_UNVERIFIED,)):
+            e["why"] = "cannot_tell"
+    ask = [j for e in entries if not e["why"] for j in e["outputs"]]
+    marks = _read_source_markers_batch(ask) if ask else {}
+    distances = _read_encode_distance_batch([str(j) for j in ask]) if ask else {}
+    limit = _master_limit()
+    for e in entries:
+        if e["why"]:
+            continue
+        found = []
+        for j in e["outputs"]:
+            info = marks.get(str(j)) or {"unread": True}
+            jbrd = _jbrd_box_state(j)
+            d = distances.get(str(j), False)
+            if d is None and _jxl_is_lossless(j) is True:
+                d = 0.0
+            if info.get("unread") or jbrd is None:
+                e["why"] = "cannot_tell"
+            elif jbrd:
+                e["why"] = "other_photo"
+            elif not (info.get("src") and info.get("srcsum")):
+                e["why"] = "no_marks"
+            elif not _provenance_ok(info, e["source"], PROVENANCE_CHECK):
+                e["why"] = "other_place"
+            elif "erase" in _ASIDE and info["srcsum"] != hashlib.sha256(bytes.fromhex(
+                    _ASIDE["erase"]["photos"][_common._np_key(e["source"])]["sha256"])
+                    ).hexdigest()[:16]:
+                e["why"] = "other_photo"        # made again since, from a newer export
+            elif not _verify_jxl_integrity(j):
+                e["why"] = "jxl_damaged"
+            elif d is None or d is False:
+                e["why"] = "distance_unknown"
+            elif limit is not None and _limit_judged(d) > limit:
+                e["why"] = "above_limit"
+                e["words"] = f"{_common.ASIDE_WHY['above_limit']} (distance {float(d):g})"
+            elif d and not info.get("codesum"):
+                # Its distance is only what its XMP says: a plain
+                # `cjxl old.jxl new.jxl -d 5` keeps the words of the old one.
+                e["why"] = "no_record"
+            else:
+                found.append(float(d))
+                continue
+            break
+        if not e["why"] and "erase" in _ASIDE and listed is None:
+            # What the delete would find, for a JXL somebody changed since:
+            # a rated one is not equal to its TIFF any more.
+            photo = _ASIDE["erase"]["photos"][_common._np_key(e["source"])]
+            said = [v[1] for it in e["items"] if _common._aside_jxl_touched(photo, it[1])
+                    for v in [_metadata_judge(it[0], it[1], "tiff->jxl", name=Path(it[1]).name,
+                                              pairs=[(it[0], it[1], it[2], 0)])] if v]
+            if said:
+                e["why"], e["words"] = _common._aside_differs(_G, e["outputs"], said[0])
+        if not e["why"]:
+            e["distance"] = max(found)
+            e["proof"] = "pixels_equal" if not e["distance"] else "same_picture"
+    return entries
+
+
+def _aside_prove(entries) -> None:
+    """The delete gate, as it is, over these TIFFs, whose JXLs are all there
+    already. The ones it proves leave through _let_source_go."""
+    global DELETE_SOURCE, DELETE_SKIPPED, VERIFY_ROUNDTRIP
+    marks = _read_source_markers_batch([j for e in entries for j in e["outputs"]])
+
+    def bytes_proven(e, digest):
+        # The held bytes are the ones every one of its JXLs was made from.
+        want = hashlib.sha256(digest.digest()).hexdigest()[:16]
+        return all((marks.get(str(j)) or {}).get("srcsum") == want for j in e["outputs"])
+    _ASIDE["bytes_proven"] = bytes_proven
+    results, tasks = [], []
+    for e in entries:
+        for t, j, page, thumb, subfiletype, samples in e["items"]:
+            results.append(((str(t), page), "skipped", str(j), None))
+            tasks.append((t, j, j, page, thumb, subfiletype, samples, None, None))
+    before = DELETE_SOURCE, DELETE_SKIPPED, VERIFY_ROUNDTRIP
+    DELETE_SOURCE = DELETE_SKIPPED = VERIFY_ROUNDTRIP = True
+    try:
+        _delete_sources(results, tasks, set(), False, workers=_ASIDE["workers"])
+    finally:
+        DELETE_SOURCE, DELETE_SKIPPED, VERIFY_ROUNDTRIP = before
+
+
+def _aside_here(args, tiffs, results_by_index, planned, not_reduced, left) -> int:
+    """The end of a look or a press, in the place of the conversion."""
+    entries = _aside_judge(tiffs, results_by_index, planned, not_reduced, left)
+    if "listed" in _ASIDE:
+        missing = [n for n in ("djxl", _get_exiftool_cmd()) if shutil.which(n) is None]
+        try:
+            import imagecodecs  # noqa: F401
+        except ImportError:
+            missing.append("the Python package imagecodecs")
+        if missing:
+            _common._aside_refused_whole(_G, args, "tools", f"{', '.join(missing)} not found: "
+                                         f"without it no photo can be proven")
+            return 2
+        big = [(_PAGE_PIXELS.get((os.path.normcase(str(it[0])), it[2]), 0), it[5])
+               for e in entries if not e["why"] for it in e["items"]]
+        _ASIDE["workers"] = _memory_capped_workers(
+            args.workers, max((p for p, _c in big), default=1), 0.05, 7,
+            extra_bytes_per_pixel=_python_bytes_per_pixel(max((c for _p, c in big), default=3)))
+    _reset_abort()
+    with _ctrl_c_finishes_the_run():
+        code = _common._aside_finish(_G, args, entries, _aside_prove)
+    if "look" in _ASIDE:
+        _ASIDE.clear()          # nothing of a look is left for another run here
+    return code
+
+
 def main():
     _utf8_console()      # before argparse prints anything (#661)
+    _aside_word = _common._aside_command(sys.argv[1:])
+    if _aside_word:
+        sys.exit(_common._aside_main(_G, main, _aside_word))
     parser = build_parser()
     args = parser.parse_args()
     if args.serve:
         parser.error("--serve runs the serve loop: start the script itself with it")
     _common._absolute_io(args)      # A-066: never a relative path past here
+    _common._aside_begin(_G, parser, args)
     # A TMP of 261 characters or more: every program this run would start
     # hangs (#689), so it is refused before the first one.
     _why = _long_temp_problem()
@@ -10228,6 +10619,8 @@ def main():
     # cross-run leakage does not.
     for _gname, _gvalue in _RUN_DEFAULTS.items():
         globals()[_gname] = _gvalue
+    _common._aside_settings(_G)
+    _RECORDED_DISTANCES.clear()
     _PAGE_PIXELS.clear()
     _PAGE_CHANNELS.clear()
     with _TIFF_DAMAGE_LOCK:
@@ -10252,6 +10645,7 @@ def main():
         return
 
     log_file, _needs_decode = _configure_run(parser, args)
+    _LET_GO["how"] = "delete" if DELETE_SOURCE and not _ASIDE else None
 
     _modular_label = "modular" if (CJXL_MODULAR and CJXL_DISTANCE > 0) else "VarDCT"
     _delete_label  = f"delete_source=ON (confirm={'ON' if DELETE_CONFIRM else 'OFF'})" if DELETE_SOURCE else "delete_source=OFF"
@@ -10329,7 +10723,8 @@ def main():
         _record_source_identity(t)      # #1116: before its pages are read
 
         try:
-            items = convert_multipage(t, main_jxl.parent, args.mode)
+            items = (_aside_erase_pages(t) if "erase" in _ASIDE else
+                     convert_multipage(t, main_jxl.parent, args.mode))
         except UnreadableTiff as e:
             # Caught before the generic handler below: a file with no readable
             # pages is a broken file, not a policy skip and not a crash.
@@ -10421,7 +10816,7 @@ def main():
 
     _planned_outputs.clear()        # run-scoped (#615)
     _swap_refusals.clear()
-    _abort_on_duplicate_outputs([(item[0], item[1]) for item in all_items])
+    _common._aside_duplicates(_G, args, [(item[0], item[1]) for item in all_items])
     if not args.dry_run:
         # Round M2 (m3 of the M1 check): with the leftover temps of the
         # originals recorded in the folders this run writes into or left a
@@ -10447,6 +10842,9 @@ def main():
     # (the set itself is cleared at the start of the run, where it is also
     # filled by the thumbnail guard).
     _mark_sync_same_bytes(all_items, args.dry_run)
+    if _SYNC_NO_PHOTO:
+        all_items = [it for it in all_items if (
+            os.path.normcase(str(it[0])), os.path.normcase(str(it[1]))) not in _SYNC_NO_PHOTO]
 
     # Cross-RUN output collision. The guard above only sees collisions inside
     # THIS run; an output written by an earlier run can belong to a different
@@ -10464,11 +10862,21 @@ def main():
     # foto.tif / foto.tiff collide in mode 8 as well.
     # Before it, for every mode, flag and dry run alike (#1111): a TIFF that is
     # a reduced copy of the very JXL it would be written over.
+    _planned_items = all_items
     all_items, _reduced_failures, _reduced_refused = _refuse_decodes_over_master(
         all_items, failed_files)
+    _reduced_items = all_items
+    if "erase" in _ASIDE:
+        # Their JXLs record the place in the library, which is asked in
+        # _provenance_ok: no "another folder" to be said here.
+        _restamped = {item[1] for item in all_items}
     # Round 130: nor a JXL that holds another photo of the same name.
     all_items, _other_photos, _said = _refuse_another_photo(
         all_items, _restamped, args.workers)
+    if _ASIDE:
+        _note_skipped_leftout(all_items, _said)
+        sys.exit(_aside_here(args, tiffs, results_by_index, _planned_items, _reduced_items,
+                             all_items))
     all_items, provenance_blocked, provenance_failures, provenance_to_stamp = _guard_existing_outputs(args, all_items, _restamped, failed_files)
     # Round 126 fix pass (B2): an up-to-date master that carries
     # jxlphoto-leftout stays on the list (a finding only its encode saw, the
@@ -10505,6 +10913,7 @@ def main():
         logger.info(f"Dry run: {len(all_items)} output(s) would be generated from {len(tiffs)} TIFF(s).")
         if _sync_skips:
             logger.info(f"Dry run: {_sync_skips} of them up to date — smart sync would SKIP them (no reconvert).")
+        _replaced = _dry_run_replaced(j for t, j, *_ in all_items if not _would_skip(t, j))
         # A dry run of a DELETE run must say so. Without this the flag that
         # destroys originals was the one thing the simulation never mentioned.
         if DELETE_SOURCE:
@@ -10589,7 +10998,7 @@ def main():
             # Up-to-date outputs are SKIPs, not conversions: ok must exclude
             # them and skipped must include them, exactly like the real run
             # (which counts them at 5412 and reports ok=synced).
-            ok=len(all_items) - _sync_skips, overwritten=0,
+            ok=len(all_items) - _sync_skips, overwritten=_replaced,
             skipped=skipped_files + multipage_skipped + _sync_skips,
             # + the refusals. They are already in `failures`, and reporting
             # errors:0 next to a non-empty failure list made the wrapper's
@@ -10768,7 +11177,9 @@ def main():
 
     logger.info(f"\n{'-'*50}")
     if args.sync:
-        logger.info(f"SYNC done: {synced} reconverted | {skipped} up to date | {err} errors")
+        logger.info(f"SYNC done: {synced - overwritten} new | {overwritten} reconverted | "
+                    f"{skipped} up to date | {err} errors")
+        logger.info("  -> New: there was no JXL yet")
         logger.info("  -> Reconverted: TIFFs newer than their existing JXL")
         logger.info("  -> Up to date: JXL is newer than or equal to TIFF")
     else:

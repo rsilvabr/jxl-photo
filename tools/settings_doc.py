@@ -176,6 +176,8 @@ def _dump_backend(module):
     literal_default = _flag_defaults_in_source(tree)
     flags, dest_of = {}, {}
     for action in mod.build_parser()._actions:
+        if action.help == argparse.SUPPRESS:
+            continue            # for a program: AGENTS.md has it, not the page
         for opt in action.option_strings:
             if not opt.startswith("--") or opt in IGNORED_FLAGS:
                 continue

@@ -13,6 +13,8 @@ Pre-fix proof (fails on the beta, which has no Job):
     python -m pytest tests/test_jobs_and_presets_v2.py -q
 """
 
+import csv
+import io
 import json
 import os
 import sys
@@ -45,10 +47,11 @@ def _materialize(tmp_path):
     for mpath, text in FIXTURE["manifests"].items():
         p = Path(real(mpath))
         p.parent.mkdir(parents=True, exist_ok=True)
-        text = text.replace("<ROOT>", str(root))
-        p.write_text(text, encoding="utf-8")
-        for line in text.splitlines()[1:]:
-            for cell in line.split(",")[:2]:
+        rows = [[c.replace("<ROOT>", str(root)) for c in row] for row in csv.reader(io.StringIO(text))]
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            csv.writer(f).writerows(rows)
+        for row in rows[1:]:
+            for cell in row[:2]:
                 if cell.startswith(str(root)):
                     Path(cell).mkdir(parents=True, exist_ok=True)
     presets = {}

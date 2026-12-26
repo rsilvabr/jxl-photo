@@ -105,7 +105,7 @@ def test_s1_unchanged_renamed_guard_on(tmp_path):
     r = _run(ENCODER, "lib", "--mode", "8", *FAST, "--restamp-then-sync", cwd=tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "RESTAMP |" in r.stdout, r.stdout
-    assert "SYNC done: 0 reconverted" in r.stdout, r.stdout
+    assert "SYNC done: 0 new | 0 reconverted" in r.stdout, r.stdout
     assert _src_marker(jxl) == ["jxlphoto-src:" + enc._source_path_id(tif)]
     assert jxl.stat().st_mtime_ns == mtime, "the restamp changed the file date"
     assert _djxl_pixel_md5(jxl, tmp_path / "after.png") == png_md5
@@ -124,7 +124,7 @@ def test_s2_touched_same_content_is_restamped_and_kept_not_refused(tmp_path):
     r = _run(ENCODER, "lib", "--mode", "8", *FAST, "--restamp-then-sync", cwd=tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "RESTAMP |" in r.stdout, r.stdout
-    assert "SYNC done: 0 reconverted" in r.stdout, r.stdout
+    assert "SYNC done: 0 new | 0 reconverted" in r.stdout, r.stdout
     assert "are the same bytes" in r.stdout, r.stdout
     assert "REFUSING" not in r.stdout, r.stdout
     assert _src_marker(jxl) == ["jxlphoto-src:" + enc._source_path_id(tif)]

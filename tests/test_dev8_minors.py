@@ -30,6 +30,7 @@ import pytest
 
 import test_m1_move_originals as M1
 import test_m2_move_originals as M2
+from _script_host import end_tree
 
 REPO = M1.REPO
 SCRIPTS = M1.SCRIPTS
@@ -290,7 +291,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 @windows
 @pytest.mark.parametrize("viewer", [False, True])
 def test_n1_a_real_kill_after_the_delete_is_asked(tmp_path, viewer):
-    """N1, K5b: taskkill /F /T right after the delete was set through the
+    """N1, K5b: the whole tree killed right after the delete was set through the
     held handle, before it closed (with and without a reader sharing delete
     on the photo). The kill closes the handle: the photo's name is gone, the
     copy holds its bytes with its line (state 5). The next three runs (plain,
@@ -313,7 +314,7 @@ def test_n1_a_real_kill_after_the_delete_is_asked(tmp_path, viewer):
                 time.sleep(0.05)
             assert flag.exists(), f"K5b never reached (rc {p.poll()})"
         finally:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            end_tree(p)
             p.wait(timeout=60)
         time.sleep(0.5)
         assert not _listed(s), "the photo's name stays after the kill"

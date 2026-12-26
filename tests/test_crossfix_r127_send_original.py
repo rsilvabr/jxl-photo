@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from _script_host import end_tree
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(os.environ.get("JXLPHOTO_SCRIPTS_UNDER_TEST") or REPO)
@@ -131,6 +132,17 @@ def _cmyk(path):
     tifffile.imwrite(path, np.full((32, 32, 4), 80, np.uint8), photometric="separated",
                      metadata=None)
     return path
+
+
+def _a_minute_passes(folder):
+    """Every file under `folder` a minute older, none newer or older than
+    another than before: what is written next is a later save. Not a wait:
+    the scripts allow a copy's date 2 s, and 1.1 s of sleep passed only while
+    a run took longer than the rest."""
+    for p in folder.rglob("*"):
+        if p.is_file():
+            st = p.stat()
+            os.utime(p, ns=(st.st_atime_ns - 60 * 10**9, st.st_mtime_ns - 60 * 10**9))
 
 
 _LAYERS = [(37724, 7, 16, b"\x00" * 16, True)]        # Photoshop layers: class B
@@ -1277,7 +1289,7 @@ def test_f2_owner_m1_an_older_original_never_stops_a_run(tmp_path, mode):
     old = _md5(sent[0])
     jxl = sent[0].with_suffix(".jxl")
     jxl_before = _md5(jxl)
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(sub / "layers [1] 50%off.tif", extratags=_LAYERS, seed=7)   # saved again
     for _ in range(2):
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
@@ -1361,11 +1373,11 @@ def test_f3_b1_the_owners_case_with_a_delete_never_ends_in_exit_1(tmp_path, mode
     assert len(sent) == 1, sent
     old = _md5(sent[0])
     for seed in (3, 4):
-        time.sleep(1.1)
+        _a_minute_passes(tmp_path)
         _tiff(sub / "a.tif", extratags=_LAYERS, seed=seed)
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
         assert rc == 0 and "an older original" in text, text[-3000:]
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(sub / "a.tif", seed=5)                  # v4: no layers, a perfect JXL
     for i in range(3):
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args, "--delete-source",
@@ -1392,7 +1404,7 @@ def test_f3_b1_a_lost_ledger_means_nothing_was_sent(tmp_path):
                     "complete")
     dst = root / "_EXPORT" / "16B_JXL"
     assert rc == 0 and (dst / "layers [1] 50%off.tif").exists()
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(sub / "layers [1] 50%off.tif", extratags=_LAYERS, seed=3)
     (dst / _LEDGER).unlink()
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", root, "--mode", "6", "--on-imperfect",
@@ -1547,7 +1559,7 @@ def test_f4_b1_a_deleting_run_killed_after_its_gate_never_leaves_exit_1(tmp_path
     sent = [p for p in root.rglob("*.tif") if p.name == NAME and p.parent != sub]
     assert len(sent) == 1, sent
     old = _md5(sent[0])
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(sub / NAME, seed=5)                         # v2: a perfect JXL
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete",
                     *_DEL)
@@ -1570,7 +1582,7 @@ def test_f4_b1_a_deleting_run_killed_after_its_gate_never_leaves_exit_1(tmp_path
 
 @needs_tools
 def test_f4_b1_a_real_kill_after_the_gate_deleted_the_new_version(tmp_path):
-    """The same with a real taskkill /F the moment the gate has deleted v2's
+    """The same with a real kill of the whole tree the moment the gate has deleted v2's
     TIFF (40 other photos after it keep the gate busy)."""
     root = tmp_path / HOSTILE
     sub, base = _layout(root, "6")
@@ -1581,7 +1593,7 @@ def test_f4_b1_a_real_kill_after_the_gate_deleted_the_new_version(tmp_path):
     old = _md5(sent)
     for i in range(40):
         _tiff(sub / f"zz_other_{i:02d}.tif", seed=100 + i)
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(sub / NAME, seed=5)
     p = subprocess.Popen([sys.executable, str(SCRIPTS / "jxl_tiff_encoder.py"),
                           *[str(a) for a in base], "--on-imperfect", "complete", *_DEL],
@@ -1591,7 +1603,7 @@ def test_f4_b1_a_real_kill_after_the_gate_deleted_the_new_version(tmp_path):
     deadline = time.monotonic() + 900
     while p.poll() is None and time.monotonic() < deadline:
         if not (sub / NAME).exists():
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            end_tree(p)
             killed = True
             break
         time.sleep(0.005)
@@ -1637,11 +1649,11 @@ def test_f4_b3_a_photo_put_back_makes_the_copy_its_copy_again(tmp_path, kind):
     v1 = _md5(src)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
     assert dest.exists() and _md5(dest) == v1, text[-3000:]
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     write(2)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
     assert "an older original" in text, text[-3000:]
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     shutil.copyfile(dest, src)                        # put back (a restore)
     steps = [["--on-imperfect", "complete", *_DEL], ["--sync"],
              ["--on-imperfect", "complete", "--sync", *_DEL]]
@@ -1807,7 +1819,7 @@ def test_f4_m3_a_copied_tree_keeps_its_records(tmp_path):
     assert rc == 0, text[-3000:]
     other = tmp_path / "archive drive [2]" / HOSTILE
     shutil.copytree(root, other)
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(other / "_EXPORT" / "TIFF16" / NAME, extratags=_LAYERS, seed=3)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", other, "--mode", "6", "--on-imperfect",
                     "complete")
@@ -2013,7 +2025,7 @@ def test_f5_m4_a_moved_tree_keeps_the_older_copy_out(tmp_path, mode):
     _tiff(sub / NAME, extratags=_LAYERS, seed=2)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
     assert rc == 0, text[-3000:]
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(sub / NAME, seed=5)                                    # v2: perfect
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete", *_DEL)
     assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
@@ -2150,13 +2162,13 @@ def test_f5_an_edited_copy_whose_photo_is_gone_never_replaces_its_jxl(tmp_path, 
     jxl = copy.with_suffix(".jxl")
     assert rc == 0 and copy.exists(), text[-3000:]
     if case == "owner":
-        time.sleep(1.1)
+        _a_minute_passes(tmp_path)
         _tiff(sub / NAME, seed=5)                               # v2: perfect
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *_DEL)
         assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
     else:
         (sub / NAME).unlink()
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(copy, extratags=_LAYERS, seed=9,                      # the user's edit
           pages=2 if edit == "other size" else 1)
     h, hj = _md5(copy), _md5(jxl)
@@ -2257,11 +2269,11 @@ def test_f6_b1_the_advice_for_an_edited_copy_followed_never_loses_the_jxl(tmp_pa
     assert rc == 0, text[-3000:]
     copy = _copy_of(root, sub)
     jxl = copy.with_suffix(".jxl")
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(sub / NAME, seed=5)                                    # v2: perfect
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *_DEL)
     assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(copy, extratags=_LAYERS, seed=9)                       # the user's edit
     hj = _md5(jxl)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base)
@@ -2309,7 +2321,7 @@ def test_f6_b2_a_copy_edited_while_its_photo_is_there_never_stops_a_run(tmp_path
     assert rc == 0, text[-3000:]
     copy = _copy_of(root, sub)
     jxl = copy.with_suffix(".jxl")
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _tiff(copy, extratags=_LAYERS, seed=9)                       # the copy edited there
     _others(sub, seed0=40)                                       # five photos saved again
     h, hj, hp = _md5(copy), _md5(jxl), _md5(sub / NAME)
@@ -2370,7 +2382,7 @@ def test_f6_b2_the_transcoder_s_edited_copy_never_stops_a_run(tmp_path):
     assert rc == 0, text[-3000:]
     copy = _copy_of(root, src, gm)
     jxl = copy.with_suffix(".jxl")
-    time.sleep(1.1)
+    _a_minute_passes(tmp_path)
     _with_com(copy)
     for i, nm in enumerate(others):
         _plain_jpeg(src / nm, 80 + i)

@@ -831,16 +831,15 @@ def test_run_captured_starts_its_child_in_a_group_of_its_own(monkeypatch):
     assert calls == [["stderr", "stdin", "stdout", "timeout"]], calls
 
 
-def test_the_wizards_taskkill_runs_in_a_group_of_its_own(monkeypatch):
-    """S3 (review 261127): the wizard's taskkill does not share the console's
-    Ctrl+C — a press while it runs must not kill it before it took the tree."""
-    real_run = subprocess.run
+def test_the_wizards_kill_starts_no_program(monkeypatch):
+    """S3 (review 261127): a press while the wizard ends the tree must not kill what
+    does it. That was taskkill, in a group of its own; now nothing is started at
+    all (and nobody is ended by a number: test_v300_end_process_tree.py)."""
     seen = []
 
     def recording(cmd, **kw):
-        if cmd and cmd[0] == "taskkill":
-            seen.append(kw.get("creationflags", 0))
-        return real_run(cmd, **kw)
+        seen.append(cmd)
+        raise AssertionError(cmd)
 
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                              stdin=subprocess.DEVNULL)
@@ -851,7 +850,7 @@ def test_the_wizards_taskkill_runs_in_a_group_of_its_own(monkeypatch):
     finally:
         if child.poll() is None:
             child.kill()
-    assert len(seen) == 1 and seen[0] & subprocess.CREATE_NEW_PROCESS_GROUP, seen
+    assert not seen and child.returncode == 1
 
 
 def test_exiftool_also_gets_a_hidden_console_of_its_own():
@@ -882,7 +881,7 @@ def _manifest_interrupted(monkeypatch, tmp_path, rc_done):
                         lambda self, wf: None)
     monkeypatch.setattr(wp.InteractiveMenu, "_confirm_archive_mode", lambda self: True)
     monkeypatch.setattr(wp.InteractiveMenu, "_render_manifest_summary",
-                        lambda self, reports, ok, skip, err: rendered.append(
+                        lambda self, reports, ok, skip, err, off=None: rendered.append(
                             (list(reports), ok, skip, err)))
     monkeypatch.setattr(wp.FolderAnalyzer, "detect_mode_for_entry",
                         lambda self, s, d, original_mode=0: original_mode)

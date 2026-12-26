@@ -76,7 +76,7 @@ def _wf(origin, dest, conv, entries, **kw):
 def _manifest(menu, tmp_path, origin, dest, rows):
     csv = tmp_path / "manifest [test].csv"
     csv.write_text("Source,Destination,Mode,Direction\n"
-                   + "".join(f"{s},{d},{m},{direction}\n" for s, d, m, direction in rows),
+                   + "".join(f'"{s}","{d}",{m},{direction}\n' for s, d, m, direction in rows),
                    encoding="utf-8-sig")
     row_opts = []
     entries = menu._load_manifest_entries(str(csv), origin, dest, row_options=row_opts)

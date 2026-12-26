@@ -54,7 +54,7 @@ def test_fractional_mode_cell_is_refused(menu, tmp_path, capsys):
     src = tmp_path / "a"
     src.mkdir()
     entries = menu._load_manifest_entries(
-        _manifest(tmp_path, f"Source,Destination,Mode,Direction\n{src},,7.5,tiff2jxl\n"),
+        _manifest(tmp_path, f'Source,Destination,Mode,Direction\n"{src}",,7.5,tiff2jxl\n'),
         "tiff", "jxl")
     assert entries is None
     assert "Invalid Mode value" in capsys.readouterr().out
@@ -64,7 +64,7 @@ def test_excel_style_integral_mode_still_loads(menu, tmp_path):
     src = tmp_path / "a"
     src.mkdir()
     entries = menu._load_manifest_entries(
-        _manifest(tmp_path, f"Source,Destination,Mode,Direction\n{src},,7.0,tiff2jxl\n"),
+        _manifest(tmp_path, f'Source,Destination,Mode,Direction\n"{src}",,7.0,tiff2jxl\n'),
         "tiff", "jxl")
     assert entries == [(str(src), str(src), 7)]
 
@@ -90,7 +90,7 @@ def _mode8_manifest(tmp_path):
     src = tmp_path / "shoot"
     src.mkdir()
     return _manifest(tmp_path,
-                     f"Source,Destination,Mode,Direction\n{src},{src},8,tiff2jxl\n")
+                     f'Source,Destination,Mode,Direction\n"{src}","{src}",8,tiff2jxl\n')
 
 
 def test_wizard_manifest_mode8_asks_and_marks_delete(menu, tmp_path, monkeypatch):
@@ -153,7 +153,7 @@ def test_comment_row_direction_does_not_poison_guard(menu, tmp_path):
         _manifest(tmp_path,
                   "Source,Destination,Mode,Direction\n"
                   "#note,,6,jxl2tiff\n"
-                  f"{src},,0,tiff2jxl\n"),
+                  f'"{src}",,0,tiff2jxl\n'),
         "tiff", "jxl")
     assert entries == [(str(src), str(src), 0)], \
         "a comment row's Direction cell refused a valid manifest"
@@ -173,7 +173,7 @@ def test_real_header_row_still_skipped(menu, tmp_path):
     src = tmp_path / "a"
     src.mkdir()
     entries = menu._load_manifest_entries(
-        _manifest(tmp_path, f"Source,Destination,Mode,Direction\n{src},,0,tiff2jxl\n"),
+        _manifest(tmp_path, f'Source,Destination,Mode,Direction\n"{src}",,0,tiff2jxl\n'),
         "tiff", "jxl")
     assert entries == [(str(src), str(src), 0)]
 

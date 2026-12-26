@@ -116,7 +116,10 @@ def test_706_a_dry_run_delete_job_does_not_ride_into_the_next_job(menu, calls, r
     assert _norm(calls[-1], root) == direct
     menu._run_saved_session(wp._preset_session(menu.config.config.presets["SYNC"]), STATUS,
                             answers={"overwrite": False, "dry_run": False})
-    assert _norm(calls[-1], root) == direct
+    # Unattended: the same command, plus the totals it ends with (3.0.0-dev1).
+    unattended = _norm(calls[-1], root)
+    unattended.remove("--summary-json")
+    assert unattended == direct
 
 
 def test_706_the_run_after_a_dry_run_keeps_its_delete_answers(menu, calls, root):

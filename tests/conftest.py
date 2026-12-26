@@ -34,14 +34,85 @@ pre-run record), so even that test cannot leak its flags.
 
 import ast
 import functools
+import importlib.util
 import logging
 import os
+import py_compile
 import shutil
 import sys
 import tempfile
 import types
+from pathlib import Path
 
 import pytest
+
+# ---------------------------------------------------------------------------
+# Speed (2026-12-23). Nothing here changes what a test sees; each line stands
+# for minutes of a whole run (measured with -n 14):
+#
+# 1. The scripts' bytecode. A script run as a program imports
+#    jxl_photo_common, 18 000 lines that Python compiles again at EVERY start
+#    when it may not keep the result -- and some shells set
+#    PYTHONDONTWRITEBYTECODE=1: 1.2 s of processor per run, thousands of runs.
+#    The main process of the suite writes it once, CHECKED BY CONTENT (PEP 552:
+#    Python compares the source's hash, never its time), so a changed script,
+#    a planted fault in the same second included, never runs as its old self.
+# 2. The test files' own bytecode, kept while they are collected.
+# 3. While they are collected, one answer per program asked with
+#    shutil.which (519 searches of the PATH, 10 s, in each worker).
+# 4. One syntax tree per source for the many tests that read the scripts as
+#    text (ast.parse: a second each time). No test may change a tree it got
+#    from ast.parse; one that must takes a copy (test_helper_parity.py).
+# ---------------------------------------------------------------------------
+_REPO = Path(__file__).resolve().parent.parent
+
+
+def _keep_bytecode(source: Path) -> None:
+    """The bytecode of `source` in its __pycache__, checked by content."""
+    try:
+        want = importlib.util.source_hash(source.read_bytes())
+        cached = Path(importlib.util.cache_from_source(str(source)))
+        try:
+            with open(cached, "rb") as f:
+                head = f.read(16)
+            if head[:4] == importlib.util.MAGIC_NUMBER and head[4:8] == b"\x03\0\0\0" \
+                    and head[8:16] == want:
+                return
+        except OSError:
+            pass
+        py_compile.compile(str(source), cfile=str(cached), doraise=True,
+                           invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+    except (OSError, ValueError, SyntaxError, py_compile.PyCompileError):
+        pass            # only slower: every start compiles it, as before
+
+
+if "PYTEST_XDIST_WORKER" not in os.environ:
+    for _source in (*sorted(_REPO.glob("*.py")), *sorted((_REPO / "tools").glob("*.py"))):
+        _keep_bytecode(_source)
+
+
+_plain_ast_parse = ast.parse
+_ast_of_source = functools.lru_cache(maxsize=16)(_plain_ast_parse)
+
+
+def _ast_parse_once(source, *args, **kwargs):
+    if args or kwargs or not isinstance(source, str) or len(source) < 50_000:
+        return _plain_ast_parse(source, *args, **kwargs)
+    return _ast_of_source(source)
+
+
+ast.parse = _ast_parse_once
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_collection(session):
+    which, no_bytecode = shutil.which, sys.dont_write_bytecode
+    shutil.which = functools.lru_cache(maxsize=None)(which)
+    sys.dont_write_bytecode = False
+    try:
+        yield
+    finally:
+        shutil.which, sys.dont_write_bytecode = which, no_bytecode
 
 # Every log the suite produces — in-process main() runs and scripts run as
 # subprocesses — goes to a throwaway folder instead of Logs\ next to the
@@ -52,9 +123,16 @@ os.environ["JXLPHOTO_LOG_DIR"] = _TEST_LOG_DIR
 # in the home folder) must never change what the suite runs. Empty = off;
 # the overlay tests set their own file.
 os.environ["JXLPHOTO_SETTINGS"] = ""
+os.environ.pop("JXLPHOTO_ASIDE_RECEIPTS", None)     # a window's own copies of its journals
 # Nor the programs chosen on this PC (round 131): the suite runs the PATH's.
 # Empty = no choice; the tests of the choice name their own file.
 os.environ["JXLPHOTO_PROGRAMS"] = ""
+# Nor the presets of this PC: without a chosen folder the window would take up
+# those in the home folder, and a routine made in it would be written there.
+os.environ["JXLGUI_PRESETS"] = "beside"
+# The window looks for a disk whose letter has changed (gui/jxl_places.py: letters). In a test it asks
+# only these: two that stand in for a disk, and the one of the scratch folder. Never a real drive of photos.
+os.environ["JXLGUI_LETTERS"] = "BEQ"
 # No "new release" check: a test never asks GitHub.
 os.environ["JXLPHOTO_NO_UPDATE_CHECK"] = "1"
 # The encoder's cautious ICC cache lives in %APPDATA%\jxl-photo\icc-cache: the
@@ -264,6 +342,12 @@ def _isolate_run_globals():
             mod._EXIFTOOL_BATCH.clear()
         if mod is not None and hasattr(mod, "_EXIFTOOL_PREFETCH"):
             mod._EXIFTOOL_PREFETCH.results = {}
+        # How a proven source goes is chosen by main() at the start of every
+        # run; the many tests that call a delete gate by itself are about a
+        # run that deletes, whatever test ran before them.
+        if mod is not None and hasattr(mod, "_LET_GO"):
+            mod._LET_GO["how"] = "delete"
+            mod._ASIDE.clear()
 
     saved = {name: _snapshot(sys.modules[name])
              for name in _CHILD_MODULES if name in sys.modules}
@@ -540,3 +624,52 @@ def _mirroring_setattr(self, *args, **kwargs):
 
 if getattr(pytest.MonkeyPatch.setattr, "__name__", "") != "_mirroring_setattr":
     pytest.MonkeyPatch.setattr = _mirroring_setattr
+
+
+# ---------------------------------------------------------------------------
+# A script run as a program goes to a process that is ready (_script_host.py:
+# what it does and what it cannot show). Only the calls of the TEST FILES, and
+# only `subprocess.run([sys.executable, <script>, ...])` with its output
+# captured: a Popen, a `-c` program, --serve, anything typed into the script
+# and every call of the scripts themselves start their process as always.
+# Before any test imports a script: jxl_photo_common keeps the subprocess.run it
+# finds (_REAL_RUN) and takes any other for a test's double.
+# ---------------------------------------------------------------------------
+import subprocess  # noqa: E402
+
+import _script_host  # noqa: E402
+
+_TESTS_DIR = os.path.normcase(os.path.dirname(os.path.abspath(__file__)))
+_own_process = os.environ.get("JXLPHOTO_TESTS_OWN_PROCESS", "") not in ("", "0")
+_plain_run = subprocess.run
+
+
+@functools.wraps(_plain_run)
+def _run_ready(*popenargs, **kwargs):
+    if not _own_process and len(popenargs) == 1 \
+            and os.path.normcase(sys._getframe(1).f_code.co_filename).startswith(_TESTS_DIR) \
+            and _script_host.takes(popenargs[0], kwargs):
+        done = _script_host.run(popenargs[0], kwargs)
+        if done is not None:
+            return done
+    return _plain_run(*popenargs, **kwargs)
+
+
+subprocess.run = _run_ready
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "own_process: the scripts this test runs get a process "
+                                       "of their own, never the ready one (_script_host.py)")
+
+
+@pytest.fixture(autouse=True)
+def _own_process_marker(request):
+    global _own_process
+    before = _own_process
+    if request.node.get_closest_marker("own_process") is not None:
+        _own_process = True
+    try:
+        yield
+    finally:
+        _own_process = before

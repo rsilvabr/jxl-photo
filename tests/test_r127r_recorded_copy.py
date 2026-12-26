@@ -736,7 +736,7 @@ def test_the_owners_chain_never_takes_a_sent_original(tmp_path):
     home.mkdir()
     man = tmp_path / "manifests"
     man.mkdir()
-    Y = str(lib / "2025")
+    Y = '"%s"' % (lib / "2025")          # the scratch folder may hold a comma
 
     def csv(name, header, row):
         p = man / name
@@ -770,13 +770,13 @@ def test_the_owners_chain_never_takes_a_sent_original(tmp_path):
                  "last_advanced_options": {"overwrite": False, "sync": True,
                                            "on_imperfect": "complete"},
                  "last_manifest_path": csv("m4.csv", "Source,Destination,Mode,Direction",
-                                           f"{jpg_in},{jpg_out},2,jpeg2jxl")},
+                                           f'"{jpg_in}","{jpg_out}",2,jpeg2jxl')},
         "JPEG_MOBILE": {**common, **rec, "last_distance": 1.0,
                         "last_advanced_options": {**rec["last_advanced_options"],
                                                   "jbrd_policy": "convert"},
                         "last_manifest_path": csv(
             "m5.csv", "Source,Destination,Mode,Direction,OutputICC,Resize,Sharpen",
-            f"{jpg_out},{ev / '_EXPORT' / 'JXL_mobile'},2,jxl2jxl,sRGB,long:32,screen")},
+            '"%s","%s",2,jxl2jxl,sRGB,long:32,screen' % (jpg_out, ev / "_EXPORT" / "JXL_mobile"))},
     }
     (home / ".jxl_tools_config.json").write_text(
         json.dumps({"presets": presets, "dependencies_checked": False}, ensure_ascii=False),

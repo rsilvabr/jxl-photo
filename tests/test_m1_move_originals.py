@@ -13,7 +13,7 @@ This file is the plan's table 3.1 (V1-V25) and 3.2 (K0-K6) as a test: the
 cells that release, parametrized by mode (2 with the output folder inside and
 outside the tree, 5, 6, 7, 7 with its subfolder) and class (B: layers; A: DNG
 private data, with `all`; F: CMYK; E: cut short); a test per other row; the
-plants on the delete path; real kills (taskkill /F /T) at K1-K6, then three
+plants on the delete path; real kills (the whole tree) at K1-K6, then three
 runs; the equivalence with "complete, then the source deleted by hand" and
 round 127R's states 5 and 6 on the state the option made; the owner's chain.
 In every cell the source is gone only when its copy holds the MD5 the source
@@ -34,6 +34,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from _script_host import end_tree
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(os.environ.get("JXLPHOTO_SCRIPTS_UNDER_TEST") or REPO)
@@ -1032,7 +1033,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 def _planted(tmp_path, plant, args, kill=False, env=None):
     """Run the encoder with a plant; kill=True: wait for the plant's flag and
-    end the process tree with taskkill /F /T (a real kill)."""
+    end the whole process tree (a real kill)."""
     wrapper = tmp_path / "plant.py"
     wrapper.write_text(_PLANT, encoding="utf-8")
     flag = tmp_path / f"{plant}.flag"
@@ -1055,11 +1056,7 @@ def _planted(tmp_path, plant, args, kill=False, env=None):
             time.sleep(0.05)
         assert flag.exists(), f"the plant {plant} was never reached (rc {p.poll()})"
     finally:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)],
-                           capture_output=True)
-        else:
-            p.kill()
+        end_tree(p)
         p.wait(timeout=60)
     return None, None
 
@@ -1097,7 +1094,7 @@ _KILLS = {"K1": "0", "K2": "0", "K3": "0", "K4": "1", "K5": "1", "K6": "5"}
 @windows
 @pytest.mark.parametrize("where", list(_KILLS))
 def test_a_real_kill_at_each_step_lands_in_a_known_state(tmp_path, where):
-    """Plan 3.2: taskkill /F /T at K1-K6 (K0 is a run never started), then
+    """Plan 3.2: the whole tree killed at K1-K6 (K0 is a run never started), then
     three runs (plain --sync, the move, the move again): exit 0, never zero
     copies, and the end state is the move's (state 5)."""
     root, src, jf, args, s, d = _m6(tmp_path)
@@ -1268,7 +1265,7 @@ def test_the_owners_chain_with_the_move(tmp_path):
     home.mkdir()
     man = tmp_path / "manifests"
     man.mkdir()
-    Y = str(lib / "2025")
+    Y = '"%s"' % (lib / "2025")          # the scratch folder may hold a comma
 
     def csv(name, header, row):
         p = man / name
@@ -1294,7 +1291,7 @@ def test_the_owners_chain_with_the_move(tmp_path):
         json.dumps({"presets": presets, "dependencies_checked": False}, ensure_ascii=False),
         encoding="utf-8")
     env = _env(tmp_path, USERPROFILE=str(home), HOME=str(home))
-    masters = [Y, "--mode", "7", "--export-subfolder", "TIFF16", "--export-jxl-folder",
+    masters = [str(lib / "2025"), "--mode", "7", "--export-subfolder", "TIFF16", "--export-jxl-folder",
                "16B_JXL", "--sync", "--distance", "0.05", "--workers", "2", *CMP, *DEL, *MOVE]
 
     def preset(name):

@@ -46,6 +46,8 @@ CASES = {
     "ambiguous_delete_flags": (_wf(expert_flags="--delete-source=1"), {}, "take no value"),
     "mode_in_expert_flags": (_wf(expert_flags="--mode 8"), {}, "the mode is chosen in the wizard"),
     "expert_flags_parse": (_wf(expert_flags="--no-such-flag"), {}, "Expert flags cannot run"),
+    "keep_folders": (_wf(mode=2, mode_config={"keep_folders": True}), {},
+                     "needs an output folder"),
     "direct_derivatives": (_wf(mode=8, advanced_options={"output_icc": "sRGB"}), {},
                            "cannot run in place"),
     "preset_unattended": ({}, {"session": {"last_advanced_options": {"delete_source": True}},
@@ -104,11 +106,12 @@ def test_rule_order_is_the_old_order():
     # guard_with_delete: rc6 (Fable's second sweep D15), after the option rules.
     # conversion_known and child_argv_parse (A-021, A-070) and
     # manifest_mode2_onto_source (A-076): 2.31.1-dev8.
+    # keep_folders, manifest_keep_folders: 3.0.0-dev2.
     assert [r[0] for r in wp._GATE_RULES] == [
         "ambiguous_delete_flags", "expert_flags_parse", "conversion_known",
         "child_argv_parse", "registry_rules",
-        "guard_with_delete", "mode_in_expert_flags", "direct_derivatives",
-        "manifest_derivatives", "manifest_mode2_onto_source",
+        "guard_with_delete", "mode_in_expert_flags", "keep_folders", "direct_derivatives",
+        "manifest_derivatives", "manifest_keep_folders", "manifest_mode2_onto_source",
         "manifest_lossless_recovery",
         "manifest_mode7_subfolder", "manifest_output_folder_names",
         "manifest_source_overlaps", "manifest_output_collisions",

@@ -6,6 +6,7 @@ Based on jxl_photo.py - all original features preserved.
 """
 
 import argparse
+import functools
 import importlib
 import io
 import json
@@ -17,8 +18,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from contextlib import contextmanager, nullcontext, redirect_stderr
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -28,7 +30,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3"
+TOOLKIT_VERSION = "3.0.0-beta1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -367,6 +369,11 @@ def _expert_flags_problem(origin: str, dest: str, flags: Optional[str]) -> Optio
     if not tokens or not origin or not dest:
         return None
     module = _child_module(origin, dest)
+    _aside = [t for t in tokens if t.split("=", 1)[0].lower().replace("_", "-").startswith(
+        "--set-aside")]
+    if _aside:
+        return (f"{_aside[0]} takes originals out of the library: it is never part of a job or "
+                f"a preset")
     try:
         parser = importlib.import_module(module).build_parser()
     except Exception:
@@ -515,6 +522,28 @@ def _same_folder(a, b) -> bool:
                 == os.path.normcase(os.path.abspath(str(b))))
     except (TypeError, ValueError):
         return False
+
+
+@functools.lru_cache(maxsize=None)
+def _place(path: str) -> str:
+    """_real_key of a folder, asked once per folder until the next look
+    (_place.cache_clear): a share that does not answer makes it wait. No limit:
+    every line of a list is compared with every other, and with one folder more
+    than were remembered each of these questions went to the disk again.
+    Absolute first: a dot at the end of a name that does not exist yet goes
+    with it."""
+    return _common._real_key(path if path.startswith("\\\\?\\") else os.path.abspath(path))
+
+
+def _same_place(a, b) -> bool:
+    """Do two paths mean one place, whatever way each is written?"""
+    return _place(str(a)) == _place(str(b))
+
+
+def _place_below(a, b) -> bool:
+    """Does the place of path `a` lie inside the place of path `b`?"""
+    a, b = _place(str(a)), _place(str(b))
+    return a != b and _common._in_folder(a, b)
 
 
 # cjxl's own ceiling ("Allowed range: 0.0 ... 25.0" in 0.11.x, "range: 0.0 ..
@@ -740,6 +769,109 @@ def _append_expert_flags(cmd: List[str], flags: str, origin: Optional[str] = Non
         cmd.append('--delete-confirm-off')
 
 
+def _rows_to_run(file, preset, entries, options):
+    """--rows FILE: ([row numbers], "") to run, in the file's order, or
+    (None, why). `entries` and `options` are the preset's folder list as
+    _load_manifest_entries has just read it (None = the preset has no list).
+
+    The file is one JSON object with exactly these keys:
+      "schema": 1,
+      "preset": the name given to --run-preset,
+      "list":   every row, [source, destination, mode or null, {options}],
+      "run":    the numbers of the rows to run, 1 = the first row of `list`;
+                the same number is printed with each row of the run.
+    Anything else is refused: a list that changed since the rows were chosen
+    would run other folders under the same numbers."""
+    if entries is None:
+        return None, "--rows is for a preset with a folder list, and this preset has none."
+    try:
+        d = json.loads(Path(file).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError) as e:
+        return None, f"The rows file cannot be read: {file} ({e})"
+    if (not isinstance(d, dict) or set(d) != {"schema", "preset", "list", "run"}
+            or type(d["schema"]) is not int or d["schema"] != 1):
+        return None, f"The rows file is not one this version knows: {file}"
+    if d["preset"] != preset:
+        return None, (f"The rows file was made for the preset {d['preset']!r}, not for "
+                      f"{preset!r}.")
+
+    def text(rows):
+        return json.dumps(rows, sort_keys=True)
+    if text(d["list"]) != text([[*e, o] for e, o in zip(entries, options)]):
+        return None, ("The folder list is not the one these rows were chosen from: it "
+                      "changed since. Choose the rows again.")
+    run = d["run"]
+    if not isinstance(run, list) or not run:
+        return None, "The rows file chooses no row."
+    for n in run:
+        if type(n) is not int or not 1 <= n <= len(entries):
+            return None, (f"The rows file chooses row {n!r}, and the folder list has rows "
+                          f"1 to {len(entries)}.")
+    if len(set(run)) != len(run):
+        return None, "The rows file chooses a row twice."
+    return run, ""
+
+
+def _look_command(workflow, cmd, row, source):
+    """The command of one folder of a run, with a look of its own when the run
+    is a look (--run-preset NAME --set-aside-look OUT); else as it is. None: the
+    job says a word that no look can stand beside (its folder is refused in the
+    answer, with that word)."""
+    look = workflow.get('set_aside_look')
+    if not look:
+        return cmd
+    part = f"{look['out']}.{len(look['parts']) + 1}.json"
+    # What a killed look left there goes now, and is never read as this one's.
+    _common._aside_out_problem(part)
+    script = Path(str(cmd[1]))
+    argv, left, why = _common._aside_job_command(
+        importlib.import_module(script.stem).build_parser(), cmd[2:])
+    look['parts'].append((part, row, str(source), script.name, why))
+    if left and not look.get('said'):
+        look['said'] = True
+        print(f"Left out of this look, which judges more strictly without: "
+              f"{', '.join(dict.fromkeys(left))} (a look writes and replaces nothing)")
+    if why:
+        print(f"No look: {why} | {source}")
+        return None
+    return [*cmd[:2], *argv, "--set-aside-look", part]
+
+
+def _join_looks(look, say) -> bool:
+    """One answer of all the folders' looks: a folder whose look failed stands
+    in it as refused, never as a folder without photos."""
+    runs, stamp = [], None
+    for part, row, source, script, why in look['parts']:
+        try:
+            if why:
+                raise ValueError
+            with open(part, encoding="utf-8") as f:
+                d = json.load(f)
+            if d.get("kind") != _common.ASIDE_LIST_KIND:
+                raise ValueError        # somebody else's file: it stays
+            mine = d["runs"]
+            os.unlink(part)
+        except (OSError, ValueError, KeyError, AttributeError):
+            mine = [{"script": script, "args": [source], "input": source, "folder": "",
+                     "refused": {"why": "option", "words": why} if why else
+                     {"why": "failed", "words": "the look of this folder failed: see its log"},
+                     "passed_over": 0, "photos": []}]
+        for r in mine:
+            r["row"] = row
+            if r["folder"]:                 # one press, one folder a volume
+                stamp = stamp or os.path.basename(r["folder"])
+                r["folder"] = os.path.join(os.path.dirname(r["folder"]), stamp)
+            runs.append(r)
+    if not runs:
+        return False
+    try:
+        _common._aside_write_list(look['out'], runs)
+    except OSError as e:
+        say(f"The look could not be written: {look['out']} ({e})")
+        return False
+    return True
+
+
 def _is_manifest_header_row(row) -> bool:
     """True only when the first row really is the CSV header — not when a
     data folder happens to be named 'source'. A header names at least one of
@@ -756,7 +888,7 @@ def _is_manifest_header_row(row) -> bool:
 # (marker/subfolder/folder), so filling one row never resets the others.
 _MANIFEST_OPTION_COLUMNS = ("outputicc", "resize", "sharpen", "renamefrom",
                             "renameto", "exportmarker", "exportsubfolder",
-                            "exportjxlfolder", "excludefolders")
+                            "exportjxlfolder", "excludefolders", "keepfolders")
 # The derivative/rename columns: the directions whose child writes a
 # derivative. The manifest generator writes those five columns for exactly
 # these directions.
@@ -775,6 +907,7 @@ _MANIFEST_OPTION_DIRECTIONS = {
     "exportjxlfolder": frozenset({"tiff2jxl", "jxl2jxl", "jxl2jpeg", "jxl2png"}),
     # --exclude-folders lives in the TIFF encoder and decoder only.
     "excludefolders":  frozenset({"tiff2jxl", "jxl2tiff"}),
+    "keepfolders":     _MANIFEST_ALL_DIRECTIONS,
 }
 _MANIFEST_OPTION_DISPLAY = {"outputicc": "OutputICC", "resize": "Resize",
                             "sharpen": "Sharpen", "renamefrom": "RenameFrom",
@@ -782,7 +915,8 @@ _MANIFEST_OPTION_DISPLAY = {"outputicc": "OutputICC", "resize": "Resize",
                             "exportmarker": "ExportMarker",
                             "exportsubfolder": "ExportSubfolder",
                             "exportjxlfolder": "ExportJxlFolder",
-                            "excludefolders": "ExcludeFolders"}
+                            "excludefolders": "ExcludeFolders",
+                            "keepfolders": "KeepFolders"}
 _MANIFEST_RESIZE_RE = re.compile(r"^(?:(long|short):(\d+)|(\d+(?:\.\d+)?)%)(\+up)?$",
                                  re.IGNORECASE)
 _MANIFEST_RENAME_BAD = re.compile(r'[,;/\\:*?"<>|]')
@@ -802,7 +936,8 @@ def _parse_manifest_row_options(cells: Dict[str, str], direction: str,
     (exclude_folders=None, PRESENT), a value is the raw ';'-separated
     string (the run's value with entries for this row). Any ';' entry
     containing '\\' or '/' refuses the whole manifest — folder NAMES, not
-    paths."""
+    paths. `keep_folders` (KeepFolders, bool): yes or no, PRESENT only when
+    the cell has a value (empty keeps the run's)."""
     opts: Dict = {}
     for name, raw in cells.items():
         value = (raw or "").strip()
@@ -883,6 +1018,12 @@ def _parse_manifest_row_options(cells: Dict[str, str], direction: str,
                    "exportsubfolder": "export_subfolder",
                    "exportjxlfolder": "export_jxl_folder"}[name]
             opts[key] = value
+        elif name == "keepfolders":
+            if not value:
+                continue  # empty = this row keeps the run's value
+            if value.lower() not in ("yes", "no"):
+                return None, f"column KeepFolders: {value!r} is not yes or no"
+            opts["keep_folders"] = value.lower() == "yes"
         elif name == "excludefolders":
             # '' keeps the run's value (key absent; the export* convention).
             # '-' / 'none' are explicit removals for this row
@@ -936,6 +1077,10 @@ def _recompress_entry_in_place(source, dest_path, mode, mode_config=None,
     if mode == 8:
         return True
     if mode == 2:
+        # --keep-folders takes no output folder inside the source: that is
+        # said by _gate_keep_folders. (A FILE goes flat with it too.)
+        if _keeps_folders(mode_config, flags) and Path(source).is_dir():
+            return False
         return _recompressor_replaces_file(source, dest_path, mode)
     if mode in (3, 4, 5, 6, 7):
         return _recompressor_plan_maps_onto_itself(source, mode, mode_config, flags)
@@ -958,6 +1103,13 @@ def _recompress_entry_in_place(source, dest_path, mode, mode_config=None,
                 == os.path.normcase(os.path.abspath(str(src_dir))))
     except (OSError, ValueError):
         return True     # cannot tell -> treat as destructive (fail closed)
+
+
+def _keeps_folders(mode_config, flags, origin='jxl', dest='jxl') -> bool:
+    """Does this run get --keep-folders: its own option, or typed in the
+    expert flags?"""
+    return bool((mode_config or {}).get('keep_folders')
+                or getattr(_child_flags(origin, dest, flags), 'keep_folders', False))
 
 
 def _recompressor_replaces_file(source, dest_path, mode) -> bool:
@@ -1008,7 +1160,7 @@ def _jxl_run_replaces_in_place(origin, dest, mode, input_dir, output_dir,
     if mode in (0, 8):
         return True
     if mode == 2 and input_dir and output_dir:
-        return _recompress_entry_in_place(input_dir, output_dir, 2)
+        return _recompress_entry_in_place(input_dir, output_dir, 2, mode_config, flags)
     if mode in (3, 4, 5, 6, 7) and input_dir:
         return _recompressor_plan_maps_onto_itself(input_dir, mode, mode_config, flags)
     return False
@@ -1249,16 +1401,16 @@ def _with_child_marker(child, marker: Optional[str], subfolder: Optional[str] = 
             # run (--export-jpeg-folder), whose outputs go there.
             saved['EXPORT_JPEG_FOLDER'] = child.EXPORT_JPEG_FOLDER
             child.EXPORT_JPEG_FOLDER = jxl_folder
-        # Like the marker above: set only when truthy, so the children's
-        # default () stays the default for callers that never had the
-        # question (transcoder/recompressor run-level answers). The
-        # transcoder and recompressor simply do not have the global, and
-        # hasattr there makes this a no-op — the callers pass `workflow.get(
-        # 'exclude_folders')` for ALL children so the sites stay uniform.
-        if exclude_folders and hasattr(child, 'EXCLUDE_FOLDERS'):
+        # As the child's main() (_run_exclude_names): None = the flag was not
+        # given, the script's setting holds; '' = given empty, none. The
+        # transcoder and recompressor do not have the global: a no-op there.
+        if hasattr(child, 'EXCLUDE_FOLDERS'):
             saved['EXCLUDE_FOLDERS'] = child.EXCLUDE_FOLDERS
-            child.EXCLUDE_FOLDERS = tuple(
-                n.strip().lower() for n in exclude_folders.split(';') if n.strip())
+            try:
+                child.EXCLUDE_FOLDERS = _common._exclude_names(
+                    child.EXCLUDE_FOLDERS if exclude_folders is None else exclude_folders)
+            except ValueError:
+                pass                    # the run itself ends on it, exit 2
         yield child
     finally:
         for name, value in saved.items():
@@ -1658,6 +1810,8 @@ class ConfigManager:
             try:
                 with open(tmp_path, 'w', encoding='utf-8') as f:
                     json.dump(data, f, indent=2, ensure_ascii=False)
+                    f.flush()
+                    os.fsync(f.fileno())    # on the disk before it takes the name
                 os.replace(str(tmp_path), str(self.config_path))
             finally:
                 try:
@@ -2051,6 +2205,31 @@ def _mode_0_8_text(origin: str, dest: str, rich: bool = False) -> Tuple[str, str
             f"use [D] to delete)")
 
 
+def _is_set_aside(folder, sieve=None) -> bool:
+    """Is it a folder of originals set aside (jxl-photo's own, with its journal),
+    or the one that holds nothing but such folders?"""
+    sieve = sieve or _common._AsideSieve()
+    if folder.parent.name.lower() == _common.ASIDE_FOLDER:
+        return sieve.passes_over(folder)
+    if folder.name.lower() != _common.ASIDE_FOLDER:
+        return False
+    try:
+        inside = list(folder.iterdir())
+    except OSError:
+        return True
+    return sieve.passes_over(folder) or bool(inside) and all(map(sieve.passes_over, inside))
+
+
+def _walk_photos(folder):
+    """Everything below `folder`, as the scripts' own searches see it: without
+    the originals set aside once their JXL was proven."""
+    sieve = _common._AsideSieve()
+    for p in Path(folder).rglob('*'):
+        if not sieve.passes_over(os.path.dirname(p)) and not (
+                _common.ASIDE_FOLDER in str(p).lower() and _is_set_aside(p, sieve)):
+            yield p
+
+
 class FolderAnalyzer:
     """Analyzes folder structure to recommend best mode."""
 
@@ -2090,7 +2269,7 @@ class FolderAnalyzer:
         origin_files = []
         file_distribution = {}
 
-        for p in self.root.rglob('*'):
+        for p in _walk_photos(self.root):
             try:
                 if p.is_dir():
                     if self._is_hidden(p):
@@ -2118,7 +2297,8 @@ class FolderAnalyzer:
                 result['export_marker_paths'].append(str(folder))
 
         # Analyze structure
-        immediate_subfolders = [d for d in self.root.iterdir() if d.is_dir() and not self._is_hidden(d)]
+        immediate_subfolders = [d for d in self.root.iterdir() if d.is_dir()
+                                and not self._is_hidden(d) and not _is_set_aside(d)]
 
         # Origin files in the root itself — with or without subfolders (A-079:
         # it was only looked at when there were subfolders, so a flat folder
@@ -2210,7 +2390,7 @@ class FolderAnalyzer:
                 for subdir in subdirs:
                     try:
                         if any(f.is_file() and f.suffix.lower() in origin_exts
-                               for f in subdir.rglob('*')):
+                               for f in _walk_photos(subdir)):
                             origin_sub_names.add(subdir.name)
                     except OSError:
                         continue
@@ -2431,7 +2611,7 @@ class FolderAnalyzer:
             for export_path in analysis['export_marker_paths']:
                 export_dir = Path(export_path)
                 origin_files = [
-                    f for f in export_dir.rglob('*')
+                    f for f in _walk_photos(export_dir)
                     if f.is_file() and f.suffix.lower() in origin_exts
                     and not _mode6_preview_skips(
                         self.origin, self.dest,
@@ -2452,7 +2632,7 @@ class FolderAnalyzer:
                 jxl_subfolder = export_dir / subfolder_name
                 if not jxl_subfolder.exists() or not any(
                     f.is_file() and f.suffix.lower() in origin_exts
-                    for f in jxl_subfolder.rglob('*')
+                    for f in _walk_photos(jxl_subfolder)
                 ):
                     # Auto-detect first subfolder containing origin files
                     # (sorted for deterministic previews/manifests)
@@ -2464,14 +2644,14 @@ class FolderAnalyzer:
                     for subdir in candidates:
                         if any(
                             f.is_file() and f.suffix.lower() in origin_exts
-                            for f in subdir.rglob('*')
+                            for f in _walk_photos(subdir)
                         ):
                             jxl_subfolder = subdir
                             break
                     else:
                         jxl_subfolder = export_dir / subfolder_name  # fallback
                 origin_files = [
-                    f for f in jxl_subfolder.rglob('*')
+                    f for f in _walk_photos(jxl_subfolder)
                     if f.is_file() and f.suffix.lower() in origin_exts
                 ] if jxl_subfolder.exists() else []
                 if origin_files:
@@ -2503,8 +2683,7 @@ class FolderAnalyzer:
             for folder, count in analysis['file_distribution'].items():
                 if count > 0:
                     src = str(self.root / folder) if folder != '.' else str(self.root)
-                    dest = str(Path(src) / _dest_folder_names(self.origin, self.dest)[0])
-                    mappings.append((src, dest, count))
+                    mappings.append((src, _row_destination(self.origin, self.dest, src, 1), count))
 
         elif mode == 2:
             # Flat: all to one output folder (matches the Step 5 default)
@@ -2528,19 +2707,9 @@ class FolderAnalyzer:
             for folder, count in self._outermost_with_counts(
                     [(f, c) for f, c in analysis['file_distribution'].items() if c > 0]):
                 src = str(self.root / folder) if folder != '.' else str(self.root)
-                dest = str(Path(src) / _dest_folder_names(self.origin, self.dest)[1])
-                mappings.append((src, dest, count))
+                mappings.append((src, _row_destination(self.origin, self.dest, src, 3), count))
 
         elif mode in [4, 5]:
-            # Mode 4: rename (replace origin with dest in folder name)
-            # Mode 5: sibling folder next to each source folder
-            # Mode 5's SIBLING names differ from the mode-1/3 subfolder names
-            # (the transcoder's jxl->jpeg sibling is JPEG_recovered, not
-            # recovered_jpeg; jpeg->jxl is JXL_jpeg, not converted_jxl), so the
-            # mode-3 helper cannot be reused here. Only the jxl->jxl case was
-            # wrong: the recompressor writes JXL_recompressed.
-            # The names are the child's own settings (A-081), never copies.
-            _to_replace, _dest_suffix, sibling_name = _mode45_names(self.origin, self.dest)
             # Same recursion rule as mode 3, but the root is not an eligible
             # entry here, so it must not be treated as an ancestor either —
             # otherwise every entry would collapse onto a folder that is never
@@ -2549,17 +2718,7 @@ class FolderAnalyzer:
                     [(f, c) for f, c in analysis['file_distribution'].items()
                      if c > 0 and f != '.']):
                 src = str(self.root / folder)
-                if mode == 4:
-                    # Replace origin in the FOLDER NAME (not the relative
-                    # path — the scripts operate on parent.name) with the
-                    # script's actual destination suffix.
-                    new_name = _replace_suffix_token(Path(folder).name, _to_replace, _dest_suffix)
-                    if new_name == Path(folder).name:
-                        new_name = Path(folder).name + "_" + _dest_suffix
-                    dest = str(self.root / str(Path(folder).parent / new_name))
-                else:
-                    dest = str(Path(src).parent / sibling_name)
-                mappings.append((src, dest, count))
+                mappings.append((src, _row_destination(self.origin, self.dest, src, mode), count))
 
         return mappings
 
@@ -2578,7 +2737,7 @@ class FolderAnalyzer:
             for export_path in analysis['export_marker_paths']:
                 export_dir = Path(export_path)
                 origin_files = [
-                    f for f in export_dir.rglob('*')
+                    f for f in _walk_photos(export_dir)
                     if f.is_file() and f.suffix.lower() in origin_exts
                     and not _mode6_preview_skips(
                         self.origin, self.dest,
@@ -2594,7 +2753,7 @@ class FolderAnalyzer:
                 jxl_subfolder = export_dir / subfolder_name
                 if not jxl_subfolder.exists() or not any(
                     f.is_file() and f.suffix.lower() in origin_exts
-                    for f in jxl_subfolder.rglob('*')
+                    for f in _walk_photos(jxl_subfolder)
                 ):
                     # Auto-detect first subfolder containing origin files
                     # (sorted for deterministic previews/manifests)
@@ -2606,14 +2765,14 @@ class FolderAnalyzer:
                     for subdir in candidates:
                         if any(
                             f.is_file() and f.suffix.lower() in origin_exts
-                            for f in subdir.rglob('*')
+                            for f in _walk_photos(subdir)
                         ):
                             jxl_subfolder = subdir
                             break
                     else:
                         jxl_subfolder = export_dir / subfolder_name  # fallback
                 origin_files = [
-                    f for f in jxl_subfolder.rglob('*')
+                    f for f in _walk_photos(jxl_subfolder)
                     if f.is_file() and f.suffix.lower() in origin_exts
                 ] if jxl_subfolder.exists() else []
                 if origin_files:
@@ -2740,6 +2899,131 @@ def _mode45_names(origin: str, dest: str) -> Tuple[str, str, str]:
             _child_setting(m, 'JXL_SIBLING_FOLDER', 'JXL_jpeg'))
 
 
+def _row_destination(origin: str, dest: str, source: str, mode: int) -> str:
+    """The Destination cell of a folder list's row in every mode but 2, whose
+    folder is chosen: where the row's own files go, 6 and 7 the Source itself."""
+    src = Path(source)
+    if mode in (1, 3):
+        return str(src / _dest_folder_names(origin, dest)[mode == 3])
+    if mode in (4, 5):
+        # Mode 4: rename (replace origin with dest in folder name)
+        # Mode 5: sibling folder next to each source folder
+        # Mode 5's SIBLING names differ from the mode-1/3 subfolder names
+        # (the transcoder's jxl->jpeg sibling is JPEG_recovered, not
+        # recovered_jpeg; jpeg->jxl is JXL_jpeg, not converted_jxl), so the
+        # mode-3 helper cannot be reused here. Only the jxl->jxl case was
+        # wrong: the recompressor writes JXL_recompressed.
+        # The names are the child's own settings (A-081), never copies.
+        token, suffix, sibling = _mode45_names(origin, dest)
+        if mode == 5:
+            return str(src.parent / sibling)
+        # Replace origin in the FOLDER NAME (the scripts operate on
+        # parent.name) with the script's actual destination suffix.
+        name = _replace_suffix_token(src.name, token, suffix)
+        return str(src.parent / (name if name != src.name else f"{src.name}_{suffix}"))
+    return str(source)
+
+
+def _list_header(direction: str, modes, keep_folders: bool = False) -> List[str]:
+    """The columns of a folder list this wizard writes, for Auto Mode
+    (_generate_manifest) and for jxl-photo's window (`list --json`)."""
+    header = ["Source", "Destination", "Mode", "Direction"]
+    # The five derivative columns follow for the directions that accept them
+    # (empty cell = the option is NOT applied on that row): the user opens the
+    # CSV in Excel and only fills in what differs.
+    if direction in _MANIFEST_DERIVATIVE_DIRECTIONS:
+        header += ["OutputICC", "Resize", "Sharpen", "RenameFrom", "RenameTo"]
+    # ExcludeFolders is offered for the two TIFF directions whether or not
+    # mode 6/7 appears: the flag bites in every recursive mode. Empty cell =
+    # the row keeps the run's '-' answer (or whatever 'Repeat last workflow'
+    # stored).
+    if direction in _MANIFEST_OPTION_DIRECTIONS["excludefolders"]:
+        header += ["ExcludeFolders"]
+    # When ANY row is mode 6/7 the export columns are appended after them —
+    # ExportMarker/ExportSubfolder in every direction, ExportJxlFolder only
+    # where the child accepts the flag. Their empty cell keeps the run's
+    # marker/subfolder/folder, so filling one row never resets the others.
+    if any(m in (6, 7) for m in modes):
+        header += ["ExportMarker", "ExportSubfolder"]
+        if direction in _MANIFEST_OPTION_DIRECTIONS["exportjxlfolder"]:
+            header += ["ExportJxlFolder"]
+    # Only where a row needs it: a version before 3.0.0 refuses the column.
+    return header + (["KeepFolders"] if keep_folders else [])
+
+
+def _list_text(header: List[str], rows) -> str:
+    """A folder list's text (its file is this in UTF-8 with a BOM): the one
+    writer of lists, Auto Mode's, `preset --json`'s and `list --json`'s."""
+    import csv
+    out = io.StringIO()
+    csv.writer(out).writerows([header, *rows])
+    return out.getvalue()
+
+
+def _subfolder_below_marker(source: str, marker: str) -> Optional[str]:
+    """The folder right below the export marker in a Source, or None: the
+    subfolder a mode-7 row means when nothing else names it."""
+    parts = Path(source).parts
+    # The deepest match: the children's anchor for this Source
+    # (_marker_anchor_index, E-H).
+    idx = next((j for j in range(len(parts) - 1, -1, -1)
+                if _marker_matches(parts[j].lower(), marker.lower())), None)
+    return parts[idx + 1] if idx is not None and idx + 1 < len(parts) else None
+
+
+def _export_folder_problem(origin: str, dest: str, mode, marker, subfolder,
+                           folder) -> Optional[str]:
+    """Why a mode 6/7 row's output folder name cannot be, as its child
+    validates it at startup (argparse exit 2), or None. With the row's
+    EFFECTIVE trio: the default name is checked against its marker too."""
+    if mode not in (6, 7):
+        return None
+    if (origin, dest) in (('tiff', 'jxl'), ('jxl', 'jxl')):
+        child = _child_module(origin, dest)
+    elif origin == 'jxl' and dest in ('jpeg', 'png') and folder:
+        # A-076: the transcoder checks the same rule on the folder of a
+        # JXL -> JPEG/PNG row (its --export-jpeg-folder), only when one is given.
+        child = 'jxl_jpeg_transcoder'
+    else:
+        return None
+    try:
+        child = importlib.import_module(child)
+    except ImportError:
+        return None             # the child validates it itself (exit 2)
+    return child._validate_export_folder_name(
+        folder or child.EXPORT_JXL_FOLDER, marker, (subfolder or "") if mode == 7 else "")
+
+
+def _overlapping_rows(entries: List) -> List[Tuple[int, int, bool]]:
+    """(row, row, is it one folder) for each two rows of a list whose Sources
+    are equal or nested, as numbers from 0; when nested the first one is the
+    INNER one. What counts: InteractiveMenu._manifest_source_overlaps."""
+    if len(entries) < 2:
+        return []
+
+    def _recurses(mode) -> bool:
+        return mode is None or mode in _RECURSIVE_MANIFEST_MODES
+
+    # Each place asked once, not once a pair: 2000 rows are 2 million pairs.
+    roots = [(os.path.normcase(os.path.abspath(source)), _place(str(source)), mode)
+             for source, _dest, mode in entries]
+    pairs = []
+    for i, (a, place_a, mode_a) in enumerate(roots):
+        in_a, below_a = a + os.sep, place_a.rstrip(os.sep) + os.sep
+        for j in range(i + 1, len(roots)):
+            b, place_b, mode_b = roots[j]
+            if a == b or place_a == place_b:
+                pairs.append((i, j, True))
+            elif a.startswith(b + os.sep) or place_a.startswith(place_b.rstrip(os.sep) + os.sep):
+                # b CONTAINS a: a problem only if b's child recurses into it
+                if _recurses(mode_b):
+                    pairs.append((i, j, False))
+            elif b.startswith(in_a) or place_b.startswith(below_a):
+                if _recurses(mode_a):
+                    pairs.append((j, i, False))
+    return pairs
+
+
 def _row_effective_options(workflow: Dict, advanced: Dict, row_opts: Optional[Dict],
                            origin: str, dest: str) -> Tuple[Dict, Dict]:
     """(workflow_row, advanced_row): shallow copies with this row's manifest
@@ -2759,7 +3043,7 @@ def _row_effective_options(workflow: Dict, advanced: Dict, row_opts: Optional[Di
     if not row_opts:
         return wf, adv
     if 'exclude_folders' in row_opts:
-        wf['exclude_folders'] = row_opts['exclude_folders'] or None
+        wf['exclude_folders'] = row_opts['exclude_folders'] or _no_exclusion(origin, dest)
     if 'output_icc' in row_opts:
         val = row_opts['output_icc']
         if origin == 'jxl' and dest == 'jxl':
@@ -2804,13 +3088,15 @@ def _row_effective_options(workflow: Dict, advanced: Dict, row_opts: Optional[Di
             adv.pop('rename_from', None)
             adv.pop('rename_to', None)
     _export_keys = ('export_marker', 'export_subfolder', 'export_jxl_folder')
-    if any(row_opts.get(k) for k in _export_keys):
+    if any(row_opts.get(k) for k in _export_keys) or 'keep_folders' in row_opts:
         # COPY: wf is a shallow copy, so wf['mode_config'] is the run's own
         # dict — mutating it would leak this row's values into every row.
         mc = dict(wf.get('mode_config') or {})
         for k in _export_keys:
             if row_opts.get(k):
                 mc[k] = row_opts[k]
+        if 'keep_folders' in row_opts:
+            mc['keep_folders'] = row_opts['keep_folders']
         wf['mode_config'] = mc
     return wf, adv
 
@@ -2840,6 +3126,10 @@ def _row_options_summary(row_opts: Optional[Dict]) -> str:
         parts.append(f"out:{row_opts['export_jxl_folder']}")
     if row_opts.get('exclude_folders'):
         parts.append(f"excl:{row_opts['exclude_folders']}")
+    elif 'exclude_folders' in row_opts:
+        parts.append("excl:none")
+    if row_opts.get('keep_folders'):
+        parts.append("keeps subfolders")
     return " · ".join(parts)
 
 
@@ -3202,19 +3492,20 @@ def _ask_output_shaping(workflow: Dict, ui: "Optional[UI]" = None) -> None:
         _adv['sharpen'] = _sharpen
 
 
-def _derivative_in_place_rows(entries: List) -> List:
+def _derivative_in_place_rows(entries: List, mode_config: Optional[Dict] = None,
+                              flags: Optional[str] = None) -> List:
     """Manifest rows (source, destination, mode) that would run the
     recompressor IN PLACE: mode 8, or mode 0 whose Destination is empty or the
     Source itself (the builder then sends no output, or the same folder), or
     mode 2 whose Destination inside the Source already holds JXLs (rc6's
     second review, N1). --output-icc and --rename-from refuse those (exit 2
-    per row)."""
+    per row). `mode_config`, `flags`: the rows' own (_recompress_entry_in_place)."""
     rows = []
     for src, dst, mode in entries:
         if mode == 8:
             rows.append((src, dst, mode))
         elif mode == 2:
-            if _recompress_entry_in_place(src, dst, 2):
+            if _recompress_entry_in_place(src, dst, 2, mode_config, flags):
                 rows.append((src, dst, mode))
         elif mode == 0:
             same = not dst
@@ -3277,16 +3568,14 @@ def _kill_process_tree(process) -> None:
 
     On Windows Popen.kill() is TerminateProcess on the Python child alone: the
     cjxl/djxl/exiftool it launched kept running and left their
-    <uuid>_name.tmp files beside the finals, where no sweep looks. taskkill /T
-    takes the whole tree. Only a real Popen gets it: a pid of a stand-in
-    object could name an unrelated process. taskkill runs in a process group
-    of its own: a Ctrl+C pressed meanwhile (the user pressing again) must not
-    kill it before it took the tree, which would leave Popen.kill() alone."""
+    <uuid>_name.tmp files beside the finals, where no sweep looks. The whole
+    tree goes by handles (_end_process_tree): by numbers, as taskkill /T did, a
+    stranger's program could be meant. Only a real Popen gets it: a stand-in
+    object holds no process. Nothing is started for it, so a Ctrl+C pressed
+    meanwhile (the user pressing again) has nothing to kill half way."""
     if os.name == "nt" and isinstance(process, subprocess.Popen):
         try:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                           capture_output=True, timeout=30,
-                           creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            _common._end_process_tree(process)
         except Exception:
             pass
     try:
@@ -3306,6 +3595,38 @@ def _child_setting(module: str, name: str, fallback):
         return fallback
     value = getattr(mod, name, None)
     return value if value else fallback
+
+
+def _own_exclusion(origin: Optional[str], dest: Optional[str]) -> str:
+    """EXCLUDE_FOLDERS at the top of this direction's script, as "a;b"; "" when
+    it names none (or is none this script would run with)."""
+    if (origin, dest) not in (('tiff', 'jxl'), ('jxl', 'tiff')):
+        return ""
+    try:
+        value = _child_setting(_child_module(origin, dest), 'EXCLUDE_FOLDERS', ())
+        _common._exclude_names(value)
+    except ValueError:
+        return ""
+    names = value.split(";") if isinstance(value, str) else value
+    return ";".join(n.strip() for n in names if n.strip())
+
+
+def _no_exclusion(origin: Optional[str], dest: Optional[str]) -> Optional[str]:
+    """What a run's `exclude_folders` is for the answer "none": "", said with
+    the flag, where the script's own setting names folders; None else."""
+    return "" if _own_exclusion(origin, dest) else None
+
+
+def _exclusion_words(value: Optional[str], origin: Optional[str], dest: Optional[str]) -> str:
+    """The folders a run leaves out, for a screen; "" = nothing to say. None =
+    the script's own setting holds."""
+    if value:
+        return value
+    own = _own_exclusion(origin, dest)
+    if not own:
+        return ""
+    where = f"EXCLUDE_FOLDERS in {_child_module(origin, dest)}.py"
+    return f"{own} ({where})" if value is None else f"none (not {where})"
 
 
 def _child_bool_setting(module: str, name: str, fallback: bool) -> bool:
@@ -4214,7 +4535,8 @@ REGISTRY: Tuple[Opt, ...] = (
         "Workers", "Files converted in parallel.", value=lambda c: c.workers),
     Opt("summary_json", "--summary-json", _ALL_DIRECTIONS, "flag", "internal", "internal",
         "Summary line", "Machine-readable totals, summed by the manifest recap "
-        "(manifest entries only).", value=lambda c: c.manifest),
+        "(manifest entries and an unattended preset of one folder).",
+        value=lambda c: c.manifest or c.workflow.get('unattended')),
     Opt("export_marker", "--export-marker", _ALL_DIRECTIONS, "value", "files", "advanced",
         "Export marker", "Folder name that anchors modes 6/7. Always passed, the "
         "default included, so the child anchors on the marker the wrapper used.",
@@ -4230,6 +4552,13 @@ REGISTRY: Tuple[Opt, ...] = (
         "files", "advanced", "Modes 6/7 output folder",
         "Name of the JPEG/PNG folder modes 6/7 write next to the marker.",
         legacy_key="mode_config.export_jxl_folder"),
+    # Mode 2 only: a folder list also has rows of other modes, which never get it.
+    Opt("keep_folders", "--keep-folders", _ALL_DIRECTIONS, "flag", "files", "advanced",
+        "Keep the subfolders", "Mode 2: write into the output folder's own copy of each "
+        "subfolder instead of everything into one folder. That folder lies outside the "
+        "input. Never with a delete.",
+        legacy_key="mode_config.keep_folders", when=lambda c: c.mode in (2, 99),
+        conflicts=("delete_source",)),
     Opt("exclude_folders", "--exclude-folders", _D({"tiff2jxl", "jxl2tiff"}), "policy",
         "files", "advanced", "Exclude folders",
         "';'-separated folder names skipped below the input root. Other "
@@ -4533,6 +4862,14 @@ REGISTRY: Tuple[Opt, ...] = (
         "advanced", "Compress EXIF/XMP",
         "Keep cjxl's compressed metadata boxes: a smaller file, but IrfanView shows "
         "no EXIF.", legacy_key="extra.compress_metadata"),
+    Opt("new_export", "--new-export", _D({"jpeg2jxl"}), "value", "existing",
+        "advanced", "JPEG exported again",
+        "Its JXL holds the export before it. replace = when capture time, size and scene "
+        "are the same, the old JXL is moved into the folder 'jxl-photo set aside' and the "
+        "new one takes its place; refuse = it stays, exit code 1.",
+        choices=("refuse", "replace"), legacy_key="extra.new_export",
+        when=lambda c: (c.workflow.get('conversion_type') or '') != 'convert_lossy',
+        conflicts=("delete_source",)),
     Opt("exiftool_ignore_minor", "--exiftool-ignore-minor", _JXL2TIFF | _JXL2JXL, "flag",
         "metadata", "expert", "Write past minor metadata errors",
         "Decode or recompress a JXL whose maker notes exiftool cannot parse: that block "
@@ -4570,6 +4907,9 @@ REGISTRY: Tuple[Opt, ...] = (
 # Child flags the job builder does not pass, and why. Phase 2 of the wrapper
 # redesign offers most of them (plan 261103, section 4).
 NOT_OFFERED: Dict[str, str] = {
+    # The wizard passes it on for a program (--run-preset NAME --set-aside-look OUT).
+    "jxl_tiff_encoder:--set-aside-look": "for a program, never part of a job (AGENTS.md)",
+    "jxl_jpeg_transcoder:--set-aside-look": "for a program, never part of a job (AGENTS.md)",
     # Round 127: the review's "Imperfect photos" row passes --on-imperfect;
     # the per-class refinements go in the expert flags.
     "jxl_tiff_encoder:--on-left-out": "per-class refinement of --on-imperfect (expert flags)",
@@ -4876,7 +5216,7 @@ def _child_plan_globals(ns, direction: str) -> Tuple:
     if isinstance(folder, str):
         folder = folder.strip()        # as the children strip it
     return (getattr(ns, 'export_marker', None), getattr(ns, 'export_subfolder', None),
-            folder or None, getattr(ns, 'exclude_folders', None) or None)
+            folder or None, getattr(ns, 'exclude_folders', None))
 
 
 def _is_origin_file(f: Path, exts) -> bool:
@@ -5604,29 +5944,8 @@ def _parse_setting_text(spec, text: str):
     return t
 
 
-def _new_in(folder, prefix: str, suffix: str, make):
-    """(what `make` returned, the path): a file or folder of this process's own
-    in `folder`, under a name nothing had. Not tempfile's mkstemp and mkdtemp:
-    in a folder that refuses writes they try again without end on Windows
-    before Python 3.13 (#1143). OSError at once here."""
-    for _ in range(100):
-        path = os.path.join(str(folder), f"{prefix}{os.urandom(5).hex()}{suffix}")
-        try:
-            return make(path), path
-        except FileExistsError:
-            pass
-    raise FileExistsError(f"no free name in {folder}")
-
-
-def _new_file_in(folder, prefix: str, suffix: str) -> Tuple[int, str]:
-    """(open descriptor, path) of a new file, as tempfile.mkstemp gives them."""
-    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    return _new_in(folder, prefix, suffix, lambda p: os.open(p, flags, 0o600))
-
-
-def _new_folder_in(folder, prefix: str, suffix: str = "") -> Path:
-    """A new folder, as tempfile.mkdtemp makes it."""
-    return Path(_new_in(folder, prefix, suffix, lambda p: os.mkdir(p, 0o700))[1])
+_new_file_in = _common._new_file_in
+_new_folder_in = _common._new_folder_in
 
 
 def _write_overlay_file(path: Path, data: Dict) -> None:
@@ -5638,6 +5957,8 @@ def _write_overlay_file(path: Path, data: Dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
             f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -6013,12 +6334,37 @@ def session_v1_from_job(job: Job) -> Dict:
 
 def _preset_v2(session: Dict) -> Dict:
     """The saved form of a preset: the job, plus the v1 snapshot generated
-    from it (older copies of the toolkit read only that)."""
+    from it (older copies of the toolkit read only that). "Keep the subfolders"
+    is saved as an expert flag too: a copy before 3.0.0 does not know the option
+    and would put every photo into one folder, but it refuses the flag."""
+    if (_session_int(session, "last_output_mode", 0) == 2
+            and (session.get("last_mode_config") or {}).get("keep_folders")):
+        flags = _without_keep_flag(session.get("last_expert_flags"))
+        session = {**session, "last_expert_flags": f"{flags or ''}{_KEEP_FLAG}"}
     job = job_from_session_v1(session)
     return {"schema": 2, "job": job.to_dict(), **session_v1_from_job(job)}
 
 
+_KEEP_FLAG = " --keep-folders"
+
+
+def _without_keep_flag(flags):
+    """The expert flags without what _preset_v2 put behind them."""
+    if isinstance(flags, str) and flags.endswith(_KEEP_FLAG):
+        return flags[:-len(_KEEP_FLAG)] or None
+    return flags
+
+
 def _preset_session(preset: Dict) -> Dict:
+    """_saved_session, the option "Keep the subfolders" once."""
+    s = _saved_session(preset)
+    mc = s.get("last_mode_config")
+    if isinstance(mc, dict) and mc.get("keep_folders") and "last_expert_flags" in s:
+        s["last_expert_flags"] = _without_keep_flag(s["last_expert_flags"])
+    return s
+
+
+def _saved_session(preset: Dict) -> Dict:
     """The v1 snapshot to replay for a saved preset, v1 or v2. A v2 preset's
     job wins over its last_* copy; a job that cannot be read falls back to the
     copy, with a warning (a hand edit)."""
@@ -6394,7 +6740,8 @@ def _gate_manifest_derivatives(menu, wf, ctx) -> bool:
         # Round 120's check (N-4): -m reaches every row, and the recompressor
         # refuses it in place (exit 2 per row, after the HHMM).
         _minor_rows = [_i + 1 for _i, _e in enumerate(resolved_entries)
-                       if _derivative_in_place_rows([_e])]
+                       if _derivative_in_place_rows([_e], row_effs[_i][0].get('mode_config'),
+                                                    wf.get('expert_flags'))]
         if _minor_rows:
             menu._print_error(f"Write past minor metadata errors ({_minor}) cannot run "
                               f"in place, and manifest row(s) "
@@ -6413,7 +6760,8 @@ def _gate_manifest_derivatives(menu, wf, ctx) -> bool:
         # arrives as None, which _derivative_in_place_rows never flags.
         _in_place = set()
         for _i, _e in enumerate(resolved_entries):
-            if _derivative_in_place_rows([_e]):
+            if _derivative_in_place_rows([_e], row_effs[_i][0].get('mode_config'),
+                                         wf.get('expert_flags')):
                 _in_place.add(_i + 1)
         _bad = sorted(_in_place & (set(_derived_rows) | set(_rename_rows)))
         if _bad:
@@ -6471,6 +6819,25 @@ def _gate_manifest_mode2_onto_source(menu, wf, ctx) -> bool:
     for i, src in bad[:5]:
         print(f"  row {i}: {src}")
     return True
+
+
+def _gate_keep_folders(menu, wf, ctx) -> bool:
+    """--keep-folders where the scripts refuse it (_keep_folders_problem, theirs):
+    said before the HHMM and before the first row."""
+    if 'resolved_entries' in ctx:
+        runs = [(f"manifest row {i}: ", src, dst, mode, w) for i, ((src, dst, mode), (w, _a))
+                in enumerate(zip(ctx['resolved_entries'], ctx['row_effs']), 1)]
+    else:
+        runs = [("", wf.get('input_dir'), (wf.get('mode_config') or {}).get('output_dir'),
+                 wf.get('mode'), wf)]
+    for where, src, dst, mode, w in runs:
+        if mode == 2 and src and _keeps_folders(w.get('mode_config'), w.get('expert_flags'),
+                                                wf.get('origin_format'), wf.get('dest_format')):
+            why = _common._keep_folders_problem(mode, src, dst, _job_deletes(wf))
+            if why:
+                menu._print_error(f"{where}{why}. Nothing was started.")
+                return True
+    return False
 
 
 def _gate_manifest_lossless_recovery(menu, wf, ctx) -> bool:
@@ -6606,8 +6973,10 @@ _GATE_RULES: Tuple[Tuple[str, frozenset, Callable], ...] = (
     ("registry_rules", frozenset({"common"}), _gate_registry_rules),
     ("guard_with_delete", frozenset({"common"}), _gate_guard_with_delete),
     ("mode_in_expert_flags", frozenset({"common"}), _gate_mode_in_expert_flags),
+    ("keep_folders", frozenset({"direct"}), _gate_keep_folders),
     ("direct_derivatives", frozenset({"direct"}), _gate_direct_derivatives),
     ("manifest_derivatives", frozenset({"manifest"}), _gate_manifest_derivatives),
+    ("manifest_keep_folders", frozenset({"manifest"}), _gate_keep_folders),
     ("manifest_mode2_onto_source", frozenset({"manifest"}),
      _gate_manifest_mode2_onto_source),
     ("manifest_lossless_recovery", frozenset({"manifest"}),
@@ -8461,13 +8830,17 @@ class InteractiveMenu:
                         "(copied, compared byte for byte, then the source deleted)")
         if _adv.get('overwrite_guard') is False:
             info.append("Overwrite guard: off")
+        if (workflow.get('mode_config') or {}).get('keep_folders') and workflow.get('mode') in (2, 99):
+            info.append("Mode 2 keeps the subfolders of the source")
         _extras = _extra_options_summary(workflow)
         if _extras:
             info.append("Options: " + ", ".join(_extras))
         if workflow.get('expert_flags'):
             info.append(f"Expert flags: {workflow['expert_flags']} (applied LAST)")
-        if workflow.get('exclude_folders'):
-            info.append(f"Excluding: {workflow['exclude_folders']}")
+        _excl = _exclusion_words(workflow.get('exclude_folders'), workflow.get('origin_format'),
+                                 workflow.get('dest_format'))
+        if _excl:
+            info.append(f"Excluding: {_excl}")
         return info
 
     _MODE_NAMES = {0: "in place", 1: "subfolder", 2: "flat output folder",
@@ -8850,7 +9223,10 @@ class InteractiveMenu:
                 ('tiff', 'jxl'), ('jxl', 'tiff')):
             # The last exclusion of THIS task (A-074): an "Archive TIFFs"
             # exclusion was the Enter of the next "Restore TIFFs".
-            _excl_default = self._task_memory(workflow).last_exclude_folders
+            _excl_last = self._task_memory(workflow).last_exclude_folders
+            _formats = workflow['origin_format'], workflow['dest_format']
+            # No answer yet: the script's own setting is what the run would do.
+            _excl_default = _own_exclusion(*_formats) if _excl_last is None else _excl_last
             # Enter keeps the displayed default (the last run's exclusion);
             # '-'/'none' mean "no exclusion".
             _excl_raw = ui.ask_text(
@@ -8860,8 +9236,10 @@ class InteractiveMenu:
             # Staged in the workflow ONLY: persistence happens when the run
             # starts, so cancelling later must not leave this answer on disk
             # (the #319f invariant — a cancelled job persists nothing).
-            if not _excl_raw or _excl_raw.lower() in ("-", "none"):
-                workflow['exclude_folders'] = None
+            if _excl_last is None and _excl_default and _excl_raw == _excl_default:
+                workflow['exclude_folders'] = None      # the setting goes on holding
+            elif not _excl_raw or _excl_raw.lower() in ("-", "none"):
+                workflow['exclude_folders'] = _no_exclusion(*_formats)
             else:
                 workflow['exclude_folders'] = _excl_raw
 
@@ -9039,7 +9417,6 @@ class InteractiveMenu:
 
     def _generate_manifest(self, analyzer: FolderAnalyzer, analysis: Dict, mode: int) -> Optional[str]:
         """Generate manifest CSV and return path."""
-        import csv
         from datetime import datetime
 
         mappings = analyzer.generate_manifest(analysis, mode)
@@ -9053,53 +9430,18 @@ class InteractiveMenu:
         manifest_dir.mkdir(exist_ok=True)
         manifest_path = manifest_dir / f"manifest_{timestamp}.csv"
 
+        # The Direction column binds the manifest to the workflow that
+        # generated it, so a TIFF->JXL manifest is never accidentally
+        # replayed by a JXL->TIFF session (which would run the wrong script).
+        direction = f"{analyzer.origin}2{analyzer.dest}"
+        header = _list_header(direction, [m for _s, _d, _c, m in mappings])
         # utf-8-SIG, not plain utf-8: without the BOM, Excel opens a .csv using
         # the system ANSI codepage, so a path like "240419_山羊公園" comes out as
         # mojibake — and saving from there would write those broken bytes back.
         # The BOM costs 3 bytes and makes Excel detect UTF-8 correctly.
         with open(manifest_path, 'w', newline='', encoding='utf-8-sig') as f:
-            writer = csv.writer(f)
-            # The Direction column binds the manifest to the workflow that
-            # generated it, so a TIFF->JXL manifest is never accidentally
-            # replayed by a JXL->TIFF session (which would run the wrong script).
-            # The five derivative columns follow for the directions that accept
-            # them (empty cell = the option is NOT applied on that row): the
-            # user opens the CSV in Excel and only fills in what differs.
-            # When ANY generated row is mode 6/7 the export columns are appended
-            # after them — ExportMarker/ExportSubfolder in every direction,
-            # ExportJxlFolder only where the child accepts the flag. Their empty
-            # cell keeps the run's marker/subfolder/folder, so filling one row
-            # never resets the others.
-            direction = f"{analyzer.origin}2{analyzer.dest}"
-            with_options = direction in _MANIFEST_DERIVATIVE_DIRECTIONS
-            with_exclude = direction in _MANIFEST_OPTION_DIRECTIONS["excludefolders"]
-            with_export = any(entry_mode in (6, 7)
-                              for _s, _d, _c, entry_mode in mappings)
-            export_header = ["ExportMarker", "ExportSubfolder"]
-            if direction in _MANIFEST_OPTION_DIRECTIONS["exportjxlfolder"]:
-                export_header.append("ExportJxlFolder")
-            header = ["Source", "Destination", "Mode", "Direction"]
-            if with_options:
-                header += ["OutputICC", "Resize", "Sharpen", "RenameFrom",
-                           "RenameTo"]
-            # ExcludeFolders is offered for the two TIFF directions whether
-            # or not mode 6/7 appears: the flag bites in every recursive
-            # mode. Empty cell = the row keeps the run's '-' answer (or
-            # whatever 'Repeat last workflow' stored).
-            if with_exclude:
-                header += ["ExcludeFolders"]
-            if with_export:
-                header += export_header
-            writer.writerow(header)
-            for src, dst, count, entry_mode in mappings:
-                row = [src, dst, entry_mode, direction]
-                if with_options:
-                    row += ["", "", "", "", ""]
-                if with_exclude:
-                    row += [""]
-                if with_export:
-                    row += [""] * len(export_header)
-                writer.writerow(row)
+            f.write(_list_text(header, [[src, dst, m, direction] + [""] * (len(header) - 4)
+                                        for src, dst, _count, m in mappings]))
 
         return str(manifest_path)
 
@@ -9310,7 +9652,9 @@ class InteractiveMenu:
                 return None
             # A-122: Excel's own first line "sep=," (or "sep=;") names the
             # separator; it is not an entry and not the header.
-            if (all_rows and re.fullmatch(r"sep=.?", all_rows[0][0].strip(), re.IGNORECASE)
+            # (A blank first line is a row without a cell.)
+            if (all_rows and all_rows[0]
+                    and re.fullmatch(r"sep=.?", all_rows[0][0].strip(), re.IGNORECASE)
                     and not any(c.strip() for c in all_rows[0][1:])):
                 all_rows = all_rows[1:]
             first_row = all_rows[0] if all_rows else None
@@ -9482,6 +9826,14 @@ class InteractiveMenu:
                                         f"{_col} only applies to Mode 6/7 rows "
                                         f"(this row is mode {entry_mode}).")
                                     return None
+                        # The same for KeepFolders: a layout of mode 2 with a
+                        # Destination of its own, nothing anywhere else.
+                        if opts.get("keep_folders") and (
+                                entry_mode != 2 or _same_folder(*entries[-1][:2])):
+                            self._print_error(
+                                f"Manifest row {_row_n} ({source}): column KeepFolders "
+                                f"only applies to Mode 2 rows with a Destination.")
+                            return None
                         row_options.append(opts)
 
         # Say the anchoring out loud ONCE per load: a relative path that used to
@@ -9522,7 +9874,7 @@ class InteractiveMenu:
             # run's value. One blanket "empty = not applied" told the user the
             # opposite of what the keep-the-run columns do.
             _keep_cols = ("exportmarker", "exportsubfolder", "exportjxlfolder",
-                          "excludefolders")
+                          "excludefolders", "keepfolders")
             names = ", ".join(_MANIFEST_OPTION_DISPLAY[c] for c in opt_index)
             cleared = [_MANIFEST_OPTION_DISPLAY[c] for c in opt_index
                        if c not in _keep_cols]
@@ -9903,7 +10255,7 @@ class InteractiveMenu:
                 # recursive like the modes.
                 if root.is_file():
                     return 1
-                it = root.rglob('*') if mode in _RECURSIVE_MANIFEST_MODES else root.glob('*')
+                it = _walk_photos(root) if mode in _RECURSIVE_MANIFEST_MODES else root.glob('*')
                 return len([f for f in it if f.suffix.lower() in exts and f.is_file()])
 
             # The run's own command line, as the child parses it: the mode,
@@ -10777,7 +11129,8 @@ class InteractiveMenu:
                          and _recompress_entry_in_place(
                              _s, dest_path, detected_mode,
                              dict(zip(('export_marker', 'export_subfolder',
-                                       'export_jxl_folder'), _row_export_cfg(_wr))),
+                                       'export_jxl_folder'), _row_export_cfg(_wr)),
+                                  keep_folders=(_wr.get('mode_config') or {}).get('keep_folders')),
                              _wr.get('expert_flags'))
                          for (_s, dest_path, detected_mode), (_wr, _ar)
                          in zip(resolved_entries, _row_effs)]
@@ -10819,7 +11172,23 @@ class InteractiveMenu:
             if not _confirmed:
                 return False
 
-        total_entries = len(manifest_entries)
+        # --rows: every check above has seen EVERY row (two rows on one file,
+        # a Source inside another, a row that feeds another stay refused when
+        # one of them is off). Only from here on are there fewer.
+        _row_no = list(range(1, len(resolved_entries) + 1))    # numbers of the whole list
+        _rows_off: Optional[List] = None
+        if workflow.get('manifest_run') is not None:
+            _run = workflow['manifest_run']
+            _rows_off = [(_n, _m, _s) for _n, (_s, _d, _m) in zip(_row_no, resolved_entries)
+                         if _n not in _run]
+            resolved_entries = [resolved_entries[_n - 1] for _n in _run]
+            _row_effs = [_row_effs[_n - 1] for _n in _run]
+            print(f"\nRows chosen for this run: {len(_run)} of {len(_row_no)}, all rows checked")
+            for _n, _m, _s in _rows_off:
+                print(f"  off: row {_n} | {_s}")
+            _row_no = _run
+
+        total_entries = len(resolved_entries)
         ok_count = 0
         skip_count = 0
         error_count = 0
@@ -10844,7 +11213,8 @@ class InteractiveMenu:
         # detects for legacy manifests), so the guards and the run can never
         # disagree about what mode an entry is.
         for i, (source, dest_path, detected_mode) in enumerate(resolved_entries, 1):
-            self.ui.markup(f"[{i}/{total_entries}] [bold]{detected_mode}[/bold] | {_rich_safe(self._truncate_path(source, 40))} → {_rich_safe(self._truncate_path(dest_path, 40))}", f"[{i}/{total_entries}] Mode {detected_mode} | {source} → {dest_path}")
+            _row = "" if _rows_off is None else f"row {_row_no[i - 1]} | "
+            self.ui.markup(f"[{i}/{total_entries}] {_row}[bold]{detected_mode}[/bold] | {_rich_safe(self._truncate_path(source, 40))} → {_rich_safe(self._truncate_path(dest_path, 40))}", f"[{i}/{total_entries}] {_row}Mode {detected_mode} | {source} → {dest_path}")
 
             # A Source that is not there (a drive not connected, a folder
             # renamed) is this entry's error, not the run's: the child
@@ -10857,7 +11227,7 @@ class InteractiveMenu:
                 self._print_error(f"Source not found: {source} — this entry is "
                                   f"skipped, the others run.")
                 entry_reports.append({
-                    "index": i, "mode": detected_mode, "source": source,
+                    "index": _row_no[i - 1], "mode": detected_mode, "source": source,
                     "state": "source not found", "summary": None,
                 })
                 continue
@@ -10884,12 +11254,20 @@ class InteractiveMenu:
             if cmd is None:
                 error_count += 1
                 entry_reports.append({
-                    "index": i, "mode": detected_mode, "source": source,
+                    "index": _row_no[i - 1], "mode": detected_mode, "source": source,
                     "state": "not started", "summary": None,
                 })
                 continue
 
             # Execute
+            cmd = _look_command(workflow, cmd, _row_no[i - 1], source)
+            if cmd is None:
+                error_count += 1
+                entry_reports.append({
+                    "index": _row_no[i - 1], "mode": detected_mode, "source": source,
+                    "state": "not started", "summary": None,
+                })
+                continue
             try:
                 rc = self._run_subprocess(cmd)
             except KeyboardInterrupt:
@@ -10907,7 +11285,7 @@ class InteractiveMenu:
                 else:
                     error_count += 1
                 entry_reports.append({
-                    "index": i, "mode": detected_mode, "source": source,
+                    "index": _row_no[i - 1], "mode": detected_mode, "source": source,
                     "state": ("ok" if _rc_done == 0 else
                               "interrupted" if _rc_done == 130 else "cancelled"),
                     "summary": self._last_child_summary,
@@ -10916,11 +11294,11 @@ class InteractiveMenu:
                 for j, (src_rest, _dst_rest, m_rest) in enumerate(
                         resolved_entries[i:], i + 1):
                     entry_reports.append({
-                        "index": j, "mode": m_rest, "source": src_rest,
+                        "index": _row_no[j - 1], "mode": m_rest, "source": src_rest,
                         "state": "not started", "summary": None,
                     })
                 self._render_manifest_summary(entry_reports, ok_count,
-                                              skip_count, error_count)
+                                              skip_count, error_count, _rows_off)
                 raise
             aborted = False
             usage_err = None
@@ -10988,7 +11366,7 @@ class InteractiveMenu:
                 state = "failed"
 
             entry_reports.append({
-                "index": i, "mode": detected_mode, "source": source,
+                "index": _row_no[i - 1], "mode": detected_mode, "source": source,
                 "state": state, "summary": self._last_child_summary,
                 "deletes": "--delete-source" in [str(c) for c in cmd],
             })
@@ -11024,7 +11402,7 @@ class InteractiveMenu:
                     entry_reports.append({
                         # Already resolved above, like the loop's own entries —
                         # the recap formats this as an int.
-                        "index": j,
+                        "index": _row_no[j - 1],
                         "mode": m_rest,
                         "source": src_rest,
                         "state": "not started", "summary": None,
@@ -11035,7 +11413,8 @@ class InteractiveMenu:
         # runs for hours and the user walks away — coming back to a single
         # "3 OK" line meant opening N child logs to learn whether anything
         # broke in the middle.
-        self._render_manifest_summary(entry_reports, ok_count, skip_count, error_count)
+        self._render_manifest_summary(entry_reports, ok_count, skip_count, error_count,
+                                      _rows_off)
 
         # A cancelled entry (exit 3: a child's own question answered "no" — or
         # not answered at all, stdin closed) did not do its work. Nobody saw it
@@ -11082,14 +11461,9 @@ class InteractiveMenu:
                 # participate in the derivation nor earn the warning.
                 if (_row_opts_all[i] or {}).get('export_subfolder'):
                     continue
-                _parts = Path(_s).parts
-                # The deepest match: the children's anchor for this Source
-                # (_marker_anchor_index, E-H).
-                _idx = next((j for j in range(len(_parts) - 1, -1, -1)
-                             if _marker_matches(_parts[j].lower(),
-                                                _row_markers[i].lower())), None)
-                if _idx is not None and _idx + 1 < len(_parts):
-                    derived.add(_parts[_idx + 1])
+                _sub = _subfolder_below_marker(_s, _row_markers[i])
+                if _sub is not None:
+                    derived.add(_sub)
                 else:
                     underivable.append(_s)
             if underivable:
@@ -11126,58 +11500,17 @@ class InteractiveMenu:
             _row_export) -> bool:
         """Each mode 6/7 row's output folder name, as its child validates it at
         startup. False = refused (the step printed why)."""
-        # The child validates the modes 6/7 output folder name at startup
-        # (argparse exit 2). Mirror that here, per row and with the row's
-        # EFFECTIVE trio (so the default name is checked against the row's
-        # marker too), so a bad name fails before the first entry instead of
-        # on entry N mid-run.
-        if (origin, dest) in (('tiff', 'jxl'), ('jxl', 'jxl')):
-            try:
-                if origin == 'tiff':
-                    import jxl_tiff_encoder as _vchild
-                else:
-                    import jxl_recompressor as _vchild
-            except ImportError:
-                _vchild = None      # the child validates it itself (exit 2)
-            if _vchild is not None:
-                _bad_folder = []
-                for i, (_s, _d, _m) in enumerate(resolved_entries, 1):
-                    if _m not in (6, 7):
-                        continue
-                    _mk, _sub, _jf = _row_export[i - 1]
-                    _why = _vchild._validate_export_folder_name(
-                        _jf or _vchild.EXPORT_JXL_FOLDER, _mk,
-                        (_sub or "") if _m == 7 else "")
-                    if _why:
-                        _bad_folder.append((i, _why))
-                if _bad_folder:
-                    for i, _why in _bad_folder[:5]:
-                        self._print_error(f"Manifest row {i}: output folder — {_why}")
-                    return False
-        elif origin == 'jxl' and dest in ('jpeg', 'png'):
-            # A-076: the transcoder checks the same rule on the folder of a
-            # JXL -> JPEG/PNG row (its --export-jpeg-folder, the row's
-            # ExportJxlFolder or the run's) at startup, exit 2 — refused here,
-            # before the first row, instead of on row N mid-run.
-            try:
-                import jxl_jpeg_transcoder as _tchild
-            except ImportError:
-                _tchild = None
-            if _tchild is not None:
-                _bad_folder = []
-                for i, (_s, _d, _m) in enumerate(resolved_entries, 1):
-                    _mk, _sub, _jf = _row_export[i - 1]
-                    if _m not in (6, 7) or not _jf:
-                        continue
-                    _why = _tchild._validate_export_folder_name(
-                        _jf, _mk, (_sub or "") if _m == 7 else "")
-                    if _why:
-                        _bad_folder.append((i, _why))
-                if _bad_folder:
-                    for i, _why in _bad_folder[:5]:
-                        self._print_error(f"Manifest row {i}: output folder — {_why}")
-                    return False
-        return True
+        # Mirrored here per row, so a bad name fails before the first entry
+        # instead of on entry N mid-run (_export_folder_problem).
+        _bad_folder = []
+        for i, ((_s, _d, _m), (_mk, _sub, _jf)) in enumerate(
+                zip(resolved_entries, _row_export), 1):
+            _why = _export_folder_problem(origin, dest, _m, _mk, _sub, _jf)
+            if _why:
+                _bad_folder.append((i, _why))
+        for i, _why in _bad_folder[:5]:
+            self._print_error(f"Manifest row {i}: output folder — {_why}")
+        return not _bad_folder
 
     def _manifest_step_in_place_unattended(self, workflow, any_in_place_recompress,
                                            dry_run) -> bool:
@@ -11206,6 +11539,7 @@ class InteractiveMenu:
         # in mode 0 — different outputs, no conflict), so attended runs get a
         # loud warning and a choice; unattended presets are refused (fail
         # closed, like the delete gates).
+        _place.cache_clear()            # the folders as they are now
         overlaps = self._manifest_source_overlaps(resolved_entries)
         if overlaps:
             head = (f"{len(overlaps)} manifest entry pair(s) have duplicate or nested "
@@ -11328,8 +11662,13 @@ class InteractiveMenu:
         return True
 
     def _render_manifest_summary(self, entry_reports: List[Dict], ok_count: int,
-                                 skip_count: int, error_count: int) -> None:
-        """Print the end-of-manifest block and write the combined wrapper log."""
+                                 skip_count: int, error_count: int,
+                                 rows_off: Optional[List] = None) -> None:
+        """Print the end-of-manifest block and write the combined wrapper log.
+        `rows_off`: [(number, mode, source)] of the rows a --rows run left out
+        (None = not such a run)."""
+        if getattr(self, "_looking", False):
+            return                      # a look converts nothing: its file is the answer
         totals = {"ok": 0, "overwritten": 0, "skipped": 0, "unreadable": 0, "errors": 0}
         extras_total: Dict[str, int] = {}
         failures: List = []      # (entry_index, file, reason)
@@ -11359,6 +11698,10 @@ class InteractiveMenu:
             entry_reports, totals, extras_total, failures, unreadable, child_logs,
             ok_count, skip_count, error_count, truncated, any_dry_run,
         )
+        if rows_off is not None:
+            _all = len(entry_reports) + len(rows_off)
+            lines.insert(2, (f"Rows of the list: {len(entry_reports)} of {_all} chosen, "
+                             f"{len(rows_off)} off (not run, not counted)", "bold"))
 
         if RICH_AVAILABLE and console:
             from rich.markup import escape as _escape
@@ -11373,7 +11716,7 @@ class InteractiveMenu:
         # Written after the block is built (it contains the block) and printed
         # on its own line: a full Windows path plus a label wraps mid-path.
         log_path = self._write_manifest_log(lines, entry_reports, failures,
-                                            unreadable, child_logs)
+                                            unreadable, child_logs, rows_off or ())
         if log_path:
             if RICH_AVAILABLE and console:
                 from rich.markup import escape as _escape
@@ -11533,7 +11876,7 @@ class InteractiveMenu:
 
     def _write_manifest_log(self, lines: List, entry_reports: List[Dict],
                             failures: List, unreadable: List,
-                            child_logs: List[str]) -> Optional[Path]:
+                            child_logs: List[str], rows_off=()) -> Optional[Path]:
         """Write the combined run log. Returns its path, or None if it failed.
 
         The screen block truncates the failure list; this file never does — it
@@ -11552,6 +11895,10 @@ class InteractiveMenu:
                 fh.write("\nENTRIES (full paths)\n")
                 for rep in entry_reports:
                     fh.write(f"  [{rep['index']}] mode {rep['mode']} | {rep['state']} | {rep['source']}\n")
+                if rows_off:
+                    fh.write("\nROWS SWITCHED OFF, NOT RUN (full paths)\n")
+                    for _n, _m, _s in rows_off:
+                        fh.write(f"  [{_n}] off | mode {_m} | {_s}\n")
                 # The screen list is capped; this file is the uncapped copy.
                 for title, items in (("FULL FAILURE LIST", failures),
                                      ("FULL CORRUPT / UNREADABLE LIST", unreadable)):
@@ -11663,6 +12010,11 @@ class InteractiveMenu:
         `_EXPORT/SITE` — which the exact-marker-key comparison is blind to, so
         nested marker dirs force the scan as well.
         """
+        def _touch(a, b) -> bool:
+            """One folder, or one inside the other, whatever way each is written."""
+            return (a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep)
+                    or _same_place(a, b) or _place_below(a, b) or _place_below(b, a))
+
         marker_dirs: Dict[str, str] = {}
         # Sources whose outputs stay inside their own tree. Disjoint ones can
         # never share an output folder; overlapping ones can.
@@ -11707,7 +12059,7 @@ class InteractiveMenu:
                 # The marker is an ANCESTOR of the Source, so the output folder
                 # is a sibling of it — shared by every entry under that marker.
                 key = os.path.normcase(marker)
-                if key in marker_dirs:
+                if key in marker_dirs or any(_same_place(marker, m) for m in marker_dirs):
                     return True
                 marker_dirs[key] = source
             else:
@@ -11717,7 +12069,7 @@ class InteractiveMenu:
         norm = [os.path.normcase(os.path.abspath(s)) for s in within_source]
         for i, a in enumerate(norm):
             for b in norm[i + 1:]:
-                if a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep):
+                if _touch(a, b):
                     return True
 
         # With ONE shared marker, two entries in the same path always resolve
@@ -11731,7 +12083,7 @@ class InteractiveMenu:
                        for m in marker_dirs]
         for i, a in enumerate(marker_norm):
             for b in marker_norm[i + 1:]:
-                if a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep):
+                if _touch(a, b):
                     return True
 
         # Cross-family check — the bug this guards: the two families were only
@@ -11757,7 +12109,7 @@ class InteractiveMenu:
             for key in marker_dirs:
                 m = os.path.normcase(os.path.abspath(key))
                 for s in norm:
-                    if s == m or s.startswith(m + os.sep) or m.startswith(s + os.sep):
+                    if _touch(s, m):
                         return True
         return False
 
@@ -11881,6 +12233,11 @@ class InteractiveMenu:
                 _child = None
 
         by_dest: Dict[str, Dict[str, Path]] = {}
+        _ways: Dict[str, str] = {}
+
+        def _one_folder(folder) -> str:
+            """The folder as the first row that writes there spells it."""
+            return _ways.setdefault(_place(str(folder)), os.path.normcase(str(folder)))
         collisions = []
         # (output folder, stem) -> [(file, output folder, derivative-skip
         # applies)] — the children's modes 6/7 leave out the JXLs that carry a
@@ -11928,9 +12285,8 @@ class InteractiveMenu:
                 # preset shrank the walk below the recompressor's file set).
                 if (origin, dest) not in (('tiff', 'jxl'), ('jxl', 'tiff')):
                     _excl_eff = None
-                _excl_names = tuple(n.strip().lower() for n in _excl_eff.split(';')
-                                    ) if _excl_eff else ()
-                _excl_names = tuple(n for n in _excl_names if n)
+                _excl_names = _common._exclude_names(
+                    _own_exclusion(origin, dest) if _excl_eff is None else _excl_eff)
                 # The row's own RenameFrom/RenameTo, when the manifest carries
                 # the columns; the run-wide pair is the fallback.
                 rf, rt = (row_renames[ei] if row_renames is not None
@@ -12044,7 +12400,7 @@ class InteractiveMenu:
                         if _entry_outs is not None:
                             _entry_outs.add(os.path.normcase(
                                 os.path.abspath(str(out_folder))))
-                        key = os.path.normcase(str(out_folder))
+                        key = _one_folder(out_folder)
                         seen = by_dest.setdefault(key, {})
                         # Outputs are named from the stem, so a stem clash is a
                         # clash whatever the target extension is. normcase (not
@@ -12058,7 +12414,9 @@ class InteractiveMenu:
                         prev = seen.get(stem)
                         if prev is None:
                             seen[stem] = f
-                        elif os.path.normcase(str(prev)) != os.path.normcase(str(f)):
+                        elif (os.path.normcase(str(prev)) != os.path.normcase(str(f))
+                              and not (os.path.normcase(prev.name) == os.path.normcase(f.name)
+                                       and _same_place(prev.parent, f.parent))):
                             collisions.append((prev, f, out_folder))
             if collisions and _derived_capable:
                 collisions = self._without_derivative_collisions(
@@ -12168,24 +12526,8 @@ class InteractiveMenu:
 
         Returns a list of (source_a, source_b) tuples.
         """
-        def _recurses(mode) -> bool:
-            return mode is None or mode in _RECURSIVE_MANIFEST_MODES
-
-        roots = [(source, os.path.normcase(os.path.abspath(source)), mode)
-                 for source, _dest, mode in manifest_entries]
-        overlaps = []
-        for i, (src_a, a, mode_a) in enumerate(roots):
-            for src_b, b, mode_b in roots[i + 1:]:
-                if a == b:
-                    overlaps.append((src_a, src_b))
-                elif a.startswith(b + os.sep):
-                    # b CONTAINS a: a problem only if b's child recurses into it
-                    if _recurses(mode_b):
-                        overlaps.append((src_a, src_b))
-                elif b.startswith(a + os.sep):
-                    if _recurses(mode_a):
-                        overlaps.append((src_a, src_b))
-        return overlaps
+        return [(manifest_entries[min(i, j)][0], manifest_entries[max(i, j)][0])
+                for i, j, _one in _overlapping_rows(manifest_entries)]
 
     @staticmethod
     def _manifest_output_source_collisions(manifest_entries: List,
@@ -12239,8 +12581,9 @@ class InteractiveMenu:
                 for j, (src_b, norm_b, mode_b) in enumerate(entries):
                     if j == i:
                         continue
-                    if norm_b != out and not (out.startswith(norm_b + os.sep)
-                                              and _recurses(mode_b)):
+                    if norm_b != out and not _same_place(src_b, out) and not (
+                            (out.startswith(norm_b + os.sep) or _place_below(out, src_b))
+                            and _recurses(mode_b)):
                         continue
                     key = (os.path.normcase(os.path.abspath(str(src_b))), out)
                     if key in seen_pairs:
@@ -12377,8 +12720,8 @@ class InteractiveMenu:
         other direction warns that the setting is ignored — at most once per
         run for a manifest, whose builder runs once per entry."""
         excl = ctx.workflow.get('exclude_folders')
-        if not excl:
-            return
+        if not excl and (excl is None or not _own_exclusion(ctx.origin, ctx.dest)):
+            return              # '' = none, said only where a setting names some
         if ctx.direction in ("tiff2jxl", "jxl2tiff"):
             cmd.extend(['--exclude-folders', excl])
         elif not ctx.quiet:
@@ -12872,9 +13215,16 @@ class InteractiveMenu:
                     Path(output_dir).mkdir(parents=True, exist_ok=True)
                 except OSError as e:
                     self._print_error(f"Cannot create output folder {output_dir}: {e}")
+                    self._last_child_summary = self._last_child_usage_error = None
+                    self._one_folder_totals(workflow, 1)
                     return False
         cmd = self.build_child_cmd(script, origin, dest, input_dir, output_dir, mode,
                                    workers, workflow, advanced, manifest=False)
+        cmd = _look_command(workflow, cmd, 1, input_dir)
+        if cmd is None:
+            self._last_child_summary = self._last_child_usage_error = None
+            self._one_folder_totals(workflow, 1)
+            return False
 
         if RICH_AVAILABLE and console:
             console.print("\n[bold cyan]Executing:[/bold cyan]")
@@ -12885,8 +13235,41 @@ class InteractiveMenu:
         # Counted BEFORE the run (a deleting run removes what it converted).
         _in_scope = (self._count_origin_files(workflow, mode)
                      if not workflow.get('dry_run') else -1)
-        returncode = self._stream_child(cmd)
+        try:
+            returncode = self._stream_child(cmd)
+        except KeyboardInterrupt:
+            self._one_folder_totals(workflow, getattr(self, "_last_child_rc", None), True)
+            raise
+        ok = self._say_direct_result(workflow, script, _in_scope, returncode)
+        self._one_folder_totals(workflow, returncode)
+        return ok
 
+    def _one_folder_totals(self, workflow: Dict, returncode: Optional[int],
+                           stopped: bool = False) -> None:
+        """An unattended preset of ONE folder ends as a folder list of one row
+        does (_render_manifest_summary: the same block, the same combined log),
+        so that a program reads both the same way. A menu run shows its own
+        screen, as before. `stopped`: Ctrl+C (`returncode` None = killed)."""
+        if not workflow.get('unattended'):
+            return
+        if stopped and returncode not in (0, 130):
+            state = "cancelled"
+        elif returncode == 2:
+            state = "rejected" if self._last_child_usage_error else "aborted"
+        else:
+            state = {0: "ok", 3: "cancelled", -1: "killed",
+                     130: "interrupted"}.get(returncode, "failed")
+        ok, cancelled = int(returncode == 0), int(returncode == 3 and not stopped)
+        self._render_manifest_summary(
+            [{"index": 1, "mode": workflow['mode'], "source": workflow['input_dir'],
+              "state": state, "summary": self._last_child_summary}],
+            ok, cancelled, 1 - ok - cancelled)
+
+    def _say_direct_result(self, workflow: Dict, script: str, _in_scope: int,
+                           returncode: int) -> bool:
+        """The last words of a direct run, by its exit code; True = it went well."""
+        origin, mode, input_dir = (workflow['origin_format'], workflow['mode'],
+                                   workflow['input_dir'])
         if returncode == 0:
             if _in_scope == 0:
                 # A-053: a run that found no file of its origin format in its
@@ -12969,8 +13352,11 @@ class InteractiveMenu:
             bits.append(f"d={_sane_distance(distance):g}")
         elif not distance_driven and quality_driven and session.get('last_quality') is not None:
             bits.append(f"q={session['last_quality']}")
-        if session.get('last_exclude_folders'):
-            bits.append(f"excl: {session['last_exclude_folders']}")
+        _excl = _exclusion_words(session.get('last_exclude_folders'),
+                                 session.get('last_origin_format'),
+                                 session.get('last_dest_format'))
+        if _excl:
+            bits.append(f"excl: {_excl}")
         if _folder_bit:
             bits.append(_folder_bit)
         return " · ".join(bits)
@@ -13088,7 +13474,9 @@ class InteractiveMenu:
         `answers` supplies those two decisions up front for `--run-preset`, the
         unattended path (Task Scheduler/cron), where there is nobody to ask.
         They are still explicit choices — passed as CLI flags, never inherited
-        from the stored run. Returns True only when a run actually executed."""
+        from the stored run. It also carries --rows FILE and the preset's name
+        ('rows', 'preset': _rows_to_run). Returns True only when a run actually
+        executed."""
         unattended = answers is not None
         self._run_refused = False
 
@@ -13148,6 +13536,14 @@ class InteractiveMenu:
             if manifest_entries is None:
                 # _load_manifest_entries already explained why.
                 return _refused(self)
+        manifest_run = None
+        # `is not None`: an empty name must be refused, never read as "all rows".
+        if (answers or {}).get('rows') is not None:
+            manifest_run, _why = _rows_to_run(answers['rows'], answers.get('preset'),
+                                              manifest_entries, manifest_row_options)
+            if manifest_run is None:
+                self._print_error(f"{_why} Nothing was started.")
+                return _refused(self)
 
         # Which knob the run is actually steered by — decided by the DIRECTION,
         # mirroring _describe_session (fix #319a): TIFF->JXL and the lossy
@@ -13202,6 +13598,8 @@ class InteractiveMenu:
                     and _undated_applies(last_origin, last_dest, last_conv_type)):
                 _extra_rows.append(["Undated photos", "an output of another scene is WRITTEN "
                                                       "OVER"])
+        if last_mode in (2, 99) and (session.get('last_mode_config') or {}).get('keep_folders'):
+            _extra_rows.append(["Subfolders", "kept in the output folder (mode 2)"])
         if session.get('last_adopt_scan') is False or _replay_adv.get('adopt_scan') is False:
             _extra_rows.append(["Adopt scan", "ON — a saved 'without the scan' is never "
                                               "repeated: each adoption is verified"])
@@ -13332,8 +13730,14 @@ class InteractiveMenu:
         # Ask dry-run explicitly — the original run may have been a
         # simulation, and hardcoding False would turn a repeat into a REAL
         # conversion without any notice.
+        _look = (answers or {}).get('set_aside_look')
+        self._looking = bool(_look)
+        if _look and (origin, last_dest) not in (('tiff', 'jxl'), ('jpeg', 'jxl')):
+            self._print_error("Only TIFFs and JPEGs that a preset keeps as JXL can be set "
+                              "aside. Nothing was started.")
+            return _refused(self)
         if unattended:
-            dry_choice = bool(answers.get('dry_run'))
+            dry_choice = bool(answers.get('dry_run') or _look)
         else:
             dry_choice = self.ui.ask_yes(
                 "session.dry_run", "Run it as a dry run only (nothing written)?",
@@ -13343,7 +13747,8 @@ class InteractiveMenu:
             # A destructive preset cannot run unattended (_GATE_RULES, path
             # "preset": delete in any mode or in the expert flags, or an
             # in-place recompression).
-            if _job_gates(self, {}, "preset", session=session, dry_run=dry_choice,
+            # (A look is a dry run, and still never of a preset that deletes.)
+            if _job_gates(self, {}, "preset", session=session, dry_run=dry_choice and not _look,
                           origin=origin, dest=last_dest, mode=last_mode):
                 return False
             proceed = True
@@ -13382,6 +13787,7 @@ class InteractiveMenu:
             workflow['manifest_entries'] = manifest_entries
             workflow['manifest_row_options'] = manifest_row_options
             workflow['manifest_path'] = manifest_path
+            workflow['manifest_run'] = manifest_run             # None = every row
 
         if workflow['mode'] == 2:
             saved_out = (session.get('last_mode_config') or {}).get('output_dir')
@@ -13396,6 +13802,8 @@ class InteractiveMenu:
                 workflow['mode_config'] = {'output_dir': saved_out}
             else:
                 workflow['mode_config'] = {'output_dir': str(input_path.parent / "output")}
+            if (session.get('last_mode_config') or {}).get('keep_folders'):
+                workflow['mode_config']['keep_folders'] = True
             _out_note = f"Output folder: {workflow['mode_config']['output_dir']}"
             self.ui.markup(f"[cyan]{_rich_safe(_out_note)}[/cyan]", _out_note)
         else:
@@ -13415,7 +13823,8 @@ class InteractiveMenu:
                      # mode's fields pass through the _session_number_error
                      # validation up top instead of being discarded, and
                      # markers are strings, so preservation is the guard here.
-                     99: ('export_marker', 'export_subfolder', 'export_jxl_folder')}
+                     99: ('export_marker', 'export_subfolder', 'export_jxl_folder',
+                          'keep_folders')}
             _src = session.get('last_mode_config') or {}
             workflow['mode_config'] = {k: _src[k] for k in _keep.get(workflow['mode'], ()) if k in _src}
 
@@ -13517,6 +13926,8 @@ class InteractiveMenu:
         # The manifest executor's overlap gate behaves differently when there
         # is nobody to ask (refuse instead of confirm).
         workflow['unattended'] = unattended
+        if _look:
+            workflow['set_aside_look'] = {'out': _look, 'parts': []}
         
         # Use saved conversion type or fallback to defaults
         if last_conv_type:
@@ -13544,7 +13955,10 @@ class InteractiveMenu:
         # would ask for the token TWICE in a row (and the second prompt
         # could roll into the next minute and fail spuriously).
 
-        return bool(self.execute_workflow(workflow, status))
+        ok = bool(self.execute_workflow(workflow, status))
+        if _look and not self._run_refused:
+            ok = _join_looks(workflow['set_aside_look'], self._print_error) and ok
+        return ok
 
     def _ask_folder(self, ask: Callable[[], str], kind: str = "dir",
                     default: str = "") -> Optional[str]:
@@ -17299,6 +17713,2625 @@ def _setup_main(argv) -> int:
 # === END OF SETUP ============================================================
 
 
+# === PRESETS FOR A PROGRAM (`preset --json`) =================================
+#
+# For jxl-photo's window: a preset made or forgotten, and the work folder moved,
+# without the menu. One JSON object in, one out. AGENTS.md says why the help
+# does not name it. The menu's own writer writes the presets file, and what
+# the wizard refuses of a run is asked of the wizard (_preset_run_problem).
+# What a program can say is what _PRESET_WORDS holds; a word that is not there
+# is refused. There is none that deletes, moves, overwrites, passes an option
+# of the scripts or turns a check off, and none is to be added.
+
+_PRESET_ACTIONS = ("save", "forget", "folders")
+
+
+class _PresetRefused(Exception):
+    """Nothing was written. `key`: the reason as a word for the program."""
+
+    def __init__(self, key: str, text: str, **more):
+        super().__init__(text)
+        self.key, self.more = key, more
+
+
+def _whole(low: int, high: int):
+    return lambda v: type(v) is int and low <= v <= high
+
+
+def _is_text(v) -> bool:
+    """Text a file can hold: no half of a character."""
+    try:
+        return isinstance(v, str) and v.encode("utf-8") is not None
+    except UnicodeEncodeError:
+        return False
+
+
+def _is_path(v) -> bool:
+    """An absolute path a folder list can hold as it is."""
+    return (_is_text(v) and v == v.strip() and os.path.isabs(v)
+            and (os.name != "nt" or bool(os.path.splitdrive(v)[0]))     # not \Photos
+            and not any(ord(c) < 32 for c in v) and ".." not in Path(v).parts)
+
+
+# word -> (which tasks have it, its values). `output` is made by the caller;
+# `filled`: the files in it are the caller's own, made from this source.
+_PRESET_TASKS = ("archive_tiff", "archive_jpeg", "derive_jxl")
+_PRESET_NEEDS = ("schema", "task", "name", "source", "output", "lists")
+_PRESET_WORDS: Dict[str, Tuple[tuple, Callable]] = {
+    "schema": (_PRESET_TASKS, _whole(1, 1)),
+    "task": (_PRESET_TASKS, lambda v: v in _PRESET_TASKS),
+    "name": (_PRESET_TASKS, _is_text),
+    "source": (_PRESET_TASKS, _is_path),
+    "output": (_PRESET_TASKS, _is_path),
+    "lists": (_PRESET_TASKS, _is_path),
+    "filled": (_PRESET_TASKS, lambda v: isinstance(v, bool)),
+    "workers": (_PRESET_TASKS, _whole(1, 32)),
+    "effort": (_PRESET_TASKS, _whole(1, 10)),
+    "distance": (("archive_tiff", "derive_jxl"),
+                 lambda v: type(v) in (int, float) and 0 <= v <= _MAX_DISTANCE),
+    # Every master decoded and compared as it is written. Not to be turned off.
+    "check": (("archive_tiff",), lambda v: v is True),
+    "size": (("derive_jxl",), _whole(1, 100000)),
+    "sharpen": (("derive_jxl",), lambda v: v in ("none", "screen", "print")),
+}
+
+
+def _one_json_object(raw: bytes) -> Dict:
+    """The object a program sent; ValueError on anything else, a word given
+    twice too."""
+    def once(pairs):
+        d = {}
+        for k, v in pairs:
+            if k in d:
+                raise ValueError(f"{k!r} stands there twice")
+            d[k] = v
+        return d
+
+    def no_number(text):
+        raise ValueError(f"{text} is no number")
+    d = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=once, parse_constant=no_number)
+    if not isinstance(d, dict):
+        raise ValueError("not a JSON object")
+    return d
+
+
+def _preset_request(raw: bytes) -> Dict:
+    """What `--do save` was asked for, every word and value known."""
+    try:
+        d = _one_json_object(raw)
+    except (ValueError, RecursionError) as e:
+        raise _PresetRefused("request", f"The request cannot be read: {e}") from None
+    for k in d:
+        if k not in _PRESET_WORDS:
+            raise _PresetRefused("word", f"Not a word of this command: {k!r}", word=k)
+    for k in _PRESET_NEEDS:
+        if k not in d:
+            raise _PresetRefused("missing", f"{k!r} is missing", word=k)
+    for k, v in d.items():
+        tasks, good = _PRESET_WORDS[k]
+        if not good(v):
+            raise _PresetRefused("value", f"{k!r} cannot be {v!r}", word=k)
+    for k in d:
+        if d["task"] not in _PRESET_WORDS[k][0]:
+            raise _PresetRefused("word", f"{d['task']} has no {k!r}", word=k)
+    for k in ("source", "output", "lists"):
+        d[k] = os.path.normpath(d[k])
+    name = InteractiveMenu._clean_preset_name(d["name"])
+    if name != d["name"] or name.startswith("-"):
+        raise _PresetRefused("value", f"Not a name for a preset: {d['name']!r}", word="name")
+    return d
+
+
+# Fields of the presets file no version writes any more.
+_OLD_CONFIG_FIELDS = {"last_jpeg_thumbnail"}
+
+
+def _presets_file(path: Path) -> Optional[Dict]:
+    """The presets file as it is (None: there is none), only if this version can
+    write it again without a loss. Asked BEFORE any ConfigManager is made: that
+    one sets a file it cannot read aside and starts a new one."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise _PresetRefused("unreadable", f"The presets file cannot be read: {path} ({e})",
+                             file=str(path)) from None
+    try:
+        d = _one_json_object(raw)
+        ToolConfig(**{k: v for k, v in d.items() if k in ToolConfig.__dataclass_fields__})
+        presets = d.get("presets")
+        if presets is not None and not (isinstance(presets, dict) and all(
+                isinstance(p, dict) for p in presets.values())):
+            raise ValueError("its presets are not what a preset is")
+    except (ValueError, TypeError, RecursionError) as e:
+        raise _PresetRefused("unreadable", f"The presets file cannot be read: {path} ({e})",
+                             file=str(path)) from None
+    newer = [k for k in d if k not in ToolConfig.__dataclass_fields__
+             and k not in _OLD_CONFIG_FIELDS]
+    newer += [n for n, p in (presets or {}).items()
+              if p.get("schema") is not None and p.get("schema") != 2]
+    if newer:
+        raise _PresetRefused("newer", f"The presets file was written by another version of "
+                             f"jxl-photo ({newer[0]!r}): {path}", file=str(path))
+    return d
+
+
+@contextmanager
+def _preset_lock(path):
+    """One program at a time (the menu is not one: its writer merges)."""
+    with ExitStack() as held:
+        try:
+            held.enter_context(_programs_lock(path))
+        except OSError:
+            raise _PresetRefused("busy", "Another program is writing the presets. Try "
+                                 "again.") from None
+        yield
+
+
+class _KeptConfig(ConfigManager):
+    """The menu's reader and writer, but for one thing: a file that cannot be
+    read, if only for an instant, is refused, never set aside nor replaced."""
+
+    def _set_aside_corrupt_config(self):
+        raise _PresetRefused("unreadable", f"The presets file cannot be read: "
+                             f"{self.config_path}", file=str(self.config_path))
+
+    def _write_config(self, data) -> None:
+        _presets_file(self.config_path)
+        super()._write_config(data)
+
+
+def _preset_sum(name: str, preset: Dict) -> str:
+    """What --was compares: the name and everything saved under it."""
+    import hashlib
+    return hashlib.sha256(json.dumps([name, preset], sort_keys=True).encode("ascii")).hexdigest()
+
+
+def _settings_file() -> Optional[Path]:
+    return importlib.import_module(_OVERLAY_SCRIPTS[0][0])._settings_overlay_path()
+
+
+def _settings_that_delete() -> None:
+    """The scripts take no deletion from their settings file; one that asks for
+    it is refused all the same, and named: its owner means these folders to be
+    emptied."""
+    path = _settings_file()
+    try:
+        data = _one_json_object(path.read_bytes()) if path and path.is_file() else {}
+        deletes = [m for m, section in data.items() if isinstance(section, dict)
+                   and (section.get("DELETE_SOURCE") or section.get("DELETE_SKIPPED"))]
+    except (OSError, ValueError, RecursionError) as e:
+        raise _PresetRefused("settings", f"The scripts' settings file cannot be read: {path} "
+                             f"({e})", file=str(path)) from None
+    if deletes:
+        raise _PresetRefused("settings_delete", f"The scripts' settings file asks for deleting "
+                             f"({deletes[0]}): {path}", file=str(path))
+
+
+_FOLDER_ANSWER_S = 10.0        # a share that says nothing for so long is not there
+
+
+def _takes_a_file(folder: Path) -> bool:
+    """Tried with a file that goes when it is closed, also by a kill."""
+    try:
+        fd, path = _common._new_in(folder, ".jxlphoto_", ".tmp", lambda p: os.open(
+            p, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_TEMPORARY", 0), 0o600))
+    except OSError:
+        return False
+    os.close(fd)
+    if not hasattr(os, "O_TEMPORARY"):
+        os.unlink(path)
+    return True
+
+
+def _look_at_folder(path: str, writable: bool, empty: bool) -> str:
+    """"" or why this folder cannot be used: "missing", "not_a_folder",
+    "not_readable", "read_only", "not_empty" (one file anywhere below it),
+    "no_answer". A folder that is not there yet: `writable` is asked of the nearest one above."""
+    said: List[str] = []
+
+    def stop(e):
+        raise e
+
+    def look():
+        try:
+            p = Path(path)
+            if p.exists() and not p.is_dir():
+                said.append("not_a_folder")
+            elif not p.exists() and not writable:
+                said.append("missing")
+            elif empty and p.exists() and any(files for _d, _s, files
+                                                    in os.walk(p, onerror=stop)):
+                said.append("not_empty")
+            elif writable:
+                near = next((q for q in (p, *p.parents) if q.exists()), None)
+                if near is None:
+                    said.append("missing")
+                elif not near.is_dir():
+                    said.append("not_a_folder")
+                else:
+                    said.append("" if _takes_a_file(near) else "read_only")
+            else:
+                os.listdir(p)
+                said.append("")
+        except OSError:
+            said.append("not_readable")
+    t = threading.Thread(target=look, daemon=True)
+    t.start()
+    t.join(_FOLDER_ANSWER_S)
+    return said[0] if said else "no_answer"
+
+
+def _key_in_time(path: str, word: str) -> str:
+    """_real_key; refused when the folder's share says nothing."""
+    said: List[Optional[str]] = []
+
+    def ask():
+        try:
+            said.append(_common._real_key(path))
+        except (OSError, ValueError):
+            said.append(None)
+    t = threading.Thread(target=ask, daemon=True)
+    t.start()
+    t.join(_FOLDER_ANSWER_S)
+    if not said:
+        raise _PresetRefused("no_answer", f"{word}: {path}: no answer", word=word)
+    if said[0] is None:
+        raise _PresetRefused("missing", f"{word}: {path}: missing", word=word)
+    return said[0]
+
+
+def _preset_folders(d: Dict) -> None:
+    """The folders of a request, before anything is written."""
+    keys = {w: _key_in_time(d[w], w) for w in ("source", "output")}
+    for w, key in keys.items():
+        if os.path.dirname(key) == key:
+            raise _PresetRefused("drive_root", f"{w}: {d[w]} is a whole drive", word=w)
+    for word, writable, empty in (("source", False, False),
+                                  ("output", True, not d.get("filled")),
+                                  ("lists", True, False)):
+        why = _look_at_folder(d[word], writable, empty)
+        if why:
+            raise _PresetRefused(why, f"{word}: {d[word]}: {why.replace('_', ' ')}", word=word)
+    if _common._keep_folders_problem(2, d["source"], d["output"], False):
+        raise _PresetRefused("inside", f"One of the two folders lies in the other: {d['source']}, "
+                             f"{d['output']}")
+
+
+# The recompressor's policies for a copy with fewer pixels: what the master has
+# lost before is no reason to leave it without one (the window's Convert asks the
+# same, gui/engine.py: recompress_opts). Never for a copy in the whole size.
+_SMALLER_COPY = {"on_downgrade": "convert", "on_regeneration": "convert"}
+
+
+def _policies_of_size(run, size: int) -> Dict:
+    """What changes in the job of one of the window's own lists of copies when this
+    size is asked for: smaller copies, or no longer. Also asked by the window, for what
+    it says before the save (gui/rows.py)."""
+    was = run.session.get("last_advanced_options") or {}
+    adv = {**{k: v for k, v in was.items() if _SMALLER_COPY.get(k) != v},
+           **(_SMALLER_COPY if size else {})}
+    return {} if adv == was else {"advanced_options": adv}
+
+
+def _preset_session_of(d: Dict, list_path: Path) -> Dict:
+    """The session the menu would save for this request: a folder list of one
+    row, synced."""
+    _id, _label, origin, dest, convs = _TASK_BY_ID[d["task"]]
+    lossless = d["task"] == "archive_tiff" and d.get("distance") == 0
+    s = {"last_input_dir": d["source"], "last_output_mode": "99",
+         "last_manifest_path": str(list_path),
+         "last_origin_format": origin, "last_dest_format": dest,
+         "last_conversion_type": convs[1] if lossless else convs[0],
+         "last_mode_config": {},
+         "last_advanced_options": {"overwrite": False, "sync": True}}
+    if d["task"] == "archive_tiff":
+        # An expert flag, as somebody at the menu would type it: the wizard
+        # itself asks for this check only in a run that deletes.
+        s["last_expert_flags"] = "--verify-roundtrip"
+    if d["task"] == "derive_jxl":
+        # A packed JPEG gets its smaller copy too; the archive stays.
+        s["last_advanced_options"]["jbrd_policy"] = "convert"
+        if d.get("size"):
+            s["last_advanced_options"].update(_SMALLER_COPY)
+    for word in ("workers", "effort", "distance", "quality"):
+        if word in d:
+            s[f"last_{word}"] = d[word]
+    return s
+
+
+def _preset_list_text(d: Dict) -> str:
+    """The folder list: one row, mode 2 with its subfolders."""
+    _id, _label, origin, dest, _convs = _TASK_BY_ID[d["task"]]
+    cells = [("Source", d["source"]), ("Destination", d["output"]), ("Mode", 2),
+             ("Direction", f"{origin}2{dest}"), ("KeepFolders", "yes")]
+    if d["task"] == "derive_jxl":
+        cells += [("OutputICC", "sRGB"),
+                  ("Resize", f"long:{d['size']}" if "size" in d else ""),
+                  ("Sharpen", d.get("sharpen", ""))]
+    header, row = zip(*cells)
+    return _list_text(header, [row])
+
+
+class _PresetProbe(InteractiveMenu):
+    """The wizard, as --run-preset starts it, up to its first script: that one is
+    noted, not started. `said`: its refusals."""
+
+    def __init__(self, config):
+        super().__init__(config, DependencyChecker(config))
+        self.cmds: List[List[str]] = []
+        self.said: List[str] = []
+
+    def _run_subprocess(self, cmd, *a, **k):
+        self.cmds.append([str(c) for c in cmd])
+        return 0
+
+    def _render_manifest_summary(self, *a, **k):
+        pass
+
+    def _print_error(self, message, *a, **k):
+        self.said.append(str(message))
+
+
+def _preset_run_problem(config, d: Dict) -> None:
+    """Would the wizard run this preset as it is meant? Asked with the list in a
+    folder of its own, before anything is written to its place."""
+    with tempfile.TemporaryDirectory(prefix="jxlphoto_preset_") as tmp:
+        f = Path(tmp) / "list.csv"
+        with open(f, "w", encoding="utf-8-sig", newline="") as fh:  # write_text: 3.10
+            fh.write(_preset_list_text(d))
+        menu = _PresetProbe(config)
+        session = _preset_session(_preset_v2(_preset_session_of(d, f)))
+        ok = menu._run_saved_session(session, {}, answers={"overwrite": False, "dry_run": False,
+                                                           "preset": d["name"]})
+    if not ok or len(menu.cmds) != 1:
+        raise _PresetRefused("wizard", " ".join(" ".join(menu.said).split())
+                             or "The wizard does not run this preset.")
+    cmd = menu.cmds[0]
+    # What the script gets is what was asked for, letter for letter.
+    if (cmd[2:4] != [d["source"], d["output"]] or "--keep-folders" not in cmd
+            or any(t.startswith(("--delete", "--overwrite", "--move", "--no-overwrite",
+                                 "--set-aside"))
+                   for t in cmd)):
+        raise _PresetRefused("wizard", "The wizard would run something else than was asked for: "
+                             + " ".join(cmd[1:]))
+    why = _child_parse_error(Path(cmd[1]).stem, cmd[2:])
+    if why:
+        raise _PresetRefused("wizard", f"{Path(cmd[1]).name} refuses it: {why}")
+
+
+def _free_preset_name(name: str, taken) -> str:
+    """The name, or "name 2", "name 3" ... when it is taken in any spelling."""
+    used = {str(t).casefold() for t in taken}
+    n, free = 1, name
+    while free.casefold() in used:
+        n += 1
+        free = f"{name[:40 - len(f' {n}')].rstrip()} {n}"
+    return free
+
+
+def _new_list_file(folder: Path, name: str, text: str) -> Path:
+    """The list written whole under a name nobody has: "<name>.csv", else
+    "<name> (2).csv" ... Never over a file."""
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r'[<>:"/\\|?*]', "_", name).rstrip(". ") or "_"
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", stem):
+        stem = "_" + stem
+    fd, tmp = _new_file_in(folder, ".list_", ".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        n = 1
+        while True:
+            target = folder / (f"{stem}.csv" if n == 1 else f"{stem} ({n}).csv")
+            try:
+                if os.name == "nt":
+                    os.rename(tmp, target)      # refuses a name that is there
+                else:
+                    os.link(tmp, target)
+                return target
+            except FileExistsError:
+                n += 1
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _preset_save(raw: bytes) -> Dict:
+    d = _preset_request(raw)
+    path = ConfigManager._get_config_path(None)
+    _presets_file(path)
+    _settings_that_delete()
+    _preset_folders(d)
+    with _preset_lock(path):
+        _presets_file(path)
+        _refuse_read_only(path)
+        config = _KeptConfig()
+        _preset_run_problem(config, d)
+        d["name"] = _free_preset_name(d["name"], config.config.presets or {})
+        list_path = _new_list_file(Path(d["lists"]), d["name"], _preset_list_text(d))
+        config.save_preset(d["name"], _preset_session_of(d, list_path))
+        mine = config.config.presets[d["name"]]
+        # Another program that wrote in the same moment, or a disk that is full.
+        there = ((_presets_file(path) or {}).get("presets") or {}).get(d["name"])
+        if there != json.loads(json.dumps(mine)):
+            try:
+                list_path.unlink()              # this run's own, and nobody names it
+            except OSError:
+                pass
+            raise _PresetRefused("again", "The preset is not in the presets file: another "
+                                 "program wrote it in the same moment. Try again.")
+    return {"name": d["name"], "sum": _preset_sum(d["name"], mine), "list": str(list_path),
+            "file": str(path)}
+
+
+def _preset_forget(raw: bytes, was: str) -> Dict:
+    try:
+        d = _one_json_object(raw)
+    except (ValueError, RecursionError) as e:
+        raise _PresetRefused("request", f"The request cannot be read: {e}") from None
+    for k in d:
+        if k not in ("schema", "name"):
+            raise _PresetRefused("word", f"Not a word of this command: {k!r}", word=k)
+    if type(d.get("schema")) is not int or d["schema"] != 1 or not isinstance(d.get("name"), str):
+        raise _PresetRefused("request", "--do forget takes {\"schema\": 1, \"name\": NAME}")
+    name = d["name"]
+    path = ConfigManager._get_config_path(None)
+    with _preset_lock(path):
+        saved = ((_presets_file(path) or {}).get("presets") or {}).get(name)
+        if saved is None:
+            raise _PresetRefused("gone", f"There is no preset {name!r}")
+        if _preset_sum(name, saved) != was:
+            raise _PresetRefused("changed", f"The preset {name!r} is not as it was made")
+        _refuse_read_only(path)
+        _KeptConfig().delete_preset(name)
+        if name in ((_presets_file(path) or {}).get("presets") or {}):
+            raise _PresetRefused("again", "The preset is still in the presets file. Try again.")
+    return {"name": name, "list": saved.get("last_manifest_path"), "file": str(path)}
+
+
+class _MovedConfig(_KeptConfig):
+    """The menu's writer with every preset's staging folder in its new place.
+    `before`: the file right before it was written, `written`: what it got."""
+    before, written = None, None
+
+    def move_to(self, staging: str) -> None:
+        self._staging = staging
+        self.config.presets = {n: _with_staging(p, staging)
+                               for n, p in self.config.presets.items()}
+        self.save_config()
+
+    def _write_config(self, data) -> None:
+        raw = self.config_path.read_bytes()
+        data = json.loads(json.dumps(data))
+        there = (_presets_file(self.config_path) or {}).get("presets") or {}
+        if data["presets"] != {n: _with_staging(p, self._staging) for n, p in there.items()}:
+            raise _PresetRefused("again", f"another program changed {self.config_path}")
+        super()._write_config(data)
+        self.before, self.written = raw, data
+
+
+def _with_staging(preset: Dict, folder: str) -> Dict:
+    """A preset with another staging folder, in both places it keeps it; one
+    without a staging folder of its own as it is."""
+    import copy
+    p = copy.deepcopy(preset)
+    if p.get("last_staging"):
+        p["last_staging"] = folder
+    options = (p.get("job") or {}).get("options") if isinstance(p.get("job"), dict) else None
+    if isinstance(options, dict) and options.get("staging"):
+        options["staging"] = folder
+    return p
+
+
+def _dated_copy(path: Path, stamp: str) -> Optional[Path]:
+    """<file>.before-<time> beside the file, compared; None when there is no file.
+    Whole or not there at all, and never over another copy."""
+    if not path.exists():
+        return None
+    data = path.read_bytes()
+    fd, tmp = _new_file_in(path.parent, f".{path.name}_", ".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if Path(tmp).read_bytes() != data:
+            raise OSError(f"the copy is not the file: {tmp}")
+        n = 1
+        while True:
+            copy = path.with_name(f"{path.name}.before-{stamp}" + (f"-{n}" if n > 1 else ""))
+            try:
+                if os.name == "nt":
+                    os.rename(tmp, copy)        # refuses a name that is there
+                else:
+                    os.link(tmp, copy)
+                return copy
+            except FileExistsError:
+                n += 1
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _put_back(path: Path, before: Optional[bytes], written) -> bool:
+    """`before` (None: there was no file) into the file again, only while it
+    still holds what this command wrote: another program's change stays.
+    Returns whether the file is as it was."""
+    now = path.read_bytes() if path.exists() else None
+    if now == before:
+        return True
+    try:
+        if written is None or now is None or _one_json_object(now) != written:
+            return False
+    except (ValueError, RecursionError):
+        return False
+    if before is None:
+        path.unlink()
+        return True
+    fd, tmp = _new_file_in(path.parent, f".{path.name}_", ".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(before)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return True
+
+
+def _can_be_replaced(path: Path) -> bool:
+    """May another file take this one's name? Not when it is read-only, its
+    folder takes no file, or a program holds it (a virus scanner does for an
+    instant: tried for a second)."""
+    near = next((q for q in path.parents if q.is_dir()), None)
+    if near is None or not _takes_a_file(near):
+        return False
+    for n in range(10):
+        try:
+            if not path.exists():
+                return True
+            if not os.access(path, os.W_OK):
+                return False
+            os.rename(path, path)           # Windows asks what a replace asks
+            return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+def _refuse_read_only(*paths) -> None:
+    for path in paths:
+        if not _can_be_replaced(path):
+            raise _PresetRefused("read_only", f"The file cannot be written: it or its folder is "
+                                 f"read-only, or another program holds it: {path}", file=str(path))
+
+
+def _preset_work_folder(value: str) -> Dict:
+    """`--do folders`: FOLDER\\staging and FOLDER\\temp for the four scripts, and
+    for every preset with a staging folder of its own."""
+    from datetime import datetime
+    if os.environ.get("JXLPHOTO_SETTINGS") is not None:
+        raise _PresetRefused("settings_env", "JXLPHOTO_SETTINGS is set: the scripts read "
+                             "their settings from there")
+    key = _key_in_time(value, "value") if _is_path(value) else None
+    if key is None or _folder_problem(value):
+        raise _PresetRefused("missing", f"Not a folder: {value}")
+    why = _common._percent_temp_problem(value)
+    if why:
+        raise _PresetRefused("percent", why)
+    if os.path.dirname(key) == key:
+        raise _PresetRefused("drive_root", f"{value} is a whole drive")
+    why = _look_at_folder(value, True, False)
+    if why:
+        raise _PresetRefused(why, f"{value}: {why.replace('_', ' ')}")
+    staging, temp = (str(Path(value) / n) for n in ("staging", "temp"))
+    settings = _settings_file()
+    presets = ConfigManager._get_config_path(None)
+    with _preset_lock(presets):
+        was = _presets_file(presets)
+        try:
+            settings_was = settings.read_bytes() if settings.exists() else None
+            overlay = {} if settings_was is None else _one_json_object(settings_was)
+            if not all(isinstance(overlay.get(m, {}), dict) for m, _l in _OVERLAY_SCRIPTS):
+                raise ValueError("a script's settings are not an object")
+        except (OSError, ValueError, RecursionError) as e:
+            raise _PresetRefused("settings", f"The scripts' settings file cannot be read: "
+                                 f"{settings} ({e})", file=str(settings)) from None
+        # What both files must hold afterwards, and nothing else.
+        overlay_was = json.dumps(overlay, sort_keys=True)
+        for module, _label in _OVERLAY_SCRIPTS:
+            mod = importlib.import_module(module)
+            for name, folder in (("TEMP_DIR", temp), ("TEMP2_DIR", staging)):
+                ok, checked = mod._overlay_value(mod._OVERLAY_SETTINGS[name], folder)
+                if not ok or checked != folder:
+                    raise _PresetRefused("value", f"{name} cannot be {folder}")
+                overlay.setdefault(module, {})[name] = folder
+        moved = [n for n, p in ((was or {}).get("presets") or {}).items()
+                 if _with_staging(p, staging) != p]
+        if moved or json.dumps(overlay, sort_keys=True) != overlay_was:
+            _refuse_read_only(settings, *([presets] if moved else []))
+        for folder in (staging, temp):
+            try:
+                Path(folder).mkdir(exist_ok=True)
+            except OSError as e:
+                raise _PresetRefused("read_only", f"{folder}: {e}") from None
+        if not moved and json.dumps(overlay, sort_keys=True) == overlay_was:
+            return {"changed": False, "staging": staging, "temp": temp, "presets": [],
+                    "files": [], "copies": []}
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        copies = {settings: _dated_copy(settings, stamp)}
+        if moved:
+            copies[presets] = _dated_copy(presets, stamp)
+        why, config = "", None
+        try:
+            if (settings.read_bytes() if settings.exists() else None) != settings_was:
+                raise _PresetRefused("again", f"another program changed {settings}")
+            _write_overlay_file(settings, overlay)
+            if moved:
+                config = _MovedConfig()
+                config.move_to(staging)
+            # What another program saved since stays: only these folders count.
+            there = _one_json_object(settings.read_bytes())
+            if any(there[m][n] != overlay[m][n] for m, _l in _OVERLAY_SCRIPTS
+                   for n in ("TEMP_DIR", "TEMP2_DIR")):
+                why = f"another program changed {settings}"
+            elif moved and any(_with_staging(p, staging) != p for p in
+                               (_presets_file(presets) or {}).get("presets", {}).values()):
+                why = f"another program changed {presets}"
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, _PresetRefused) as e:
+            why = str(e) or type(e).__name__
+        if why:
+            as_they_were = ", ".join(str(c) for c in copies.values() if c)
+            try:
+                left = [str(p) for p, before, written in (
+                    (settings, settings_was, overlay),
+                    (presets, config.before, config.written) if config and config.before is not None
+                    else (presets, presets.read_bytes() if presets.exists() else None, None))
+                    if not _put_back(p, before, written)]
+            except OSError as e:
+                raise RuntimeError(f"Not done ({why}), and a file could not be put back ({e}). "
+                                   f"As they were: {as_they_were}") from None
+            raise _PresetRefused("again", f"Not done: {why}. " + (
+                f"Another program's change was left in {', '.join(left)}; the files as they were: "
+                f"{as_they_were}. " if left else "This command changed nothing. ") + "Try again.")
+    return {"staging": staging, "temp": temp, "presets": moved,
+            "files": [str(p) for p in copies],
+            "copies": [str(c) for c in copies.values() if c is not None]}
+
+
+def _preset_main(argv) -> int:
+    """`python jxl_photo.py preset --json [--do save|forget|folders]`. One JSON
+    object on stdin (not for folders), one line on stdout, nothing else there:
+    {"done": ...}, which a reader of `setup --json` understands; without --do
+    what it can do, {"do": [...]}. 0 done, 2 refused (nothing changed), 1
+    failed."""
+    global RICH_AVAILABLE, console
+    out, code = sys.stdout, 1
+
+    class Words(argparse.ArgumentParser):
+        def error(self, message):
+            raise _PresetRefused("command", message)
+    parser = Words(prog="preset", add_help=False, allow_abbrev=False)
+    parser.add_argument("--json", action="store_true", required=True)
+    parser.add_argument("--do", choices=_PRESET_ACTIONS)
+    parser.add_argument("--was", metavar="SUM", help=argparse.SUPPRESS)
+    parser.add_argument("--value", metavar="FOLDER")
+    RICH_AVAILABLE, console = False, None       # what the wizard says goes nowhere
+    said = io.StringIO()
+    try:
+        with redirect_stdout(said):
+            args = parser.parse_args(argv)
+            if (args.was is not None) != (args.do == "forget") or \
+                    (args.value is not None) != (args.do == "folders"):
+                parser.error("--was goes with forget, --value with folders")
+            raw = (sys.stdin.buffer.readline(1 << 20) if args.do in ("save", "forget")
+                   else b"")
+            answer = (_preset_save(raw) if args.do == "save" else
+                      _preset_forget(raw, args.was) if args.do == "forget" else
+                      _preset_work_folder(args.value) if args.do else None)
+        answer, code = ({"done": True, "changed": True, **answer} if args.do else
+                        {"version": TOOLKIT_VERSION, "do": list(_PRESET_ACTIONS)}), 0
+    except _PresetRefused as e:
+        answer, code = {"done": False, "why": e.key, "error": str(e), **e.more}, 2
+    except Exception as e:
+        answer = {"done": False, "why": "failed", "error": f"{type(e).__name__}: {e}"}
+    out.write(json.dumps({"schema": 1, **answer}) + "\n")       # ASCII: any code page reads it
+    out.flush()
+    if answer.get("why") == "no_answer":
+        os._exit(code)          # a thread still waits for that share
+    return code
+
+
+# === END OF PRESETS FOR A PROGRAM ============================================
+
+
+# === FOLDER LISTS FOR A PROGRAM (`list --json`) ==============================
+#
+# For jxl-photo's window: a folder list read, checked and saved. One process
+# for as long as the window is open: a question a line on stdin, an answer a
+# line on stdout. AGENTS.md has the words, and says why the help does not name
+# it. The file is written by the wizard's own writer (_list_text), the verdict
+# is the wizard's run up to its first script (_ListProbe); _list_problems only
+# says on which lines a refusal lies. What the wizard accepts and this command
+# refuses all the same: _LIST_NEVER, a whole drive, and a preset that deletes,
+# moves or replaces.
+
+_LIST_ACTIONS = ("read", "check", "save", "forget")
+_LIST_LIMIT = 8 << 20                       # bytes of one question
+_LIST_ROWS = 20000                          # lines of one list
+_LIST_NAMED = 200                           # problems named in one answer
+# The modes this command never writes for a direction. A TIFF that comes back
+# beside its JXL is newer than it: the next run would make a new JXL from it in
+# the master's place. A JXL -> JXL in 0 and 8 replaces the JXL itself.
+_LIST_NEVER = {"jxl2tiff": (0, 4, 8), "jxl2jxl": (0, 8)}
+# The work a list can be made for, and what is chosen for all of its lines.
+_LIST_TASKS = {
+    "archive_tiff": ("distance", "effort", "workers"),
+    "archive_jpeg": ("effort", "workers"),
+    "derive_jxl": ("distance", "effort", "workers", "size", "icc", "sharpen"),
+    "export_jpeg": ("quality", "workers", "size", "icc", "sharpen"),
+    "export_png": ("workers", "size", "icc", "sharpen"),
+    "restore_tiff": ("workers",),
+    "recover_jpeg": ("workers",),
+}
+_LIST_RECIPE = ("distance", "effort", "quality", "workers", "size", "icc", "sharpen")
+# The recipe's words that stand in each line's cells, and their column.
+_LIST_CELLS = {"icc": "outputicc", "size": "resize", "sharpen": "sharpen"}
+_LIST_ASKS = ("check", "save")
+# word -> (which questions have it, its values)
+_LIST_WORDS: Dict[str, Tuple[tuple, Callable]] = {
+    "schema": (_LIST_ACTIONS, _whole(1, 1)),
+    "do": (_LIST_ACTIONS, lambda v: v in _LIST_ACTIONS),
+    "preset": (_LIST_ACTIONS, _is_text),
+    "lists": (_LIST_ACTIONS, _is_path),
+    "was": ((*_LIST_ASKS, "forget"), lambda v: isinstance(v, dict) and set(v) == {"preset", "list"}
+            and all(isinstance(x, str) for x in v.values())),
+    "like": (_LIST_ASKS, _is_text),
+    "name": (_LIST_ASKS, _is_text),
+    "task": (_LIST_ASKS, lambda v: isinstance(v, str) and v in _LIST_TASKS),
+    "rows": (_LIST_ASKS, lambda v: isinstance(v, list) and len(v) <= _LIST_ROWS
+             and all(isinstance(r, dict) for r in v)),
+    "without": (_LIST_ASKS, lambda v: isinstance(v, list) and all(type(n) is int for n in v)),
+    "walk": (("check",), lambda v: isinstance(v, bool)),
+    # The person's yes to a change of THIS list, which is not the window's own.
+    "yes": (_LIST_ASKS, lambda v: v is True),
+    **{w: (_LIST_ASKS, _PRESET_WORDS[w][1]) for w in ("workers", "effort", "distance", "sharpen")},
+    "quality": (_LIST_ASKS, _whole(1, 100)),
+    "size": (_LIST_ASKS, _whole(0, 100000)),                # the long side; 0: as it is
+    "icc": (_LIST_ASKS, lambda v: v in ("", "sRGB", "AdobeRGB")),       # "": as it is
+}
+
+
+def _is_name(v) -> bool:
+    """Text a cell holds as it is ("" too)."""
+    return _is_text(v) and v == v.strip() and not any(ord(c) < 32 for c in v)
+
+
+# A line of a question: word -> (its values, the modes that have it, its column)
+_LIST_ROW_WORDS: Dict[str, Tuple[Callable, tuple, Optional[str]]] = {
+    "n": (lambda v: type(v) is int, tuple(range(9)), None),
+    "source": (_is_path, tuple(range(9)), None),
+    "mode": (_whole(0, 8), tuple(range(9)), None),
+    "output": (lambda v: _is_path(v) and not set(os.path.splitdrive(v)[1]) & _BAD_PATH_CHARS,
+               (2,), None),
+    "keep_folders": (lambda v: isinstance(v, bool), (2,), "keepfolders"),
+    "subfolder": (_is_name, (7,), "exportsubfolder"),
+    "folder": (_is_name, (6, 7), "exportjxlfolder"),
+    "exclude": (lambda v: isinstance(v, list) and all(
+        _is_name(n) and n.lower() not in ("", "-", "none") and not set(n) & set(";/\\") for n in v),
+        tuple(range(9)), "excludefolders"),
+}
+
+
+class _Dropped(BaseException):
+    """A newer question came while a `check` was at work, or nobody reads the
+    answers any more. Not an Exception: the wizard asks its scripts inside
+    `except Exception`."""
+
+
+# --- a list as it lies on the disk
+
+class _Line:
+    """One line of a list: its cells, its own text ("" once it was changed) and
+    how that ended (None: a new line), the comments and empty lines before it as
+    (cells, own text). `found`: the mode the wizard finds for a line that names
+    none; `to`: its Destination as a whole path; `holds`: what its run does, in
+    the words of a question (_run_words), where that is known."""
+
+    def __init__(self, cells, text=None, before=()):
+        self.cells, self.text, self.before = list(cells), text or "", list(before)
+        self.end = None if text is None else text[len(text.rstrip("\r\n")):]
+        self.found: Optional[int] = None
+        self.to = ""
+        self.holds: Optional[Dict] = None
+
+    def cell(self, i) -> str:
+        return self.cells[i].strip() if i is not None and i < len(self.cells) else ""
+
+    def put(self, i, value) -> None:
+        self.cells += [""] * (i + 1 - len(self.cells))
+        self.cells[i], self.text = str(value), ""
+
+
+class _FolderList:
+    """`header`: its cells, None when the file has none. `lines`: those with a
+    Source, as the wizard counts them. `tail`: the comments behind the last one.
+    `form`: "ok", or what a program (Excel) made of the file, for which the
+    wizard refuses it, or takes its lines for folders that do not exist."""
+
+    def __init__(self, header=None, lines=(), tail=(), form="ok"):
+        self.header, self.lines, self.tail, self.form = header, list(lines), list(tail), form
+        self.sep_line = self.top = ""       # the own texts of a line "sep=," and of the header
+        self.newline, self.bom, self.ended = "\r\n", True, True
+        self.filled = ""                    # a new column that also the old lines needed
+
+    def column(self, name) -> Optional[int]:
+        """The place of an optional column, by its name in small letters."""
+        for i, cell in enumerate((self.header or [])[4:], 4):
+            if cell.strip().lower() == name:
+                return i
+        return None
+
+    def add_column(self, name) -> int:
+        """Behind the others: a line that is shorter has an empty cell there. What
+        stands in the header stays letter for letter."""
+        had = list(self.header or ())
+        more = _list_header("", ())[len(had):] + [_MANIFEST_OPTION_DISPLAY[name]]
+        end = self.top[len(self.top.rstrip("\r\n")):] or self.newline
+        self.top = self.top.rstrip("\r\n") + ("," if had else "") + ",".join(more) + end
+        self.header = had + more
+        return len(self.header) - 1
+
+
+def _list_records(text: str, sep: str = ",") -> List[Tuple[List[str], str]]:
+    """(cells, own text) of each record, cut as the wizard's loader cuts them."""
+    import csv
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", text)
+    out: List[Tuple[List[str], str]] = []
+    reader, at = csv.reader((re.sub(r"\r\n?$", "\n", x) for x in lines), delimiter=sep), 0
+    for cells in reader:
+        out.append((cells, "".join(lines[at:reader.line_num])))
+        at = reader.line_num
+    return out
+
+
+def _is_list_line(cells) -> bool:
+    """A line of the list: neither a comment nor an empty one."""
+    return bool(cells) and bool(cells[0].strip()) and not cells[0].strip().startswith("#")
+
+
+def _says_direction(cells) -> bool:
+    return len(cells) > 3 and cells[3].strip().lower() in _MANIFEST_ALL_DIRECTIONS
+
+
+def _cut_list(text: str) -> Tuple[List[Tuple[List[str], str]], str, str]:
+    """(records, the line "sep=," before them, form). Nothing is guessed:
+    another separator is taken only when the header, or the Direction of every
+    line, says so."""
+    import csv
+
+    def cut(sep):
+        records = _list_records(text, sep)
+        first = records[0][0] if records else []
+        if (first and re.fullmatch(r"(?i)sep=.?", first[0].strip())
+                and not any(c.strip() for c in first[1:])):
+            return records[1:], records[0][1]
+        return records, ""
+    records, sep_line = cut(",")
+    if records and _is_manifest_header_row(records[0][0]):
+        return records, sep_line, "ok"
+    for sep, form in ((";", "semicolon"), ("\t", "tab")):
+        other = cut(sep)[0]
+        lines = [c for c, _own in other if _is_list_line(c)]
+        if other and _is_manifest_header_row(other[0][0]) or (
+                lines and all(map(_says_direction, lines))
+                and not any(_says_direction(c) for c, _own in records)):
+            return other, "", form
+    form = "ok"
+    for i, (cells, own) in enumerate(records):
+        # `"Source,Destination,Mode,Direction"`: a whole line in one cell.
+        if cells and "," in cells[0] and not any(c.strip() for c in cells[1:]):
+            inner = next(csv.reader([cells[0]]), [])
+            if _says_direction(inner) or i == 0 and _is_manifest_header_row(inner):
+                records[i], form = (inner, own), "one_cell"
+    return records, sep_line, form
+
+
+def _parse_list(raw: bytes) -> _FolderList:
+    """The list in these bytes, in whatever form Excel left it. An old code page
+    is refused, as the wizard does."""
+    import csv
+    wide = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+    try:
+        text = raw.decode("utf-16" if wide else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise _PresetRefused("letters", "The list is not UTF-8: a program saved it in an old code "
+                             "page, and its folders cannot be read for certain") from None
+    try:
+        records, sep_line, form = _cut_list(text)
+    except csv.Error as e:
+        raise _PresetRefused("unreadable", f"The list cannot be read as CSV ({e})") from None
+    found = _FolderList(form="utf16" if wide else form)
+    found.bom, found.sep_line = raw.startswith(b"\xef\xbb\xbf"), sep_line
+    found.ended = not text or text.endswith(("\r", "\n"))
+    end = re.search(r"\r\n|\r|\n", text)
+    found.newline = end.group() if end else "\r\n"
+    if records and _is_manifest_header_row(records[0][0]):
+        found.header, found.top = list(records[0][0]), records[0][1]
+        records = records[1:]
+    for cells, own in records:
+        if _is_list_line(cells):
+            found.lines.append(_Line(cells, own, found.tail))
+            found.tail = []
+        else:
+            found.tail.append((cells, own))
+    return found
+
+
+def _list_as_it_was(table: _FolderList) -> str:
+    """The text of a list whose unchanged lines stay letter for letter, each with
+    its own end; a changed line keeps the end it had."""
+    out = [(table.sep_line, None), (table.top, None)]
+    for x in table.lines:
+        out += [(own, None) for _c, own in x.before]
+        out.append((x.text, None) if x.text else (_list_text(x.cells, [])[:-2], x.end))
+        if not x.text and x.end is None:
+            out[-1] = (out[-1][0] + table.newline, None)
+    out = [(text, end) for text, end in out + [(own, None) for _c, own in table.tail] if text]
+    text = "".join(t + (end or "") if i == len(out) or (t + (end or "")).endswith(("\r", "\n"))
+                   else t + table.newline for i, (t, end) in enumerate(out, 1))
+    # A file whose last line has no end gets none with a new last line.
+    last = table.lines[-1] if table.lines else None
+    if not table.ended and last is not None and last.end is None and not table.tail:
+        text = text[:-len(table.newline)]
+    return text
+
+
+def _list_anew(table: _FolderList) -> str:
+    """The text of a new file: the wizard's form, with every cell and comment."""
+    rows: List[List[str]] = []
+    for x in table.lines:
+        rows += [c for c, _own in x.before] + [x.cells]
+    return _list_text(table.header or _list_header("", ()), rows + [c for c, _own in table.tail])
+
+
+# --- what holds for a whole list, and for one line
+
+class _ListRun:
+    """What the saved job says for every line that has no cell of its own."""
+
+    def __init__(self, session: Dict, config):
+        self.session = session
+        self.origin = session.get("last_origin_format") or "tiff"
+        self.dest = session.get("last_dest_format") or ("jxl" if self.origin != "jxl" else "jpeg")
+        self.direction = _direction(self.origin, self.dest)
+        self.task = _task_of(self.origin, self.dest, session.get("last_conversion_type"))
+        self.marker = config.config.export_marker
+        self.typed: Optional[Tuple] = None      # what its expert flags say of folders (_reach)
+        mc = session.get("last_mode_config") or {}
+        adv = session.get("last_advanced_options") or {}
+        size = ""
+        if adv.get("resize_mode") and adv.get("resize_value"):
+            size = (f"{adv['resize_value']:g}%" if adv["resize_mode"] == "percent"
+                    else f"{adv['resize_mode']}:{adv['resize_value']}")
+            size += "+up" if adv.get("allow_upscale") else ""
+        exclude = ""
+        if self.direction in _MANIFEST_OPTION_DIRECTIONS["excludefolders"]:
+            exclude = session.get("last_exclude_folders")
+            exclude = _own_exclusion(self.origin, self.dest) if exclude is None else exclude
+        self.cells = {
+            "exportmarker": mc.get("export_marker") or self.marker,
+            "exportsubfolder": mc.get("export_subfolder") or "",
+            "exportjxlfolder": mc.get("export_jxl_folder") or "",
+            "keepfolders": "yes" if mc.get("keep_folders") else "no",
+            "excludefolders": exclude,
+            "outputicc": adv.get("output_icc") or (
+                session.get("last_icc_profile") if self.dest in ("jpeg", "png") else "") or "",
+            "resize": size,
+            "sharpen": "" if adv.get("sharpen") in (None, "none") else adv["sharpen"],
+        }
+
+    def value(self, table: _FolderList, line: _Line, name: str) -> str:
+        """What a line runs with: its cell, or what the job says. An empty cell
+        of a colour, size or sharpening column means "none"; of the others "as
+        the job says"."""
+        i = table.column(name)
+        cell = line.cell(i)
+        if i is None or not cell and name not in _LIST_CELLS.values():
+            return self.cells[name]
+        none = {"sharpen": ("none",), "excludefolders": ("-", "none")}.get(name, ())
+        return "" if cell.lower() in none else cell
+
+    def mode(self, line: _Line) -> Optional[int]:
+        """None: a cell that is no mode."""
+        try:
+            mode = float(line.cell(2)) if line.cell(2) else line.found
+            return int(mode) if mode is not None and 0 <= mode <= 8 and mode == int(mode) else None
+        except ValueError:
+            return None
+
+    def words(self, table: _FolderList, line: _Line) -> Dict:
+        """The line in the words of a question."""
+        mode = self.mode(line)
+        d: Dict[str, Any] = {"source": line.cell(0), "mode": mode}
+        if mode == 2:
+            d["output"] = line.cell(1) or line.cell(0)
+        for word, (_good, modes, column) in _LIST_ROW_WORDS.items():
+            if column is None or mode not in modes:
+                continue
+            v = self.value(table, line, column)
+            if word == "exclude":
+                v = [n.strip() for n in v.split(";") if n.strip()]
+            elif word == "keep_folders":
+                v = v.lower() == "yes"
+            if v:
+                d[word] = v
+        return d
+
+
+def _whole_paths(table: _FolderList, folder: Path, run: _ListRun) -> _FolderList:
+    """The same list for a file that lies elsewhere: a relative path is taken
+    from the old file's folder, as the wizard does, and an old list without
+    Mode or Direction gets what the wizard finds."""
+    def whole(p):
+        return str(folder / p) if p and not Path(p).is_absolute() else p
+    first = _list_header("", ())
+    out = _FolderList(list(table.header or first), tail=table.tail)
+    out.header += first[len(out.header):]
+    icc = table.column("outputicc")
+    for line in table.lines:
+        new = _Line(line.cells + [""] * (4 - len(line.cells)), before=line.before)
+        for i in (0, 1):
+            new.cells[i] = whole(line.cell(i))
+        if _icc_word(line.cell(icc)) is None:
+            new.cells[icc] = whole(line.cell(icc).strip('"'))
+        if not line.cell(2):
+            line.found = FolderAnalyzer(Path("."), run.origin, run.dest, run.value(
+                table, line, "exportmarker")).detect_mode_for_entry(
+                    new.cells[0], new.cells[1] or new.cells[0], original_mode=None)
+            new.cells[2] = str(line.found)
+        new.cells[3] = line.cell(3) or run.direction
+        line.to = new.cells[1]
+        out.lines.append(new)
+    return out
+
+
+def _icc_word(cell: str) -> Optional[str]:
+    """None: a file, or another profile this command has no word for."""
+    return {"": "", "srgb": "sRGB", "adobergb": "AdobeRGB", "adobe": "AdobeRGB",
+            "adobergb1998": "AdobeRGB"}.get(cell.lower())
+
+
+def _size_word(cell: str) -> Optional[int]:
+    m = re.fullmatch(r"(?i)long:0*(\d+)", cell)
+    return int(m.group(1)) if m else None if cell else 0
+
+
+_LIST_WORD_OF = {"icc": _icc_word, "size": _size_word, "sharpen": lambda c: (c or "none").lower()}
+
+
+def _cell_word(table: _FolderList, line: _Line, run: _ListRun, word: str):
+    """The size, colours or sharpening a line runs with; None: it has no word."""
+    if line.holds is not None:
+        return line.holds.get(word)
+    return _LIST_WORD_OF[word](run.value(table, line, _LIST_CELLS[word]))
+
+
+def _common_words(table: _FolderList, run: _ListRun) -> Tuple[Dict, List[str]]:
+    """(the size, colours and sharpening that hold for every line; those in which
+    the lines differ, or that have no word)."""
+    same: Dict[str, Any] = {}
+    differ = []
+    for word, column in _LIST_CELLS.items():
+        if run.direction not in _MANIFEST_OPTION_DIRECTIONS[column]:
+            continue
+        found = {_cell_word(table, x, run, word) for x in table.lines}
+        if len(found) == 1 and None not in found:
+            same[word] = found.pop()
+        elif found:
+            differ.append(word)
+    return same, differ
+
+
+# Options that have a word here, or that every run is given anew.
+_LIST_NOT_KEPT = frozenset((
+    "input_dir", "output_mode", "origin_format", "dest_format", "conversion_type",
+    "manifest_path", "distance", "effort", "workers", "quality", "sync", "overwrite",
+    "advanced_options", "extra_options", "mode_config", "adopt_scan", "rename_to", "resize_value",
+    "allow_upscale", "export_marker"))
+
+
+def _list_kept(run: _ListRun) -> List[str]:
+    """The options of a saved job that this command has no word for and that are
+    not what a new list has: named, and kept as they are."""
+    s, module = run.session, _child_module(run.origin, run.dest)
+    known = {(o.legacy_key.rpartition(".")[2] or o.id): o.directions for o in REGISTRY}
+    known.update(compression={"jxl2tiff"}, add_preview={"jxl2tiff"},
+                 bit_depth={"jxl2tiff", "jxl2png"}, icc_profile={"jxl2jpeg", "jxl2png"},
+                 rename_from=_MANIFEST_DERIVATIVE_DIRECTIONS,
+                 resize_mode=_MANIFEST_DERIVATIVE_DIRECTIONS)
+    options = {k[len("last_"):]: v for k, v in s.items() if k.startswith("last_")}
+    for more in ("mode_config", "advanced_options", "extra_options"):
+        options.update({k: v for k, v in (s.get(f"last_{more}") or {}).items() if v is not None})
+    usual: Dict[str, Any] = {name: _child_default(module, name)
+                             for name in _CHILD_OPTION_DEFAULTS.get(module, {})}
+    usual.update(expert_flags="--verify-roundtrip" if run.task == "archive_tiff" else "",
+                 jbrd_policy="convert", sharpen="none", on_imperfect="list", resize_mode="none",
+                 **{n: _wizard_policy(n.upper(), "copy") for n in _ASK_POLICY_DESTS})
+    if run.direction == "tiff2jxl":
+        usual.update(scan_distance=_child_scan_distance(), eight_bit_distance=_child_eight_bit()[0])
+    if all((s.get("last_advanced_options") or {}).get(k) == v for k, v in _SMALLER_COPY.items()):
+        usual.update(_SMALLER_COPY)         # as a new list of smaller copies has them
+
+    def is_kept(name, v):
+        if name in _LIST_NOT_KEPT or run.direction not in known.get(name, {run.direction}):
+            return False
+        if v is False:
+            return usual.get(name) is True
+        return v not in (None, "", [], {}) and (
+            str(v).strip().lower() != str(usual.get(name)).strip().lower())
+    kept = {name for name, v in options.items() if is_kept(name, v)}
+    if run.cells["exportmarker"] != run.marker:
+        kept.add("export_marker")
+    return sorted(kept)
+
+
+def _list_locked(run: _ListRun) -> List[str]:
+    """Why no list is saved from this job, whatever the wizard says of it:
+    "deletes", "moves", "replaces", or "dry_run": its runs make nothing."""
+    s, flags = run.session, run.session.get("last_expert_flags")
+    adv = {**(s.get("last_extra_options") or {}), **(s.get("last_advanced_options") or {})}
+    typed = [t.replace("_", "-").lower() for t in _split_expert_flags(flags or "")]
+    why = []
+    if (adv.get("delete_source") or adv.get("delete_skipped") or s.get("last_delete_skipped")
+            or _flags_request_delete(flags, run.origin, run.dest)
+            or _script_deletes(run.origin, run.dest)[0]
+            or any(t.startswith("--delete") for t in typed)):
+        why.append("deletes")
+    if adv.get("move_originals") or any(t.startswith(("--move", "--set-aside")) for t in typed):
+        why.append("moves")
+    if any(t.startswith("--overwrite") for t in typed):
+        why.append("replaces")
+    if "--dry-run" in typed:
+        why.append("dry_run")
+    return why
+
+
+def _preset_with(preset: Dict, values: Dict) -> Dict:
+    """A preset with these options changed in both places it keeps them, and
+    nothing else: what this version does not know stays too."""
+    import copy
+    from datetime import datetime
+    p = copy.deepcopy(preset)
+    job = p["job"] if isinstance(p.get("job"), dict) else {}
+    for k, v in values.items():
+        p[f"last_{k}"] = v
+        if k == "manifest_path":
+            if job:
+                job[k] = v
+        elif isinstance(job.get("options"), dict):
+            job["options"][k] = v
+    p["saved_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    s = _preset_session(p)
+    if any(s.get(f"last_{k}") != v for k, v in values.items()):
+        raise _PresetRefused("preset", "This preset cannot be changed from here: its two halves do "
+                             "not agree")
+    return p
+
+
+# --- the wizard's verdict, and where it lies
+
+class _ListProbe(_PresetProbe):
+    """_PresetProbe for many lines. `walk` False: all gates but the one that
+    reads the folders of every line. `tell`: called with the number of the line
+    in work, or None."""
+
+    def __init__(self, config, walk: bool, tell: Callable):
+        super().__init__(config)
+        self.walk, self.tell, self.at = walk, tell, None
+        self.ended = False
+        self.met: List[Tuple] = []          # two photos on one name
+        self.fed: List[Tuple] = []          # a line that reads what another one makes
+
+    def build_child_cmd(self, *a, **k):
+        if self.at is not None:
+            self.at += 1
+        self.tell(self.at)
+        return super().build_child_cmd(*a, **k)
+
+    def _manifest_output_collisions(self, *a, **k):
+        if not self.walk:
+            return []
+        self.at = 0
+        try:
+            self.met = super()._manifest_output_collisions(*a, **k)
+        finally:
+            self.at = None
+        return self.met
+
+    def _manifest_output_source_collisions(self, *a, **k):
+        self.fed = super()._manifest_output_source_collisions(*a, **k)
+        return self.fed
+
+    def _run_subprocess(self, cmd, *a, **k):
+        self.tell(len(self.cmds) + 1)
+        return super()._run_subprocess(cmd, *a, **k)
+
+    def _render_manifest_summary(self, *a, **k):
+        self.ended = True
+
+
+class _ListLook(_PresetProbe):
+    """The command of every line as the wizard builds it, without its checks and
+    without a look at the disk: also of a line whose folder is not there, and of
+    a job that only the menu runs. `cmds` stays empty when the wizard refuses the
+    job itself."""
+
+    def _execute_manifest_workflow(self, workflow, status):
+        o, d = workflow["origin_format"], workflow["dest_format"]
+        advanced = workflow.get("advanced_options", {})
+        script = str(SCRIPT_DIR / f"{_child_module(o, d)}.py")
+        for (source, dest, mode), opts in zip(workflow["manifest_entries"],
+                                              workflow["manifest_row_options"]):
+            wf, adv = _row_effective_options(workflow, advanced, opts, o, d)
+            marker = (wf.get("mode_config") or {}).get("export_marker") or self.config.config.export_marker
+            mode = FolderAnalyzer(Path("."), o, d, marker).detect_mode_for_entry(source, dest, mode)
+            self.cmds.append([str(c) for c in self._build_manifest_entry_cmd(
+                script=script, source=source, dest_path=dest, mode=mode, origin=o, dest=d,
+                workers=workflow["workers"], workflow=wf, advanced=adv)])
+        return True
+
+
+def _list_commands(config, name: str, preset: Dict, table: _FolderList) -> Tuple[List[List[str]], str]:
+    """(the command of each line, or none; what the wizard says of the job)."""
+    with tempfile.TemporaryDirectory(prefix="jxlphoto_list_") as tmp:
+        f = Path(tmp) / "list.csv"
+        with open(f, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write(_list_anew(table))
+        look = _ListLook(config)
+        with _flags_read_once():
+            # As a dry run: a job that deletes is told too, though it never runs so.
+            look._run_saved_session({**_preset_session(preset), "last_manifest_path": str(f)}, {},
+                                    answers={"overwrite": False, "dry_run": True, "preset": name})
+    return look.cmds if len(look.cmds) == len(table.lines) else [], " ".join(" ".join(look.said).split())
+
+
+# The setting of a script that holds where its command line says nothing.
+_LIST_SETTINGS = {
+    "jxl_tiff_encoder": {"distance": "CJXL_DISTANCE", "effort": "CJXL_EFFORT",
+                         "subfolder": "EXPORT_TIFF_SUBFOLDER"},
+    "jxl_tiff_decoder": {"subfolder": "EXPORT_JXL_SUBFOLDER"},
+    "jxl_recompressor": {"distance": "CJXL_DISTANCE", "effort": "CJXL_EFFORT",
+                         "subfolder": "EXPORT_JXL_SUBFOLDER", "icc": "OUTPUT_ICC"},
+    "jxl_jpeg_transcoder": {"subfolder": "EXPORT_JPEG_SUBFOLDER"},
+}
+
+
+def _run_words(cmd: List[str], run: _ListRun, seen: Optional[Dict] = None) -> Optional[Dict]:
+    """What the run of this command does, in the words of a question: read from
+    the script's own parse of the WHOLE command, where the job's expert flags
+    stand last and win. Every word that can be asked for is told here
+    (tests/test_v300_l1_list_json.py asks each one). None: the script refuses it."""
+    module = _child_module(run.origin, run.dest)
+    child = importlib.import_module(module)
+    rest = tuple(cmd[cmd.index("--mode"):])
+    if seen is None or rest not in seen:
+        ns = _child_plan_args(child, [*cmd[:2], _PROBE_INPUT, *rest])
+        if seen is not None:
+            seen[rest] = ns
+    else:
+        ns = seen[rest]
+    if ns is None:
+        return None
+
+    def of(word, value):
+        """The command's value, else the script's setting."""
+        name = _LIST_SETTINGS[module].get(word)
+        return getattr(child, name, None) if value is None and name else value
+    size, whole = 0, [getattr(ns, f"resize_{k}", None) for k in ("long", "short", "percent")]
+    if any(v is not None for v in whole):
+        size = whole[0]                     # the short side, a percentage: no word
+    elif getattr(child, "RESIZE_MODE", None):
+        size = child.RESIZE_VALUE if child.RESIZE_MODE == "long" else None
+    if size and getattr(ns, "allow_upscale", False):
+        size = None
+    icc = of("icc", getattr(ns, "output_icc", None) if run.dest == "jxl" else
+             "sRGB" if getattr(ns, "to_srgb", False) else getattr(ns, "icc_profile", None))
+    exclude = getattr(ns, "exclude_folders", None)
+    if exclude is None:
+        exclude = _own_exclusion(run.origin, run.dest)
+    folder = _child_plan_globals(ns, run.direction)[2]
+    return {
+        "source": cmd[2], "mode": ns.mode, "output": cmd[3] if cmd[3] != "--mode" else cmd[2],
+        "keep_folders": bool(getattr(ns, "keep_folders", False)),
+        "subfolder": of("subfolder", getattr(ns, "export_subfolder", None)) or "", "folder": folder or "",
+        "exclude": [n.strip() for n in exclude.split(";") if n.strip()],
+        "distance": of("distance", getattr(ns, "distance", None)),
+        "effort": of("effort", getattr(ns, "effort", None)),
+        "quality": getattr(ns, "quality", None), "workers": ns.workers,
+        "icc": _icc_word((icc or "").strip()), "size": size,
+        "sharpen": getattr(ns, "sharpen", "none") or "none",
+    }
+
+
+def _same_word(word: str, asked, held) -> bool:
+    if word == "exclude":
+        return {n.casefold() for n in asked} == {n.casefold() for n in held}
+    if word == "output":
+        return os.path.normcase(os.path.normpath(asked)) == os.path.normcase(os.path.normpath(held))
+    return asked == held
+
+
+def _undone(asked: List[Dict], held: List[Optional[Dict]]) -> List[Dict]:
+    """What was asked for (word by word, for each line) and is not what the run
+    does: something that stands later in the command, or a script's own setting,
+    decides it."""
+    found: Dict[Tuple, Dict] = {}
+    for n, (want, has) in enumerate(zip(asked, held), 1):
+        for word, v in want.items():
+            if has is None or not _same_word(word, v, has[word]):
+                now = None if has is None else has[word]
+                p = found.setdefault((word, json.dumps([v, now])), {
+                    "why": "undone", "rows": [], "word": word, "asked": v, "runs": now})
+                p["rows"].append(n)
+    return list(found.values())
+
+
+@contextmanager
+def _flags_read_once():
+    """The job's expert flags are the same for every line, and each look at them
+    builds the script's whole parser: six times a line, most of a check's time."""
+    before = _child_flags
+    globals()["_child_flags"] = functools.lru_cache(maxsize=None)(before)
+    try:
+        yield
+    finally:
+        globals()["_child_flags"] = before
+
+
+def _list_verdict(config, name: str, preset: Dict, table: _FolderList, entries: List[Tuple],
+                  run: _ListRun, asked: List[Dict], walk: bool, tell: Callable
+                  ) -> Tuple[List[Dict], List[int], str]:
+    """(problems, lines whose folder is not there, the wizard's words). Asked with
+    the list in a folder of its own, before anything is written to its place."""
+    with tempfile.TemporaryDirectory(prefix="jxlphoto_list_") as tmp:
+        f = Path(tmp) / "list.csv"
+        with open(f, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write(_list_anew(table))
+        probe = _ListProbe(config, walk, tell)
+        with _flags_read_once():
+            probe._run_saved_session({**_preset_session(preset), "last_manifest_path": str(f)}, {},
+                                     answers={"overwrite": False, "dry_run": False, "preset": name})
+    said = " ".join(" ".join(probe.said).split())
+    if probe._run_refused or not probe.ended:
+        return (_list_problems(table, entries, run, probe) or [{"why": "wizard", "rows": []}],
+                [], said or "The wizard does not run this list.")
+    # Every line has its command, and that does what was asked for.
+    cmds, gone, seen = list(reversed(probe.cmds)), [], set()
+    whole: List[Optional[List[str]]] = []
+    for n, (source, dest, mode) in enumerate(entries, 1):
+        if not cmds or cmds[-1][2] != source:
+            if Path(source).exists():
+                return [{"why": "wizard", "rows": [n]}], [], said or f"No command for {source}"
+            gone.append(n)
+            whole.append(None)
+            continue
+        cmd = cmds.pop()
+        whole.append(cmd)
+        rest = cmd[cmd.index("--mode"):]
+        if (rest[1] != str(mode) or mode == 2 and dest != source and cmd[3] != dest
+                or any(t.startswith(("--delete", "--overwrite", "--move", "--set-aside"))
+                       for t in rest)):
+            return ([{"why": "wizard", "rows": [n]}], [],
+                    "The wizard would run something else than was asked for: " + " ".join(cmd[1:]))
+        if tuple(rest) not in seen:         # the script's own parser, once for each way
+            seen.add(tuple(rest))
+            why = _child_parse_error(Path(cmd[1]).stem, cmd[2:])
+            if why:
+                return [{"why": "wizard", "rows": [n]}], [], f"{Path(cmd[1]).name} refuses it: {why}"
+    if gone:                                # they are asked too: the drive comes back
+        every = _list_commands(config, name, preset, table)[0]
+        whole = every or whole
+    words: Dict = {}
+    undone = _undone(asked, [_run_words(c, run, words) if c else None for c in whole])
+    if undone:
+        what = ", ".join(f"{p['word']}: {p['runs']}" for p in undone[:5])
+        return undone, [], (f"The job itself decides otherwise ({what}): its expert flags "
+                            f"({run.session.get('last_expert_flags') or 'none'}) or a script's own setting")
+    return [], gone, said
+
+
+def _list_problems(table: _FolderList, entries: List[Tuple], run: _ListRun,
+                   probe: Optional[_ListProbe] = None) -> List[Dict]:
+    """On which lines a refusal lies, each rule asked of the function the wizard
+    asks. `rows`: the places in the list as it was sent, from 1."""
+    out: List[Dict] = [{"why": "twice" if one else "inside", "rows": [i + 1, j + 1]}
+                       for i, j, one in _overlapping_rows(entries)]
+    for n, ((source, dest, mode), line) in enumerate(zip(entries, table.lines), 1):
+        marker, sub, folder, keep = (run.value(table, line, c) for c in (
+            "exportmarker", "exportsubfolder", "exportjxlfolder", "keepfolders"))
+        if mode == 2 and keep.lower() == "yes" and _common._keep_folders_problem(
+                2, source, dest, False):
+            out.append({"why": "output_inside", "rows": [n]})
+        if mode == 7 and not sub and _subfolder_below_marker(source, marker) is None:
+            out.append({"why": "subfolder", "rows": [n]})
+        why = _export_folder_problem(run.origin, run.dest, mode, marker, sub, folder)
+        if why:
+            out.append({"why": "folder_name", "rows": [n], "said": why})
+    if probe is None:
+        return out
+    folders = [os.path.normcase(os.path.abspath(e[0])) for e in entries]
+
+    def line_of(photo) -> Set[int]:
+        """The line whose folder holds this photo, the innermost one."""
+        key = os.path.normcase(os.path.abspath(str(photo)))
+        held = [(len(f), i) for i, f in enumerate(folders, 1) if _common._in_folder(key, f)]
+        return {max(held)[1]} if held else set()
+    for a, b, folder in probe.met:
+        out.append({"why": "one_output", "rows": sorted(line_of(a) | line_of(b)),
+                    "files": [str(a), str(b)], "folder": str(folder)})
+    number = {e[0]: i for i, e in enumerate(entries, 1)}
+    for maker, reader, folder in probe.fed:
+        out.append({"why": "feeds", "rows": [number[reader], number[maker]], "folder": str(folder)})
+    return out
+
+
+def _list_never(entries: List[Tuple], run: _ListRun) -> List[Dict]:
+    """What is refused whatever the wizard says of it."""
+    out = []
+    for n, (source, dest, mode) in enumerate(entries, 1):
+        if mode in _LIST_NEVER.get(run.direction, ()):
+            out.append({"why": "way", "rows": [n]})
+        try:
+            keys = [_place(p) for p in ((source, dest) if mode in (0, 2) else (source,))]
+        except (OSError, ValueError) as e:
+            raise _PresetRefused("value", f"Line {n}: a folder that cannot be followed ({e})",
+                                 word="source", rows=[n]) from None
+        if any(os.path.dirname(key) == key for key in keys):
+            out.append({"why": "drive_root", "rows": [n]})
+        # A TIFF back into the folder of its JXL, or into one above or below it, is
+        # what 0, 4 and 8 do. A copy there is a JXL among the masters: in place
+        # from the second run on, or under the name of another master.
+        if run.direction in _LIST_NEVER and mode == 2:
+            inside = _common._in_folder(keys[1], keys[0])
+            if inside and run.dest == "jxl":
+                out.append({"why": "output_inside", "rows": [n]})
+            elif inside or _common._in_folder(keys[0], keys[1]):
+                out.append({"why": "way", "rows": [n]})
+    return out
+
+
+class _Reach:
+    """Which folders a line reads and writes, by its command's words alone: what
+    two saved lists do to each other. `key`: the real place of a folder."""
+
+    def __init__(self, source, dest, mode, run: _ListRun, marker, subfolder, folder, keep, key):
+        self.mode, self.marker = mode, marker.lower()
+        self.source = key(source)
+        self.spreads = mode == 8 or mode == 2 and keep      # results in folders below `out` too
+        self.sub = (subfolder or "").lower() if mode == 7 else ""
+        # Its results: a folder, or in every folder below the source one of this name.
+        self.name = ""
+        self.out = key(dest) if mode == 2 else self.source
+        if mode in (1, 3, 4, 5):
+            self.out = key(_row_destination(run.origin, run.dest, source, mode))
+        if mode == 3:
+            self.name = os.path.basename(self.out)
+        if mode in (6, 7):
+            self.name = (folder or _export_folder_name(run.origin, run.dest)).lower()
+            at = InteractiveMenu._entry_marker_dir(self.source, marker)
+            self.out = os.path.join(at, self.name) if at else ""
+
+    def takes(self, folder: str) -> bool:
+        """Does this line read the photos that lie in `folder` itself?"""
+        if self.mode in (0, 1):
+            return folder == self.source
+        if not _common._in_folder(folder, self.source):
+            return False
+        if self.mode not in (6, 7):
+            return True
+        parts = [p.lower() for p in Path(folder).parts]
+        at = [i for i, p in enumerate(parts) if _marker_matches(p, self.marker)]
+        return bool(at) and (not self.sub or self.sub in parts[at[0] + 1:])
+
+    def meets(self, reader: "_Reach") -> bool:
+        """Do this line's results land where `reader` reads? The scripts pass over
+        the folders of results by their names, but not when such a folder is the
+        very one that a line names."""
+        if self.mode in (0, 8, 2):
+            return reader.takes(self.out) or self.spreads and _common._in_folder(reader.source, self.out)
+        if self.out and (_common._in_folder(reader.source, self.out)
+                         or reader.sub and reader.sub == os.path.basename(self.out)
+                         and reader.takes(self.out)):
+            return True
+        if not self.name:
+            return self.mode == 4 and reader.takes(self.out)
+        return (_common._in_folder(reader.source, self.source)
+                and self.name in os.path.relpath(reader.source, self.source).split(os.sep)
+                or reader.sub == self.name and (_common._in_folder(reader.source, self.source)
+                                                or _common._in_folder(self.source, reader.source)))
+
+    def comes_below(self, reader: "_Reach") -> bool:
+        """Do this line's TIFFs land in a folder of their own where `reader`, a job
+        that makes masters, reads too? The encoder goes into such a folder; not
+        below the export marker, where it passes over the decoder's folders by
+        their names (one that it is told to read: `meets`)."""
+        if reader.mode in (6, 7):
+            return False
+        at = [self.out] if self.out else []
+        name = self.name or self.mode == 5 and os.path.basename(self.out)   # (beside each folder)
+        if name:
+            at += [os.path.join(top, name) for top in {self.source, *(
+                [reader.source] if _common._in_folder(reader.source, self.source) else [])}]
+        return any(reader.takes(x) for x in at)
+
+    def shares(self, other: "_Reach") -> bool:
+        """Do both write into one folder?"""
+        if other.name and _common._in_folder(self.out, other.source) and (
+                other.name in os.path.relpath(self.out, other.source).split(os.sep)):
+            return True
+        return bool(self.out and other.out) and (
+            self.out == other.out or other.spreads and _common._in_folder(self.out, other.out)
+            or self.spreads and _common._in_folder(other.out, self.out))
+
+
+# --- the question
+
+def _list_request(d: Dict) -> Dict:
+    """Every word known, every value one it can have."""
+    do = d.get("do")
+    if not isinstance(do, str) or do not in _LIST_ACTIONS:
+        raise _PresetRefused("value" if "do" in d else "missing", f"'do' cannot be {do!r}", word="do")
+    for k in d:
+        if k not in _LIST_WORDS or do not in _LIST_WORDS[k][0]:
+            raise _PresetRefused("word", f"{do} has no {k!r}", word=k)
+    base = "preset" if "preset" in d else "like" if "like" in d else None
+    needs = ["schema", *{"read": ("preset",), "forget": ("preset", "was", "lists"),
+                         "check": ("rows",), "save": ("rows", "lists")}[do]]
+    if do in _LIST_ASKS:
+        if base == "preset" and "like" in d:
+            raise _PresetRefused("word", "'like' makes another list: not with 'preset'", word="like")
+        # The numbers of the old lines mean the list as it was read, and no other.
+        needs += ["was", "lists"] if base else ["task"]
+        if do == "save" and base != "preset":
+            needs.append("name")
+    for k in needs:
+        if k not in d:
+            raise _PresetRefused("missing", f"{k!r} is missing", word=k)
+    for k, v in d.items():
+        if not _LIST_WORDS[k][1](v):
+            raise _PresetRefused("value", f"{k!r} cannot be {str(v)[:200]!r}", word=k)
+    if "without" in d and not base:
+        raise _PresetRefused("word", "A new list has no old lines", word="without")
+    if "lists" in d:
+        d["lists"] = os.path.normpath(d["lists"])
+    if "name" in d:
+        name = InteractiveMenu._clean_preset_name(d["name"])
+        if name != d["name"] or name.startswith("-") or base == "preset" and name != d["preset"]:
+            raise _PresetRefused("value", f"Not a name for this list: {d['name']!r}", word="name")
+    for i, r in enumerate(d.get("rows", ()), 1):
+        for k, v in r.items():
+            if k not in _LIST_ROW_WORDS or k == "source" and "n" in r or k == "n" and not base:
+                raise _PresetRefused("word", f"Line {i}: {k!r} is no word of such a line (an old line "
+                                     f"keeps its folder)", word=k, rows=[i])
+            if not _LIST_ROW_WORDS[k][0](v):
+                raise _PresetRefused("value", f"Line {i}: {k!r} cannot be {str(v)[:200]!r}",
+                                     word=k, rows=[i])
+        for k in () if "n" in r else ("source", "mode"):
+            if k not in r:
+                raise _PresetRefused("missing", f"Line {i}: {k!r} is missing", word=k, rows=[i])
+        for k in ("source", "output"):
+            if k in r:
+                r[k] = os.path.normpath(r[k])
+    return d
+
+
+def _no_line_lost(d: Dict, table: _FolderList) -> None:
+    """Each line of the old list is sent once, or named in `without`: none is
+    lost by a slip of the page."""
+    from collections import Counter
+    sent = [r["n"] for r in d["rows"] if "n" in r]
+    count = Counter([*sent, *d.get("without", ())])
+    for n, times in count.items():
+        if times > 1 or not 1 <= n <= len(table.lines):
+            raise _PresetRefused("value", f"Line {n} of the old list is named twice, or there is none",
+                                 word="n" if n in sent else "without",
+                                 rows=[i for i, r in enumerate(d["rows"], 1) if r.get("n") == n])
+    lost = [n for n in range(1, len(table.lines) + 1) if n not in count]
+    if lost:
+        raise _PresetRefused("lost", f"{len(lost)} line(s) of the old list are neither sent nor "
+                             f"named: {', '.join(map(str, lost[:20]))}", n=lost)
+
+
+def _list_of(d: Dict, old: Optional[_FolderList], run: _ListRun
+             ) -> Tuple[_FolderList, List[Dict], List[Dict], List[Dict]]:
+    """(the list that was asked for; the cells its lines' new modes have no use
+    for, emptied; what each line must do; what was asked for all and an old line
+    did not take). `old`: the list it is made from; changed here."""
+    rows = d["rows"]
+    if old is None:
+        old = _FolderList(_list_header(run.direction, [r["mode"] for r in rows],
+                                       any(r.get("keep_folders") for r in rows)))
+    same, _differ = _common_words(old, run)
+    emptied: List[Dict] = []
+    edits: List[Tuple[_Line, str, str]] = []            # (line, column, text)
+    lines, sent = [], set()
+    asked: List[Dict] = []
+    kept: Dict[str, Dict] = {}
+    recipe = {w: d[w] for w in _LIST_RECIPE if w in d}
+
+    def refuse(i, word, key="word"):
+        raise _PresetRefused(key, f"Line {i}: {word!r} " + (
+            "is missing" if key == "missing" else f"says nothing here ({run.direction})"),
+            word=word, rows=[i])
+
+    for i, r in enumerate(rows, 1):
+        if "n" in r:
+            line = old.lines[r["n"] - 1]
+            sent.add(id(line))
+            mode, was = r.get("mode", run.mode(line)), run.mode(line)
+        else:
+            line, mode, was = _Line([r["source"], "", "", run.direction]), r["mode"], None
+        if "mode" in r and mode != was:
+            if mode == 2 and "output" not in r:
+                refuse(i, "output", "missing")
+            line.put(2, mode)
+            line.put(1, r["output"] if mode == 2 else _row_destination(
+                run.origin, run.dest, line.cell(0), mode))
+            # Cells that the wizard refuses in a line of the new mode.
+            away = [c for c, modes in (("keepfolders", (2,)), ("exportsubfolder", (7,)),
+                                       ("exportmarker", (6, 7)), ("exportjxlfolder", (6, 7)))
+                    if mode not in modes and line.cell(old.column(c))]
+            for c in away:
+                line.put(old.column(c), "")
+            if away:
+                emptied.append({"rows": [i], "columns": [_MANIFEST_OPTION_DISPLAY[c] for c in away]})
+        now = run.words(old, line)
+        if line.holds is not None and mode == was:
+            now = {**now, **{w: line.holds[w] for w in _LIST_ROW_WORDS if w in line.holds}}
+        must = {**{w: v for w, v in r.items() if w != "n"}, **recipe}
+        if mode == 2 and "n" not in r:
+            must.setdefault("keep_folders", now.get("keep_folders", False))
+        for word, (_good, modes, column) in _LIST_ROW_WORDS.items():
+            if word in ("n", "source", "mode") or word not in r:
+                continue
+            v = r[word]
+            if mode not in modes or column and run.direction not in _MANIFEST_OPTION_DIRECTIONS[column]:
+                refuse(i, word)
+            if v == now.get(word, type(v)()):
+                continue
+            if word == "output":
+                if "n" in r and mode == was and v == os.path.normpath(line.to or line.cell(0)):
+                    continue                            # a relative one, read as a whole path
+                line.put(1, v)
+                continue
+            text = v
+            if word == "keep_folders":
+                text = "yes" if v else "no"
+            elif word == "exclude":
+                text = ";".join(v) or "-"
+            if not text and run.cells[column]:
+                refuse(i, word, "value")                # an empty cell means the job's own
+            edits.append((line, column, text))
+        # Size, colours and sharpening hold for all lines. In a list whose lines
+        # differ the old ones keep theirs.
+        for word, column in _LIST_CELLS.items():
+            if run.direction not in _MANIFEST_OPTION_DIRECTIONS[column]:
+                continue
+            has = _cell_word(old, line, run, word)
+            want = d.get(word, same.get(word, has))
+            if want != has and "n" in r and word not in same:
+                if _LIST_WORD_OF[word](run.value(old, line, column)) != has:
+                    continue                            # not the line's own: a flag of the job (_undone)
+                kept.setdefault(word, {"word": word, "rows": []})["rows"].append(i)
+                must.pop(word, None)
+            elif want != has:
+                edits.append((line, column, "" if want in (0, "none") else
+                              f"long:{want}" if word == "size" else want))
+        lines.append(line)
+        asked.append(must)
+
+    # A new column says something of EVERY line: in those of colours, size and
+    # sharpening an empty cell is "none", no longer "as the job says".
+    for column in _MANIFEST_OPTION_COLUMNS:
+        if old.column(column) is None and any(c == column for _l, c, _t in edits):
+            place = old.add_column(column)
+            if column in _LIST_CELLS.values() and run.cells[column]:
+                old.filled = _MANIFEST_OPTION_DISPLAY[column]
+                for line in lines:
+                    line.put(place, run.cells[column])
+    for line, column, text in edits:
+        line.put(old.column(column), text)
+    for line in lines:
+        if not line.text:
+            line.cells += [""] * (len(old.header or ()) - len(line.cells))
+    # A comment stays before its line; that of a line which is taken out goes to
+    # the next old line that stays.
+    carry: List = []
+    for line in old.lines:
+        if id(line) in sent:
+            line.before, carry = carry + line.before, []
+        else:
+            carry += line.before
+    old.lines, old.tail = lines, carry + old.tail
+    return old, emptied, asked, list(kept.values())
+
+
+# --- the files
+
+def _file_sum(raw: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _list_held(path: Path) -> _PresetRefused:
+    """Why a list cannot be replaced: read-only, or another program holds it."""
+    try:
+        own = not os.access(path, os.W_OK) or not _takes_a_file(path.parent)
+    except OSError:
+        own = True
+    return _PresetRefused("read_only" if own else "held", "The list cannot be written: " + (
+        "it or its folder is read-only" if own else "another program holds it") + f": {path}",
+        file=str(path))
+
+
+def _replace_held(tmp: str, path: Path, was: str) -> bool:
+    """`tmp` takes the name of `path`, which is held against every writer from the
+    look at its sum on: what somebody saves cannot come in between. False: it is
+    not the file with the sum `was` any more, and nothing was done. OSError: a
+    program has it open for writing, or shares it with nobody."""
+    if os.name != "nt":
+        if _file_sum(path.read_bytes()) != was:
+            return False
+        os.replace(tmp, path)
+        return True
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                               wintypes.DWORD]
+
+    def opened(name, access, share):
+        h = k32.CreateFileW(_common._long_path(os.path.abspath(str(name))), access, share, None, 3, 0, None)
+        if h is None or h == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return h
+    held = opened(path, 0x80000000, 0x1 | 0x4)          # read; shared for reading and a new name
+    try:
+        if _file_sum(path.read_bytes()) != was:
+            return False
+        name = _common._long_path(os.path.abspath(str(path))).encode("utf-16-le", "surrogatepass")
+
+        class _Rename(ctypes.Structure):
+            _fields_ = [("flags", wintypes.DWORD), ("root", wintypes.HANDLE),
+                        ("length", wintypes.DWORD), ("name", ctypes.c_byte * (len(name) + 2))]
+        info = _Rename(flags=0x1 | 0x2, length=len(name))       # replace, with POSIX semantics
+        ctypes.memmove(info.name, name, len(name))
+        new = opened(tmp, 0x00010000 | 0x00100000, 0x7)         # DELETE, SYNCHRONIZE
+        try:
+            if k32.SetFileInformationByHandle(new, 22, ctypes.byref(info), ctypes.sizeof(info)):
+                return True
+            why = ctypes.get_last_error()
+        finally:
+            k32.CloseHandle(new)
+        if why not in (1, 50, 87, 124):         # a volume without it (exFAT, some shares): below
+            raise ctypes.WinError(why)
+    finally:
+        k32.CloseHandle(held)
+    if _file_sum(path.read_bytes()) != was:
+        return False
+    os.replace(tmp, path)
+    return True
+
+
+def _write_whole(path: Path, data: bytes, was: Optional[str] = None) -> None:
+    """The file is the old one or the new one, never a part of one. `was`: the sum
+    it must still have; asked again before each try, and with the file held."""
+    fd, tmp = _new_file_in(path.parent, ".list_", ".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        for last in [False] * 19 + [True]:
+            try:
+                if was is None:
+                    os.replace(tmp, path)
+                elif not _replace_held(tmp, path, was):
+                    raise _PresetRefused("changed", f"The list is not as it was read: {path}",
+                                         what="list", file=str(path))
+                break
+            except PermissionError:         # a run reads it this moment, or somebody holds it
+                if last:
+                    raise _list_held(path) from None
+                time.sleep(0.1)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _note_of(list_path) -> Path:
+    """The file beside a list that holds the version before it."""
+    return Path(f"{list_path}.before")
+
+
+def _write_note(list_path: Path, made: bytes, name: str, presets_file: Path,
+                preset: Optional[Dict] = None, before: Optional[Path] = None, raw: bytes = b"") -> None:
+    """The version before this save, once: the preset, and the list's bytes.
+    `made`: what this command writes as the list, by which it knows it again, and
+    `for`: the presets file that names it."""
+    import base64
+    note = {"schema": 1, "name": name, "made": _file_sum(made), "for": str(presets_file), "preset": preset,
+            "list": str(before) if before else None}
+    try:
+        note["text"] = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        note["base64"] = base64.b64encode(raw).decode("ascii")
+    _write_whole(_note_of(list_path), json.dumps(note, ensure_ascii=False, indent=1).encode("utf-8"))
+
+
+def _sweep_lists(folder: Path, presets_file: Path) -> None:
+    """A list that no preset names goes after a day: one that this command made for
+    THIS presets file (its note says so, and has its sum), unchanged since. The
+    folder serves every jxl-photo of this user, each with presets of its own: what
+    was made for another one, or does not say for which, stays."""
+    user = Path(os.environ.get("USERPROFILE", Path.home())) if os.name == "nt" else Path.home()
+    named: Set[str] = set()
+
+    def look(v):
+        for x in v.values() if isinstance(v, dict) else v if isinstance(v, list) else ():
+            look(x)
+        if isinstance(v, str) and v.lower().endswith(".csv"):
+            named.add(os.path.normcase(os.path.basename(v)))
+    for f in {presets_file, SCRIPT_DIR / presets_file.name, user / presets_file.name}:
+        if f.exists():
+            look(_one_json_object(f.read_bytes()))      # one that cannot be read: nothing goes
+    old = time.time() - 86400
+
+    def goes(f) -> bool:
+        if f.name.startswith(".list_") and f.suffix == ".tmp":
+            return f.stat().st_mtime < old
+        made = f.with_name(f.name[:-len(".before")])
+        if (not f.name.endswith(".csv.before") or f.stat().st_mtime >= old
+                or os.path.normcase(made.name) in named):
+            return False
+        note = _one_json_object(f.read_bytes())
+        if not isinstance(note.get("for"), str) or os.path.normcase(note["for"]) != os.path.normcase(
+                str(presets_file)):
+            return False
+        if made.exists():
+            if made.stat().st_mtime >= old or note.get("made") != _file_sum(made.read_bytes()):
+                return False
+            made.unlink()
+        return note.get("made") is not None
+    for f in list(folder.iterdir()):
+        try:
+            if goes(f):
+                f.unlink()
+        except (OSError, ValueError, RecursionError):
+            continue
+
+
+class _Base:
+    """A saved preset with a list, as it stands now."""
+
+    def __init__(self, name, saved, run, path, folder, raw, table, whole):
+        self.name, self.saved, self.run, self.path = name, saved, run, path
+        self.folder = folder                # where its relative paths begin
+        self.raw, self.table, self.whole = raw, table, whole
+
+    def recipe(self) -> Dict:
+        """Distance, effort, quality and workers: of the runs, else of the job."""
+        held = next((x.holds for x in self.whole.lines if x.holds), None)
+        words = [w for w in _LIST_RECIPE if w not in _LIST_CELLS]
+        found = held if held else {w: self.run.session.get(f"last_{w}") for w in words}
+        return {w: found[w] for w in words if found.get(w) is not None}
+
+    @property
+    def file(self) -> Path:
+        """What is replaced: the list itself, not a link to it."""
+        return Path(os.path.realpath(self.path)) if self.path.is_symlink() else self.path
+
+
+class _ListSession:
+    """The questions of one window, one after the other."""
+
+    def __init__(self, lines, out):
+        import queue
+        self.lines, self.out = lines, out
+        self.asked: Any = queue.Queue()
+        self.silent: Dict[str, float] = {}      # drive -> when it gave no answer
+        self.hung = False                       # a thread still waits for a share
+        self.settings: Any = ()
+
+    # -- the pipe
+
+    def _listen(self) -> None:
+        """Reads on while an answer is made: the latest question counts."""
+        while True:
+            try:
+                line = self.lines.readline(_LIST_LIMIT + 1)
+                if len(line) > _LIST_LIMIT:
+                    while line and not line.endswith(b"\n"):
+                        line = self.lines.readline(_LIST_LIMIT)
+                    self.asked.put(b"")
+                    continue
+            except (OSError, ValueError):
+                line = b""
+            self.asked.put(line or None)
+            if not line:
+                return
+
+    def _say(self, answer: Dict) -> None:
+        self.out.write(json.dumps(answer) + "\n")       # ASCII: any code page reads it
+        self.out.flush()
+
+    def run(self) -> int:
+        threading.Thread(target=self._listen, daemon=True).start()
+        while True:
+            line = self.asked.get()
+            if line is None:
+                return 0
+            answer = self._answer(line)
+            try:
+                self._say({"schema": 1, **answer})
+            except (OSError, ValueError):
+                return 1                        # nobody reads any more
+
+    def _answer(self, line: bytes) -> Dict:
+        import errno
+        stdin, sys.stdin = sys.stdin, io.StringIO("")   # the wizard's questions get no answer
+        try:
+            with redirect_stdout(io.StringIO()):        # what the wizard says goes nowhere
+                try:
+                    d = _one_json_object(line)
+                except (ValueError, RecursionError) as e:
+                    raise _PresetRefused("request", "The question cannot be read: " + (
+                        str(e) if line else "it is longer than 8 MB")) from None
+                if set(d) == {"schema"}:
+                    return {"done": True, "version": TOOLKIT_VERSION, "do": list(_LIST_ACTIONS),
+                            "tasks": _LIST_TASKS}
+                d = _list_request(d)
+                _place.cache_clear()            # the folders as they are now
+                self._fresh_settings()
+                return {"done": True, **{"read": self._read, "forget": self._forget}.get(
+                    d["do"], self._check_or_save)(d)}
+        except _Dropped:
+            return {"done": False, "why": "dropped", "error": "A newer question came"}
+        except _PresetRefused as e:
+            return {"done": False, "why": e.key, "error": str(e), **e.more}
+        except OSError as e:
+            full = e.errno == errno.ENOSPC or getattr(e, "winerror", None) == 112
+            return {"done": False, "why": "full" if full else "failed",
+                    "error": f"{type(e).__name__}: {e}"}
+        except Exception as e:
+            return {"done": False, "why": "failed", "error": f"{type(e).__name__}: {e}"}
+        finally:
+            sys.stdin = stdin
+
+    # -- what is there
+
+    def _stamp(self):
+        path = _settings_file()
+        try:
+            s = path.stat() if path else None
+        except OSError:
+            s = None
+        return (str(path), s.st_mtime_ns, s.st_size) if s else (str(path),)
+
+    def _fresh_settings(self) -> None:
+        """The scripts read their settings once, and this process lives long."""
+        now = self._stamp()
+        if now != self.settings:
+            _refresh_child_overlays()
+            self.settings = now
+
+    def _in_time(self, work: Callable, what: str, **more):
+        """What `work` gives; refused when a share says nothing."""
+        box: List[Tuple[bool, Any]] = []
+
+        def do():
+            try:
+                box.append((True, work()))
+            except Exception as e:
+                box.append((False, e))
+        t = threading.Thread(target=do, daemon=True)
+        t.start()
+        t.join(_FOLDER_ANSWER_S)
+        if not box:
+            self.hung = True
+            raise _PresetRefused("no_answer", f"{what}: no answer", **more)
+        if not box[0][0]:
+            raise box[0][1]
+        return box[0][1]
+
+    def _dumb(self, drives) -> List[str]:
+        """Those of these drives and shares that give no answer. Each is asked once,
+        all at the same time; one that said nothing, not again for a minute. One
+        that is not there is an answer."""
+        now = time.monotonic()
+        self.silent = {k: t for k, t in self.silent.items() if now - t < 60}
+        said: Set[str] = set()
+
+        def ask(drive):
+            os.path.exists(drive + os.sep)
+            said.add(drive)
+        asked = [threading.Thread(target=ask, args=(k,), daemon=True)
+                 for k in drives if k not in self.silent]
+        for t in asked:
+            t.start()
+        for t in asked:
+            t.join(max(0.0, now + _FOLDER_ANSWER_S - time.monotonic()))
+        for k in drives:
+            if k not in said:
+                self.hung = True
+                self.silent.setdefault(k, time.monotonic())
+        return sorted(k for k in drives if k in self.silent)
+
+    @staticmethod
+    def _drive_of(path) -> str:
+        return os.path.splitdrive(os.path.abspath(str(path)))[0].upper()
+
+    def _drives_answer(self, entries: List[Tuple]) -> None:
+        """Refused when a drive or share of the list gives no answer. One that is
+        not there does: its lines are "gone"."""
+        drives: Dict[str, List[int]] = {}
+        for n, (source, dest, mode) in enumerate(entries, 1):
+            for p in (source, dest) if mode in (0, 2) else (source,):
+                rows = drives.setdefault(self._drive_of(p), [])
+                if n not in rows[-1:]:
+                    rows.append(n)
+        dumb = self._dumb(drives)
+        if dumb:
+            raise _PresetRefused("no_answer", f"No answer from {', '.join(dumb)}", drives=dumb,
+                                 rows=sorted({n for k in dumb for n in drives[k]}))
+
+    def _presets(self) -> Tuple[Any, Dict]:
+        """(the menu's config, refused where it would be set aside; the presets)."""
+        saved = _presets_file(ConfigManager._get_config_path(None)) or {}
+        return _KeptConfig(), saved.get("presets") or {}
+
+    def _base(self, config, presets: Dict, name: str, was: Optional[Dict] = None) -> _Base:
+        """The preset and its list. `was`: the two sums they must still have."""
+        saved = presets.get(name)
+        if saved is None:
+            raise _PresetRefused("no_preset", f"There is no preset {name!r}")
+        its_sum = _preset_sum(name, saved)
+        if was is not None and was["preset"] != its_sum:
+            raise _PresetRefused("changed", f"The preset {name!r} is not as it was read",
+                                 what="preset")
+        session = _preset_session(saved)
+        why = _session_number_error(session)
+        if why:
+            raise _PresetRefused("preset", f"The preset {name!r} is corrupt: {why}")
+        if _session_int(session, "last_output_mode", 0) != 99:
+            raise _PresetRefused("no_list", f"The preset {name!r} has one folder, no list")
+        path = Path(session.get("last_manifest_path") or "")
+        try:
+            if not path.name:
+                raise FileNotFoundError
+            raw, folder = self._in_time(lambda: (path.read_bytes(), path.resolve().parent),
+                                        str(path), file=str(path))
+        except (FileNotFoundError, NotADirectoryError):
+            raise _PresetRefused("gone", f"The list of {name!r} is not there: {path}",
+                                 file=str(path), sum=its_sum) from None
+        except OSError as e:
+            raise _PresetRefused("unreadable", f"The list of {name!r} cannot be read: {path} ({e})",
+                                 file=str(path), sum=its_sum) from None
+        if was is not None and was["list"] != _file_sum(raw):
+            raise _PresetRefused("changed", f"The list of {name!r} is not as it was read: {path}",
+                                 what="list", file=str(path))
+        run = _ListRun(session, config)
+        table = _parse_list(raw)
+        return _Base(name, saved, run, path, folder, raw, table, _whole_paths(table, folder, run))
+
+    @staticmethod
+    def _others(base_path: Path, name: str, presets: Dict) -> List[str]:
+        """The other presets that run the same list file."""
+        key, out = _place(str(base_path)), []
+        for other, p in presets.items():
+            path = str(_preset_session(p).get("last_manifest_path") or "")
+            if other != name and os.path.normcase(os.path.basename(path)) == os.path.normcase(
+                    base_path.name) and _place(path) == key:
+                out.append(other)
+        return out
+
+    def _whose(self, path: Path, name: str, d: Dict, presets: Dict) -> Tuple[bool, List[str]]:
+        """(is this the window's own list, the other presets that run it). A list is
+        the window's by its place, and only while no other preset runs it."""
+        others = self._others(path, name, presets)
+        return not others and _place(str(path.parent)) == _place(d["lists"]), others
+
+    def _only_ours(self, path: Path, d: Dict, presets: Dict) -> Tuple[bool, List[str]]:
+        """A list that a person or another program made, or that another preset
+        runs too, is changed only with the person's yes to this list."""
+        ours, others = self._whose(path, d["preset"], d, presets)
+        if not ours and not d.get("yes"):
+            raise _PresetRefused("not_ours", f"This list is not one of the window's own: {path}",
+                                 file=str(path), also=others)
+        return ours, others
+
+    def _readable(self, config, b: _Base) -> Tuple[str, str]:
+        """(form, the wizard's words): what the wizard makes of the file itself."""
+        if b.table.form != "ok":
+            return b.table.form, ""
+        probe = _PresetProbe(config)
+        if probe._load_manifest_entries(str(b.path), b.run.origin, b.run.dest, row_options=[]) is None:
+            return ("refused" if b.table.lines else "empty"), " ".join(" ".join(probe.said).split())
+        old = any(not x.cell(2) or not x.cell(3) for x in b.table.lines)
+        return ("old" if old else "ok"), ""
+
+    # -- read
+
+    def _read(self, d: Dict) -> Dict:
+        config, presets = self._presets()
+        b = self._base(config, presets, d["preset"])
+        run, table, (form, said) = b.run, b.table, self._readable(config, b)
+        refused = self._what_it_does(config, b)
+        same, differ = _common_words(b.whole, run)
+        words = _LIST_TASKS.get(run.task, ("distance", "effort", "workers"))
+        recipe = {w: v for w, v in b.recipe().items() if w in words}
+        rows = []
+        for n, (line, old) in enumerate(zip(b.whole.lines, table.lines), 1):
+            row = {"n": n, **run.words(b.whole, line)}
+            if line.holds is not None:
+                for word, (_good, modes, column) in _LIST_ROW_WORDS.items():
+                    if column and row["mode"] in modes:
+                        row.pop(word, None)
+                        if line.holds[word]:
+                            row[word] = line.holds[word]
+            if not old.cell(2):
+                row["found"] = True             # no Mode cell: what the wizard finds
+            other = self._other_cells(b.whole, line, run, row, same)
+            rows.append({**row, "other": other} if other else row)
+        times = b.path.stat()
+        its = {"path": str(b.path), "sum": _file_sum(b.raw), "form": form, "changed": times.st_mtime,
+               "made": getattr(times, "st_birthtime", times.st_ctime), **({"said": said} if said else {})}
+        whose = {"also": self._others(b.path, b.name, presets)}
+        if "lists" in d:
+            whose["ours"] = self._whose(b.path, b.name, d, presets)[0]
+        return {"name": b.name, "task": run.task, "recipe": {**recipe, **same}, "differ": differ,
+                "kept": _list_kept(run), "flags": run.session.get("last_expert_flags") or "",
+                "locked": _list_locked(run), **({"refused": refused} if refused else {}),
+                "sum": _preset_sum(b.name, b.saved), "list": its, "rows": rows, **whose}
+
+    @staticmethod
+    def _other_cells(table: _FolderList, line: _Line, run: _ListRun, row: Dict, same: Dict) -> Dict:
+        """The cells of a line that no word says, by the names of their columns."""
+        said = {column for word, (_g, _m, column) in _LIST_ROW_WORDS.items() if word in row}
+        said |= {column for word, column in _LIST_CELLS.items() if word in same}
+        other = {}
+        if row["mode"] == 0 and line.cell(1) and not _same_folder(line.cell(1), line.cell(0)):
+            other["Destination"] = line.cell(1)
+        if row["mode"] is None:
+            other["Mode"] = line.cell(2)
+        for i in range(4, len(line.cells)):
+            head = table.header[i].strip() if i < len(table.header) else ""
+            if line.cell(i) and head.lower() not in said:
+                other[head or f"column {i + 1}"] = line.cell(i)
+        return other
+
+    @staticmethod
+    def _what_it_does(config, b: _Base) -> str:
+        """Each line learns what its run does (`holds`): not what the job's fields
+        or the line's cells say, for the job's expert flags stand behind them. ""
+        or the wizard's words when it refuses the job: then the fields must do."""
+        cmds, said = _list_commands(config, b.name, b.saved, b.whole)
+        seen: Dict = {}
+        for cmd, line, old in zip(cmds, b.whole.lines, b.table.lines):
+            line.holds = old.holds = _run_words(cmd, b.run, seen)
+        return "" if cmds or not b.table.lines else said or "The wizard does not run this job."
+
+    # -- the other saved jobs
+
+    def _reach(self, run: _ListRun, table: _FolderList, line: _Line, entry: Tuple) -> _Reach:
+        def key(p):
+            return (os.path.normcase(os.path.abspath(p)) if self._drive_of(p) in self.silent
+                    else _place(str(p)))
+        marker, sub, folder, keep = (run.value(table, line, c) for c in (
+            "exportmarker", "exportsubfolder", "exportjxlfolder", "keepfolders"))
+        # The job's expert flags stand behind all of that, in this job and in others.
+        if run.typed is None:
+            ns = _child_flags(run.origin, run.dest, run.session.get("last_expert_flags"))
+            run.typed = (*_child_plan_globals(ns, run.direction)[:3],
+                         getattr(ns, "keep_folders", False)) if ns else ()
+        if run.typed:
+            marker, sub, folder = (t or v for t, v in zip(run.typed, (marker, sub, folder)))
+            keep = "yes" if run.typed[3] else keep
+        return _Reach(*entry, run, marker, sub, folder, keep.lower() == "yes", key)
+
+    def _saved_jobs(self, config, presets: Dict, but: Optional[str], wanted: Callable
+                    ) -> Tuple[List[Tuple[str, _ListRun, _Reach]], List[str]]:
+        """(name, job, reach of a line) for every line of the other presets whose
+        kind of work is `wanted`; the names of those that could not be read."""
+        found: List[Tuple[str, _ListRun, _Reach]] = []
+        unread = []
+        for name, saved in presets.items():
+            session = _preset_session(saved)
+            try:
+                run = _ListRun(session, config)
+                if name == but or not wanted(run):
+                    continue
+                if _session_int(session, "last_output_mode", 0) == 99:
+                    path = Path(session.get("last_manifest_path") or "")
+                    if self._dumb([self._drive_of(path)]):
+                        raise OSError("no answer")
+                    raw, folder = self._in_time(lambda p=path: (p.read_bytes(), p.resolve().parent), str(path))
+                    table = _whole_paths(_parse_list(raw), folder, run)
+                else:
+                    mc = session.get("last_mode_config") or {}
+                    table = _FolderList(_list_header("", ()), [_Line([
+                        session.get("last_input_dir") or "", mc.get("output_dir") or "",
+                        str(_session_int(session, "last_output_mode", 0)), run.direction])])
+                lines = [(x, (x.cell(0), x.cell(1) or x.cell(0), run.mode(x))) for x in table.lines
+                         if x.cell(0) and run.mode(x) is not None]
+                self._dumb({self._drive_of(p) for _x, e in lines for p in e[:2]})
+                found += [(name, run, self._reach(run, table, x, e)) for x, e in lines]
+            except (_PresetRefused, OSError, ValueError, TypeError):
+                unread.append(name)
+        return found, unread
+
+    def _other_lists(self, config, presets: Dict, but: Optional[str], run: _ListRun,
+                     table: _FolderList, entries: List[Tuple]) -> Tuple[List[Dict], List[Dict], List[str]]:
+        """(lines whose results another saved job takes for originals, or that write
+        where another one keeps its masters; what is said and stops no save: those
+        that close such a circle from the other side, and `second`; the jobs that
+        could not be read). A TIFF that comes back into the folder that a masters'
+        job reads becomes the next master, in the place of the one it was made
+        from; in a folder of its own below, it becomes a second JXL."""
+        back = {"restore_tiff": "tiff", "export_jpeg": "jpeg"}.get(run.task)
+        makes = run.dest == "jxl" and run.origin != "jxl"
+
+        def wanted(job):
+            if back:
+                return (job.origin, job.dest) == (back, "jxl")
+            return job.dest == "jxl" if run.direction == "jxl2jxl" else makes and (
+                job.origin == "jxl" and job.dest == run.origin)
+        others, unread = self._saved_jobs(config, presets, but, wanted) if (
+            back or makes or run.direction == "jxl2jxl") else ([], [])
+        bad: Dict[Tuple[str, str], Dict] = {}
+        for n, (line, entry) in enumerate(zip(table.lines, entries), 1):
+            mine = self._reach(run, table, line, entry)
+            for name, job, his in others:
+                if back:
+                    why = "other_list" if mine.meets(his) else (
+                        "second" if back == "tiff" and mine.comes_below(his) else "")
+                elif makes:
+                    why = "circle" if his.meets(mine) and mine.meets(his) else (
+                        "second" if job.dest == "tiff" and his.comes_below(mine) else "")
+                elif job.origin == "jxl":
+                    why = "other_list" if his.meets(mine) and mine.meets(his) else ""
+                else:
+                    why = "other_list" if mine.mode == 2 and mine.shares(his) else ""
+                if why:
+                    p = bad.setdefault((why, name), {"why": why, "rows": [], "preset": name})
+                    if n not in p["rows"]:
+                        p["rows"].append(n)
+        return ([p for p in bad.values() if p["why"] == "other_list"],
+                [p for p in bad.values() if p["why"] != "other_list"], unread)
+
+    # -- check and save
+
+    def _teller(self, do: str, of: int) -> Callable:
+        """`tell` of a probe: the number of the line in work, now and then; and
+        the end of a check that a newer question has made useless."""
+        last = [0, time.monotonic()]
+
+        def tell(n):
+            if do == "check" and self.asked.qsize() and self.asked.queue[0] is not None:
+                raise _Dropped
+            if n and n > last[0] and time.monotonic() - last[1] >= 0.2:
+                last[:] = [n, time.monotonic()]
+                try:
+                    self._say({"at": "row", "n": n, "of": of})
+                except (OSError, ValueError):
+                    raise _Dropped from None    # nobody waits for this save any more
+        return tell
+
+    def _check_or_save(self, d: Dict) -> Dict:
+        saves = d["do"] == "save"
+        stamp = self.settings
+        config, presets = self._presets()
+        _settings_that_delete()
+        if not d["rows"]:
+            raise _PresetRefused("empty", "A list without a line cannot be saved")
+        name = d.get("preset") or d.get("like")
+        change = "preset" in d
+        base = self._base(config, presets, name, d["was"]) if "was" in d else None
+        ours, also = True, []
+        if "yes" in d and not change:
+            raise _PresetRefused("word", "'yes' is said to a change of a list", word="yes")
+        if base:
+            run, preset = base.run, base.saved
+            why = _list_locked(run)
+            if why:
+                raise _PresetRefused(why[0], f"The preset {name!r} " + (
+                    "only simulates: its flags say --dry-run" if why[0] == "dry_run" else
+                    f"{why[0]} photos: it runs only from the menu"))
+            if change:
+                ours, also = self._only_ours(base.path, d, presets)
+                form = "ok" if ours else self._readable(config, base)[0]
+                if form not in ("ok", "old"):
+                    raise _PresetRefused("form", f"The wizard does not read this list as it is "
+                                         f"({form}): {base.path}", form=form, file=str(base.path))
+            if d.get("task", run.task) != run.task:
+                raise _PresetRefused("value", f"{name!r} is a list of {run.task}", word="task")
+            _no_line_lost(d, base.table)
+            self._what_it_does(config, base)
+        else:
+            preset = _preset_v2(_preset_session_of({**d, "source": d["rows"][0].get("source")},
+                                                   Path("list.csv")))
+            run = _ListRun(_preset_session(preset), config)
+        for w in _LIST_RECIPE:
+            if w in d and w not in _LIST_TASKS.get(run.task, ("distance", "effort", "workers")):
+                raise _PresetRefused("word", f"{run.task} has no {w!r}", word=w)
+        values = {}
+        if base:
+            now = base.recipe()
+            values = {w: d[w] for w in _LIST_RECIPE if w in d and w not in _LIST_CELLS
+                      and now.get(w) != d[w]}
+            if run.task == "archive_tiff" and "distance" in values:
+                convs = _TASK_BY_ID[run.task][4]
+                values["conversion_type"] = convs[1] if d["distance"] == 0 else convs[0]
+            if (run.task == "derive_jxl" and "size" in d
+                    and self._whose(base.path, base.name, d, presets)[0]):
+                values.update(_policies_of_size(run, d["size"]))
+            if values:
+                preset = _preset_with(preset, values)
+
+        # The list. One of ours keeps every line that is not changed, letter for
+        # letter; every other file is written anew.
+        letters = change and base.table.form == "ok"
+        folder = base.folder if base else SCRIPT_DIR
+        table, emptied, asked, kept = _list_of(d, None if base is None else
+                                  base.table if letters else base.whole, run)
+        whole = _whole_paths(table, folder, run)
+        data = ((b"\xef\xbb\xbf" if table.bom else b"") + _list_as_it_was(table).encode("utf-8")
+                if letters else _list_anew(whole).encode("utf-8-sig"))
+        moved = not change or data != base.raw          # are its lines others?
+        if table.filled and not ours and any(
+                x.cell(table.column(table.filled.lower())) == run.cells[table.filled.lower()]
+                for r, x in zip(d["rows"], table.lines) if "n" in r):
+            raise _PresetRefused("column", f"This list has no column {table.filled}, and with one "
+                                 f"every other line would have to be written too", file=str(base.path))
+        if moved and values and not ours:
+            # A new file would leave the person's own behind, unread.
+            raise _PresetRefused("both", "Lines and recipe of a list that is not the window's own are "
+                                 "saved one after the other", file=str(base.path))
+        if moved and values:
+            data = _list_anew(whole).encode("utf-8-sig")
+        self._same_list(data, whole, run, folder)
+        entries = [(x.cell(0), x.cell(1) or x.cell(0), run.mode(x)) for x in whole.lines]
+
+        if saves and ours:
+            why = _look_at_folder(d["lists"], True, False)
+            if why:
+                self.hung = self.hung or why == "no_answer"
+                raise _PresetRefused(why, f"lists: {d['lists']}: {why.replace('_', ' ')}", word="lists")
+        self._drives_answer(entries)
+        name = name if change else d.get("name", "list")
+        walk = saves or d.get("walk", False)
+        problems, gone, said = _list_never(entries, run), [], ""
+        met, circles, unread = self._other_lists(config, presets, name if change else None, run,
+                                                 whole, entries)
+        problems += met
+        if problems:
+            problems += [p for p in _list_problems(whole, entries, run) if p not in problems]
+        else:
+            problems, gone, said = _list_verdict(config, name, preset, whole, entries, run, asked, walk,
+                                                 self._teller(d["do"], len(entries)))
+        if problems:
+            if base:                            # the old numbers of these lines too
+                for p in problems:
+                    p["n"] = [d["rows"][i - 1].get("n") for i in p["rows"]]
+            raise _PresetRefused("list", said or "This list cannot be saved",
+                                 problems=problems[:_LIST_NAMED], more=len(problems[_LIST_NAMED:]))
+        answer = {"name": name if change else _free_preset_name(name, presets), "walk": walk,
+                  "problems": ([{"why": "gone", "rows": gone}] if gone else []) + circles,
+                  "unread": unread, "emptied": emptied,
+                  "kept_own": kept, "also": also,
+                  "writes": [w for w, yes in (("list", moved), ("preset", values or not change)) if yes]}
+        if not saves:
+            return answer
+        with _preset_lock(ConfigManager._get_config_path(None)):
+            return {**answer, **self._write(d, base, ours, run, preset, values, data, moved,
+                                           stamp)}
+
+    def _same_list(self, data: bytes, whole: _FolderList, run: _ListRun, folder: Path) -> None:
+        """What will lie on the disk, read again: every cell and every comment is
+        what the wizard is asked about."""
+        def cells(table):
+            def bare(c):
+                c = [x.strip() for x in c]
+                while c and not c[-1]:
+                    c.pop()
+                return c
+            return [bare(table.header or _list_header("", ()))] + [
+                [bare(c) for c in (*(b for b, _own in x.before), x.cells)] for x in table.lines] + [
+                bare(c) for c, _own in table.tail]
+        again = _parse_list(data)
+        if again.form != "ok" or cells(_whole_paths(again, folder, run)) != cells(whole):
+            raise RuntimeError("the list would not read as it was asked for")
+
+    def _write(self, d, base, ours, run, preset, values, data, moved, stamp) -> Dict:
+        """Under the lock. Only lines changed: the list's file. Only the recipe: the
+        presets file. Both, or a new list: a new file, which nobody names yet, and
+        then the presets file, which is the moment it counts. Killed anywhere it
+        is the old list and the old preset, or both new ones."""
+        path = ConfigManager._get_config_path(None)
+        config, presets = self._presets()
+        from datetime import datetime
+        change, name, copy = "preset" in d, d.get("preset") or d["name"], None
+        stamp_now, still = datetime.now().strftime("%Y%m%d-%H%M%S"), True
+        if base:
+            base = self._base(config, presets, base.name, d["was"])
+        if change:
+            still = self._only_ours(base.path, d, presets)[0] == ours
+        if not still or self._stamp() != stamp or config.config.export_marker != run.marker:
+            raise _PresetRefused("again", "The settings, or whose list this is, changed in the same "
+                                 "moment. Try again.")
+        lists = Path(d["lists"])
+        if not values and not moved:
+            return {"changed": False, "name": name, "sum": _preset_sum(name, base.saved),
+                    "list": {"path": str(base.path), "sum": _file_sum(base.raw)}}
+        if change and not values:
+            file = base.file
+            if not _can_be_replaced(file):
+                raise _list_held(file)
+            if ours:
+                _write_note(base.path, data, name, path, base.saved, base.path, base.raw)
+            else:
+                copy = _dated_copy(file, stamp_now)
+            if _file_sum(file.read_bytes()) != d["was"]["list"]:
+                self._no_copy(copy)
+                raise _PresetRefused("changed", f"The list is not as it was read: {base.path}",
+                                     what="list", file=str(base.path))
+            try:
+                _write_whole(file, data, d["was"]["list"])
+            except BaseException:
+                self._no_copy(copy)
+                raise
+            if file.read_bytes() != data:
+                raise _PresetRefused("again", "Another program wrote the list in the same moment.",
+                                     file=str(base.path))
+            mine, list_path = base.saved, base.path
+        else:
+            _refuse_read_only(path)
+            list_path = base.path if change else None
+            if not change:
+                name = _free_preset_name(name, presets)
+            old = presets.get(name)
+            if moved:
+                list_path = _new_list_file(lists, name, data.decode("utf-8-sig"))
+                values = {**values, "manifest_path": str(list_path)}
+            try:
+                if ours:
+                    _write_note(list_path, data if moved else base.raw, name, path, *(
+                        (base.saved, base.path, base.raw) if change else ()))
+                else:
+                    copy = _dated_copy(path, stamp_now)     # of the presets: his list stays as it is
+                mine = _preset_with(preset, values)
+                config.config.presets = {**(config.config.presets or {}), name: mine}
+                config.save_config()
+            finally:
+                there = ((_presets_file(path) or {}).get("presets") or {}).get(name)
+                if moved and (there or {}).get("last_manifest_path") != str(list_path):
+                    for f in (list_path, _note_of(list_path)):      # this run's own, unnamed
+                        try:
+                            f.unlink()
+                        except OSError:
+                            pass
+            if there != json.loads(json.dumps(mine)):
+                if there == old:
+                    self._no_copy(copy)
+                raise _PresetRefused("not_written" if there == old else "again", "The preset is not "
+                                     "in the presets file: " + (
+                                         "it could not be written." if there == old else
+                                         "another program wrote it in the same moment. Try again."),
+                                     file=str(path))
+            if moved and change:                # the old file: a task that starts now still reads it
+                try:
+                    os.utime(_note_of(base.path))
+                except OSError:
+                    pass
+        try:
+            _sweep_lists(lists, path)
+        except (OSError, ValueError, RecursionError):
+            pass                                # the next save
+        return {"changed": True, "name": name, "sum": _preset_sum(name, mine),
+                "list": {"path": str(list_path), "sum": _file_sum(list_path.read_bytes())},
+                **({"copy": str(copy)} if copy else {})}
+
+    @staticmethod
+    def _no_copy(copy: Optional[Path]) -> None:
+        """The copy of a file that was not changed after all."""
+        try:
+            if copy:
+                copy.unlink()
+        except OSError:
+            pass
+
+    # -- forget
+
+    def _forget(self, d: Dict) -> Dict:
+        """The preset of one of the window's lists goes; its file stays a day more."""
+        path, name = ConfigManager._get_config_path(None), d["preset"]
+        with _preset_lock(path):
+            config, presets = self._presets()
+            try:
+                b = self._base(config, presets, name, d["was"])
+                list_path, raw = b.path, b.raw
+            except _PresetRefused as e:
+                if e.key == "letters":          # both sums were right
+                    list_path = Path(_preset_session(presets[name])["last_manifest_path"])
+                    raw = list_path.read_bytes()
+                elif e.key == "gone" and not d["was"]["list"]:
+                    list_path, raw = Path(e.more["file"]), None
+                else:
+                    raise
+            self._only_ours(list_path, d, presets)          # `forget` has no word "yes"
+            _refuse_read_only(path)
+            if raw is not None:
+                _write_note(list_path, raw, name, path, presets[name], list_path, raw)
+            config.delete_preset(name)
+            if name in ((_presets_file(path) or {}).get("presets") or {}):
+                raise _PresetRefused("again", "The preset is still in the presets file. Try again.")
+        return {"changed": True, "name": name, "list": {"path": str(list_path)}}
+
+
+def _list_main(argv) -> int:
+    """`python jxl_photo.py list --json`: a JSON question a line on stdin, one
+    answer a line on stdout, and before it perhaps {"at": "row", ...}. 0 stdin
+    ended, 2 a wrong command line, 1 nobody reads the answers any more."""
+    global RICH_AVAILABLE, console
+    out = sys.stdout
+    if list(argv) != ["--json"]:
+        out.write(json.dumps({"schema": 1, "done": False, "why": "command", "error":
+                              "list takes --json and nothing else"}) + "\n")
+        out.flush()
+        return 2
+    RICH_AVAILABLE, console = False, None
+    lines = getattr(sys.stdin, "buffer", io.BytesIO())
+    try:
+        if sys.stdin.fileno() == 0:
+            # A program started meanwhile must not get this pipe: on Windows it
+            # waits at its start for as long as the thread here reads from it.
+            lines = os.fdopen(os.dup(0), "rb")
+            null = os.open(os.devnull, os.O_RDWR)
+            os.dup2(null, 0)
+            os.close(null)
+    except (OSError, ValueError, AttributeError):
+        pass                                    # not a real one
+    with redirect_stdout(io.StringIO()):
+        _common._use_chosen_programs(SCRIPT_DIR, __file__)      # ExifTool, for two photos on a name
+    session = _ListSession(lines, out)
+    code = session.run()
+    if session.hung or code:
+        os._exit(code)          # a thread still waits for that share; or stdout is gone
+    return code
+
+
+# === END OF FOLDER LISTS FOR A PROGRAM =======================================
+
+
 def main():
     try:
         _main()
@@ -17337,6 +20370,10 @@ def _main():
                              "reconvert only what is newer)")
     parser.add_argument("--dry-run", action="store_true",
                         help="With --run-preset: simulate without converting")
+    # For a program (jxl-photo's window), not for a person: AGENTS.md says why
+    # the help does not name it.
+    parser.add_argument("--rows", metavar="FILE", help=argparse.SUPPRESS)
+    parser.add_argument("--set-aside-look", metavar="OUT", help=argparse.SUPPRESS)
     args = parser.parse_args()
     # A TMP of 261 characters or more: every program the wizard would start
     # (the dependency check, each backend) hangs (#689).
@@ -17350,6 +20387,17 @@ def _main():
     # who believed they asked for a simulation.
     if (args.overwrite or args.dry_run) and not args.run_preset:
         parser.error("--overwrite and --dry-run only apply together with --run-preset")
+    if args.rows is not None and not args.run_preset:
+        parser.error("--rows only applies together with --run-preset")
+    if args.set_aside_look is not None:
+        if not args.run_preset:
+            parser.error("--set-aside-look only applies together with --run-preset")
+        if args.overwrite:
+            parser.error("--set-aside-look only looks: --overwrite cannot stand beside it")
+        args.set_aside_look = os.path.abspath(args.set_aside_look)
+        _why = _common._aside_out_problem(args.set_aside_look)
+        if _why:
+            parser.error(f"--set-aside-look: {_why}")
 
     # The programs chosen in the setup, or none at all (round 131). A list of
     # presets needs none.
@@ -17414,7 +20462,9 @@ def _main():
             sys.exit(2)
         ok = menu._run_saved_session(
             _preset_session(presets[args.run_preset]), status,
-            answers={'overwrite': args.overwrite, 'dry_run': args.dry_run})
+            answers={'overwrite': args.overwrite, 'dry_run': args.dry_run,
+                     'rows': args.rows, 'preset': args.run_preset,
+                     'set_aside_look': args.set_aside_look})
         # m3 of the round 127R check: refused before anything was started =
         # 2, as a script refusing its command line (RODAR_JXL.bat says
         # "RECUSADO" for 2, "TERMINOU COM ERROS" for 1).
@@ -17608,4 +20658,8 @@ def _main():
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1].lower() == "setup":
         sys.exit(_setup_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1].lower() == "preset":
+        sys.exit(_preset_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1].lower() == "list":
+        sys.exit(_list_main(sys.argv[2:]))
     main()      # a backend command never gets here: see _run_backend's call

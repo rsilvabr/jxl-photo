@@ -138,7 +138,7 @@ def test_manifest_option_note_puts_excludefolders_with_the_kept_columns(tmp_path
     m = tmp_path / "m.csv"
     m.write_text("Source,Destination,Mode,Direction,ExcludeFolders,ExportMarker,"
                  "ExportSubfolder,ExportJxlFolder\n"
-                 f"{src},{src},6,tiff2jxl,,,,\n", encoding="utf-8-sig")
+                 f'"{src}","{src}",6,tiff2jxl,,,,\n', encoding="utf-8-sig")
     entries, ro = _load(_menu(), m)
     assert entries is not None and ro == [{}]
     out = " ".join(capsys.readouterr().out.split())
@@ -154,7 +154,7 @@ def test_manifest_option_note_keeps_not_applied_for_derivative_columns(tmp_path,
     m = tmp_path / "m.csv"
     m.write_text("Source,Destination,Mode,Direction,OutputICC,Resize,Sharpen,"
                  "RenameFrom,RenameTo,ExportMarker\n"
-                 f"{src},{tmp_path / 'o'},2,jxl2jxl,sRGB,,,,,\n", encoding="utf-8-sig")
+                 f'"{src}","{tmp_path / "o"}",2,jxl2jxl,sRGB,,,,,\n', encoding="utf-8-sig")
     entries, _ = _load(_menu(), m, direction="jxl2jxl")
     assert entries is not None
     out = " ".join(capsys.readouterr().out.split())

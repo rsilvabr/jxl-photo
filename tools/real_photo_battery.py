@@ -1435,7 +1435,16 @@ def _kill_when(tag, args, ready, timeout=600):
         time.sleep(0.2)
     killed = p.poll() is None
     if killed:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        # By handles, never by numbers (taskkill /T): Windows gives those again.
+        sys.path.insert(0, str(REPO))
+        try:
+            import jxl_photo_common
+            jxl_photo_common._end_process_tree(p)
+        except OSError:
+            pass
+        finally:
+            sys.path.remove(str(REPO))
+        p.kill()
     p.wait()
     print(f"   [{tag}] killed={killed} after {time.time() - t:.1f}s", flush=True)
     return killed
@@ -1455,7 +1464,6 @@ def interrupt_checks(A1, A2, A3):
     # Encoder, mode 8 + --delete-source: killed once the first master landed.
     e = B / "k_enc 中断 [k]"
     tifs = [cp(srcs[i % 3], e / f"p{i} ({i}).tif") for i in range(6)]
-    md5s = {t.name: md5(t) for t in tifs}
     ARGS = [ENC, e, "--mode", "8", "--distance", "0.05", "--effort", "7", "--workers", "2",
             "--no-preflight", "--delete-source", "--delete-confirm-off"]
     killed = _kill_when("k_enc", ARGS, lambda: len(list(e.glob("*.jxl"))) >= 1)

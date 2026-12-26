@@ -656,7 +656,7 @@ def test_m3_a_folder_no_run_writes_into_keeps_its_temp(tmp_path):
 @windows
 @pytest.mark.parametrize("where", ["K1", "K3"])
 def test_m3_a_real_kill_during_the_copy_then_the_move_then_the_sweep(tmp_path, where):
-    """m3 with a real kill (taskkill /F /T) during the copy (K1) or before
+    """m3 with a real kill (the whole tree) during the copy (K1) or before
     the copy takes its name (K3); a moving run right away (the temp is too
     young to go); the temp's dates two hours back; a plain run removes it,
     and nothing else changes. Never zero copies."""

@@ -210,6 +210,9 @@ def _exif_diffs(src, dst, route="jxl->jxl"):
 @pytest.fixture
 def hostile(tmp_path):
     root = tmp_path / HOSTILE / LONG.strip()
+    # Longer still where the temp folder is a short one.
+    more = 265 - len(str(root / "out" / "ACR_conflict.jxl"))
+    root = root.with_name(root.name + "x" * max(0, more))
     root.mkdir(parents=True)
     assert len(str(root / "out" / "ACR_conflict.jxl")) > 260
     return root

@@ -79,16 +79,14 @@ def test_w3_the_kill_takes_the_grandchildren_too(tmp_path):
         if pidfile.exists() and pidfile.read_text().strip():
             break
         time.sleep(0.1)
-    gpid = int(pidfile.read_text())
+    look = wp._common._Processes()
+    grandchild = look.hold(int(pidfile.read_text()))        # held: its number is nobody else's
     wp._kill_process_tree(child)
     child.wait(timeout=30)
-    time.sleep(1.0)
-    alive = str(gpid) in subprocess.run(
-        ["tasklist", "/FI", f"PID eq {gpid}", "/NH"],
-        capture_output=True, text=True).stdout
-    if alive:      # do not leave it behind whatever the verdict
-        subprocess.run(["taskkill", "/F", "/PID", str(gpid)], capture_output=True)
-    assert not alive, "the grandchild survived the kill"
+    ended = look.ended(grandchild, 5)
+    look.end(grandchild)      # do not leave it behind whatever the verdict
+    look.let_go(grandchild)
+    assert ended, "the grandchild survived the kill"
 
 
 def test_w4_none_decode_with_delete_is_refused_before_launch(tmp_path, monkeypatch):

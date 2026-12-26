@@ -162,8 +162,8 @@ def test_manifest_preset_of_mode_8_entries_is_refused_unattended(menu, launched,
     manifest = tmp_path / "m.csv"
     manifest.write_text(
         "Source,Destination,Mode,Direction\n"
-        f"{a},{a},8,tiff2jxl\n"
-        f"{b},{b},8,tiff2jxl\n", encoding="utf-8-sig")
+        f'"{a}","{a}",8,tiff2jxl\n'
+        f'"{b}","{b}",8,tiff2jxl\n', encoding="utf-8-sig")
 
     session = _session(last_output_mode="99", last_input_dir=str(tmp_path),
                        last_manifest_path=str(manifest),
@@ -248,8 +248,8 @@ def test_traversal_entry_refuses_the_whole_manifest(menu, tmp_path, capsys):
     manifest = tmp_path / "m.csv"
     manifest.write_text(
         "Source,Destination,Mode,Direction\n"
-        f"{good},{good},0,tiff2jxl\n"
-        f"{tmp_path}\\..\\evil,{good},0,tiff2jxl\n", encoding="utf-8-sig")
+        f'"{good}","{good}",0,tiff2jxl\n'
+        f'"{tmp_path}\\..\\evil","{good}",0,tiff2jxl\n', encoding="utf-8-sig")
 
     entries = menu._load_manifest_entries(str(manifest), "tiff", "jxl")
 
@@ -263,7 +263,7 @@ def test_clean_manifest_still_loads(menu, tmp_path):
     manifest = tmp_path / "m.csv"
     manifest.write_text(
         "Source,Destination,Mode,Direction\n"
-        f"{good},{good},0,tiff2jxl\n", encoding="utf-8-sig")
+        f'"{good}","{good}",0,tiff2jxl\n', encoding="utf-8-sig")
 
     entries = menu._load_manifest_entries(str(manifest), "tiff", "jxl")
 

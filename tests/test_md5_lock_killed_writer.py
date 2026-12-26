@@ -45,6 +45,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _script_host import end_tree
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(os.environ.get("JXLPHOTO_SCRIPTS_UNDER_TEST") or REPO)
@@ -215,7 +216,7 @@ def _run(helper, *args, timeout=120):
 
 
 def _kill(p):
-    subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+    end_tree(p)
     p.wait()
 
 

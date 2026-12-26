@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3"
+TOOLKIT_VERSION = "3.0.0-beta1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -878,7 +878,7 @@ _SETTINGS_OVERLAY_FILE = ".jxl_script_settings.json"
 _SETTINGS_OVERLAY_ENV = "JXLPHOTO_SETTINGS"
 _OVERLAY_SAFETY_SETTINGS = frozenset({
     "DELETE_SOURCE", "DELETE_CONFIRM", "DELETE_SKIPPED", "DELETE_SOURCE_REQUIRE_MD5",
-    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "VERIFY_ROUNDTRIP",
+    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "NEW_EXPORT", "VERIFY_ROUNDTRIP",
     "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
@@ -3198,6 +3198,28 @@ def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
 def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
+def _doubled_xmp(r, *paths) -> str:
+    """The property an XMP names twice, as ExifTool tells it, or '': it then
+    leaves every XMP edit of the command out, with exit 0, and the file ended
+    without its marks. Judged without `paths`."""
+    m = re.search(r"Duplicate XMP property: (\S+)",
+                  _common._without_paths(f"{r.stderr or ''}\n{r.stdout or ''}",
+                                         *(str(p) for p in paths)))
+    return m.group(1) if m else ""
+
+
+def _doubled_xmp_problem(jxl_path) -> str:
+    """Why the XMP of `jxl_path`, which names a property twice, cannot be written with
+    one value of each, or ''. Two different values: programs do not agree on
+    the one that counts (measured: Windows and ImageMagick show the first,
+    ExifTool the last of a Rating), so none is chosen."""
+    try:
+        return _common._xmp_doubled_values(_common._xmp_packets(_G, "jxl", str(jxl_path), {}))
+    except Exception as e:
+        return f"its XMP cannot be read ({e})"
+
+
+def _dry_run_replaced(*a, **k): return _common._dry_run_replaced(_G, *a, **k)
 
 
 _thumbnail_box_fingerprint = _common._thumbnail_box_fingerprint
@@ -4672,6 +4694,25 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
             # A failed metadata copy is an ERROR, not a warning: the output
             # would silently miss the ICC/EXIF this whole tool exists to keep.
             raise RuntimeError(f"exiftool metadata copy: {_minor_hint(r2, write_path)}")
+        _twice = _doubled_xmp(r2, jxl_path, write_path)
+        if _twice:
+            _why = _doubled_xmp_problem(jxl_path)
+            if not _why and _exif_arg is not None and not _block_last:
+                _why = "its EXIF cannot be written after the marks"
+            if _why:
+                _meta_tmp.cleanup()
+                raise RuntimeError(f"ExifTool edits no XMP that names a property twice, so "
+                                   f"the new file would have no marks: {_why}")
+            # The same command with -m: ExifTool then keeps one of the two (the
+            # same value) and edits the rest as in any other packet. The file
+            # holds no EXIF yet, so -m passes over nothing else (a maker note
+            # goes in with the block, last).
+            logger.info(f"XMP names a property twice with the same value ({_twice}): kept "
+                        f"once | {final_path.name}")
+            r2 = _run_exiftool_argfile(["-m"] + _r2_args, timeout=EXIFTOOL_TIMEOUT)
+            if r2.returncode != 0:
+                _meta_tmp.cleanup()
+                raise RuntimeError(f"exiftool metadata copy: {_minor_hint(r2, write_path)}")
         if _exif_arg is not None and _block_last:
             r_exif = _write_block()
         _meta_tmp.cleanup()
@@ -5567,7 +5608,7 @@ def _reconstructed_jpeg_md5(jxl_path: Path) -> Optional[str]:
     archive, a damaged one, an empty result)."""
     if not _tool_at_least("djxl", 0, 12):
         return None
-    fd, tmp_name = tempfile.mkstemp(suffix=".jpg", prefix="jxlrec_", dir=TEMP_DIR)
+    fd, tmp_name = _common._new_file_in(TEMP_DIR or tempfile.gettempdir(), "jxlrec_", ".jpg")
     os.close(fd)
     tmp = Path(tmp_name)
     try:
@@ -6718,6 +6759,8 @@ def build_parser():
                              "case-sensitive, first occurrence, extension untouched)")
     parser.add_argument("--rename-to", type=str, default="",
                         help="Replacement for --rename-from (may be empty)")
+    parser.add_argument("--keep-folders", action="store_true",
+                        help=_common.KEEP_FOLDERS_HELP)
     parser.add_argument("--encode-tag", dest="encode_tag", default=None,
                         choices=["history", "comment", "title", "xmp", "software", "off"],
                         help="The new cjxl d=/e= always goes to xmpMM:History; a visible copy: "
@@ -6892,6 +6935,17 @@ def _configure_run(parser, args):
         OVERWRITE = True
     if args.delete_source:
         DELETE_SOURCE = True
+    _why = _common._aside_input_problem(
+        args.input, DELETE_SOURCE, output=args.output, replaces=args.input.is_file() and (
+            args.mode == 8 or args.refresh_explorer_thumbnails or args.mode in (0, 2) and (
+                args.output is None or _common._real_key(args.output) == _common._real_key(
+                    args.input.parent))))
+    if _why:
+        parser.error(_why)
+    if args.keep_folders:
+        _why = _common._keep_folders_problem(args.mode, args.input, args.output, DELETE_SOURCE)
+        if _why:
+            parser.error(_why)
     if not OVERWRITE_GUARD and DELETE_SOURCE:
         # setup_logger() runs below: print, like the neighbouring validations.
         print("ERROR: The overwrite guard is off (--no-overwrite-guard or "
@@ -7095,7 +7149,7 @@ def _configure_run(parser, args):
                 sys.exit(1)
             # The target profile and the sRGB fallback of A3 live in files for
             # magick; written once per run, removed at exit.
-            _icc_dir = Path(tempfile.mkdtemp(prefix="jxlrec_icc_", dir=TEMP_DIR))
+            _icc_dir = _common._new_folder_in(TEMP_DIR or tempfile.gettempdir(), "jxlrec_icc_")
             atexit.register(shutil.rmtree, str(_icc_dir), True)
             if OUTPUT_ICC:
                 _OUTPUT_ICC_PATH = _icc_dir / f"target_{_OUTPUT_ICC_LABEL}.icc"
@@ -7204,7 +7258,8 @@ def _planned_output(f: Path, args, rename: bool = True):
         # Without an explicit output folder, default to a SUBFOLDER: input
         # and output share the .jxl extension here, so flattening into the
         # input root would land root-level files on top of themselves.
-        final_path = (output_root or (input_root / CONVERTED_JXL_FOLDER)) / f.name
+        final_path = (_common._kept_root(f, args, single_file) if output_root
+                      else input_root / CONVERTED_JXL_FOLDER) / f.name
     else:
         final_path = resolve_output(f, args.mode, input_root, single_file)
         if final_path is None:
@@ -7474,6 +7529,9 @@ def main():
                      f"source would destroy the master. Pick a mode that writes to "
                      f"another folder (1-7).")
         sys.exit(2)
+
+    # All of them, also the ones the policies skip below.
+    _common._refuse_into_aside(_G, [(it["src"], it["final"]) for it in items])
 
     # An output folder inside the input (2.31.1-dev11, the owner's decision
     # of 30/11): a file there that its marks prove to be the output of one of
@@ -7885,9 +7943,19 @@ def main():
             whose = "--delete-source" if DELETE_SOURCE else "--delete-skipped"
             logger.info(f" DRY | {whose} would delete {n_del} source(s) "
                         f"after verification; in-place items replace themselves")
-        emit_summary_json(args.summary_json, ok=n_convert + n_copy, overwritten=0,
+        # As the real run counts them: an in-place item is no `overwritten`,
+        # its source is the file that goes, and it has a count of its own.
+        _written = [it for it in _plan if it["action"] in ("convert", "copy")
+                    and not _plan_item_would_skip(it)]
+        _replaced = _dry_run_replaced(it["final"] for it in _written if not it["in_place"])
+        n_in_place = sum(1 for it in _written if it["in_place"] and it["action"] == "convert")
+        if n_in_place:
+            logger.info(f"Dry run: {n_in_place} JXL(s) would be REPLACED in place by their "
+                        f"recompressed version.")
+        emit_summary_json(args.summary_json, ok=n_convert + n_copy, overwritten=_replaced,
                           skipped=n_skip, errors=len(failures) + n_unread, log_file=log_file,
                           extras={"recompressed": n_convert, "copied": n_copy,
+                                  "replaced in place": n_in_place,
                                   _common.SUMMARY_OTHER_PHOTO: len(other_photos)},
                           failures=failures, dry_run=True)
         # A simulation exits 0 even with predicted failures (the refusals above):

@@ -353,7 +353,7 @@ def test_ctrlc_in_a_manifest_still_renders_the_summary(tmp_path, monkeypatch, cf
     menu = _manifest_menu(tmp_path, monkeypatch, cfg)
     summaries = []
     monkeypatch.setattr(menu, "_render_manifest_summary",
-                        lambda reports, ok, skip, err: summaries.append(reports))
+                        lambda reports, ok, skip, err, off=None: summaries.append(reports))
 
     def _boom(cmd):
         raise KeyboardInterrupt

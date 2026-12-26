@@ -18,10 +18,11 @@ Requirements:
  exiftool → https://exiftool.org
 """
 
-import subprocess, os, tempfile, threading, logging, sys, shutil, re, struct, uuid, io, json, hashlib
+import subprocess, os, tempfile, threading, logging, sys, shutil, re, struct, uuid, io, json
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import time
+import contextlib
 import argparse
 import numpy as np
 from PIL import Image
@@ -38,7 +39,7 @@ import tifffile
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "2.31.3"
+TOOLKIT_VERSION = "3.0.0-beta1"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -968,14 +969,17 @@ OVERWRITE_GUARD = True
 # folders and the overwrite guard".
 
 UNDATED_OTHER_SCENE = "refuse"
-# Only in a run that deletes its sources, and only where the file or the
+# Only in a run that deletes its sources, or where an original was set aside
+# ("jxl-photo set aside") or deleted from there, and only where the file or the
 # output it would write over names no capture time (film scans): the two
 # pictures are compared, because that output can be the only copy of an older
 # photo. The same scene goes on, whatever its tones or size. Another scene:
 # "refuse"  - nothing is written, both files stay, the run ends with exit 1.
 # "replace" - the older one is written over; the log names each (WARNING).
 # Two different capture times are refused with either. Per run:
-# --undated-other-scene. Not taken from the settings overlay. Details:
+# --undated-other-scene. Where an original was set aside no likeness counts: what
+# is not proven to be the file the output was made from counts as another scene.
+# Not taken from the settings overlay. Details:
 # docs/behavior_and_limitations.md, "Another photo of the same name".
 
 EXIFTOOL_IGNORE_MINOR = False
@@ -1097,7 +1101,7 @@ TIFF_SUFFIX_REPLACE = "TIFF"
 
 # || MODES 6 and 7 SETTINGS ||
 EXPORT_MARKER = "_EXPORT"
-EXCLUDE_FOLDERS: tuple = ()   # lower-cased folder names excluded from discovery
+EXCLUDE_FOLDERS: tuple = ()   # folder names left out of discovery, e.g. ("_EXPORT", "temp")
 EXPORT_TIFF_FOLDER = "16B_TIFF"
 EXPORT_JXL_SUBFOLDER = ""
 # [MODE 6/7] Uses EXPORT_MARKER as an anchor in the path
@@ -1136,7 +1140,7 @@ _SETTINGS_OVERLAY_FILE = ".jxl_script_settings.json"
 _SETTINGS_OVERLAY_ENV = "JXLPHOTO_SETTINGS"
 _OVERLAY_SAFETY_SETTINGS = frozenset({
     "DELETE_SOURCE", "DELETE_CONFIRM", "DELETE_SKIPPED", "DELETE_SOURCE_REQUIRE_MD5",
-    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "VERIFY_ROUNDTRIP",
+    "STORE_MD5", "OVERWRITE_GUARD", "UNDATED_OTHER_SCENE", "NEW_EXPORT", "VERIFY_ROUNDTRIP",
     "VERIFY_LOSSY_MIN_MEAN_RATIO",
     "VERIFY_LOSSY_MIN_PSNR", "ALLOW_INCOMPLETE_GROUPS", "PROVENANCE_CHECK",
     "ADOPT_SCAN", "ADOPT_MIN_PSNR", "MASTER_MAX_DISTANCE", "OVERWRITE", "STRIP_METADATA",
@@ -1607,6 +1611,7 @@ def _reset_not_perfect(*a, **k): return _common._reset_not_perfect(_G, *a, **k)
 def _finish_not_perfect(*a, **k): return _common._finish_not_perfect(_G, *a, **k)
 _MetadataMismatch = _common._MetadataMismatch
 def _log_codesum_none(*a, **k): return _common._log_codesum_none(_G, *a, **k)
+def _dry_run_replaced(*a, **k): return _common._dry_run_replaced(_G, *a, **k)
 
 
 def _codesum_why(jxl_path):
@@ -3355,22 +3360,7 @@ def _jxl_exif_byteorder(jxl_path) -> str:
     return "<"
 
 
-def _pixel_sum(arrays) -> str:
-    """PIXSUM_PREFIX value for pixel pages, in page order: "<pages>:<md5>".
-
-    Hashes each page's shape, dtype and samples (little-endian), so the sum
-    of the arrays this decoder writes equals the sum of the same pages read
-    back with tifffile — and an edit to any sample changes it."""
-    h = hashlib.md5()
-    n = 0
-    for a in arrays:
-        a = np.ascontiguousarray(a)
-        if a.dtype.byteorder == '>':
-            a = np.ascontiguousarray(a.astype(a.dtype.newbyteorder('<')))
-        h.update(f"{a.shape}|{a.dtype.str}|".encode("ascii"))
-        h.update(memoryview(a).cast('B'))
-        n += 1
-    return f"{n}:{h.hexdigest()}"
+_pixel_sum = _common._pixel_sum
 
 
 def _read_pixsum_marker(tiff_path: Path):
@@ -3537,11 +3527,28 @@ def _refuse_another_photo(tasks, workers):
         with tifffile.TiffFile(str(c.out)) as tif:
             return _page_array_strict(tif, 0)
 
+    def scene(c):
+        return _common._other_scene_why(
+            lambda: _common._jxl_picture(_G, c.data[0][0]), lambda: its_pixels(c))
+
+    def proof(c):
+        # Its own decode follows the JXL, as ever; any other TIFF goes only if it
+        # is the very one the JXL was made from.
+        if _common._image_says(c.out).srcs:
+            why, certain = scene(c)
+            return why if certain else None
+        with contextlib.suppress(OSError):
+            if _file_content_id(c.out) in _common._jxl_says(c.data[0][0]).sums:
+                return None
+        return "it is not the TIFF that JXL was made from"
+
+    # Where an original was set aside, a TIFF that is there now can be a new
+    # scan under the old name, and in no JXL yet (_common._aside_left).
+    left = _common._aside_left(_G, {str(c.out) for c in cases if not c.skip})
     other, _n = _common._find_other_photos(
         _G, cases, moments, lambda c: _common._image_says(c.out), workers=workers,
         deleting=DELETE_SOURCE,
-        scene=lambda c: _common._other_scene_why(
-            lambda: _common._jxl_picture(_G, c.data[0][0]), lambda: its_pixels(c)))
+        left=lambda c, s: "" if c.skip else left(c.out, False, s), proof=proof, scene=scene)
     if other and OVERWRITE is not True:
         marks = _read_source_markers_batch(sorted({o.out for o in other.values()}))
         other = {k: o for k, o in other.items()
@@ -6674,13 +6681,16 @@ Examples:
                         help="Staging directory for output files")
     parser.add_argument("--export-marker", type=str, default=None,
                         help="Folder name marker for modes 6/7 (default: script setting EXPORT_MARKER)")
-    parser.add_argument("--exclude-folders", default="",
-                        help="';'-separated folder NAMES skipped during discovery, in every "
+    parser.add_argument("--exclude-folders", default=None,
+                        help="';'-separated folder NAMES skipped during discovery (default: script "
+                             "setting EXCLUDE_FOLDERS; given empty: none), in every "
                              "mode. Segment match (case-insensitive), evaluated relative to "
                              "the input folder: '_EXPORT' skips any <input>\\...\\_EXPORT\\... "
                              "tree but never 'My_EXPORT_photos', and never a folder above the "
                              "input — pointing the input AT an excluded name still works. "
                              "Names only: entries containing '\\' or '/' are rejected.")
+    parser.add_argument("--keep-folders", action="store_true",
+                        help=_common.KEEP_FOLDERS_HELP)
     parser.add_argument("--delete-source", action="store_true",
                         help="Delete source JXLs after successful decode. Works in EVERY "
                              "mode, not just 8. IRREVERSIBLE")
@@ -6704,10 +6714,12 @@ Examples:
                              "never deleted; refused together with --delete-source. "
                              "Same as OVERWRITE_GUARD = False.")
     parser.add_argument("--undated-other-scene", choices=["refuse", "replace"], default=None,
-                        help="Only in a run that deletes its sources, and only where the "
+                        help="Only in a run that deletes its sources, or where an "
+                             "original was set aside since, and only where the "
                              "file or the output it would write over names no capture "
                              "time (scans): the two pictures are compared. When they show "
-                             "another scene, refuse (default) keeps both files and the "
+                             "another scene (where an original was set aside: when "
+                             "they are not the same picture), refuse (default) keeps both files and the "
                              "run ends with exit code 1; replace writes over the older "
                              "one and names it in the log. Two different capture times "
                              "are refused with either. Same as UNDATED_OTHER_SCENE.")
@@ -6836,11 +6848,7 @@ def _configure_run(parser, args, _pre_run_globals):
     # delta record at the end of this block, and the change would leak into the
     # next in-process run. Every parser.error reachable from here fires ahead
     # of the writes.
-    _excl_raw = [n.strip() for n in args.exclude_folders.split(";") if n.strip()]
-    for _n in _excl_raw:
-        if "\\" in _n or "/" in _n:
-            parser.error(f"--exclude-folders takes folder NAMES, not paths: {_n!r} "
-                         "(use a ';'-separated list of bare names, e.g. --exclude-folders \"_EXPORT;temp\")")
+    _excluded = _common._run_exclude_names(_G, parser, args)
     if args.thumbnail_suffix is not None and not args.thumbnail_suffix.strip():
         parser.error("--thumbnail-suffix must not be empty")
     if not args.staging and TEMP2_DIR is not None:
@@ -6858,6 +6866,13 @@ def _configure_run(parser, args, _pre_run_globals):
 
     if args.delete_source:
         DELETE_SOURCE = True
+    _why = _common._aside_input_problem(args.input, DELETE_SOURCE, output=args.output)
+    if _why:
+        parser.error(_why)
+    if args.keep_folders:
+        _why = _common._keep_folders_problem(args.mode, args.input, args.output, DELETE_SOURCE)
+        if _why:
+            parser.error(_why)
     if args.delete_skipped:
         DELETE_SKIPPED = True
     if args.allow_incomplete_groups:
@@ -6917,7 +6932,7 @@ def _configure_run(parser, args, _pre_run_globals):
     if args.export_marker is not None:
         EXPORT_MARKER = args.export_marker
 
-    EXCLUDE_FOLDERS = tuple(n.lower() for n in _excl_raw)
+    EXCLUDE_FOLDERS = _excluded
     if args.no_preview:
         ADD_JPEG_PREVIEW = False
     if args.thumbnail_handling is not None:
@@ -7080,6 +7095,8 @@ def _planned_output(naming_path: Path, args):
     single_file = args.input.is_file()
     if args.mode in (6, 7):
         root = args.input.parent if single_file else args.input
+    elif args.mode == 2 and args.output is not None:
+        root = _common._kept_root(naming_path, args, single_file)
     else:
         root = _output_root(args)
     return resolve_output(naming_path, args.mode, root, single_file=single_file)
@@ -7111,6 +7128,10 @@ def _planned_pairs(args, read_markers=True) -> list:
         if out is not None:
             pairs.append((f, out))
     return pairs
+
+
+# The label of --summary-json for them, in the dry run and in the real one.
+_REFUSED_MASTERS = "Refused (existing TIFF is an original master)"
 
 
 def main():
@@ -7630,12 +7651,30 @@ def main():
         # predicts as REFUSED are already excluded from ok via
         # provenance_failures; they must not also land in the skip count.
         _refused_names = {_p for _p, _ in provenance_failures}
-        _sync_skips = sum(1 for _t in tasks
-                          if str(_t["main_jxl"]) not in _refused_names
-                          and _would_skip_group(_t["entries"], _t["final_tiff"]))
+        _planned = [_t for _t in tasks if str(_t["main_jxl"]) not in _refused_names]
+        _to_write = [_t for _t in _planned
+                     if not _would_skip_group(_t["entries"], _t["final_tiff"])]
+        _sync_skips = len(_planned) - len(_to_write)
         if _sync_skips:
             logger.info(f"Dry run: {_sync_skips} output(s) already exist — "
                         f"{'smart sync would SKIP them' if OVERWRITE == 'smart' else 'they would be SKIPPED'}.")
+        _master_refused = {os.path.normcase(str(_ft)) for _ft in _would_refuse}
+        # So is a TIFF without marks in a --overwrite run that deletes
+        # (convert_multipage_jxl_group, decision #6). A refused group is not
+        # "ok", as in the real run: a program that counts what is left to do
+        # by the dry run would find these for ever.
+        _n_planned = len(_to_write)
+        _to_write = [
+            _t for _t in _to_write
+            if os.path.normcase(str(_t["final_tiff"])) not in _master_refused
+            and not (DELETE_SOURCE and OVERWRITE is True
+                     and _path_state(_t["final_tiff"]) == _PATH_PRESENT
+                     and not _decode_output_is_ours(_t["final_tiff"]))]
+        _n_refused = _n_planned - len(_to_write)
+        if _n_refused:
+            logger.warning(f"Dry run: {_n_refused} output(s) would be REFUSED, the TIFF that "
+                           f"is there kept; {len(_to_write)} would be written.")
+        _replaced = _dry_run_replaced(_t["final_tiff"] for _t in _to_write)
         emit_summary_json(
             args.summary_json,
             # Up-to-date / existing outputs are SKIPs, not conversions: ok must
@@ -7647,8 +7686,8 @@ def main():
             # twin, ported here). A group the provenance gate predicts as
             # REFUSED is already subtracted via provenance_failures and must
             # not also be counted as a skip.
-            ok=max(0, len(tasks) - len(provenance_failures) - _sync_skips),
-            overwritten=0, skipped=_sync_skips,
+            ok=max(0, len(tasks) - len(provenance_failures) - _sync_skips - _n_refused),
+            overwritten=_replaced, skipped=_sync_skips,
             # A refused merge is a real prediction: those groups will not be
             # rebuilt. Reporting errors:0 next to a non-empty failure list made
             # the wrapper's recap contradict itself (same rule as the encoder).
@@ -7656,7 +7695,7 @@ def main():
             errors=len(group_conflicts) + len(provenance_failures),
             failures=provenance_failures + [(p, f"refused to merge the multi-page group: {r}")
                       for p, r in group_conflicts],
-            extras={_common.SUMMARY_OTHER_PHOTO: _other_photos},
+            extras={_REFUSED_MASTERS: _n_refused, _common.SUMMARY_OTHER_PHOTO: _other_photos},
             log_file=log_file, dry_run=True,
         )
         return
@@ -7745,7 +7784,8 @@ def main():
 
     logger.info("\n" + "-"*50)
     if args.sync:
-        logger.info(f"SYNC done: {ok} reconverted | {skipped} up to date | {err} errors")
+        logger.info(f"SYNC done: {ok - overwritten} new | {overwritten} reconverted | "
+                    f"{skipped} up to date | {err} errors")
     else:
         logger.info(f"Done: {ok} OK | {overwritten} overwrites | {skipped} skipped | {err} errors")
     if _other_photos:
@@ -7812,7 +7852,7 @@ def main():
         ok=ok, overwritten=overwritten, skipped=skipped, errors=err,
         log_file=log_file, failures=failed_files,
         extras={"Not attempted (run aborted)": aborted,
-                "Refused (existing TIFF is an original master)": len(refused),
+                _REFUSED_MASTERS: len(refused),
                 _common.SUMMARY_OTHER_PHOTO: _other_photos,
                 _common.SUMMARY_DELETED: _delete_stats["deleted"],
                 _common.SUMMARY_DELETED_ARCHIVED: _delete_stats["deleted_archived"],
