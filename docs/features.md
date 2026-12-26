@@ -1,10 +1,14 @@
 # What jxl-photo does, case by case
 
-Every function of the toolkit in one or two lines, with the page that explains it. Read the headings for your case and follow the links; [what it does not do](#what-it-does-not-do), at the end, says where it stops. To start: the [README](../README.md) and [install.md](install.md).
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
+Every function of the toolkit in one or two lines, with the page that explains it. Read the headings for your case and follow the links; [what it does not do](#what-it-does-not-do), at the end, says where it stops. To start: [the scripts, from the start](python.md) and [install.md](install.md).
 
 The toolkit is four scripts and a menu that runs them: `jxl_tiff_encoder.py` (TIFF → JXL), `jxl_tiff_decoder.py` (JXL → TIFF), `jxl_jpeg_transcoder.py` (JPEG, PNG and JXL) and `jxl_recompressor.py` (JXL → JXL), driven by `jxl_photo.py`, [the wizard](README_jxl_tools.md). Every job of the wizard is also one command line.
 
 Before the first job: `python jxl_photo.py setup` checks the tools and the Python packages, downloads what is missing with your yes, and keeps which libjxl, ExifTool and ImageMagick jxl-photo runs ([install.md](install.md#which-programs-jxl-photo-runs)). Every setting and flag, with its default: [settings.md](settings.md). The menu checks GitHub for a new release at most once a day and only adds a line; it downloads nothing ([new release notice](README_jxl_tools.md#new-release-notice)).
+
+**On this page:** [Archive TIFFs](#archive-tiffs-as-jxl-masters) · [TIFFs back](#get-a-tiff-back) · [Film scans](#film-scans) · [JPEGs](#archive-jpegs-without-loss) · [Copies](#copies-for-sharing) · [Deleting](#delete-the-originals-safely) · [Large libraries](#large-libraries) · [Re-runs](#re-runs) · [Metadata and colour](#metadata-and-colour) · [Explorer and viewers](#windows-explorer-and-viewers) · [Safety nets](#safety-nets) · [For programs](#for-other-programs) · [What it does not do](#what-it-does-not-do)
 
 ## Archive TIFFs as JXL masters
 
@@ -14,6 +18,8 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 - **Multi-page TIFFs.** One JXL per page, each with its own profile and EXIF; embedded preview pages are kept, except Capture One's tiny one, which is recorded and rebuilt. [Multi-page TIFFs](behavior_and_limitations.md#multi-page-tiffs-every-page-is-converted-by-default)
 - **8-bit TIFFs are archived lossless** at `d=0.1` and below, where lossless is smaller than lossy (`--eight-bit-distance`, default: `auto`). [8-bit TIFFs](README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance)
 - **Where the JXLs go.** Nine modes: next to each TIFF, in a subfolder, in one flat folder, or only inside your export folders (`_EXPORT` by default) for Capture One and Lightroom layouts. [Modes](modes.md#the-modes-at-a-glance)
+- **A JPEG exported again** replaces its JXL, and the old one is kept aside whole (`--new-export replace`, JPEG to JXL without loss). [When](behavior_and_limitations.md#a-jpeg-exported-again)
+- **The same folders in another place** (`--mode 2 --keep-folders`, in all four scripts). [Keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2)
 - **Folders left out by name** (`--exclude-folders`). [Leaving folders out](modes.md#leaving-folders-out)
 - **A dry run first.** `--dry-run`, or `[d]` in the wizard, lists every output and writes nothing. [Quick start](guide_archive_tiffs.md#quick-start)
 - **Grey or RGB, with an extra channel** (alpha, or a scanner's infrared), one page or several. [The encoder at a glance](README_jxl_tiff_encoder.md#at-a-glance)
@@ -84,11 +90,11 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 - **Almost all of a run's time goes to the codec:** parallel workers, images handed between programs in memory, each output written once, ExifTool kept open. [Performance](performance.md)
 - **Workers capped to the free memory**, so a high `--workers` does not run the machine out of memory. [RAM per worker](README_jxl_tiff_encoder.md#ram-per-worker)
 - **A staging folder** (`--staging`) on a fast disk, with outputs moved to their place when done. [What is worth changing](speed_and_checks.md#what-is-worth-changing)
-- **Folder lists (manifests):** a CSV with one row per folder, each with its own mode and options, checked as a whole before anything runs. [Manifests](README_manifest.md)
+- **Folder lists (manifests):** a CSV with one row per folder, each with its own mode and options, checked as a whole before anything runs. [Manifests](README_manifest.md). The window makes them too, in [Lists](window_lists.md)
 - **Auto Mode** reads a folder tree and suggests a mode, or writes the folder list for you. [Auto Mode](modes.md#auto-mode)
 - **A guided job in the wizard:** task, folder, mode, quality, then one review screen with every option, its value and where it came from; `[c]` prints the command line. [New job](README_jxl_tools.md#new-job-menu-1)
 - **Repeat last job** (menu 2) runs it again on the same or another folder. [Main menu](README_jxl_tools.md#main-menu)
-- **Presets** save a job under a name, to run from the menu or from Task Scheduler without questions. [Run a preset without the menu](automation.md#run-a-preset-without-the-menu)
+- **Presets** save a job under a name, to run from the menu, from Task Scheduler without questions, or from the window's [Sync](window_sync.md#presets-you-already-have). [Run a preset without the menu](automation.md#run-a-preset-without-the-menu)
 - **Two files on one output** stop the run before it writes, in a single run and across the rows of a folder list. [Two files on one output](modes.md#two-files-on-one-output)
 - **A long planning shows its progress** with the time left, so a run on a hard disk is not mistaken for a stuck one. [A run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow)
 - **Paths as they really are:** Japanese names, `[ ]`, spaces, `%`, paths over 260 characters, sources on another drive than the temp folder. [Paths](design_notes.md#paths)
@@ -110,11 +116,11 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 - **EXIF and XMP are carried as stored:** every tag with its own bytes, maker notes whole, the XMP as one block. ExifTool 12.71 or newer is what the scripts are tested with; an older one runs with a warning and the metadata check keeps the sources where it added tags. [Metadata written](metadata_written.md), [install](install.md)
 - **IPTC fields** go into the XMP, since a JXL has no IPTC box. [IPTC copied into the XMP](metadata_written.md#iptc-copied-into-the-xmp)
 - **How a JXL stores colour**, and why a lossy one needs the profile copy. [Colour internals](jxl_color_internals.md)
-- **What a JXL cannot hold:** Photoshop layers, odd bit depths, a Photoshop resources block over 64 MB. [What a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc)
+- **What a JXL cannot hold:** Photoshop layers, odd bit depths, a Photoshop resources block over 64 MB. [What a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold)
 
 ## Windows Explorer and viewers
 
-- **Fast, colour-managed thumbnails** with [jxl-thumb](https://github.com/rsilvabr/jxl-thumb): the outputs carry a 768 px preview it shows at once, even for a lossless 45 MP master. [Explorer thumbnails](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)
+- **Fast, colour-managed thumbnails** with [jxl-thumb](https://github.com/rsilvabr/jxl-thumb): the outputs carry a 768 px preview it shows at once, even for a lossless 45 MP master. The Windows program brings it and turns it on in *Settings*, *Programs*. [Explorer thumbnails](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)
 - **Thumbnails for the JXLs you already have**, without re-encoding: menu 6, or `--refresh-explorer-thumbnails`. [Maintenance menus](README_jxl_tools.md#maintenance-menus)
 - **EXIF IrfanView can read:** plain metadata boxes, the Exif first, before the image data. [Viewers](troubleshooting.md#viewers)
 - **Viewer quirks explained:** muted colours, a wrong "sRGB" label, slow thumbnails. [Viewers](troubleshooting.md#viewers), [colours look wrong](troubleshooting.md#colours-look-wrong)
@@ -138,7 +144,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 - **The scripts as subcommands:** `jxl_photo.py encode|decode|recompress|transcode`. [Scripts as subcommands](automation.md#scripts-as-subcommands)
 - **Scheduled runs**, several presets in one task, and a window that stays open on failure. [Scheduling on Windows](automation.md#scheduling-on-windows)
 - **Its own programs:** jxl-photo can run a libjxl, ExifTool and ImageMagick of its own, before the PATH, with another libjxl for masters. [Which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs)
-- **The setup as JSON** (`setup --json`), for a program with its own window. [The setup for programs](automation.md#the-setup-for-programs)
+- **The setup as JSON** (`setup --json`), for a program with its own window, as JXL Photo's is. [The setup for programs](automation.md#the-setup-for-programs)
 - **Settings without editing the scripts:** a settings file, read by every script and edited from the wizard's menu 9; empty `JXLPHOTO_SETTINGS` turns it off for a program that must not depend on it. [Three ways to change a setting](settings.md#three-ways-to-change-a-setting)
 
 ## What it does not do

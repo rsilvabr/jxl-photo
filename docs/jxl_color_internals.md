@@ -1,5 +1,7 @@
 # JXL Color Internals
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 Deep dive into how JPEG XL handles color management internally — XYB vs non-XYB,
 ICC blobs vs native primaries, CICP encoding, and how to verify your files.
 

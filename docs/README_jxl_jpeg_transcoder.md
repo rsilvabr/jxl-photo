@@ -1,5 +1,7 @@
 # jxl_jpeg_transcoder.py
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 The JPEG, PNG and JXL script. It keeps a JPEG as a JXL that rebuilds the very same file (lossless, about 20 % smaller), converts PNGs and JPEGs to lossy JXL, and decodes JXLs to JPEG or PNG, with colour conversion, resizing and sharpening when you ask for them.
 
 This page is the reference: every setting, every option and the rules the script follows. To do a job, start with [keep JPEGs as JXL and get them back](guide_jpeg_archive.md) or [make JPEG and PNG copies](guide_copies.md). The wizard runs this script for those jobs ([the wizard](README_jxl_tools.md)). Every setting and option of the four scripts, with its default, is in [settings and options](settings.md).
@@ -10,6 +12,8 @@ The script chooses the operation from the file:
 - **JXL with a `jbrd` box** (a JPEG archive) becomes the original JPEG again, byte for byte.
 - **JXL without one** (a master from the TIFF encoder, say) is decoded to a new JPEG or PNG, lossy.
 - **PNG** becomes a JXL, lossy or lossless.
+
+**On this page:** [At a glance](#at-a-glance) · [Settings](#settings) · [Options](#options) · [Output modes](#output-modes) · [Auto-detection](#how-auto-detection-works) · [JXL to JPEG](#a-jxl--jpeg-or-8-bit-png-conversion-never-deletes-the-jxl) · [Rotated JPEGs](#a-jxl-made-from-a-rotated-jpeg) · [Before a delete](#what-this-script-proves-before-it-deletes) · [Repair](#repairing-broken-jpeg-reconstruction---repair-jbrd) · [Existing outputs](#existing-outputs-and---provenance) · [Sync](#smart-sync-mode---sync) · [Colour](#icc-color-management) · [Resize and sharpen](#resized-and-sharpened-derivatives---resize-long-short-percent---sharpen) · [MD5](#md5-verification-transcode-only) · [Technical details](#technical-details) · [Performance](#performance) · [Exit codes and logs](#exit-codes-logs-and-serve-mode)
 
 ## At a glance
 
@@ -79,6 +83,7 @@ The settings at the top of the script. A flag wins over a setting for one run; t
 | `STORE_MD5` | `True` | `--no-md5` | **safety** | Write each archived JPEG's MD5, and the JXL's own, to `checksums.md5` |
 | `PROVENANCE_CHECK` | `"path"` | `--provenance` | **safety** | How an existing output is matched to its source: `"path"` or `"content"`; this script has no `adopt` |
 | `OVERWRITE_GUARD` | `True` | `--no-overwrite-guard` | **safety** | Refuse to overwrite an output whose marker names another source |
+| `NEW_EXPORT` | `"refuse"` | `--new-export` | **safety** | JPEG to JXL without loss: a JPEG exported again, where its JXL is the exact archive of the export before it. `"refuse"` keeps that JXL (exit 1), `"replace"` sets it aside whole and puts the new one in its place, only when capture time, size in pixels and scene are the same ([the rule](behavior_and_limitations.md#a-jpeg-exported-again)) |
 | `UNDATED_OTHER_SCENE` | `"refuse"` | `--undated-other-scene` | **safety** | A JPEG or PNG converted by its pixels, or a JXL decoded to a 16-bit PNG, in a run that deletes: an existing output that shows another scene, where it or its source names no capture time. `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)). Not the lossless route: its checksum refuses any other JPEG |
 | `AUTO_REPAIR_JBRD` | `False` | `--auto-repair-jbrd` | **safety** | When a JXL no longer rebuilds its JPEG, decode from a repaired copy; the JXL is never changed |
 
@@ -149,6 +154,7 @@ py jxl_jpeg_transcoder.py <input> [output] [options]
 | `--export-jpeg-folder` | `EXPORT_JPEG_FOLDER` | Modes 6 and 7, JXL to JPEG or PNG: the folder made under the marker. One plain folder name, not the marker or the subfolder |
 | `--output-name` | `CONVERT_OUTPUT_FOLDER` (`""`) | Modes 1 and 3 of the convert path: the subfolder's name, taken as typed; when neither the flag nor the setting gives one, `converted_jxl/` or `recovered_jpeg/` ([output modes](#output-modes)) |
 | `--output-suffix` | `CONVERT_OUTPUT_SUFFIX` | Mode 2 of the convert path: `<folder><suffix>` sibling folders instead of flat output |
+| `--keep-folders` | off | Mode 2 with an output folder: each output goes into the same subfolder there, not all into one folder. Refused in other modes, with a delete and with an output folder inside the input. [Keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2) |
 | `--rename-from`, `--rename-to` | empty | Replace the first occurrence of a literal text in each output file's name (not the extension; not a pattern). Convert path only: the lossless transcode warns and ignores them |
 | `--overwrite` | off | Overwrite existing outputs. An existing file that is provably another source's is still refused |
 | `--sync` | off | Redo an output only when its source is newer. Wins over `--overwrite` if both are given |
@@ -156,6 +162,7 @@ py jxl_jpeg_transcoder.py <input> [output] [options]
 | `--clean-staging` | off | First delete leftovers of earlier runs from the staging folder: only files this tool wrote, never a subfolder, nothing touched in the last hour; nothing while another run uses the folder; never in a dry run |
 | `--provenance` | `PROVENANCE_CHECK` (`path`) | `path` compares the recorded location, `content` also accepts the same source bytes. Applies when an existing output is about to be overwritten or a source deleted (details below). **There is NO `adopt` here:** an output written before the markers existed carries no record, and the lossy directions cannot prove after the fact which source made it, so such outputs are refused in modes 2, 4, 5, 6 and 7 with a delete; use a mode that keeps the folder structure (0, 1, 3 or 8) for them |
 | `--no-overwrite-guard` | off (guard on) | Overwrite an output whose marker names another source, logging each; for libraries whose folders get renamed and whose sources are never deleted. Refused with `--delete-source` (exit 2). Still refused: a JPEG archive of another JPEG, a recovered JPEG that does not match its line. [Why](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
+| `--new-export {refuse,replace}` | `refuse` | JPEG to JXL without loss only. A JPEG that was exported again, where its JXL is the exact archive of the export before it: refused as another JPEG's (exit 1), or, with `replace` and when capture time, size in pixels and scene are the same, the old JXL is moved whole into the folder `jxl-photo set aside` on the same drive and the new one takes its place. Refused beside `--delete-source` (exit 2). [The rule](behavior_and_limitations.md#a-jpeg-exported-again) |
 | `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source` and `--force-convert` (or auto mode's PNGs), a decode to PNG included, and only where the file or the existing output names no capture time (scans): the two pictures are compared, and another scene is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
 
 ### Colour, resize and sharpening

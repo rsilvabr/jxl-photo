@@ -1,6 +1,10 @@
 # The complete destination
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 A photo that does not become a perfect JXL is always named at the end of the run, in `--summary-json` and in `jxlphoto_not_perfect.txt` ([the list of imperfect outputs](guide_delete_safely.md#the-list-of-imperfect-outputs)). This page is about the next step: sending its **original** into the JXL's folder, so the destination holds every photo. Archiving TIFFs (the encoder) and JPEGs or PNGs (the transcoder's JPEG/PNG to JXL direction) can do it; a decode and a recompression never do.
+
+**On this page:** [Choose](#choose-by-what-matters-to-you) · [Copied or moved](#copied-or-moved) · [Where the original goes](#where-the-original-goes-and-what-is-never-done) · [One class at a time](#one-class-at-a-time) · [The next runs](#the-next-runs) · [What the run says](#what-the-run-says) · [If something goes wrong](#if-something-goes-wrong)
 
 ## Choose by what matters to you
 

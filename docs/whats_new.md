@@ -10,6 +10,7 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.0.0-beta1](version_history.md#v300-beta1) | 2026-12-26 | Test version. The first with a window: see what each quality costs, convert with a click, get the TIFF or JPEG back, keep one folder or many up to date, set checked originals aside. Everything the program did before works in its menu; mode 2 can keep the subfolders (`--keep-folders`) |
 | **[v2.31.3](version_history.md#v2313)** | 2026-12-23 | A smaller copy (a `--depth 8` or `--none` decode, a resized export) never replaces its master, and another photo under a used name is refused, by capture time and picture; undated scans are asked in a run that deletes (`--undated-other-scene`); the setup chooses which libjxl, ExifTool and ImageMagick run; the lossy pixel check asks for the worst part; SilverFast scans that name a camera come back without a flag |
 | [v2.31.2](version_history.md#v2312) | 2026-12-20 | The same command lines make the same files. Every photo that did not become a perfect JXL is named, with its reason; on request its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused, `--run-preset` exits 2 for a preset it refuses |
 | [v2.31.1](version_history.md#v2311) | 2026-12-11 | Damaged TIFFs, JPEGs and PNGs are errors, never converted nor deleted; every master carries an integrity record of its picture data; deletes compare pixels first; every output is read back and its metadata compared with its source's, and what it cannot hold keeps the source; EXIF and XMP carried as stored; a PNG's chunks and a TIFF's large tags travel in the master; the TIFF that comes back keeps each page's own tags; Ctrl+C lets the files in progress finish |
@@ -53,6 +54,21 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 | [v2.17.0](version_history.md#v2170) | 2026-10-24 | Film scans archived lossless and never recompressed lossy unless asked; they keep what their scanner software needs (whole XMP, private tags); thumbnail pages kept by default, except Capture One's |
 
 Every release since v1.0: [version_history.md](version_history.md#release-history).
+
+## v3.0.0-beta1
+
+A test version, after v2.31.3. JXL Photo gets a window, and the Windows program and the scripts now come from one place. Converting, comparing and syncing only read your originals, unless you add [photo-origin-tag](window_sync.md#the-origin-of-each-photo) yourself.
+
+- **Compare** shows your own photo at each quality, names what is recommended for its kind, finds the place where a difference is easiest to see, and brightens the shadows to see what an edit would find ([Compare](window_compare.md)).
+- **Convert** makes masters, copies in sRGB, smaller copies and lighter JPEG XL files, packs JPEGs whole, and gives the TIFF or the JPEG back. The new files go into a new folder, or by one of the modes 0 to 8, shown on your own folders first ([Convert](window_convert.md)).
+- **Sync** keeps folders up to date: it shows what is new and makes only that. Presets you have appear there too, each folder can be switched off, and the order can be changed ([Sync](window_sync.md)).
+- **Lists** puts several folders into one job, each with its own place for the new files. Lists from the menu or from Excel can be changed too ([Lists](window_lists.md)).
+- **Free up space** takes originals with a checked JPEG XL file out of the library, into a folder on the same drive, and puts them back. Deleting them for good is a second step, a week later ([Free up space](window_free_space.md)).
+- **How much of the computer to use:** Light, Normal or Maximum, also while it runs.
+- **History** lists what was done and the photos that need a look, and can do a conversion again ([the window](window.md)).
+- **The menu and the scripts** do what they did. New: mode 2 can keep the subfolders in another place (`--keep-folders`), and a dry run says how many files it would replace.
+- **Very large photos:** 16-bit photos above some 178 megapixels, such as stitched panoramas and large scans, are converted now. Earlier versions stopped at them with "Getting pixel data failed" ([which, and what to do](known_issues.md#a-16-bit-photo-above-some-178-megapixels-is-not-converted--all-versions-up-to-v2313-1147)).
+- **Coming from the Windows program 2.x:** `jxl-photo.exe` opens the window now, the menu is `jxl-photo-cui.exe`. Commands and scheduled tasks go on as they are ([upgrading](upgrading.md#v300-beta1-the-windows-program-from-jxl-photo-exe)).
 
 ## v2.31.3
 

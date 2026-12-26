@@ -1,6 +1,10 @@
 # Archive TIFFs as JXL, and get them back
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 How to turn 16-bit TIFF exports and film scans into JPEG XL masters, what the master keeps, and how to get the TIFF back. This page is the guide; every setting and option of the two scripts is in their reference pages ([encoder](README_jxl_tiff_encoder.md), [decoder](README_jxl_tiff_decoder.md)), and the reasons behind the design are in [design_notes.md](design_notes.md).
+
+**On this page:** [In short](#in-short) · [Quick start](#quick-start) · [Which distance](#which-distance) · [Where the JXLs go](#where-the-jxls-go) · [What is kept](#what-is-kept) · [Run it again](#run-it-again) · [The TIFF back](#get-the-tiff-back) · [Check it yourself](#check-a-round-trip-yourself) · [Scans and 8-bit](#film-scans-and-8-bit-tiffs) · [Deleting](#deleting-the-tiffs) · [After archiving](#after-archiving) · [If something goes wrong](#when-something-goes-wrong) · [Every option](#every-option)
 
 ## In short
 
@@ -53,7 +57,7 @@ The distance is the only quality setting (default: `0.1`). `0` is lossless; abov
 - **`d=0.1` is the recommendation for masters.** The grain tests and every size behind it: [why JPEG XL](why_jxl.md) and [file sizes](file_sizes.md#grain-after-heavy-editing-and-as-it-is). A photo can be half or twice these sizes, depending on its detail and noise.
 - **Below `0.05` buys nothing** with cjxl 0.12 or newer: every lossy distance up to 0.05 gives the same file ([the distance floor](behavior_and_limitations.md#the-distance-floor-depends-on-your-cjxl-005-from-libjxl-012-on-001-on-011)).
 - **Above `0.1` the JXL is not an archive of its TIFF.** It is written as usual, but `--delete-source` keeps the TIFF (`MASTER_MAX_DISTANCE`, default `0.1`): [above distance 0.1](behavior_and_limitations.md#above-distance-01---delete-source-keeps-the-tiff). Lighter copies are better made from the master: [guide_copies.md](guide_copies.md).
-- **Film scans and 8-bit TIFFs** get their own distance in the same run, lossless by default ([below](#film-scans-and-8-bit-tiffs)).
+- **Film scans and 8-bit TIFFs** get their own distance in the same run, lossless by default ([below](#film-scans-and-8-bit-tiffs); [why film scans are](film_scans.md)).
 - **The effort** (default: `7`) changes time and size, not quality; effort 9 gives the same files at these distances for many times the time ([effort 7 or 9](file_sizes.md#effort-7-or-9)).
 
 Choose once. A master is not redone when you change the distance later: the sync compares dates, not settings, so a new distance applies to new TIFFs only, and to the old ones with `--overwrite` ([run it again](#run-it-again)).
@@ -91,7 +95,7 @@ To see that a master carries it: `exiftool -XMP-dc:Relation photo.jxl | findstr 
 
 **What the toolkit adds.** A record of the source (`jxlphoto-src`, `jxlphoto-srcsum`), a record of the picture data (`jxlphoto-codesum`, so a master changed on the disk later is an error and is never decoded or trusted), how it was encoded (`cjxl d=0.1 e=7`, in the processing history), and a small thumbnail box for Windows Explorer (in lossless outputs, or in every output when jxl-thumb is installed). Every field, and what it reveals about your files: [metadata_written.md](metadata_written.md).
 
-**What a JXL cannot hold.** Photoshop layers (the JXL holds the flattened image, and the TIFF is never deleted for it), 10- and 12-bit TIFFs (refused with an error, the TIFF untouched), a Photoshop resources block or a private tag over 64 MB, images in SubIFDs and DNG private data (said per file; the TIFF is never deleted for them), XMP elements with an empty value. The full list: [what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc).
+**What a JXL cannot hold.** Photoshop layers (the JXL holds the flattened image, and the TIFF is never deleted for it), 10- and 12-bit TIFFs (refused with an error, the TIFF untouched), a Photoshop resources block or a private tag over 64 MB, images in SubIFDs and DNG private data (said per file; the TIFF is never deleted for them), XMP elements with an empty value. The full list: [what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold).
 
 The TIFF that comes back is not the same file byte for byte (its compression and layout are the decoder's), but its pixels, profile and metadata are the original's.
 

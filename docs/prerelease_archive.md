@@ -1,5 +1,7 @@
 # Pre-release notes (archive)
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 The test releases of jxl-photo (`vX.Y.Z_betaN`, since v2.30.1-rc1
 `vX.Y.Z-rcN`) were published as GitHub pre-releases. To keep the
 [Releases page](https://github.com/rsilvabr/jxl-photo/releases) short, their

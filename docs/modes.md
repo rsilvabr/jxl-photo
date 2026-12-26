@@ -1,5 +1,23 @@
 # Modes: where a script looks and where it writes
 
+*In the window, [Convert](window_convert.md#where-the-new-files-go) begins with a way of its own: a new folder beside the photos, with the same folders inside. The modes 0 to 8 stand behind* Other ways. *The menu, the scripts, and the presets you run in [Sync](window_sync.md#presets-you-already-have) use the modes only. A line of a [list](window_lists.md) can have either.*
+
+![One folder with four TIFFs, and where the new files go: with Convert in the window, and with each of the modes 0 to 8](images/where_files_go.png)
+
+## In the window
+
+| In Convert, under *Other ways (modes 0 to 8)* | Mode |
+|---|---|
+| **Next to each photo**, *this folder only* / *with subfolders* | `0` / `8` |
+| **In a subfolder, with the photos**, *this folder only* / *in each folder* | `1` / `3` |
+| **All in one folder** | `2` |
+| **In a folder beside each folder**, *renamed* / *fixed name* | `4` / `5` |
+| **Inside the export folders**, *from all* / *from one only* | `6` / `7` |
+
+The window asks the scripts where each photo goes, so the files land where a run with that mode puts them. Two things differ: Convert never replaces a file, whatever the mode, and it does not offer a mode where the new file would take an original's place or name. That is `0`, `4` and `8` for TIFFs that come back; `0` and `8` for JPEG XL copies, for JPEG copies of JPEGs, and for PNG copies of PNGs.
+
+## In the menu and the scripts
+
 All four conversion scripts and the wizard share the same nine modes, 0 to 8. A mode answers two questions: which files does the run take, and in which folder does each output go. The mode is `--mode N` on the command line (default: `0`; the transcoder's default is its `TRANSCODE_DEFAULT_MODE` and `CONVERT_DEFAULT_MODE` settings, both `0`) and a list in the wizard's New job.
 
 Whatever the mode, nothing is deleted unless you also give `--delete-source`, and `--dry-run` prints every output path before a file is written. Run it first on a new layout: [the encoder, decoder, transcoder and recompressor](README_jxl_tiff_encoder.md#output-modes) all print one `DRY` line per file.
@@ -33,7 +51,7 @@ Trip\                      <- the input folder
 How the modes treat the folder tree:
 
 - **Modes 0 and 1 are flat.** They never go into a subfolder. Pointed at `Trip`, they take `top.tif` and nothing else.
-- **Mode 2 flattens.** Two sources with the same name in different folders land on the same output: see [two files on one output](#two-files-on-one-output).
+- **Mode 2 flattens.** Two sources with the same name in different folders land on the same output: see [two files on one output](#two-files-on-one-output). [`--keep-folders`](#keeping-the-subfolders-in-mode-2) keeps the subfolders instead.
 - **Mode 4 swaps a word.** The word is a whole token of the folder's name, bounded by `_`, `-`, a space or the ends of the name, matched without regard to case, first occurrence only (`Export_TIFF` becomes `Export_JXL`; `TIFF16` holds no token). A folder with no such token gets the word appended: `deep` becomes `deep_JXL`, with a warning.
 - **A source in the input folder itself leaves the tree in modes 4 and 5.** `top.tif` in mode 4 goes to `Trip_JXL\` and in mode 5 to a `JXL_16bits\` folder beside `Trip`; the log warns `Output outside input tree`. Point the run at the folder that holds the subfolders when that matters.
 - **Modes 6 and 7 drop the first folder below the marker** and keep the deeper ones: `_EXPORT\Print\sub\e.tif` becomes `_EXPORT\16B_JXL\sub\e.jxl`. A file directly in `_EXPORT` goes straight in `16B_JXL`.
@@ -101,9 +119,27 @@ py jxl_recompressor.py "F:\2025 [FINAL]" --mode 7 --export-subfolder JXL16 --exp
 - **Derivatives** (a file carrying `jxlphoto-derived`: a colour-converted, resized or sharpened copy) are left out by the decoder, the recompressor and the transcoder's JXL → JPEG in mode 6, and in mode 7 without a subfolder, wherever their folder is. A file whose mark cannot be read is kept. To process a derivative folder on purpose, use mode 7 with that folder as the subfolder. The bit-exact JPEG recovery is not touched: a lossless JPEG archive carries no mark.
 - **The transcoder's JPEG and PNG encode** leaves out its own recovered JPEGs (`recovered_jpeg`, `JPEG_recovered`, a renamed `RECOVERED_JPEG_FOLDER` or `--output-name` in modes 1 and 3, the run's `--export-jpeg-folder` in modes 6 and 7, mode 4's `JPEG_recovered` token) and, in mode 6 and in mode 7 without a subfolder, any JPEG or PNG carrying `jxlphoto-derived`: a copy made from a master is not a photo to archive. Asking mode 7 for `JPEG_recovered` therefore writes nothing. A name taken from the settings never hides folders in the other modes. In your own `EXPORT_JPEG_FOLDER`, a file is left out as a recovered copy only when its bytes are the other file's or its MD5 is that JXL's line in `checksums.md5`; another photo with the same name stops the run (exit 2) so you can rename one. [The transcoder's rules](README_jxl_jpeg_transcoder.md).
 
+## Keeping the subfolders in mode 2
+
+`--keep-folders` (all four scripts) writes the same folders in another place:
+
+```powershell
+py jxl_tiff_encoder.py "D:\Photos\2025" "E:\Masters\2025" --mode 2 --keep-folders
+```
+
+`D:\Photos\2025\Trip\a.tif` gives `E:\Masters\2025\Trip\a.jxl`, and a file directly in the input folder goes directly into the output folder.
+
+- **Refused at the start** (exit 2, a dry run too): in any other mode, without an output folder, and with a delete.
+- **The output folder lies outside the input folder.** The input itself, a folder above it and one inside it are refused, also when only a junction in the input leads there, and so is an output folder with a junction in it that leads back into the input. Choose one beside the input: `D:\Photos\2025` and `D:\Photos\2025 - JXL`.
+- **A file that is already there** follows the same rules as in mode 2 without the option.
+- **A single file** goes directly into the output folder.
+- **A renamed or moved subfolder** gets new outputs under its new name; the ones under the old name stay.
+
+In a folder list it is the `KeepFolders` column ([the manifest](README_manifest.md#keepfolders--the-subfolders-stay-mode-2)); in the wizard, *Keep the subfolders* among all options (`[a]` in the review).
+
 ## Leaving folders out
 
-`--exclude-folders "NAME;NAME"` (encoder and decoder only; default: none) takes folder **names**, not paths: an entry holding `\` or `/` is refused at the start (exit 2).
+`--exclude-folders "NAME;NAME"` (encoder and decoder only; default: the setting `EXCLUDE_FOLDERS`, which is empty) takes folder **names**, not paths: an entry holding `\` or `/` is refused at the start (exit 2).
 
 - It matches a whole folder name, not part of one, without regard to case: `_EXPORT` never matches `My_EXPORT_photos`.
 - It is judged **below the input folder**. The input folder's own name and its parents never exclude, so a run pointed at `_EXPORT` still processes it.
@@ -115,7 +151,7 @@ py jxl_recompressor.py "F:\2025 [FINAL]" --mode 7 --export-subfolder JXL16 --exp
 py jxl_tiff_encoder.py "F:\2024 [FINAL]" --mode 8 --exclude-folders _EXPORT
 ```
 
-The setting `EXCLUDE_FOLDERS` at the top of the script does the same for every run ([settings](settings.md#where-outputs-go)). In the wizard, the question *Folders to skip* asks for it; in a folder list it is the `ExcludeFolders` column ([the manifest](README_manifest.md)). The transcoder and the recompressor have no such flag; the folders they skip by name are in the section above.
+The setting `EXCLUDE_FOLDERS` at the top of the script, `("_EXPORT", "temp")`, does the same for every run without the flag ([settings](settings.md#where-outputs-go)). The flag takes its place, also when it is given empty: `--exclude-folders ""` leaves nothing out. In the wizard, the question *Folders to skip* asks for it; in a folder list it is the `ExcludeFolders` column ([the manifest](README_manifest.md)). The transcoder and the recompressor have no such flag; the folders they skip by name are in the section above.
 
 ## A single file as input
 
@@ -143,7 +179,7 @@ An output that is another file this run takes as a source also stops the run (`O
 
 ## Auto Mode
 
-Two things carry this name.
+Two things carry this name. In the window, Convert uses the first one too: when it speaks for the export folders, one line proposes them.
 
 - **In the wizard, `[A]` in the mode step** analyses the folder: how many files of the kind, how many folders, where the marker folders are. It recommends a mode with its reasons and a confidence, and offers `[Y]` use it, `[P]` write a folder list (a manifest CSV you can edit), `[V]` view that list or `[N]` choose yourself. It recommends mode 1 only when the folder has files of its own (modes 0 and 1 never look into subfolders), recommends a recursive mode when the files are only in subfolders, and never recommends mode 0 or 8 for JXL → JXL, which replace files. A run that finds no file of its kind ends with `Nothing to convert`. [The wizard](README_jxl_tools.md#new-job-menu-1).
 - **In the transcoder, no flag at all** is auto-detection: a `.jpg` is transcoded to a JXL, a `.jxl` with a JPEG inside goes back to its JPEG bit for bit, a `.jxl` without one is converted to a new JPEG or PNG, a `.png` is converted to a JXL. A deleting folder run works in one direction only: add `--from-jxl` or `--decode` to decode JXLs. [The transcoder](README_jxl_jpeg_transcoder.md).

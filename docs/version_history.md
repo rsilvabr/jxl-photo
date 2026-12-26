@@ -1,5 +1,7 @@
 # Version history
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 Detailed notes for every release, newest first — the current one included.
 The [main README](../README.md) keeps a short summary of the current release;
 per-release notes are also published as
@@ -16,6 +18,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.0.0-beta1](#v300-beta1) | 2026-12-26 | Test version, after v2.31.3. The first with a window (Photos, Compare, Convert, Sync, Lists, Free up space, History); the Windows program and the scripts come from one repository; `--keep-folders`: mode 2 writes the same subfolders in another place; a dry run says how many outputs it would replace; originals set aside are no sources; a doubled XMP property and an EXIF orientation of 0 stop no conversion (#1145, #1146); 16-bit photos above some 178 megapixels are converted (#1147) |
 | **[v2.31.3](#v2313)** | 2026-12-23 | Against v2.31.2: a smaller copy (a `--depth 8` or `--none` decode, a resized export) never replaces its master, and another photo under a used name is refused, by capture time and picture; undated scans are asked in a run that deletes (`--undated-other-scene`); the setup chooses which libjxl, ExifTool and ImageMagick run; the lossy pixel check asks for the worst part; SilverFast scans that name a camera come back without a flag; a choice that is gone stops the run; everything in the 6 development versions, and #1143–#1144 (#1111–#1144) |
 | [v2.31.3-dev6](#v2313-dev6) | 2026-12-23 | Development version, not published (tag only). jxl-photo gets its own choice of which libjxl, ExifTool and ImageMagick run, before the PATH, with several registered versions; its setup takes a link or an archive when a download fails, prepares all that is missing, and opens in the Windows program too; with libjxl 0.11 no smaller copy lies on its side any more (#1140) |
 | [v2.31.3-dev5](#v2313-dev5) | 2026-12-23 | Development version, not published (tag only). What the check of v2.31.3-dev4 found: the toolkit's own exports beside their masters are no "other photo" (#1138), a PNG that is the only copy is not written over (#1139); undated photos of another scene are refused or, on request, replaced (`--undated-other-scene`, #1130) |
@@ -206,6 +209,117 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.0-rc6 | [`aac57f1`](https://github.com/rsilvabr/jxl-photo/commit/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8) | 2026-11-22 |
 | v2.31.0-rc7 | [`9fa90a4`](https://github.com/rsilvabr/jxl-photo/commit/9fa90a46ac95c4df40a354d1979fa881a32ce6d7) | 2026-11-23 |
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
+
+---
+
+## v3.0.0-beta1
+
+**A test version**, the first after v2.31.3 and the first with a window. Every file it
+writes records `3.0.0-beta1` in its `xmpMM:History`. Without the new options, a command
+line, a preset or a folder list of v2.31.3 makes the same files, but for the rare cases
+below.
+
+**The window** (`jxl-photo.exe`, in English and Portuguese; [its guide](window.md)).
+It runs the same scripts. Converting, comparing and syncing only read the originals;
+one tab, *Free up space*, can take them out of the library.
+
+- *Photos*: a folder or single photos, up to 20,000, with what each file is: film scans,
+  how a JXL is stored and at which distance, the colour profiles. JXLs from v2.31.1 on
+  name their distance only when their integrity record confirms it.
+- *Compare*: the real result over the original, held, split or as a difference; the
+  worst places by Butteraugli, the verdict by SSIMULACRA 2; a blind test; both sides
+  brightened from the 16-bit pixels; twelve photos of a folder at once. The kind of photo
+  and what is recommended for it stand at the top.
+- *Convert*: masters, sRGB copies, smaller copies, lighter JXLs, JPEGs packed whole, and
+  the TIFF or the JPEG back. New files go into a new folder beside the photos or by the
+  modes 0 to 8, as the scripts' own planning answers. Nothing is replaced in any mode.
+  Copies and TIFFs made from other photos of the folder are left out unless asked for.
+  Under *More options*: a distance for film scans, a copy of the original beside a JXL that
+  could not keep everything, copies in Adobe RGB or a profile out of a file, the depth and
+  compression of a TIFF that comes back, and the command that does the same. Copies also
+  as PNG, with 8 or 16 bits.
+- *A run that was cut* is finished by the next one: a missing page of a scan, a packed
+  JPEG that was not checked yet, temporary files that stayed.
+- *Of a TIFF and a JPEG of one name* the TIFF is made and the JPEG named. A JXL that does
+  not say it was made from this photo is never taken for its result.
+- *How much of the computer to use*: Light, Normal, Maximum, or a number of photos and a
+  priority of Windows; changed while a run goes on. At a lower priority one step of a
+  photo may take an hour instead of 15 minutes. *Stop now* ends a program that hangs.
+- *Sync*: a routine for one folder made in the window; the presets of the menu; a quick
+  look by dates and a complete one; folders and events switched off and on. A run starts
+  only after a complete look with the same settings. A routine never replaces a JXL that
+  does not say it was made here. The order of the steps and of the lines of a list can be
+  changed, and all steps can go folder by folder; what needs something else stays behind it.
+  With photo-origin-tag (0.9.0 or newer), which does not come with the program, Sync can
+  write into TIFFs and JPEGs what they were made from, after a yes each time and before
+  their JXLs are made; what has its JXL already, or may have one, stays as it is.
+- *Lists*: folder lists of up to 2,000 folders, each with its own mode or a new folder
+  beside, checked and written by the wizard's own code. A list made by a person is changed
+  after a yes, with a dated copy beside it, and only in the lines that were changed.
+- *Free up space*: TIFFs with a master up to 0.1 and JPEGs packed without loss are compared
+  with their JXL and moved into `jxl-photo set aside` on the same drive, put back, or, after
+  seven days or once photo-backup has the JXL on another disk, deleted for good, by the
+  number a person types.
+- *History*: the last 200 runs, and the photos that need a look, with reason and log.
+  *Do it again* opens the photos and the choices of a past conversion.
+- *Settings*: the working folder, performance, which libjxl, ExifTool and ImageMagick
+  run (the choice of `jxl_photo.py setup`), small pictures of JXLs in Explorer, and news
+  of a version, asked of GitHub once a week.
+
+**The Windows program** is built from this repository, with two programs in one folder:
+`jxl-photo.exe` is the window and still answers every command of 2.x (`--run-preset`,
+`encode`, ...); `jxl-photo-cui.exe` is the menu
+([upgrading](upgrading.md#v300-beta1-the-windows-program-from-jxl-photo-exe)).
+
+**The scripts, against v2.31.3:**
+
+- **`--keep-folders`:** mode 2 with an output folder writes the same subfolders there, in
+  all four scripts, as the `KeepFolders` column of a folder list and among all options of
+  the wizard. The output folder lies outside the input, and the option is refused with a
+  delete and in other modes (exit 2). An older version refuses a preset or a list that
+  uses it ([keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2)).
+- **A dry run says how many existing outputs would be replaced**, in the text, as
+  `overwritten` in `--summary-json` and in the wizard's summary, which were 0 before. The
+  decoder's dry run no longer counts a TIFF it would refuse as `ok`; the transcoder's
+  automatic mode ends its dry run with exit code 0 also when a file would be refused, as
+  the other routes do.
+- **A preset of one folder** run with `--run-preset` ends with the same table and combined
+  log as a folder list.
+- **A folder `jxl-photo set aside`** with its journal `jxlphoto_set_aside.jsonl` holds
+  originals taken out of a library on purpose. No search takes them for photos, and no run
+  writes there. One named by hand is taken, but never by a run that deletes or replaces it.
+- **The wizard's settings file**, presets included, is on the disk before it takes the
+  old one's place.
+- **A photo whose XMP names a property twice** with one value (Canon's Digital Photo
+  Professional writes such ones) gets its smaller JXL; two different values, or a
+  structure that is there twice, are an error that says so (#1145).
+- **An EXIF orientation of 0** no longer stops the encoder or the way back to a TIFF. It is
+  carried as it is (#1146).
+- **A new scan under the name of an original that was set aside or deleted for good** is
+  never written over its JXL, which can be the only copy, nor called up to date: their
+  bytes or their pictures must be the same, in every run; else both stay (exit 1). So
+  does an undated photo that was only made brighter since: give it another name.
+- **A TIFF or a JPEG brought back beside its JXL** does not replace it, or itself, in the
+  next run, as long as it is what was written; a TIFF you changed is encoded as before.
+- **A JPEG exported again** can replace its JXL with `--new-export replace`, when capture
+  time and scene say it is the same photo
+  ([the rule](behavior_and_limitations.md#a-jpeg-exported-again)). Without the option it is
+  refused, as before.
+- **Safer or stricter:** `--delete-skipped` over a master made without loss asks for
+  identical pixels in every run; the setting `EXCLUDE_FOLDERS` holds; one folder written in
+  two ways is known in a folder list; a work folder that refuses writes ends the run at once
+  ([upgrading](upgrading.md#v300-beta1-from-v2313-a-preset-that-keeps-the-subfolders-needs-this-version)).
+- **Folder lists:** one with more than some 4,000 lines is checked in half a minute, where
+  the check came to no end; one whose first line is empty is read.
+- **A 16-bit photo above some 178 megapixels** is converted, a stitched panorama or a
+  large scan. Every version before stopped at it with "Getting pixel data failed", and
+  its TIFF stayed ([known issues](known_issues.md#a-16-bit-photo-above-some-178-megapixels-is-not-converted--all-versions-up-to-v2313-1147), #1147).
+
+**Verification.** With libjxl 0.13.0: 10,269 tests of the scripts pass (13 skipped) and
+some 4,000 of the window, of its steps and of the built program; the real-photo battery
+passes all 220 checks, in folders named with Japanese characters, `[ ]`, a space and `%`;
+photo-backup's contract test passes (36). Not tried yet: Windows 10, a NAS or another
+network drive, Windows on Arm.
 
 ---
 

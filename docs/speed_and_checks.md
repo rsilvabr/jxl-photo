@@ -1,5 +1,7 @@
 # What can be turned off, and the risk
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 Which settings make a run faster, how much, and what each one risks. Every entry says what still protects your files afterwards. Where a cost was not measured, the page says so instead of guessing. The default of every setting named here is in [settings and options](settings.md).
 
 ## In three lines
@@ -116,8 +118,8 @@ These are the settings marked **safety** in [settings and options](settings.md#s
 - Cost: one ExifTool reading of both files on the kept-open ExifTool and a read of the EXIF directories in Python: 0.04 to 0.12 s per output (measured 2026-12-08), 0.45 s for the first file of a run. A JXL whose ICC profile lives only in its codestream (made from a camera JPEG with a profile of its own, or a JPEG archive) adds one decode of that file to read the profile back.
 - If you could: an output that lost a camera's maker note, a caption or the colour profile would let its source be deleted.
 
-**Guards on existing outputs** (E D T R): `OVERWRITE_GUARD`, `UNDATED_OTHER_SCENE`, `PROVENANCE_CHECK`.
-- Off: `--no-overwrite-guard`, `--undated-other-scene` and `--provenance` exist, but they are not speed options.
+**Guards on existing outputs** (E D T R): `OVERWRITE_GUARD`, `UNDATED_OTHER_SCENE`, `PROVENANCE_CHECK`; T also `NEW_EXPORT`.
+- Off: `--no-overwrite-guard`, `--undated-other-scene`, `--new-export` and `--provenance` exist, but they are not speed options.
 - Cost: one batch read while planning; a re-run of 8 up-to-date masters with the guard off was within noise (under 0.5 s). In a run that deletes, a changed file without a capture time (or whose output has none) is read once more, and its output decoded, to compare the pictures; `replace` compares them too, to name what it writes over.
 - If you do: `--no-overwrite-guard` with `--delete-source` exits with 2.
 

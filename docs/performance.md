@@ -1,5 +1,7 @@
 # Performance
 
+> **This is the short version.** Every change, with the release that made it and what it measured: [Performance in detail](performance_details.md).
+
 Converting a photo library means hours of cjxl and djxl, and the toolkit cannot
 make libjxl itself faster. What it controls is everything around the codec, and
 the aim is simple: almost all of a run's time should go to the codec.
@@ -7,10 +9,6 @@ the aim is simple: almost all of a run's time should go to the codec.
 None of it costs anything in the files. Each speed change writes the same
 images and the same metadata values as the code before it, and every check
 before a delete still runs. (The metadata changes of v2.31.1 are fixes, not speed changes: [what's new](whats_new.md).)
-
-This page is the summary: where the time went, why, and what changed. Every
-change, with the release that made it and what it measured, is in
-[Performance in detail](performance_details.md).
 
 ## What it adds up to
 
@@ -209,6 +207,8 @@ tag, decoded pixels. Each new route falls back to the old one when something is
 unusual. → [How a speed change is checked](performance_details.md#how-a-speed-change-is-checked)
 
 ## Settings that matter for speed
+
+*In the window, one choice does most of this: [How much of the computer to use](window_convert.md#how-much-of-the-computer-to-use).*
 
 | Setting | What to do |
 |---|---|

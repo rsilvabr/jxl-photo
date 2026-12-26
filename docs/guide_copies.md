@@ -1,6 +1,10 @@
 # Copies from your masters: lighter JXLs, JPEGs and PNGs
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 How to make the files you share, send to a lab or keep on a phone, from the JXL masters. The masters stay as they are; the copies are made again on their own when a master changes.
+
+**On this page:** [In short](#in-short) · [A lighter JXL](#a-lighter-16-bit-jxl-copy) · [JPEG or PNG](#jpeg-or-png-for-sharing) · [Colour](#colour-conversion) · [Resize and sharpen](#resize-and-sharpening) · [Names and folders](#names-and-folders) · [Masters are safe](#a-copy-never-replaces-a-master) · [Re-runs](#what-a-re-run-redoes) · [A smaller archive](#recompress-an-archive-smaller) · [Recipes](#recipes) · [Every option](#every-option)
 
 ## In short
 

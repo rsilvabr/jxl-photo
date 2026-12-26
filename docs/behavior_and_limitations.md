@@ -1,6 +1,10 @@
 # Behavior, defaults and known limitations
 
-The README keeps a one-line summary of each of these; the detail is here. How the tools behave by default, where other software does not follow along, and the limits worth knowing before a large batch. Every setting named here, with its default, is in [settings.md](settings.md).
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
+[The scripts, from the start](python.md#good-to-know) keeps a one-line summary of these; the detail is here. How the tools behave by default, where other software does not follow along, and the limits worth knowing before a large batch. Every setting named here, with its default, is in [settings.md](settings.md).
+
+**On this page:** [Defaults](#defaults-worth-knowing) · [Re-runs](#re-runs) · [Overwriting](#overwriting) · [What a JXL cannot hold](#what-a-jxl-cannot-hold) · [Deleting](#deleting) · [Windows and paths](#windows-paths-and-python) · [Scans and colour](#scans-and-colour-profiles) · [Known limits](#known-limits-by-design)
 
 ## Defaults worth knowing
 
@@ -54,7 +58,7 @@ You can have both: libjxl 0.11.2 for your masters and 0.13.0 for everything else
 
 #### cjxl 0.11.2 can crash at effort 1 without loss
 
-With `--distance 0` and `--effort 1` together, cjxl 0.11.2 itself crashes on a few pictures (1 of 136 made and real ones, the same one every time). That photo is an error of the run (exit code 1), no JXL is written and the source stays. Effort 2 and 7 went through on the same pictures, and so did libjxl 0.12.0 and 0.13.0 at effort 1. If you meet it, use effort 2 or higher for that run, or a newer libjxl.
+With `--distance 0` **and** `--effort 1`, cjxl 0.11.2 itself ends with a crash on a few pictures (1 of 136 tried here, the same one every time). Nothing is lost: the photo is an error of the run (exit code 1), no JXL is written and the source stays. The same pictures went through at effort 2 and 7, and with libjxl 0.12.0 and 0.13.0 at effort 1. If it happens, use effort 2 or higher for that run, or a newer libjxl. The Windows program brings 0.13.0.
 
 ### 8-bit sources: lossless can be *smaller* than lossy
 
@@ -62,7 +66,7 @@ At 8 bits, `--distance 0` produces a **smaller** file than `--distance 0.05` (43
 
 ### Above distance 0.1, --delete-source keeps the TIFF
 
-Above a distance, a JXL is a smaller copy of the photo, not an archive of its TIFF. The encoder's `MASTER_MAX_DISTANCE` (default: `0.1`, a safety setting: never in the settings file) is the highest distance at which `--delete-source` deletes a TIFF. A TIFF encoded above it, by its own class (`--distance`, `--scan-distance` or `--eight-bit-distance`), is kept with a warning, and its JXL is written as usual. `--delete-skipped` judges an existing output by the distance its own record names. See [the encoder's page](README_jxl_tiff_encoder.md#a-jxl-above-distance-01-does-not-replace-its-tiff-master_max_distance).
+Above a distance, a JXL is a smaller copy of the photo, not an archive of its TIFF. The encoder's `MASTER_MAX_DISTANCE` (default: `0.1`, a safety setting: never in the settings file) is the highest distance at which `--delete-source` deletes a TIFF. A TIFF encoded above it, by its own class (`--distance`, `--scan-distance` or `--eight-bit-distance`), is kept with a warning, and its JXL is written as usual. `--delete-skipped` judges an existing output by the distance its own record names. A lossy JXL made before v2.31.1 has no [integrity record](#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word), so that distance is only what the file says; one that somebody made smaller later with a plain `cjxl old.jxl new.jxl` still names the old one. If you ever did that, make those JXLs again from their TIFFs before you delete with `--delete-skipped`. See [the encoder's page](README_jxl_tiff_encoder.md#a-jxl-above-distance-01-does-not-replace-its-tiff-master_max_distance).
 
 ### A JPEG archive is rebuilt bit for bit by every libjxl
 
@@ -104,6 +108,8 @@ This is with sync, the wizard's and the presets' default (`--sync`, also the enc
 Why each column behaves as it does:
 
 - **A master follows its TIFF, not the settings.** The encoder's sync compares dates only: a master is encoded again when its TIFF is newer. A new distance or effort applies to new TIFFs, and to existing ones only with `--overwrite` (a rebuild). That is deliberate: the master is the archive, a rebuild of a large library takes hours, and a wrong value saved in a preset must not quietly re-encode every master once the TIFFs are gone. Reading every master's record on each sync would also slow every run down.
+- **A JPEG that is there already is not written again.** Getting JPEGs back from their archives into the folder of the originals leaves each JPEG that is the very same, byte for byte, as it is, with its date, also with `--overwrite` (`SKIP (up to date: the same JPEG is there, byte for byte)`).
+- **A TIFF you decoded back beside its JXL is not a new version.** It is newer than the JXL, but while it is exactly what the decoder wrote from it, the encoder's sync keeps the JXL (`SKIP (sync: decoded from this JXL and not changed, JXL kept)`): encoding it again could only make the master smaller or worse. Change a pixel or a tag in it, add a caption or a page, and it is encoded at the distance you ask for; so it is when the JXL is damaged. The small preview page that the decoder adds is never taken for a photo. This holds for masters and TIFFs of v2.8.1 and newer; a TIFF from which an older decoder left a tag out (some did, up to v2.31.0) counts as changed. `--overwrite` encodes it in any case.
 - **A copy follows its master and its recipe.** Each copy records the recipe it was made with, for example `jxlphoto-derived:sRGB@long2048+screen/d0.7e7`. A newer master, or a recipe that differs from the one asked for, makes it again. In a JXL copy the recipe includes the distance and the effort (`REDERIVE_ON_ENCODE_CHANGE`, default: `True`); at the same distance only a higher effort counts (`REDERIVE_ON_LOWER_EFFORT`, default: `False`, changes that), because a lower one would spend a run on a larger file. Copies written by v2.6.2 or older carry no distance in their recipe and are kept.
 - **A JPEG or PNG copy has a recipe when it was colour-converted, resized or sharpened** (`jxlphoto-derived:sRGB@long2048+screen/q70`): a JPEG records its quality, a PNG its depth (`/b16`). A change of colour profile, size, sharpening, quality or depth makes it again. A plain export has no recipe, so for it only a newer master counts. Copies written by v2.31.0 or older may lack the quality or the depth, and a part a file does not carry is never compared.
 - **What the recipe does not record is not compared:** the sharpening's sigma, gain and threshold (only `screen` or `print` is). After changing one of those, run once with `--overwrite`.
@@ -142,11 +148,27 @@ A name and a date say nothing about the photo: scanner rolls that start again at
 - **Two different times, and the run would skip the file as up to date:** refused. It is another photo, or the time of one of the two was changed since.
 - **Two different times, and the run would write over the output:** the two pictures are compared, whatever their tones, colours and size. The same scene goes through (you corrected the clock and exported again); another scene is refused. So is the same photo when its clock was corrected and its picture no longer lies in the same place: **cropped, straightened, turned, mirrored, corrected for the lens, or scanned again** with the film a little elsewhere (about 1 % of the picture is enough). An inverted negative counts as another scene. A copy (an export, a derivative) follows its master and is not asked, except where the run deletes the master: a 16-bit PNG made with `--delete-source` is then asked like any other output. (A JPEG or an 8-bit PNG never lets its JXL go, so it is not asked, with that option either.)
 - **A JXL that is certainly made from another file:** its record names `foto.jpg` beside your `foto.tif`, or it is a lossless JPEG archive. Refused. `.tif` for `.tiff` or `.jpg` for `.jpeg` is a renamed file, not another one, and a JPEG, PNG or TIFF this toolkit made from a JXL (its mark says so) lies beside its master as before.
-- **A run that deletes its sources**, where one of the two files names no time, or neither does (scans): the pictures are compared before the output is written over, because it can be the only copy of an older photo. The same scene goes through, so scans that got a capture time and a new file date after they were archived are archived again. A program that keeps the file's date (film-metadata-injector, `exiftool -P`) changes nothing for `--sync`: the scans are "up to date" and their JXLs stay without the time until that folder runs once with `--overwrite` ([the commands](upgrading.md#v2313-from-v2312-a-copy-made-from-a-jxl-is-refused-in-its-place-and-so-is-another-photo-of-the-same-name), JPEG scans included). Another scene, or a picture that lies elsewhere (as above), is refused; `--undated-other-scene replace` (`UNDATED_OTHER_SCENE`, or "Undated photos" in the wizard's review) writes over it instead, and the log names each one, every page of a TIFF that shows another scene (`written over: ...`). Pictures that hold too little detail to compare (empty frames, but also fog, a plain sky or a frame out of focus), or an output nobody can decode, stop nothing. Without a delete the newer file replaces the older one's output.
+- **A run that deletes its sources**, where one of the two files names no time, or neither does (scans): the pictures are compared before the output is written over, because it can be the only copy of an older photo. Scans that all show the same film edge can pass for one scene ([known issues](known_issues.md#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129)): keep each roll in its own folder. The same scene goes through, so scans that got a capture time and a new file date after they were archived are archived again. A program that keeps the file's date (film-metadata-injector, `exiftool -P`) changes nothing for `--sync`: the scans are "up to date" and their JXLs stay without the time until that folder runs once with `--overwrite` ([the commands](upgrading.md#v2313-from-v2312-a-copy-made-from-a-jxl-is-refused-in-its-place-and-so-is-another-photo-of-the-same-name), JPEG scans included). Another scene, or a picture that lies elsewhere (as above), is refused; `--undated-other-scene replace` (`UNDATED_OTHER_SCENE`, or "Undated photos" in the wizard's review) writes over it instead, and the log names each one, every page of a TIFF that shows another scene (`written over: ...`). Pictures that hold too little detail to compare (empty frames, but also fog, a plain sky or a frame out of focus), or an output nobody can decode, stop nothing. Without a delete the newer file replaces the older one's output.
+- **Any run, where an original left** for [`jxl-photo set aside`](guide_delete_safely.md#the-folder-jxl-photo-set-aside) and did not come back: its name is free, a scanner that starts again at 0001 takes it, and the output there can be the only copy of the older photo, also when the originals were deleted for good since. So a file there that names no capture time, or another one, goes on only when it is proven to be what that output was made from, by its bytes or by its picture (only its metadata was changed, or it came back from the JXL), whatever the dates say: a new scan with an older date is refused too, where it would be called up to date, and so is the same photo edited since. Likeness does not count here: scans that show the same film edge or white border are alike whatever they show. A new export with the same capture time replaces the output as ever; so two rolls whose frames were given the same times by a rule are not told apart. The journals in that folder tell which places those are; one that is there and cannot be read, or not whole, means that every file without a capture time on that drive is asked so, in every run (the log names the journal). A dated folder that was deleted by hand, or moved to another disk, has no journal there any more: the window of jxl-photo keeps a copy and hands it to its runs; a run at the prompt, on another computer or under another Windows user cannot know.
 
 A refused file and the output both stay, whatever `--overwrite` or `--no-overwrite-guard` say (nor does `--undated-other-scene replace` let two different capture times through); the others go on, and the run ends with exit code 1, so at every run until one of the two files is moved or renamed ([what to do](troubleshooting.md#a-file-was-refused)).
 
 **What cannot be told** stays as it was: two photos with the same capture time or without one (a scan saved under the path of an older one, two recipes of one shot in one folder) are "up to date" when the second is older than the JXL. Its original is still there, but it has no JXL: give each roll its own folder and each recipe its own name. **Newer, it is written over the older one, also in a run that deletes**: two rolls or two cameras with the same second under one name are taken for one photo, because the same time is the best sign of the same photo and a new crop of it is an everyday thing. The comparison of pictures does not tell two pages of text or two test charts apart, nor scans whose frame or film holder fills the edges, nor empty frames.
+
+### A JPEG exported again
+
+A JPEG packed without loss has a JXL that gives back that very file, byte for byte. After you export the photo again, the JXL still holds the **older** JPEG, and it may be the only file that does. So a run does not replace it: the new JPEG is refused as "the lossless archive of a DIFFERENT JPEG", exit code 1, at every run until the old JXL is moved.
+
+`--new-export replace` (`NEW_EXPORT` in the transcoder, "JPEG exported again" in the wizard's options, kept in a preset) does that move for you, **only when time, size and scene are the same**:
+
+- both JPEGs name a capture time (`DateTimeOriginal`), and the times are equal, the fraction of a second included. Without a fraction in both it is the same second: two frames of a burst can then pass for one photo, and the older one is in the folder below, whole;
+- the two have the same size in pixels, or one is the other turned by 90 degrees. The web and the print JPEG of one photo are two files to keep: under one name in one JXL folder, the second is refused;
+- the two pictures show the same scene, whatever their tones. A clearly cropped or straightened photo counts as another picture; one that lost 1 % or was straightened by 1 degree, at the same size, is still taken as the same;
+- the old JXL still gives its JPEG back, and it can be renamed on its own drive: not in a cloud folder, no link, no path longer than 259 characters in the new place.
+
+Anything else is refused as before, with the reason. Then the new JXL is made and proven first, the old one is renamed whole into a folder of its own in [`jxl-photo set aside`](guide_delete_safely.md#the-folder-jxl-photo-set-aside), `<date and time> older JXLs, keep`, with its line of `checksums.md5`, and the new one takes its place. Each JXL in that folder is the only file that still gives the older JPEG back. When `checksums.md5` cannot be changed at that moment (read-only, or open in another program for longer than a few seconds), nothing is replaced: the old JXL stays, the photo is named, exit code 1. A run that is stopped between the two steps leaves the name empty and the old JXL whole in that folder; the next run, with the option or without it, makes the new one and says where the old one is. A dry run counts these files as replaced and says `the old one is set aside`. Copies made from that JXL follow at their next `--sync`, as after any newer master.
+
+Never together with `--delete-source` (exit 2). TIFFs need no such option: a TIFF exported again replaces its JXL at the next sync.
 
 ### Renamed folders and the overwrite guard
 
@@ -175,7 +197,19 @@ A renamed or moved folder changes the path. Renaming alone breaks nothing: the n
 
 ## What a JXL cannot hold
 
-### What a JXL cannot hold: layers, odd bit depths, IPTC
+**In short:** almost everything in a photo comes along. These are the things you might miss. The run names every such photo and never deletes its original.
+
+| In the photo | What happens |
+|---|---|
+| **Layers** (Photoshop, Affinity) | The JXL holds the finished picture. The layers stay in the TIFF only |
+| **Photoshop's own data above 64 MB, or a DNG's private data** | Left out |
+| **A TIFF with 10 or 12 bits, or with 1, 2 or 4** | Not converted. The TIFF stays as it is |
+| **The HDR part of a phone's JPEG** (gain map) | Kept when the JPEG is packed whole, as is usual. Left out of a lossy copy |
+| **A phone photo with a long video in it** | Not packed. The JPEG stays as it is |
+
+You can stop here. The rest of this part is for those who need the details: [layers, bit depths and IPTC](#layers-odd-bit-depths-iptc) · [EXIF and maker notes](#the-masters-exif-is-the-tiffs-as-stored) · [turned JPEGs](#a-jxl-made-from-a-rotated-jpeg) · [JPEGs with a damaged EXIF](#a-jpeg-with-a-malformed-exif-converted-lossy-to-jxl) · [HDR photos](#a-jpeg-with-an-hdr-gain-map-converted-lossy-to-jxl) · [lossy copies](#what-a-lossy-jpeg-or-png--jxl-leaves-out)
+
+### Layers, odd bit depths, IPTC
 
 - **Layered TIFFs.** A TIFF with Photoshop layers (tag 37724), with a private tag too large to carry (Affinity Photo's document), with Photoshop image resources (tag 34377) larger than 64 MB or stored in a type other than bytes or with DNG private data (tag 50740) is archived without them. The run says so for each such file, with or without a delete (`Not carried | <file> | this TIFF holds ...`), and `--delete-source` and `--delete-skipped` **keep** such a TIFF (`KEEP source`); there is no flag to release it. A TIFF whose content could not be checked is kept the same way. A Photoshop block (with its preview, print settings, saved paths) and a private tag up to 64 MB are carried (in the tag box above 4 KB) and come back in the decoded TIFF byte for byte.
 - **10/12-bit (and 1/2/4-bit) TIFFs are refused.** The values would be archived unscaled, 16 times darker than the original. The file gets an ERROR and stays. A master an old version wrote from such a TIFF holds those unscaled values: `--delete-skipped` never takes it as the TIFF's archive (`KEEP source`). 8- and 16-bit TIFFs are unaffected.
@@ -243,6 +277,17 @@ If the finished output cannot be moved from the staging folder to its destinatio
 ### A file changed during a run is never deleted or written over on an older judgement
 
 A delete gate judges a source and its output, and acts later: after the whole run, on a big batch. Right before it deletes, every gate asks again whether the file it judged is still that file. A source re-exported or saved over meanwhile, or an output saved over (a TIFF cropped in an editor), keeps the source (`KEEP` / `KEPT`). The transcoder refuses to replace a JPEG's archive when that JPEG changed after the run planned it (the next run judges the new version), a photo saved again while it is being encoded is an error of that file, with no JXL, and the next run archives the new version, and `--provenance adopt` does not stamp a TIFF that changed after it was compared.
+
+### Originals set aside, then deleted for good
+
+What lies in a dated folder of [`jxl-photo set aside`](guide_delete_safely.md#deleting-for-good-what-was-set-aside) can be deleted for good in a second step, each photo proven again against its JXL right before. What to know:
+
+- **It takes about as long as the first step:** every TIFF's JXL is decoded and compared again, every JPEG is rebuilt again.
+- **The JXL has to be where it was** when the original was set aside. After you renamed or moved the library, the originals stay ("its JXL is not where it was"): put the folder's name back, or delete by hand.
+- **A photo written over in the folder with its old size and date** is still on the list you are shown; it is found out when it is read, and stays.
+- **One star is enough to keep a TIFF.** The data in the JXL has to equal the original's. A JXL that was given a rating, a title, keywords or the like after it was made no longer does, so its TIFF stays, today and at every later try; the same happens when the JXL lost something, or could not be read just then. The answer names what was found, and does not judge whether it matters. If you want such TIFFs to go, rate after this step. JPEGs packed without loss are not concerned.
+- **An original with a second name** (a hard link) and a write-protected one stay.
+- **Nothing can bring them back:** no Recycle Bin, no way back. The JXL is then the only file of that photo.
 
 ## Windows, paths and Python
 

@@ -200,6 +200,24 @@
   others (#1139). The twin's rule never speaks of a source this toolkit made
   (any `jxlphoto-` mark, #1138): its export, resized copy or decode lies
   beside the master, and after a renamed folder their records differ.
+  **Where an original left for `jxl-photo set aside`** and did not come back
+  (`_aside_left`, asked by encoder, transcoder and, for the TIFF or JPEG it
+  would write over, the way back), only PROOF counts
+  (`proof`: the bytes the output was made from, or its very picture; never
+  likeness, for scans with one film edge or white border are all alike),
+  in EVERY run and of a skip too: Sync deletes nothing, so a
+  scanner that counts from 0001 again wrote over the only copy of the first
+  one. Told by the journals in every folder above the photo (by its path and
+  its real one: `subst`, a share, a junction, the user's folder) and by the
+  window's copies of them (`JXLPHOTO_ASIDE_RECEIPTS`, `gui/paths.py`) where a
+  dated folder was deleted by hand. **What is there and cannot be read is
+  "unread", never "nothing left"**: then every undated photo below is
+  asked. A skip
+  is not asked of the very file that left (size and date) nor of a JXL whose
+  `jxlphoto-srcsum` names other bytes than those that left (made since), or
+  a library exported again would be decoded at every sync. `gui/quick.py`
+  asks `_aside_not_by_date`; `gui/routine.py` knows the words of
+  `_LEFT_WORDS` (`_ONLY_COPY`).
   Records that name another folder are only counted, never compared (decided
   2026-12-23: a moved library must stay quiet and fast)
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts
@@ -1353,6 +1371,13 @@ changes first.
   `_is_mask_page`); a plain recompression keeps them so the split stays complete.
   So does the transcoder's resized/sharpened/colour-converted JXL -> JPEG/PNG
   (`_skip_thumbnail_pages`, #555; no marker read on a dry run).
+- **No program is ever ended by its number** (3.0.0-dev7, `_end_process_tree`,
+  common; `_kill_process_tree` in the wizard, `end_tree` in `tests/_script_host.py`).
+  Windows gives the number of a process that ended to the next one, and `taskkill /T`
+  goes by numbers: a Ctrl+C pressed twice, or a test, could end a stranger's program.
+  Each process is held by a handle, asked for its parent and its beginning through
+  that handle, and ended through it; the parent first, so it starts no more. A test
+  reads the sources for `taskkill` and `os.kill`.
 - **Each manifest entry runs as a SEPARATE child process.** A child's own safety
   checks (`_abort_on_duplicate_outputs`, the output-vs-input collision guard)
   can therefore never see a problem that spans two entries — those guards have
@@ -1857,6 +1882,44 @@ changes first.
   compares a master's date with its derivatives' and would re-derive every
   copy. `_would_skip` is encoder-only since then (the recompressor's copy is
   not parity-pinned any more).
+- **A JPEG given back over itself is not written** (3.0.0-dev7, transcoder,
+  `decode_one_transcode`, status `same`): after the decode and its checks, the JPEG that
+  is there and equals it byte for byte stays, with its dates, whatever `--sync`,
+  `--overwrite` or the guard say. Written anew it was newer than its JXL, the archive's
+  next sync made that JXL again, and the two jobs took turns for ever. Counted as
+  `skipped`; a dry run says the same (`_dry_same_jpegs`, which asks djxl, in memory).
+  The two lines of `checksums.md5` answer first (`_lines_prove_same`): the JPEG has the
+  MD5 of the last line under the JXL's name AND the JXL that of its own `.jxl-md5` line;
+  then djxl is not started. One of them missing or other, `--no-verify`, or a run that
+  deletes: decoded as ever.
+  For a delete it is what this run made: the checksum line (`result[3]`) decides as
+  before, and because that JPEG is a person's own it is hashed once more right before.
+- **A TIFF that is our own decode of that very JXL, unchanged, is a SKIP too**
+  (3.0.0-dev7, `_own_decode`, `_SYNC_OWN_DECODE`, filled at the same place). Decoded
+  back beside its JXL it is newer, and a sync at 0.1 made a lossy master from it in
+  the place of one without loss. ALL of these, any doubt is a No and it is encoded as
+  before: the decoder's `jxlphoto-pixsum` is there and still true; it came from THIS master,
+  not an earlier one: its `jxlphoto-srcsum` names the bytes the JXLs have now (2.8.1 and
+  newer; masters before 2.15 have no History), else its History is the JXL's and the
+  decode, no more, and the JXLs of its other pages are of the same split; none of the JXLs is damaged by its
+  integrity record; `_metadata_diff` "jxl->tiff" finds nothing changed; and
+  **`_common._decode_additions` finds nothing the decoder did not write.** That one asks
+  from the TIFF's side: every tag of every page is one the decoder is known to write, or
+  it is an addition -- also a tag nobody thought of. What an older decoder wrote in its
+  own way with the same value (`_OLD_COPY_MARK`) is excused only where the bytes are named. (`_metadata_diff` asks from the
+  JXL's side and passes over the layout tags, 330, IPTC and Photoshop blocks the JXL has
+  none of: the first caption somebody added was not seen.) A tag the decoder learns to
+  write needs its line there. jxl-photo's window asks the same function; it knows
+  nothing of pixels and of which JXL. A decode that
+  holds less than its JXL (`_decode_over_master_why`) goes on being refused and named. `--overwrite` encodes. No
+  program is started for a TIFF without the record: a run over new exports costs what
+  it did. It proves nothing for a delete: the TIFF is kept; and a look or press of
+  `--set-aside` does not ask it (`changed_since`).
+- **The small page the decoder makes itself is no photo**, also with `--multipage-mode
+  split_all` and `--thumbnail-mode include`: its JPEG preview is not planned
+  (`_common._has_decoder_preview`: its own record says one page, and the page has the
+  preview's tags and no other), and a small page it rebuilt from its record leaves the
+  plan of a TIFF that is an unchanged decode (`_SYNC_NO_PHOTO`).
 - **The IPTC block of a TIFF (#640, v2.27.0).** A JXL has no IPTC box, so the
   encoder (a) copies the IPTC fields the XMP lacks into the XMP
   (`IPTC_TO_XMP_FILL`, `_fill_xmp_from_iptc`: a call of its own because
@@ -1953,6 +2016,336 @@ changes first.
   versions on hostile trees (each version in its own process,
   `tools/verdicts_worker.py`); v2.30.0's accepted differences against
   v2.30.0_beta1 are #655–#659.
+- **Setting originals aside** (3.0.0-dev3 to dev5; plan 261223_G12, common: "Setting
+  originals aside"): `--set-aside-look OUT`, `--set-aside LIST`,
+  `--set-aside-back FOLDER` (encoder and transcoder; the first also beside
+  `--run-preset`). **For programs, hidden from `--help`:** the three are one
+  dialogue (look, show, press, put back) whose safety lies in showing the list
+  between two of them; typed by hand, or kept in a preset, a flag or a
+  scheduled task, that is gone. The wizard refuses every word that begins with
+  `--set-aside` in expert flags (`_expert_flags_problem`). The rules a change
+  must keep:
+  - **These three delete nothing.** The gates let a source go through one door,
+    `_let_source_go`; what it does was chosen at the start of the run
+    (`_LET_GO["how"]`: "delete", "aside", "erase"; nothing chosen raises). Never an
+    `unlink` in a gate again (a test reads the sources).
+  - **The gate decides, at the press, with what it has** (`_aside_prove`: the
+    delete gate over the listed photos as skipped sources). The look only says
+    what may be asked for (`_aside_judge`), and names EVERY source it found.
+    A list is only a file: size, date, JXLs, place and plan are asked again.
+  - **Order** (`_aside_move`, `_aside_rename`): JXLs held and hashed again,
+    source held, hashed, the bytes those the JXL was made from; the journal's
+    "going" line, flushed; the rename through that handle
+    (`_HeldFile.rename_to`: never over a file, never to another volume); "done".
+    No line, no move. A "going" without its end: look at the disk.
+  - **The journal is a help, the folder is the truth** (3.0.0-dev4,
+    `_aside_back`): the way back lists what LIES in the dated folder
+    (`_aside_lying`) and asks the journal only where each file was
+    (`_aside_ledger`: any "going" or "done" of that path, whatever stands
+    behind it). A file no line speaks of, a link, a folder that can't be opened:
+    each NAMED with its place, exit 1; "0 stayed" is counted in the folder, at
+    the end. No journal, or none that says where it was made: every file named,
+    exit 1; moved or of another disk: named, exit 2. What the journal says left
+    and is nowhere: "NOT FOUND", exit 1. A journal that can't be written keeps
+    no photo back. A press writes "already" (never "kept") for a photo that lies
+    in its folder from an earlier press, and counts it apart (`already` in "end",
+    no reason for exit 1). An original whose size and date are
+    those of its line is not read again; else its SHA-256 decides whether it is
+    said to be CHANGED (it comes back all the same, exit 1).
+  - **A lossy JXL without `jxlphoto-codesum` proves no distance** (`no_record`):
+    a plain `cjxl old.jxl new.jxl -d 5` keeps "d=0.05" in its History. Its
+    original stays. A master without loss is proven by its pixels.
+    `--delete-skipped` still takes the History's word (documented).
+  - **No advice of a delete gate in the words of a photo that stayed**
+    (`_aside_finding`): they reach the window, which has no such options.
+  - **`--set-aside` and `--set-aside-back` are the word and one path, nothing
+    else** (`_aside_command`, before the parser). What the run does stands in the
+    list as a command line (`args`), refused like one typed
+    (`_ASIDE_REFUSED`; `_ASIDE_IDLE`: words of a preset that mean nothing here).
+  - **A saved job's look is judged as if its overwrite guard were on**
+    (3.0.0-dev7, `_aside_job_command`): `--no-overwrite-guard`, `--strip`,
+    `--clean-staging`, `--auto-repair-jbrd` and `--provenance adopt` are left out of the
+    look of `--run-preset` (`_ASIDE_LEFT_OUT`), option or expert flag, said in one line;
+    the press gets the look's own command line. Only a word without which the look is
+    STRICTER may stand there. The backends refuse them typed by hand; a script's own
+    `OVERWRITE_GUARD = False` or `"adopt"` counts for nothing (`_aside_settings`). Any
+    other refused word (`--overwrite`, `--force-convert`, a size, a colour) refuses the
+    folder in the answer, `why` `option`, with the word in `words`; a job that deletes
+    gets no look at all (exit 2).
+  - **The pixel check goes by the distance the JXL records**
+    (`_RECORDED_DISTANCES`, `_gate_check_args`); in a run that deletes, a
+    skipped master that says lossless must be pixel-identical too.
+  - **The place:** `_aside_base` (the volume's top, or the user's folder), one
+    folder a press, one press a volume at a time (`_aside_locked`). Refused: a
+    cloud folder, a place inside a folder of the run (a library that IS the top
+    of its drive has none), another volume.
+  - **`--new-export replace`** (transcoder, JPEG -> JXL without loss; the setting
+    `NEW_EXPORT`, a safety setting, `extra.new_export` in a preset) uses the same
+    journal and held rename for the OLD JXL, in a folder of its own,
+    `<date> older JXLs, keep`. **Never mixed with originals** (`_aside_only`), and
+    told apart by `holds` in EVERY "start" line of the journal
+    (`ASIDE_ORIGINALS`, `ASIDE_OLDER`), never by the folder's name: such a JXL is
+    the only file that gives the older JPEG back, so a delete for good must
+    refuse any folder whose start lines do not all say "originals". `_new_export_refusal`
+    decides at the planning (equal capture times, the same size in pixels or a
+    quarter turn of it, `_other_scene_why`, the archive gives its JPEG back; any
+    doubt = refused as before). Never say "surely the same photo": without a
+    fraction of a second two frames of a burst pass. Order: `checksums.md5` can
+    be changed (`_checksums_changeable`: asked before anything moves, under
+    `_md5_db_lock`, for the look holds the file), the new JXL
+    proven (`_jxl_reconstructs_to`), "going", the rename, the old checksum lines
+    with it (`_edit_checksum_lines`), the new one in place (never over a file),
+    "replaced". The place is asked right before the swap
+    (`_set_old_archive_aside`, also as `_promote_from_staging`'s last question);
+    a step that fails, whatever it raises, puts the old one back, or the words
+    say where it lies. `_edit_checksum_lines` and `_checksum_lines_of` raise when
+    they can't (tried for `_CHECKSUMS_PATIENCE_S`; "could not read" is never "no
+    line"). A JXL that lies in a folder of older ones without "replaced", and an
+    empty place: a killed run. EVERY run that would fill the place says it, with
+    the option or without (`_say_unfinished_new_exports`), and takes the old line
+    along right before its own JXL lands (`_take_waiting_lines`).
+  - The answers are codes (`ASIDE_WHY`) for the program and words for the log;
+    a new reason is a new code there. Exit codes: 0 all went, 1 some stayed, 2
+    refused or stopped by an error, 130 Ctrl+C.
+- **Deleting for good what was set aside** (3.0.0-dev5, common: "deleting for good"):
+  `--set-aside-delete FOLDER --set-aside-look OUT`, then `--set-aside-delete FOLDER
+  --only LIST --photos N` (encoder: TIFFs, transcoder: JPEGs; hidden like its
+  brothers, no other shape is taken, `_aside_delete_words`). The only place where the
+  toolkit deletes originals a person set aside. The rules a change must keep:
+  - **A person's word:** one dated folder by its name, the look's list, and N, the
+    number that person typed; N other than the photos on the list with an empty
+    `why` = exit 2. Never by age, never from a job, a preset or a menu.
+  - **Proven anew, never by the journal** (`_aside_erase_judge`): the script's own
+    `main()` plans and judges the photos (`_ASIDE["erase"]`), then its own delete
+    gate proves each one against the JXL that stands there NOW, pixels or rebuilt
+    bytes. The journal only says which JXLs to ask (`outputs`), where the photo was
+    converted (`_ASIDE["homes"]`, read by `_provenance_ok`) and its SHA-256, which
+    the held bytes must have as well.
+  - **Order** (`_aside_erase`, in `_aside_step`, shared with the press): JXLs held and
+    hashed again, photo held and hashed; "deleting", flushed; the delete through that
+    handle; the handle closed (the name goes) while the JXLs are still held;
+    "deleted". No line, no delete.
+  - **Deleted is only what has its "deleted" line** (`_aside_erased`). A "deleting"
+    without its end is asked of the disk, by size and SHA-256: in the folder, at its
+    old place, in another dated folder = there. Found nowhere = `untold`, a number of
+    its own in the look and the press, named by the way back too (exit 1); never
+    "deleted before".
+  - **A whole folder is refused** (`_aside_erasable`) unless EVERY "start" line says
+    `"originals"`, of a format and version this one knows, one place, one `folder`
+    name, no second journal, no line it cannot place, no NUL, and NO `.jxl` in it at
+    any depth (`merged`: older JXLs may have been put together with it). A line cut
+    short passes only when it shows that it was no start line. "Cannot tell" is a no.
+  - **A JXL that was rated or titled since proves its TIFF no more**: the metadata
+    check stays as strict as in every delete (the coordinator's decision,
+    2026-12-24). `data_differs` says so, in the look already, for a JXL that is
+    another file than on the day of the press (`_aside_jxl_touched`; a JPEG's is
+    rebuilt there, `_aside_erase_others`). **It never says WHY they differ or that
+    it is harmless**: an earlier wording ("given a rating") was untrue of damaged
+    pictures, lost EXIF and files that could not be read, and the guide let a
+    person delete on it. Only a picture its record does not vouch for is
+    `jxl_damaged` (`_aside_differs`).
+  - **What stays:** a file the journal does not name, another kind, `no_record`, a JXL
+    that lies in a set-aside folder itself, a write-protected photo, a second name.
+    Of the empty folders only those go that held what was deleted
+    (`_aside_empty_folders`); the journal stays as the receipt.
+  - **Never the Recycle Bin** (on a share and with long paths Windows deletes for good
+    and answers "done"); the look says so, `recycle_bin: false` in its answer.
+- **Originals set aside are no sources** (common: "Originals set aside"): a
+  folder `jxl-photo set aside`, or the dated one right below it, that holds
+  `jxlphoto_set_aside.jsonl` is passed over by every search, with one line
+  (`_AsideSieve`: `_iter_tiffs`, `_iter_jxls`, `_iter_by_ext`, the repair walk,
+  the wizard's `_walk_photos`); asked once per folder. **A new walk over photos
+  must ask it too.** A file named by hand is no search: it is taken, but never by
+  a run that deletes its sources or replaces them in place
+  (`_aside_input_problem`, exit 2 in all four scripts), and no run writes into the
+  folder: the output folder is asked there, every planned output by
+  `_refuse_into_aside` (a look or a press asks it first, `_aside_duplicates`, and
+  answers `in_aside_folder`). `--set-aside-back` and `--set-aside-delete`
+  are the only ways out of it. The name and the journal's
+  name never change: a later version writes them, beta 1 only knows them.
+- **`--rows FILE` beside `--run-preset`** (3.0.0-dev1, `_rows_to_run`): some rows
+  of a preset's folder list, in a chosen order. It is for jxl-photo's window and
+  hidden from `--help` and from the docs on purpose: whoever writes the file must
+  have shown a person every row that stays off, and a person has the CSV itself.
+  Never replace it by a shorter copy of the CSV: with two rows on one output the
+  whole list is refused, but one row at a time (and the overwrite guard off) wrote
+  the second photo over the first one's master. **So every row is read and
+  checked, exactly as without it, and only the loop of
+  `_execute_manifest_workflow` takes the chosen ones** (`_row_no`, `_rows_off`): a
+  new check of a list goes above that point and reads `resolved_entries` whole.
+  The file: `{"schema": 1, "preset": NAME, "list": [[source, destination, mode or
+  null, {options}], ...], "run": [3, 1]}`, exactly these keys. `list` is what
+  `_load_manifest_entries` gives (its rows, and `row_options`), ALL rows, a mode it
+  returns as None as null; `run` counts from **1**, comment and empty lines not
+  counted. Another preset's file, a list that differs in anything, an empty `run`,
+  a number twice or out of range: exit 2, nothing started. The number of the whole
+  list stands everywhere: `[1/2] row 3 | ...` at each start, the table's `#`, the
+  log's `ENTRIES`, failures and `ROWS SWITCHED OFF, NOT RUN` (`  [2] off | mode 7 |
+  path`). Without `--rows` nothing of this is printed.
+- **A preset of ONE folder run unattended ends as a list of one row does**
+  (3.0.0-dev1, `_one_folder_totals`): the same block and the same combined log,
+  which jxl-photo's window reads (`Manifest complete: `, the table with its `#
+  mode folder` head, `TOTAL files`, `Combined log:` and the path on the next line,
+  `ENTRIES`): change none of these words without the window. Its child gets
+  `--summary-json` for it. A menu run shows its own screen, as before.
+- **`jxl_photo.py preset --json`** (3.0.0-dev2, `_preset_main`): jxl-photo's window
+  makes and forgets a preset, and moves the work folder, without the menu. Hidden
+  from the help and the docs on purpose: it is no way for a person to write a
+  preset (the menu shows what a preset will do before it saves it; this shows
+  nothing), and its form may change with the window. One JSON object on one line
+  of stdin (none for `folders`), one ASCII line on stdout, in the shape in which
+  `setup --json` ends: `{"done": true, "changed": ...}`, or `"done": false` with
+  `error` and `why` (a word for the program). Exit 0 done, 2 refused and nothing
+  changed, 1 failed. Without `--do`: `{"do": ["save", "forget", "folders"]}`, by
+  which the window knows what this version can do; it never asks a question.
+  - `--do save`: `schema` (1), `task` (`archive_tiff`, `archive_jpeg`,
+    `derive_jxl`), `name`, `source`, `output`, `lists` (the folder its CSV goes to);
+    if wanted `filled` (true: the files in `output` are the caller's own, made from
+    this source; else one file there refuses it), `workers`, `effort`, `distance`
+    (not for JPEGs), `check` (masters; true is all it can be, and they are always
+    checked), `size` (long side) and `sharpen` (copies, which are sRGB). Answer:
+    `name` ("Travel 2" when "Travel" is taken), `sum`, `list`, `file`.
+  - `--do forget --was SUM` with `{"schema": 1, "name": NAME}`: only a preset whose
+    sum is still the one `save` gave. The CSV stays, its path is in the answer.
+  - `--do folders --value FOLDER`: `FOLDER\staging` and `FOLDER\temp` into the
+    settings file (four scripts) and into every preset with a staging folder of
+    its own; not into the last job nor the task memory. Dated copies first
+    (`<file>.before-<time>`, they stay); both files are read again, and if a folder
+    is not in its place each file this command wrote goes back.
+  - **No word for deleting, moving, overwriting, an option of the scripts or a
+    check turned off** (`_PRESET_WORDS`), and an unknown word is refused, never
+    passed over: so no slip of the window can ask for one. Never add one.
+  - The writer is the menu's (`ConfigManager`), and so are the refusals:
+    `_preset_run_problem` lets the wizard run the preset up to its first child,
+    which is noted, not started. A new gate counts here by itself.
+  - `_presets_file` is asked first, and the `ConfigManager` here is `_KeptConfig`:
+    the menu's sets a file it cannot read aside. A field `ToolConfig` does not know means "newer" (the
+    writer would drop it): **a field taken out of `ToolConfig` goes into
+    `_OLD_CONFIG_FIELDS`.**
+  - `folders` writes two files. What another program saves in between stays: only a
+    file that still holds what this command wrote is put back (`_put_back`), and the
+    answer says when one was left. Every look at a folder of the request has the time
+    limit, `realpath` too (`_key_in_time`).
+- **`jxl_photo.py list --json`** (3.0.0-dev7, `_list_main`, `_ListSession`): jxl-photo's
+  window reads, checks and saves folder lists. Hidden from the help for the same
+  reason as `preset --json`; its exit codes stand in `docs/automation.md`. One process
+  while the window is open: a JSON question a line on stdin (8 MB, 20,000 lines of a
+  list at most), one answer a line on stdout in ASCII, before it perhaps
+  `{"at": "row", "n": 2, "of": 3}`. `{"done": true, ...}`, or `"done": false` with `why`
+  (a word) and `error`. A newer question ends a `check` at work (`dropped`), never a
+  `save`. `{"schema": 1}` alone says what this version can do.
+  - `{"schema": 1, "do": "read", "preset": NAME}`: `name`, `task`, `recipe` (what holds
+    for all lines), `differ` (size, colours, sharpening in which they differ or that have
+    no word), `kept` (options of the job without a word here), `flags` (its expert
+    flags), `locked` (`deletes`, `moves`, `replaces`, `dry_run`: no list is saved from
+    it), `also`
+    (other presets that run this file), `sum`, `list` (`path`, `sum`, `form`, `said`,
+    `changed` and `made`: its times) and `rows` (`n`, `source`, `mode`, `output`,
+    `keep_folders`, `subfolder`, `folder`, `exclude`; `found`: no Mode cell, this is what
+    the wizard finds; `other`: cells without a word). With `lists` also `ours`. `form`:
+    `ok`, `old` (no Mode or Direction), `semicolon`, `tab`, `utf16`, `one_cell` (what
+    Excel makes of it), `empty`, `refused` (`said`: the wizard's words).
+  - **What is told and what is checked is what the RUN does** (`_run_words`): read from
+    the script's own parse of the whole command the wizard builds (`_ListLook`,
+    `_ListProbe`), where the job's expert flags stand last and win, and a script's own
+    setting holds where the command says nothing. Never the job's fields or a cell. (Only
+    when the wizard refuses the job itself, `refused`, the fields must do.) A new word of
+    a question needs its reader there; a test asks each one.
+  - `check` and `save`: `name`, `task` (`_LIST_TASKS`), `lists` (the folder of the
+    window's lists), the recipe's words (`_LIST_RECIPE`), `rows`. **A size, colours or
+    a sharpening that are not asked for are not applied**: also copies are sRGB only
+    with `"icc": "sRGB"`. A list that exists: `preset` (change it) or `like` (another
+    one, the job as it is), and with either `was`, both sums of `read`. An old line is
+    `{"n": 3}`, with words for what changes; **every old line is sent once or named in
+    `without`**, else `lost`. `check` does not walk over the folders without
+    `"walk": true`, and says `"walk": false`: only `save`, or a walk, is the verdict.
+    Answer: `name`, `walk`, `writes` (`list`, `preset`), `problems` (`gone`, `circle` and
+    `second`, which stop no save), `emptied` (cells a new mode has no use for), `kept_own` (a size,
+    colours or sharpening asked for all that lines with their own did not take), `also`,
+    `unread` (saved jobs that could not be looked at), and of a save `changed`, `sum`,
+    `list` and perhaps `copy`.
+  - `why: "list"` has `problems`, each a word and its lines, 200 at most (`more`: how
+    many besides): **`rows` are places in the list as it was sent, from 1; `n` their old
+    numbers.** `twice`; `inside` (the inner line first); `one_output` (`files`,
+    `folder`); `feeds` (the reading line first, `folder`); `output_inside`, `subfolder`,
+    `folder_name`, `way`, `drive_root`; `undone` (`word`, `asked`, `runs`: the job's flags
+    or a script's setting decide otherwise); `other_list` (`preset`); else `wizard`.
+    **The verdict is always the wizard's run up to its first script (`_ListProbe`);
+    `_list_problems` only says where it lies**, through the functions the wizard itself
+    asks (`_overlapping_rows`, `_export_folder_problem`, `_subfolder_below_marker`).
+    Never decide there.
+  - Refused whatever the wizard says (`_list_never`, `_other_lists`): `way`, TIFFs back in
+    0, 4, 8, or in 2 into the folder of their JXLs or one above or below it, JXL to JXL
+    in 0, 8, or 2 into a folder above; `output_inside`, a copy into its own folder or one
+    below it; `other_list`, a line whose TIFFs (or lossy JPEGs) land where another saved job
+    reads its originals, or whose copies land among another one's masters; a whole drive;
+    a job that deletes, moves or overwrites. **A TIFF that comes back is newer than its
+    JXL, and the next run of the masters makes a new master from it.** The other side of
+    such a pair, the list of the masters, is told `circle` and saved. `second`
+    (`preset`), on both sides, and saved: the TIFFs come back into a folder of their
+    own where the masters' job reads too (its modes 3, 8, ...), and its next run makes
+    a second JXL of each beside the master (`_Reach.comes_below`; never in 6 and 7, where
+    the encoder passes over the decoder's folders by their names). `_Reach` says who
+    reads and writes where, by the folders alone. No word for an option of the scripts.
+    Never add one.
+  - A `derive_jxl` list with a `size` has `on_downgrade` and `on_regeneration` at
+    `convert` in its job (`_SMALLER_COPY`), so has `preset --json`, as the window's Convert
+    asks for a copy with fewer pixels; never without a size or with 0. They come and go with
+    a size that is changed in the window's own list, are not named in `kept`, and a person's
+    preset never gets them. The job can't tell a photo that is smaller than the size already.
+  - **One writer of lists** (`_list_header`, `_row_destination`, `_list_text`): Auto
+    Mode's file and this one's are the same bytes for the same lines. A list that is
+    changed keeps its other lines, comments, line ends and BOM letter for letter
+    (`_list_as_it_was`), and what is to be written is parsed again first (`_same_list`).
+    A derivative column that is new in a list gets the job's own value in the old lines:
+    an empty cell there means "none".
+  - **One save, one file that counts:** only lines, the CSV under its own name; only the
+    recipe, the presets file; both, or a new list, a new CSV and then the presets file.
+    Never a new CSV for lines alone: its path is in the preset's sum. The walk is made
+    before the lock; under it both sums, the settings and the marker are asked again, and
+    the list's sum once more while the file is held against writers, until the new one has
+    its name (`_replace_held`).
+  - Beside each of the window's lists `<list>.csv.before`: the version before, once, the
+    sum by which this command knows its own file, and the presets file it was made `for`.
+    `_sweep_lists` takes such a list away a day after no preset names it, only when it was
+    made for THIS presets file and is unchanged: `lists\own` serves every jxl-photo of the
+    user. What it cannot tell stays.
+  - The window's own list is one in the folder `lists` that one preset runs
+    (`_whose`). **Any other is changed only with `"yes": true`, the person's yes to THIS
+    list** (the window asks and remembers it); else `not_ours`, with `also`. Then a
+    dated copy first (`_dated_copy`: `<list>.csv.before-<time>`, whole or not there,
+    never over another; the answer's `copy`), and **every byte but the changed line's
+    stays**: BOM, line ends, quoting, spaces, comments, a last line without an end. A
+    column that is missing is added at the end of the header alone: a shorter line has
+    an empty cell there, which means what it did before (where it would not, a size
+    the job says in a way without a word, `column` refuses it). One the wizard cannot
+    read is not changed (`form`). Its recipe is the presets file alone, with a dated copy
+    of that; lines and recipe at once are refused (`both`): a new file would leave the
+    person's behind, unread. `forget` is for the window's own lists only.
+  - The other words of `why`. For a person: `no_preset`, `no_list` (a job of one folder),
+    `gone` (the list's file), `letters` (an old code page), `unreadable`, `changed` (since
+    `read`; `what`: `list`, `preset`), `held` (another program has it open), `read_only`,
+    `full`, `no_answer` (a share; `drives`, `rows`), `not_written` (the presets file),
+    `newer` (a presets file of a newer version), `settings`, `settings_delete`, `busy` and
+    `again` (another program in the same moment: ask once more), `preset` (a job that
+    cannot be read or changed), `empty`; and with `word`: `lists` for that
+    folder `missing`, `not_a_folder`, `not_readable`. Slips of the window: `request`, `word`, `value`,
+    `missing`, `command`. `failed`: a fault of this program, `error` says which.
+- **`--keep-folders`** (3.0.0-dev2) changes only where mode 2 writes (`_kept_root`,
+  common, asked by each script's `_planned_output`). Refusals in ONE place
+  (`_keep_folders_problem`), asked by the four scripts, by the wizard's gates
+  (`_gate_keep_folders`) and by `preset --json`. **The output folder never lies in the
+  input**, by its name, its real place or a junction in the input that leads to it,
+  and no junction in it leads back into the input (`_link_into`, both ways): two versions that allowed it wrote over somebody's photo. Never
+  allow it again; a file that is there already is judged by mode 2's own rules. A guard
+  that treats mode 2 as dropping the folder (`_run_collapses_structure`) stays as strict
+  with it. A preset of one folder is saved with the flag among its expert flags too
+  (`_KEEP_FLAG`): older versions refuse that, and passed over the option. The manifest
+  generator never writes the `KeepFolders` column: an older version refuses a list
+  that has it.
+- **The dry run's `overwritten`** is `_dry_run_replaced` (common) over the outputs
+  the real run would WRITE: a new skip or refusal of a worker leaves that list too
+  (`tests/test_v300_k1_dry_replaced.py` runs both and compares).
 - **The modes 6/7 anchor** is `_marker_anchor_index` (#601, parity-pinned in
   the four backends): the first marker match at or below the INPUT root,
   else the closest one above; a path not under the root keeps the first
@@ -2387,9 +2780,22 @@ changes first.
   source's name in a temp file read back with `<=`. The sibling tiff-workflow shipped three such
   bugs on 2026-10-17 because its tests used ASCII paths only.
 - After editing any script, run `python -m py_compile` on the changed files.
-- Tests: `python -m pytest tests/ -n 16 -q` (pytest-xdist; ~3.5 min on the
-  owner's machine — 32 logical CPUs; `-n 8` took 7.8 min on 2026-11-04, so
-  16 is the measured choice — ~16 min serial). On the owner's machine
+- Tests: `python -m pytest tests/ -n 14 --dist worksteal -q` (pytest-xdist).
+  Most of a run is programs starting, ExifTool first, so three things are done
+  once instead of thousands of times (2026-12-23, `tests/conftest.py` and
+  `tests/_script_host.py`, which say what each is worth): the scripts'
+  bytecode, checked by content (some shells set
+  `PYTHONDONTWRITEBYTECODE`, and every start compiled the 18 000 lines of the
+  common module); one READY PROCESS per worker for a test file's
+  `subprocess.run([sys.executable, <script>, ...])`, which runs each script
+  as new modules with its own arguments, environment, folder and streams; and
+  the idle ExifTool it hands from run to run, as serve mode does.
+  `JXLPHOTO_TESTS_OWN_PROCESS=1` gives every run a process of its own: once
+  before each release. A test ABOUT the process, its start or its end takes
+  `@pytest.mark.own_process` (or `Popen`, which is never touched). Runs are
+  quick now: a test must not count on one taking a second or two — set the
+  dates (`_a_minute_passes` in test_crossfix_r127_send_original.py).
+- On the owner's machine
   `python` is 3.12 and `py` is 3.13 (`%LOCALAPPDATA%\py.ini`; 3.9–3.15 are
   installed, each with the packages and pytest: `py -3.X -m pytest`) — use
   `python` for the suite, the pre-fix proofs and the battery, and `py -3.13`
@@ -2397,7 +2803,7 @@ changes first.
   safe in parallel: its own `tmp_path`, no fixed temp/home path, no assertion
   on a phrase rich may wrap (conftest sets `COLUMNS=240`; normalise
   whitespace when a long path precedes the phrase).
-- Baseline: run the whole suite (`-n 16`, ~3.5 min) BEFORE changing anything
+- Baseline: run the whole suite BEFORE changing anything
   and record the summary — it tells a new failure from an old one or from the
   environment (a codec update). A plan also states the result of its base
   commit. A test that fails at the end is re-run alone against the extracted
@@ -2562,7 +2968,7 @@ make a design decision. Every plan states:
   duplicated helper, docs for every new `--flag`, no `git stash`, no commits;
 - acceptance criteria: the commands to run and the results expected.
 
-**2. Code (DeepSeek or another coder).** Follow the plan literally. When the
+**2. Code (the coder).** Follow the plan literally. When the
 plan is wrong, ambiguous, or the code differs from what it describes: do not
 improvise a design — take the most conservative option (fail closed, change
 less) and record it. Never commit. Write the report:
@@ -2586,12 +2992,30 @@ Three layers, by reader. One subject has ONE home; the other pages give two
 lines and the link. A page of use describes today's version: "since vX" only
 where a file an older version wrote behaves differently (then with a link to
 known_issues.md or upgrading.md), never a -devN.
-- `README.md` — the entrance, short by design (264 lines on 2026-12-01; it
-  does not grow, `tests/test_docs_structure.py`): "Is it for you?", the size
-  table, features by task with a link to each guide, a five-line install, the
-  wizard's quick start, one command per script, "Good to know" one line each,
-  the documentation table by reader and a SHORT "What's new" for the current
-  release ONLY. No earlier releases, no release table, no table of contents.
+- `README.md` — the entrance, for somebody who has never seen the program,
+  and about the window first (since v3.0.0): download and first start, what
+  each tab is for, what happens to the originals, sizes, where the files open,
+  a few lines on the scripts and a SHORT "What's new" for the current release
+  ONLY. It does not grow (`tests/test_docs_structure.py`). No earlier
+  releases, no release table, no table of contents.
+- `docs/README.md` — the way into the docs, two doors: the window, the menu
+  and the scripts. A new page gets its line there.
+- The window: `docs/window.md` (first start, Photos, History, Settings, known
+  limits, where things lie, updating, removing), `docs/window_compare.md`,
+  `docs/window_convert.md` (also where the files go, and how much of the
+  computer to use), `docs/window_sync.md` (routines, the order, presets, the
+  steps file), `docs/window_lists.md`, `docs/window_free_space.md`.
+  They call the program "JXL Photo", as the README's title does; `jxl-photo`
+  is the files, folders, commands, addresses, marks and the scripts
+  (`tests/test_docs_structure.py`). At most 150 lines each, the
+  window's own words for its buttons, no word of the code without its meaning.
+  `<!-- WAITS: ... -->` marks what a round still open decides,
+  `<!-- PICTURE ... -->` where a picture goes and what it shows: none of
+  either is left at a release.
+- `docs/python.md` — the scripts, from the start (the README's text up to
+  v2.31): the features by task, a five-line install, the wizard's quick start,
+  one command per script, "Good to know" one line each. The pages for the
+  scripts say in one line at their top that the window has its own guide.
 - Entrance: `docs/features.md` (everything it does, by case, one or two lines
   each: a new feature gets its line there), `docs/install.md` (the Python
   install; the "Tested with" line is checked by a test), `docs/why_jxl.md`.
@@ -2645,7 +3069,7 @@ known_issues.md or upgrading.md), never a -devN.
   wrote: which versions, how to find those files (an ExifTool `-if` on the
   `xmpMM:History` version, tested on a real master) and what to do. A fix of
   such a bug adds its entry at the top in the same change; everything else
-  stays in the bug tracker only. The README's documentation table gets its
+  stays in the bug tracker only. The table of `docs/README.md` gets its
   row at the next release
 - `docs/bug_tracking_since_v1.0.md` — every fix since v1.0, newest round
   first (bugs #1–#171 in their original format: `docs/bug_tracking_archive.md`).

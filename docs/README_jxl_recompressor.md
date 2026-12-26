@@ -1,11 +1,15 @@
 # jxl_recompressor.py
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 Batch **JXL → JXL**: makes a new JXL from one this toolkit wrote, keeping its ICC copy (`jxlphoto-iccprofile`), its EXIF, XMP and IPTC metadata, its provenance markers (`jxlphoto-*`) and its multi-page group markers. Two uses:
 
 - **Copies from the masters**: a lighter 16-bit file, a colour-converted one (sRGB, Adobe RGB) or a resized and sharpened one, made again by itself when the master changes ([Derivatives](#derivatives-colour-conversion-resize-and-sharpening); the task guide is [guide_copies.md](guide_copies.md)).
 - **Shrinking an archive**: taking `d=0.05` to `d=0.1` masters to `d=1.0` when storage runs short, in **one** generation of loss, not several.
 
 This page is the reference for every option, setting and rule of the script. The menu of `jxl_photo.py` runs it for you ([wizard guide](README_jxl_tools.md)).
+
+**On this page:** [At a glance](#at-a-glance) · [Settings](#settings) · [Options](#options) · [Output modes](#output-modes) · [What happens to each file](#how-it-decides-what-to-do-with-each-file) · [Metadata](#metadata) · [Deleting](#deleting-the-originals) · [Copies: colour, size, sharpening](#derivatives-colour-conversion-resize-and-sharpening) · [Renaming](#renaming-the-outputs---rename-from----rename-to) · [Memory](#memory-and---workers) · [Exit codes and logs](#exit-codes-logs-and-serve-mode)
 
 ## At a glance
 
@@ -185,6 +189,7 @@ py jxl_recompressor.py <input> [output] [options]
 | `--sharpen-sigma N`, `--sharpen-gain N`, `--sharpen-threshold N` | the preset's | Overrides of the preset (pixels, gain, 0 to 1). Not in the recipe label |
 | `--rederive-on-encode-change`, `--no-rederive-on-encode-change` | `REDERIVE_ON_ENCODE_CHANGE` (`True`) | Derivatives: re-derive when the recorded distance or effort differs, or only when the recipe changes. Ignored, with a warning, on a plain recompression |
 | `--rederive-on-lower-effort`, `--no-rederive-on-lower-effort` | `REDERIVE_ON_LOWER_EFFORT` (`False`) | Derivatives: also re-derive when this run's effort is lower at the same distance, or keep the better-encoded file. Ignored, with a warning, on a plain recompression |
+| `--keep-folders` | off | Mode 2 with an output folder: each JXL goes into the same subfolder there, not all into one folder. Refused in other modes, with a delete and with an output folder inside the input. [Keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2) |
 | `--rename-from TEXT`, `--rename-to TEXT` | none | [Rename the outputs](#renaming-the-outputs---rename-from----rename-to); `--rename-to` may be empty |
 | `--explorer-thumbnail auto\|on\|off` | `EXPLORER_THUMBNAIL` (`auto`) | Thumbnail stored in the outputs for jxl-thumb |
 | `--refresh-explorer-thumbnails` | off | Encode nothing: write, renew or remove the thumbnails of existing JXLs, in place ([below](#explorer-thumbnails-for-existing-files---refresh-explorer-thumbnails)) |
@@ -238,7 +243,7 @@ Which `_EXPORT` counts, how modes 6 and 7 drop the first folder below the marker
 
 - **Mode 2 with an output equal to the input is refused** (exit 2). Mode 2 is recursive and writes flat by name: root files would be replaced in place while files from subfolders were flattened into the root, mixed with the originals. Use mode 0 or 8 for a true in-place run. Mode 0 accepts its own folder as output: it is flat, so that is the in-place run.
 - **Modes 1, 3, 4, 5, 6 and 7 compute their own folders** and ignore the output positional (a warning).
-- **An output folder inside the input tree is scanned too.** A run where one file's output would be another file this run takes as a source, even one the policy skips, stops before writing anything: exit 2, `Output would overwrite another source of this run`. Two sources on one output stop the run the same way.
+- **An output folder inside the input tree is scanned too.** ([`--keep-folders`](modes.md#keeping-the-subfolders-in-mode-2) refuses one.) A run where one file's output would be another file this run takes as a source, even one the policy skips, stops before writing anything: exit 2, `Output would overwrite another source of this run`. Two sources on one output stop the run the same way.
 - **A second run over the same folders works when the marks prove it.** A file in the inner folder whose `jxlphoto-src` (with `--provenance content`, `jxlphoto-srcsum`) is the master's, and whose encode record is the master's record plus a later encode (or the same record and the same `srcsum`: a verbatim copy), is that master's output and is not taken as a source; an INFO line counts them. The marks are read only when such a pair exists. It is all or nothing: with one file the marks do not prove (no marks, marks that cannot be read, another master's record, a master re-made at another distance or effort, an output made with `--encode-tag off`), no file is taken out, the run is judged as before and the log names each such file and why. A derivative in that layout still ends with exit 2 from the second run on (it carries no `jxlphoto-src`); `--no-overwrite-guard` changes nothing here. The simplest layout is an output folder outside the input, or one named like the script's own.
 - **`--rename-from` and `--rename-to`** rename the output at planning time ([below](#renaming-the-outputs---rename-from----rename-to)).
 

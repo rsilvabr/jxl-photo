@@ -1,11 +1,15 @@
 # Settings and options, with their defaults
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 Every setting at the top of the four scripts and every option of the scripts and the wizard, with its default and a line on what it does. Find the theme you need below; the long explanation of each is on the page the last column links to.
 
 - **Scripts:** E encoder (`jxl_tiff_encoder.py`), D decoder (`jxl_tiff_decoder.py`), T transcoder (`jxl_jpeg_transcoder.py`), R recompressor (`jxl_recompressor.py`), W wizard (`jxl_photo.py`).
 - **Default:** the value with no settings file and no flag, the same as in the script. A setting whose default differs between scripts has one row per default. A switch with no setting is `off` until you type it.
 - **Where:** `overlay` (the settings file may change it), **safety** (never read from the settings file), `script` (only at the top of the script), `flag` (only an option). `speed` is added when it changes the time a run takes.
 - **More:** where it is explained.
+
+**On this page:** [How to change one](#three-ways-to-change-a-setting) · [Safety](#safety-settings) · [Quality](#quality-and-encoding) · [Where outputs go](#where-outputs-go) · [Re-runs](#re-runs-and-existing-outputs) · [Deleting](#deleting-and-verification) · [Colour](#colour) · [Pages, thumbnails, scans](#multi-page-tiffs-thumbnails-and-scans) · [Metadata](#metadata) · [Resize and sharpen](#resize-and-sharpening) · [Speed and memory](#speed-memory-and-disks) · [Running](#running) · [Maintenance](#maintenance) · [The menu's own](#the-wizards-own-settings)
 
 ## Three ways to change a setting
 
@@ -34,7 +38,7 @@ Which copy of libjxl, ExifTool and ImageMagick the scripts run is no setting of 
 The settings marked **safety** are never read from the settings file. A file left in your user folder must not be able to switch off the protection of every later run, in every script, without anyone choosing that for the run. They are chosen per run, with the flag, or by a deliberate edit of the script. If the file names one anyway, the script ignores it and logs a warning. The same 23 names are protected in all four scripts (a name a script does not have does nothing there):
 
 - **Deleting:** `DELETE_SOURCE`, `DELETE_SKIPPED`, `DELETE_CONFIRM`, `DELETE_SOURCE_REQUIRE_MD5`, `STORE_MD5`.
-- **Guards on existing outputs:** `OVERWRITE`, `OVERWRITE_GUARD`, `UNDATED_OTHER_SCENE`, `PROVENANCE_CHECK`, `ADOPT_SCAN`, `ADOPT_MIN_PSNR`, `ALLOW_INCOMPLETE_GROUPS`.
+- **Guards on existing outputs:** `OVERWRITE`, `OVERWRITE_GUARD`, `NEW_EXPORT`, `UNDATED_OTHER_SCENE`, `PROVENANCE_CHECK`, `ADOPT_SCAN`, `ADOPT_MIN_PSNR`, `ALLOW_INCOMPLETE_GROUPS`.
 - **Verification:** `VERIFY_ROUNDTRIP`, `VERIFY_LOSSY_MIN_MEAN_RATIO`, `VERIFY_LOSSY_MIN_PSNR`, `MASTER_MAX_DISTANCE`.
 - **What is written or repaired:** `STRIP_METADATA`, `EMBED_ICC_IN_JXL`, `AUTO_REPAIR_JBRD`.
 - **The recompressor's policies against a lossy re-encode:** `ON_UNKNOWN`, `ON_REGENERATION`, `JBRD_POLICY`, `KEEP_SMALLER`.
@@ -101,7 +105,8 @@ The folder names and suffixes the modes use, and what each mode anchors on. Ever
 | `EXPORT_TIFF_SUBFOLDER` | `--export-subfolder` | E | `""` | Mode 7: only TIFFs in this subfolder of the marker folder; empty means all subfolders | overlay | [modes 6 and 7](modes.md#modes-6-and-7) |
 | `EXPORT_JXL_SUBFOLDER` | `--export-subfolder` | D R | `""` | Mode 7: only JXLs in this subfolder of the marker folder; empty means all subfolders | overlay | [modes 6 and 7](modes.md#modes-6-and-7) |
 | `EXPORT_JPEG_SUBFOLDER` | `--export-subfolder` | T | `""` | Mode 7: only files in this subfolder of the marker folder; empty means all subfolders | overlay | [modes 6 and 7](modes.md#modes-6-and-7) |
-| `EXCLUDE_FOLDERS` | `--exclude-folders` | E D | `()` | Folder names left out of discovery in every mode; the flag takes names separated by `;` | script | [leaving folders out](modes.md#leaving-folders-out) |
+| `EXCLUDE_FOLDERS` | `--exclude-folders` | E D | `()` | Folder names left out of discovery in every mode; the flag takes names separated by `;`. Up to 3.0.0-beta1 only the flag has an effect, not the setting | script | [leaving folders out](modes.md#leaving-folders-out) |
+| — | `--keep-folders` | E D T R | off | Mode 2 with an output folder: keep the subfolders of the input there | flag | [keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2) |
 | — | `--rename-from` | T R | `""` | Text to replace in each output file name (literal, case-sensitive, first occurrence, extension untouched) | flag | [names and folders](guide_copies.md#names-and-folders) |
 | — | `--rename-to` | T R | `""` | The replacement for `--rename-from` (may be empty) | flag | [names and folders](guide_copies.md#names-and-folders) |
 
@@ -115,6 +120,7 @@ What a script does with an output that already exists, and the recompressor's po
 | — | `--sync` | E D T R | off | Redo only outputs that are older than their source | flag | [what a re-run redoes](behavior_and_limitations.md#what-a-re-run-redoes) |
 | — | `--overwrite` | T W | off | T: overwrite existing outputs (the transcoder skips them by default). W: with `--run-preset`, overwrite instead of syncing | flag | [what a re-run redoes](behavior_and_limitations.md#what-a-re-run-redoes) |
 | `OVERWRITE_GUARD` | `--no-overwrite-guard` | E D T R | `True` | Refuse to overwrite an output whose marker names another source (a renamed or moved folder reads that way too) | **safety** | [the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
+| `NEW_EXPORT` | `--new-export` | T | `"refuse"` | JPEG to JXL without loss: a JPEG exported again, where its JXL is the exact archive of the export before it. `"refuse"` keeps that JXL (exit 1), `"replace"` moves it whole into `jxl-photo set aside` and writes the new one, only when capture time, size in pixels and scene are the same | **safety** | [a JPEG exported again](behavior_and_limitations.md#a-jpeg-exported-again) |
 | `UNDATED_OTHER_SCENE` | `--undated-other-scene` | E D T R | `"refuse"` | In a run that deletes: an existing output that shows another scene, where it or its source names no capture time (scans). `"refuse"` keeps both files (exit 1), `"replace"` writes over the older one and names it in the log | **safety** | [another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name) |
 | `PROVENANCE_CHECK` | `--provenance` | E D T R | `"path"` | How an existing output is matched to its source: `"path"` (recorded location), `"content"` (or the bytes: survives moved folders); the encoder also has `"adopt"` | **safety** | [the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
 | `ADOPT_SCAN` | `--no-adopt-scan` | E | `True` | With `adopt`, prove an unmarked archive against its TIFF before stamping it (`--no-adopt-scan` trusts the pairing) | **safety** | [the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |

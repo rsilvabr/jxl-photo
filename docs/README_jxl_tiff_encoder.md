@@ -1,12 +1,14 @@
 # jxl_tiff_encoder.py
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 Batch TIFF → JPEG XL converter: it writes the **masters**. It encodes 16-bit and 8-bit TIFFs (Capture One, Lightroom, NX Studio and Photoshop exports, film scans with their IR channel, multi-page TIFFs) to JXL, lossless or lossy, keeps the EXIF and XMP, and stores the original ICC profile in the XMP, so `jxl_tiff_decoder.py` can give the exact profile back even from a lossy JXL.
 
 A TIFF with another sample depth (10-bit, 12-bit, 1/2/4-bit, float) is refused with a reason, and its source is kept: archived unscaled, the image would come back about 16 times darker.
 
 How to use it, step by step: [guide_archive_tiffs.md](guide_archive_tiffs.md). This page is the reference: every setting and every option of the script, with its default. The same settings for all four scripts, grouped by theme: [settings.md](settings.md).
 
----
+**On this page:** [At a glance](#at-a-glance) · [Settings](#settings) · [Options](#options) · [Output modes](#output-modes) · [Thumbnails](#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail) · [Colour profile](#what-the-encoder-does-with-the-profile) · [D50 patch](#d50-illuminant-patch) · [Why no conversion](#why-the-encoder-never-converts-colour-or-resizes-design-decision) · [Metadata](#metadata-what-is-copied) · [Memory and speed](#memory-and-speed) · [Multi-page TIFFs](#multi-page-tiff-support) · [Exit codes and logs](#exit-codes-logs-and-serve-mode)
 
 ## At a glance
 
@@ -77,7 +79,7 @@ The mode decides where the JXL lands: [Output modes](#output-modes) below, and i
 | `EXPORT_MARKER` | `--export-marker` | `"_EXPORT"` | Modes 6 and 7: the folder name that anchors them (matched at the start or the end of a folder name, case-insensitive) | overlay |
 | `EXPORT_JXL_FOLDER` | `--export-jxl-folder` | `"16B_JXL"` | Modes 6 and 7: the output folder made under the marker | overlay |
 | `EXPORT_TIFF_SUBFOLDER` | `--export-subfolder` | `""` | Mode 7: only TIFFs in this subfolder of the marker folder; empty means all | overlay |
-| `EXCLUDE_FOLDERS` | `--exclude-folders` | `()` | Folder names left out of discovery, in every mode. See [modes.md](modes.md#leaving-folders-out) | script |
+| `EXCLUDE_FOLDERS` | `--exclude-folders` | `()` | Folder names left out of discovery, in every mode. See [modes.md](modes.md#leaving-folders-out). Up to 3.0.0-beta1 only the flag has an effect, not the setting | script |
 | `THUMBNAIL_SUFFIX` | `--thumbnail-suffix` | `"_thumbnail"` | Suffix of a thumbnail page's JXL (the decoder must use the same) | overlay |
 
 ### Re-runs and existing outputs
@@ -189,7 +191,8 @@ py jxl_tiff_encoder.py <input> [output] [options]
 | `--export-marker NAME` | `EXPORT_MARKER` | Modes 6 and 7: the folder name that anchors them, matched at the start or the end of a folder name |
 | `--export-subfolder NAME` | `EXPORT_TIFF_SUBFOLDER` | Mode 7: only TIFFs in this subfolder of the marker folder (empty = all) |
 | `--export-jxl-folder NAME` | `EXPORT_JXL_FOLDER` | Modes 6 and 7: the output folder under the marker. One plain folder name: not empty, not `.` or `..`, no path characters, not matching the marker, not equal to `--export-subfolder`. Ignored, with a warning, in other modes |
-| `--exclude-folders NAMES` | none | `;`-separated folder names left out of discovery, in every mode. Names only: an entry with `\` or `/` is refused at the start. [How the match works](modes.md#leaving-folders-out) |
+| `--keep-folders` | off | Mode 2 with an output folder: each JXL goes into the same subfolder there, not all into one folder. Refused in other modes, with a delete and with an output folder inside the input. [Keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2) |
+| `--exclude-folders NAMES` | setting `EXCLUDE_FOLDERS` | `;`-separated folder names left out of discovery, in every mode. Names only: an entry with `\` or `/` is refused at the start. [How the match works](modes.md#leaving-folders-out) |
 
 ### Quality and encoding
 
@@ -541,7 +544,7 @@ Both lists sit at the top of the script; the match is a case-insensitive "contai
 **Two things `auto` and `scans` never do:**
 
 - Add a thumbnail to an archive this run does not rewrite. A TIFF whose main JXL is skipped (a sync that finds it up to date, or no `--overwrite`) keeps the layout it was archived with, so a split never gets a lone new page beside an older group. To add the thumbnails to older scan archives, run once with `--overwrite` on those folders.
-- Fail on a thumbnail they cannot encode. The decoder appends a JPEG (YCbCr) preview to every single-page TIFF it writes; archiving such a TIFF again leaves that preview out instead of reporting an error. `include` keeps every thumbnail page and reports an error for one that cannot be encoded.
+- Fail on a thumbnail they cannot encode. The decoder appends a JPEG (YCbCr) preview to every single-page TIFF it writes; archiving such a TIFF again leaves that preview out instead of reporting an error. `include` keeps every thumbnail page but that preview, and reports an error for one that cannot be encoded.
 
 **Pages a TIFF no longer has.** When a run rewrites every page of a TIFF and the new layout has fewer pages than the archive it replaces (a re-archive with `--thumbnail-mode exclude --overwrite`, a photo exported again from Capture One, a scan saved again without its IR page), a leftover thumbnail page is removed after the run (`Removed a thumbnail page left by an earlier encode of …`): only a file named like one of that TIFF's pages, carrying that TIFF's `jxlphoto-src` and a group id the new pages lack, and only while the TIFF still exists. A leftover real page is never deleted: the run names it (`… KEPT; check it`) and counts it in the summary.
 
@@ -587,7 +590,7 @@ A film scan gets its own distance, in the same run as every other TIFF: `SCAN_DI
 
 A TIFF with neither tag is still a guess, and the run says so: before the first encode (counting only the TIFFs it will write, so a sync over an archived library stays quiet) and again in the summary, it counts the scans at the scan distance by reason (scanner software, an IR page, guessed) and lists the folders of the guessed ones with how to opt out (`--scan-distance same`). A wrong guess costs space, not quality.
 
-Why lossless: a scan can only be redone by scanning again, a "final" scan is often the only copy left, and a raw negative gets heavy processing after the archive (inversion, curves) that magnifies a loss invisible in the file. A 91 MP negative (image, thumbnail and IR): TIFF 739 MB, lossless JXL about 440 MB, `d=0.05` 107 MB, `d=0.1` 72 MB.
+Why lossless: a scan can only be redone by scanning again, a "final" scan is often the only copy left, and a raw negative gets heavy processing after the archive (inversion, curves) that magnifies a loss invisible in the file ([shown on a negative](film_scans.md)). A 91 MP negative (image, thumbnail and IR): TIFF 739 MB, lossless JXL about 440 MB, `d=0.05` 107 MB, `d=0.1` 72 MB.
 
 - `--scan-distance same` (or `SCAN_DISTANCE = None`): scans follow `--distance` like any TIFF.
 - `--scan-scope raw` (`SCAN_SCOPE = "raw"`): only raw scans keep the scan distance: the scanner's own ICC profile (class `scnr`), no profile at 16 bits, or an IR channel. A final scan (converted to an output profile such as sRGB or Adobe RGB, or 8-bit) follows `--distance`. Doubtful cases fall on the raw side, where a mistake costs space, not quality.

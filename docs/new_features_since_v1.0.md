@@ -1,5 +1,7 @@
 # New Features Since v1.0
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 > This page has not been updated since v2.25.0. For later releases see
 > [whats_new.md](whats_new.md) and [version_history.md](version_history.md).
 

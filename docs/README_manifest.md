@@ -1,5 +1,7 @@
 # Manifests — running a list of folders
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 A manifest is a CSV where **each row is one folder, processed as its own run** —
 its own child process, its own log, its own failure domain. It is how you
 convert `D:\Photos\2024`, `D:\Photos\2025` and `D:\Photos\2026` in one session, give each folder its
@@ -16,7 +18,7 @@ Two ways to run one:
 - **Unattended:** inside a preset (`--run-preset`), which is what Task Scheduler
   runs: see [Manifest → preset → Task Scheduler](#manifest--preset--task-scheduler-end-to-end).
 
-* * *
+**On this page:** [Create one](#creating-a-manifest) · [The four columns](#the-four-base-columns) · [Optional columns](#optional-columns-absent-vs-empty-vs-filled) · [Per row or per run](#what-is-per-row-and-what-is-run-wide) · [Recipes](#recipes) · [What is checked](#what-is-checked-before-anything-runs) · [Deleting](#deleting-originals-from-a-manifest) · [The result](#reading-the-result) · [On a schedule](#manifest--preset--task-scheduler-end-to-end) · [What can be left out](#cheat-sheet--what-can-be-omitted)
 
 ## Creating a manifest
 
@@ -35,6 +37,10 @@ next to `jxl_photo.py`, already with:
   only fill what differs (see below);
 - UTF-8 **with BOM**, so Excel opens non-ASCII folder names (Japanese, accents)
   correctly instead of as mojibake.
+
+`[V]` shows the list before you run it:
+
+![A folder list in the terminal: two export folders, each with its source, its destination and mode 7](images/manifest.png)
 
 `[V] View manifest` shows the latest one as a table.
 
@@ -182,9 +188,9 @@ does not suit one row:
 
 | State | Meaning on that row |
 |-------|---------------------|
-| **Column absent** from the CSV | The run's `--exclude-folders` answer applies |
+| **Column absent** from the CSV | The run's `--exclude-folders` answer applies; without one, the setting `EXCLUDE_FOLDERS` of the script |
 | **Cell empty** | The row **keeps the run's value** (same convention as the Export columns) |
-| **Cell `-` or `none`** | **No exclusion on that row** — the run's answer does not apply here |
+| **Cell `-` or `none`** | **No exclusion on that row** — the run's answer does not apply here, nor does the setting |
 | **Cell filled** | That row's own list, **overriding** the run's value |
 
 Like the flag itself, the cell takes folder **names**, not paths: any `;`
@@ -193,6 +199,22 @@ entry containing `\` or `/` refuses the whole manifest. A cell holding only
 children, so the row keeps the run's value instead of silently erasing it.
 (The generator writes the column, empty, for `tiff2jxl`/`jxl2tiff`
 manifests only.)
+
+### `KeepFolders` — the subfolders stay (mode 2)
+
+| Column | Directions | Effect on that row |
+|--------|------------|--------------------|
+| `KeepFolders` | all | `yes` writes each file into the same subfolder of the Destination (`--keep-folders`), instead of the whole tree into one folder |
+
+An empty cell keeps the run's value (normally off), `no` turns it off for that
+row, anything else refuses the manifest. `yes` belongs to a **mode 2** row with
+a Destination outside its Source: in another mode, with an empty Destination, with
+one that is the Source, above it or inside it, or with a run that deletes, the
+manifest is refused before the first row.
+[What it does](modes.md#keeping-the-subfolders-in-mode-2).
+
+The generator never writes the column. A version older than 3.0.0 does not know
+it and refuses the whole list, rather than write every subfolder into one.
 
 The collision skip-check reasons per row: disjoint trees under different
 markers still skip the full output scan, while two marker folders that nest
@@ -211,7 +233,7 @@ multi-page policy, downgrade/regeneration policies, staging, expert flags — an
 the delete behaviour, which is deliberately run-wide (see below). If two folders
 need different *encoding settings*, that is two runs, not one manifest.
 
-Per-row: `Source`, `Destination`, `Mode`, and the nine optional columns.
+Per-row: `Source`, `Destination`, `Mode`, and the ten optional columns.
 
 * * *
 
@@ -240,7 +262,7 @@ D:\Photos\2026,,6,tiff2jxl
 ```
 
 Row 1 keeps the tree (each subfolder gets its own output subfolder), row 2
-flattens a whole tree into one output folder (Destination required — mode 2 is
+flattens a whole tree into one output folder ([`KeepFolders`](#keepfolders--the-subfolders-stay-mode-2) keeps its subfolders; Destination required — mode 2 is
 one of the two modes that honor it), row 3 follows the marker.
 
 ### 3. Two folders under one `_EXPORT`, each writing its own output folder
@@ -562,5 +584,6 @@ with no change to the preset.
 | Derivative cell empty | Option not applied on that row (clears the wizard's answer) |
 | Export cell empty | Row keeps the run's marker/subfolder/output folder |
 | `ExcludeFolders` cell empty | Row keeps the run's folder exclusions; a filled cell in this direction-restricted column overrides them (and `-` means "none" on that row) |
+| `KeepFolders` cell empty | Row keeps the run's choice (normally: mode 2 writes flat) |
 | BOM | Optional for reading; always written by the generator |
 | Rows | Empty `Source` or a leading `#` = comment |

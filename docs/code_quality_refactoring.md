@@ -1,5 +1,7 @@
 # Code Quality & Refactoring Log
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 > **Frozen at v1.8.1.** Since then every internal change is filed as a
 > numbered entry in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md)
 > (e.g. #473 subprocess capture without reader threads, #475 logs out of the

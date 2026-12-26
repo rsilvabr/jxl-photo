@@ -11,6 +11,57 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v3.0.0-beta1, the Windows program (from jxl-photo-exe)
+
+Scheduled tasks, `.bat` files and other programs that call `jxl-photo.exe` need no
+change: it still answers all its commands. What is different:
+
+- **A double-click opens the window.** The menu is `jxl-photo-cui.exe`, beside it. Your
+  presets and settings are where they were, in your user folder.
+- **Update an old folder from the inside:** copy what is *in* the new folder `jxl-photo`
+  over what is in your old one, so that `jxl-photo.exe` replaces `jxl-photo.exe`. Unzipped
+  into it, the new one only lies inside, and your tasks go on with the old program.
+- **A shortcut or a task that runs a command shows no console** on Windows 11 24H2 and
+  later. To watch it or to answer it, name `jxl-photo-cui.exe` there.
+- **A Python script of your own in the folder `scripts`** is no longer run by
+  `jxl-photo.exe`: it is refused, with a sentence and an exit code. Start it with a Python
+  of its own, from another folder.
+
+---
+
+## v3.0.0-beta1 (from v2.31.3): a preset that keeps the subfolders needs this version
+
+Existing presets, folder lists and command lines do what they did, but for the few at
+the end. What is new must not go back to an older copy of the scripts:
+
+- **An older version does not know the folder `jxl-photo set aside`**, which the window's
+  *Free up space* makes. v2.31.3 and before take the originals in it for new photos when a
+  run starts at a folder above it (the top of the drive): they get JXLs in there, and a run
+  that deletes its sources can delete them. Update every copy of jxl-photo that runs on
+  that drive before you set originals aside, or keep its runs to the photo folders
+  ([what the folder is](guide_delete_safely.md#the-folder-jxl-photo-set-aside)).
+- **A preset saved with *Keep the subfolders*, and a folder list with the
+  `KeepFolders` column,** are refused by v2.31.3 and older (exit 2, nothing
+  written), rather than run without it: all photos would land in one folder.
+- **"Repeat the last job" is not protected that way:** an older copy that reads the
+  same settings file repeats such a job without the subfolders.
+
+What an existing command line does differently:
+
+- **`--delete-source --delete-skipped` over masters made without loss** (encoder) asks for
+  identical pixels, also in a run at a lossy distance. Before, that run's looser comparison
+  let the TIFF go. A TIFF whose JXL is as it was written goes as before.
+- **The setting `EXCLUDE_FOLDERS`** at the top of the encoder and the decoder holds, as the
+  documents say. Before, it was put aside in every run without `--exclude-folders`. If you
+  changed it, look at what it names ([leaving folders out](modes.md#leaving-folders-out)).
+- **A folder list with one folder written in two ways** (a junction, a share of this
+  computer, `\\?\`, a dot at the end) is refused when two of its rows write into it or read
+  it twice, as it was when they were written alike.
+- **A `TEMP_DIR` or `--staging` that refuses writes** ends the run at its start, with a
+  line. A dry run says it for `TEMP_DIR` too.
+
+---
+
 ## v2.31.3 (from v2.31.2): a copy made from a JXL is refused in its place, and so is another photo of the same name
 
 Nothing to do for most libraries. What an existing command line may do

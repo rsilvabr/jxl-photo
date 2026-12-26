@@ -1,6 +1,10 @@
 # Running without anyone watching, and from other programs
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 Everything here is for a run that nobody starts by hand: a scheduled task that keeps a library in sync, a batch file with several presets, or another program that calls the scripts and reads what they print. A run started from the menu is in [the wizard's page](README_jxl_tools.md).
+
+**On this page:** [Run a preset](#run-a-preset-without-the-menu) · [Schedule it](#scheduling-on-windows) · [Several presets](#several-presets-in-one-run) · [Keep the window open](#keep-the-window-open) · [Exit codes](#exit-codes) · [Logs](#logs) · [Subcommands](#scripts-as-subcommands) · [Environment variables](#environment-variables) · [Summary](#summary-for-programs) · [Originals set aside](#the-folder-jxl-photo-set-aside) · [Setup](#the-setup-for-programs) · [Serve mode](#serve-mode)
 
 ## Run a preset without the menu
 
@@ -48,6 +52,7 @@ Before you rely on a task:
 
 - **Test it the way the task runs.** The task starts with its own environment, not the shell you tried the command in: `py`, `cjxl`, `djxl`, `exiftool` and (for copies) `magick` must be found on the PATH of the account that runs it. [Install](install.md) says how to check; `py jxl_photo.py setup --check` reports what is wrong and writes nothing.
 - **A mapped drive letter (`Z:`) exists only in the session that mapped it.** A task set to run whether you are logged on or not does not see it; give the preset the drive's UNC path (`\\server\photos`) instead.
+- **A folder that grows, mirrored elsewhere:** a mode 2 preset with *Keep the subfolders*, or a folder list with the [`KeepFolders`](README_manifest.md#keepfolders--the-subfolders-stay-mode-2) column, writes each night's new photos into the same subfolders of another place. On a command line: `--mode 2 --keep-folders` ([what it does](modes.md#keeping-the-subfolders-in-mode-2)).
 - **A drive that is not there is a failure, not a skip.** A source folder that is missing ends the run with an error and a non-zero exit code, which the window or the batch file's `echo` line shows.
 
 Leave "random delay" off in the trigger: with *Delay task for up to 1 day* a run can start any time in the 24 hours after the time you set.
@@ -127,6 +132,7 @@ Things that differ by script:
 - A missing input path ends `2` in all four scripts.
 - The transcoder's `--repair-jbrd` ends `1` when an archive is still broken, rebuilds another JPEG or cannot be read; the recompressor's `--refresh-explorer-thumbnails` ends `1` when a file failed.
 - The wizard ends `130` on Ctrl+C in a menu; `jxl_photo.py setup --check` ends `1` on an error it found, and writes nothing.
+- `jxl_photo.py list --json`, by which jxl-photo's window makes folder lists, ends `0` when its input ends, `2` on a wrong command line and `1` when nobody reads its answers any more. Whether a list was saved stands in each answer, never in the exit code. It is made for that window, and its form may change with it.
 
 A source kept by a delete gate (a `KEEP` line, including `Metadata left out`) is not an error: the run still ends `0`. An unexpected metadata difference is the file's `ERROR`, and the run ends `1`.
 
@@ -156,7 +162,7 @@ Every script writes its own log, one file per run:
 - The first lines name the version and the script (`jxl-photo 2.31.3 | jxl_tiff_encoder.py`), the settings file and the settings it changed (`Script settings overlay: <file>: N value(s): ...`, [how it is chosen](settings.md#three-ways-to-change-a-setting)), the log's own path, and one line with the settings the run uses (mode, distance, effort, workers, whether it deletes).
 - Each file logs one line (`[n/total] OK | photo.tif -> D:\Archive\photo.jxl`, or `OVERWRITE`, `SKIP (...)`, `ERROR`), and the run ends with `Done: N OK | ... | N errors` and the `Log` line again. When it applies, the run also prints: `Metadata: N file(s) with something left out, M with an unexpected difference` (a WARNING, said only when one of the numbers is not zero) and `N file(s) carry no integrity record (written before 2.31.1, or by another program): their picture data could not be checked` (INFO).
 - `rejected_files.log` in the same folder lists, one line each with the reason, the files a script refused to convert (a TIFF type it does not support, a refused overwrite, a `--force-transcode` JXL with no JPEG inside).
-- **The wizard** streams the script's output and writes a log of its own only for a **manifest run**, a combined summary of every row: `Logs\jxl_photo\YYYYMMDD_HHMMSS_<pid>.log`, with the full failure list and the log of each row.
+- **The wizard** streams the script's output and writes a log of its own for a **manifest run**, a combined summary of every row, and for a preset of one folder started with `--run-preset`, the same summary with one row: `Logs\jxl_photo\YYYYMMDD_HHMMSS_<pid>.log`, with the full failure list and the log of each row.
 - **A serve process** keeps one log for all its jobs, and a job's lines are written before its answer ([serve mode](#serve-mode)).
 
 `JXLPHOTO_LOG_DIR` moves all of these elsewhere ([environment variables](#environment-variables)). A folder name with Japanese characters, `[ ]` or a `%` is written to the log in UTF-8 as it is.
@@ -199,7 +205,7 @@ The line starts with `##JXLSUM## ` and the rest is JSON, one line, UTF-8. The wi
 | Key | Holds |
 |---|---|
 | `script` | The script's name, without `.py` |
-| `ok`, `overwritten`, `skipped`, `errors` | The run's counts |
+| `ok`, `overwritten`, `skipped`, `errors` | The run's counts. `overwritten` is part of `ok`: the outputs that replaced an existing one. In a dry run it says how many existing outputs the real run would replace at most (fewer when a source turns out damaged or of a kind that is not converted), and the text says it too (`Dry run: 4 of the outputs would REPLACE the one that is there now.`, only when there are any); before v3.0.0 a dry run gave 0. The recompressor's in-place replacements are not in it, in the dry run nor in the real one: a dry run names them in the text and in `extras` (`replaced in place`) |
 | `dry_run` | `true`: the counts are "would have", nothing was written |
 | `extras` | Counts the script chose to report, by label, only the non-zero ones. The delete counts have fixed labels: `Sources deleted`, `Sources deleted (already archived)`, `Sources KEPT by a delete gate`, `Refused (output belongs to another source)`. `Refused (the output name is another photo's)` counts the files whose output holds [another photo](behavior_and_limitations.md#another-photo-of-the-same-name): not among `errors`, exit code 1, each named in `not_perfect` |
 | `failures` | `{"file", "reason"}` of the failed files, 200 at most; `failures_truncated` is `true` when there were more |
@@ -211,6 +217,10 @@ The line starts with `##JXLSUM## ` and the rest is JSON, one line, UTF-8. The wi
 | `log` | The path of the run's log |
 
 A run that stops before its work (a refused command line, a declined confirmation) may print no summary: read the exit code, and treat a missing line as "no result". The exit code is the verdict; the summary is the detail. [Exit codes](#exit-codes).
+
+## The folder `jxl-photo set aside`
+
+A program that lists photos itself should know this folder: `jxl-photo set aside`, at the top of a drive or in the user's own Windows folder. It holds originals that were taken out of the library once their JXL was proven ([what it is](guide_delete_safely.md#the-folder-jxl-photo-set-aside)). Each press of the window has a dated folder in it, with `jxlphoto_set_aside.jsonl`. Every search of the scripts and of the wizard passes over a folder in there that holds this file; the log then says `Passed over N file(s) in 'jxl-photo set aside'`. Without the file it is an ordinary folder. What `--new-export replace` moved out lies in a dated folder of its own, `<date and time> older JXLs, keep`, and each JXL in there is the only file that still gives the older JPEG back: a program that cleans up must leave these alone. The journal's first line tells the two kinds apart, whatever the folder is called now: `"holds": "originals"` or `"holds": "older_jxls"`. The journal is a help, not the truth: which photos lie in the folder is what the folder holds. A photo that jxl-photo [deleted for good](guide_delete_safely.md#deleting-for-good-what-was-set-aside) has a line `"at": "deleting"`, written before the delete, with its SHA-256 and the JXLs that proved it, and then one `"at": "deleted"`. Only the second line means deleted: with the first one alone the run was stopped in that moment, and the photo may lie in the folder, be back at its old place, or be gone.
 
 ## The setup for programs
 

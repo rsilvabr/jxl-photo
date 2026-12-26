@@ -1,5 +1,7 @@
 # Bug Tracking — Archive: v1.0 → v1.8.1
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 Bugs **#1–#171** in their original long-form format: the summary table, the
 detailed reports and the per-release notes of v1.0–v1.5, plus the v1.7
 multi-page notes. Moved here from

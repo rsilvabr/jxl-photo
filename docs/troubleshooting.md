@@ -1,6 +1,33 @@
 # Troubleshooting: what you see, why, and what to do
 
-Something looked strange: a viewer, a colour, a refused file, a message at the start of a run. Each entry gives the symptom in bold, the cause, and what to do. The settings named here, with their defaults, are in [settings.md](settings.md); the rules behind the refusals are in [behavior_and_limitations.md](behavior_and_limitations.md).
+Something looked strange: a viewer, a colour, a refused file, a message at the start of a run. The first part and the viewers are for everybody; the messages in `this type` are those of the menu and the scripts. What the window says at the end of a conversion: [Convert](window_convert.md#while-it-runs-and-after). Each entry gives the symptom in bold, the cause, and what to do. The settings named here, with their defaults, are in [settings.md](settings.md); the rules behind the refusals are in [behavior_and_limitations.md](behavior_and_limitations.md).
+
+**On this page:** [It does not start](#the-program-does-not-start) · [Viewers](#viewers) · [Colours](#colours-look-wrong) · [A file was refused](#a-file-was-refused) · [A file was kept](#a-file-was-kept) · [Metadata differences](#metadata-check-n-differences-in-the-log) · [Errors at the start](#errors-at-the-start-of-a-run) · [Stuck or slow](#a-run-seems-stuck-or-slow) · [Skipped](#skipped-when-you-wanted-it-redone) · [JPEG archives](#jpeg-archives) · [Installation](#installation)
+
+## The program does not start
+
+This part is about the Windows program. For the scripts: [errors at the start of a run](#errors-at-the-start-of-a-run).
+
+**A blue page says "Windows protected your PC".**
+Windows does not know the program yet, and it is not signed. Click **More info**, then **Run anyway** ([why, and how to check the file first](window.md#windows-protected-your-pc)).
+
+**"Smart App Control blocked an app that may be unsafe".**
+This part of Windows 11 stops every program without a digital signature, and has no "Run anyway" ([what you can do](window.md#windows-protected-your-pc)).
+
+**Nothing happens, or a file is said to be missing.**
+Perhaps it was started from inside the zip. The program needs the files beside it: right-click the zip, choose **Extract All**, and start `jxl-photo` in the new folder. Do not move the program alone to another place; make a shortcut to it instead.
+
+**It was there, and now it is gone, or Windows says it cannot be opened.**
+An antivirus program may have put it away. Some of them distrust programs that are not signed. Look in its list of blocked files, put the file back, and allow the program's folder. If you are not sure about the file, [compare its fingerprint](window.md#check-your-download) first.
+
+**It opens in a window of Edge.**
+Microsoft Edge WebView2, a part of Windows 11, is missing or does not work. Everything works there too, only dropping files from the desktop does not. Windows Update usually installs it; Microsoft also offers it as "WebView2 Runtime".
+
+**"The photo can't be drawn: this window has no graphics acceleration (WebGL 2)".**
+Compare draws the photo with the graphics card. First try a newer driver for it. Convert works without.
+
+**It still does not start.**
+Please [tell me](https://github.com/rsilvabr/jxl-photo/issues), with what you see. If there is one, look at the newest file in `%LOCALAPPDATA%\jxl-photo-gui\Logs` first.
 
 ## Viewers
 
@@ -18,7 +45,7 @@ Why a plain `cjxl` file fails in some of them, and what jxl-photo writes instead
 For reliable EXIF and colour, use **XnView MP** or **digiKam**. If an image looks *heavily* desaturated, that is not a viewer quirk: it is a real problem, please report it.
 
 **Explorer thumbnails are slow, or washed out.**
-Explorer asks Microsoft's codec to decode the whole file for every thumbnail and does not manage colour. [jxl-thumb](https://github.com/rsilvabr/jxl-thumb) replaces the thumbnail handler (and with it the preview pane): about 40 times faster thumbnails on 25 to 45 MP masters (the preview pane about 14 times), converted to sRGB. A **lossless** JXL has no small preview inside, so even jxl-thumb decodes the whole file (about 1.8 s per 45 MP photo on a hard disk). The encoder therefore stores a 768 px thumbnail inside lossless outputs, and inside every output when jxl-thumb is installed (`EXPLORER_THUMBNAIL`, default: `"auto"`); jxl-thumb 0.2.0 and later shows it in about 2 ms. For files that already exist, menu 6 of `jxl_photo.py` adds it without re-encoding ([details](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)). What the thumbnail box can reveal after an edit: [known limits](behavior_and_limitations.md#known-limits-by-design).
+Explorer asks Microsoft's codec to decode the whole file for every thumbnail and does not manage colour. In the window, *Settings*, *Programs*, *Small pictures of JXLs in Explorer* turns on a better way. [jxl-thumb](https://github.com/rsilvabr/jxl-thumb) replaces the thumbnail handler (and with it the preview pane): about 40 times faster thumbnails on 25 to 45 MP masters (the preview pane about 14 times), converted to sRGB. A **lossless** JXL has no small preview inside, so even jxl-thumb decodes the whole file (about 1.8 s per 45 MP photo on a hard disk). The encoder therefore stores a 768 px thumbnail inside lossless outputs, and inside every output when jxl-thumb is installed (`EXPLORER_THUMBNAIL`, default: `"auto"`); jxl-thumb 0.2.0 and later shows it in about 2 ms. For files that already exist, menu 6 of `jxl_photo.py` adds it without re-encoding ([details](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)). What the thumbnail box can reveal after an edit: [known limits](behavior_and_limitations.md#known-limits-by-design).
 
 **IrfanView shows no EXIF for a JXL made from a JPEG.**
 The EXIF is in the file (ExifTool, XnView MP and digiKam read it, and the JPEG rebuilt from the JXL is byte-identical), but IrfanView cannot read a Brotli-compressed `brob` box. The transcoder writes plain boxes with the Exif first (`COMPRESS_METADATA_BOXES`, default: `False`), so a file from this version shows its EXIF. Compressing would save little: a median of 2.3 KB per photo, 0.19 % over 23 varied JPEGs (0.03 % to 0.6 % on camera JPEGs of several MB); if you want it anyway, `--compress-metadata`. Files from older versions: a JPEG archive written before v2.19.2 (compressed EXIF) is put right by menu 7 or `--repair-jbrd`; a TIFF master written by v2.17.0 to v2.19.0 (the Exif after the XMP) by menu 6 ([the transcoder's note](README_jxl_jpeg_transcoder.md#irfanview-and-the-exif)). A TIFF to JXL master shows its EXIF from the start.
@@ -73,7 +100,7 @@ The output that is there names another capture time than your file, or was made 
 - **The same photo, its time changed or corrected in the TIFF** (a corrected clock, a roll dated again, the old file date kept): run that folder once with `--overwrite` in place of `--sync`. If it was cropped, straightened, turned, corrected for the lens or scanned again as well, move the old JXL to another folder instead.
 - **The same photo, its time changed in the JXL:** change it in the TIFF too. `--overwrite` would put the old time back.
 - **A JPEG or PNG of the same shot** was converted first (`foto.jpg` beside `foto.tif`): rename one of the two.
-- **Scans** (the line says `names no capture time` or `neither names a capture time`): the run deletes its sources, and the two pictures are not the same scene. Give the file another name, or move the old output. The same scan cropped or turned since, or the same frame scanned again with the film a little elsewhere: move the old output. Only if the older photo may go: `--undated-other-scene replace`.
+- **Scans** (the line says `names no capture time` or `neither names a capture time`): the run deletes its sources, and the two pictures are not the same scene; or the original that lay there was set aside or deleted for good since, and your file is not proven to be the one the output was made from (an edited version is not, either). Give the file another name, or move the old output. The same scan cropped or turned since, or the same frame scanned again with the film a little elsewhere: move the old output. Only if the older photo may go: `--undated-other-scene replace`.
 - **A copy** (an sRGB JXL, a JPEG or PNG export) whose master's time was changed with its date kept: `--overwrite` makes the copy again.
 
 This stays so at every run, with exit code 1, until one of the two files is moved or renamed; it is counted under its own name in the summary, not among the errors ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
@@ -198,6 +225,12 @@ Files of two releases were mixed, or only some were copied. Keep the five script
 Python before 3.12.7 does not take the output folder after an option. Write `script INPUT OUTPUT --mode 2`, or update Python ([which Python](install.md#which-python)).
 
 ## A run seems stuck or slow
+
+**In the window: the computer is slow while photos are converted.**
+Choose *Light* under *How much of the computer to use*, also while it runs. If you want it done sooner instead, choose *Maximum* ([what each is like](window_convert.md#how-much-of-the-computer-to-use)).
+
+**In the window: a photo does not end after *Stop*.**
+A program it uses may hang. *Stop now*, in the place of *Stop*, ends it at once. The next run makes that photo.
 
 **Nothing happens for minutes after the run starts.**
 Before the first file the script plans the whole run: it reads each source's record, checks existing outputs and, for JXLs, looks for a `jbrd` box. On a hard disk this costs about 0.15 to 0.25 s per file, so a folder of 3 000 files can plan for 10 minutes or more. The log counts the records as it goes with an estimate of the time left ([the recompressor's note](README_jxl_recompressor.md#planning-takes-a-while-on-a-hard-disk)). It is not stuck while those lines advance.

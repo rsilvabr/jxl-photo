@@ -28,19 +28,35 @@ PAIRS = [
 ]
 
 
-def _flags(script: str) -> list[str]:
-    """Every `--flag` passed to an add_argument() call in the script."""
+def _flags(script: str, hidden: bool = False) -> list[str]:
+    """Every `--flag` passed to an add_argument() call in the script; those the
+    help leaves out (argparse.SUPPRESS) only with `hidden`."""
     tree = ast.parse((REPO / script).read_text(encoding="utf-8", errors="replace"))
     found = set()
     for node in ast.walk(tree):
         if (isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "add_argument"):
+            suppressed = any(k.arg == "help" and isinstance(k.value, ast.Attribute)
+                             and k.value.attr == "SUPPRESS" for k in node.keywords)
+            if suppressed != hidden:
+                continue
             for arg in node.args:
                 if (isinstance(arg, ast.Constant) and isinstance(arg.value, str)
                         and arg.value.startswith("--")):
                     found.add(arg.value)
     return sorted(found)
+
+
+def test_a_flag_the_help_leaves_out_is_in_agents_md() -> None:
+    """--rows (3.0.0-dev1), `preset --json --was` (3.0.0-dev2) and the words that set originals
+    aside (3.0.0-dev3) are for a program, not for a person: they stand in AGENTS.md, with the reason. A new hidden flag does the same."""
+    hidden = {f for script, _ in PAIRS for f in _flags(script, hidden=True)}
+    assert hidden == {"--rows", "--was", "--set-aside-look"}
+    agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
+    for words in ("`--rows FILE`", "`--set-aside-look OUT`", "`--set-aside LIST`",
+                  "`--set-aside-back FOLDER`"):
+        assert words in agents
 
 
 @pytest.mark.parametrize("script,doc", PAIRS, ids=[s for s, _ in PAIRS])

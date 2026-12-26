@@ -1,9 +1,11 @@
 # Performance in detail
 
-The long version of [performance.md](performance.md): every change made for
-speed or memory since v1.0, by theme, with the release that made it and what
-it measured. The summary, the life of one photo and the settings that matter
-for speed are on that page.
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
+> **This is the long version.** The summary, the life of one photo and the settings that matter for speed: [Performance](performance.md).
+
+Every change made for speed or memory since v1.0, by theme, with the release
+that made it and what it measured.
 
 The numbers come from the release that made each change (the full detail is in
 [version_history.md](version_history.md)), measured on Windows on real 16-bit

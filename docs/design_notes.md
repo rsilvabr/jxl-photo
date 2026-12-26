@@ -1,5 +1,7 @@
 # Design notes: why it works this way
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 ## Who this page is for
 
 This page is for the reader who wants the reason behind a rule: why the encoder never resizes, why the original colour profile is kept twice, why a setting that deletes files cannot be changed from the settings file. Each section takes one decision and says the same three things: the problem, what was chosen, and what it costs.

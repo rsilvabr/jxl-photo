@@ -3,7 +3,8 @@
 The bugs that changed **files the toolkit wrote**, not the ones that only
 stopped a run, refused a file or printed something wrong. For each one: which
 versions wrote such files, how to tell, and what to do. Everything else that
-was fixed is in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md).
+was fixed is in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md). What the
+window can't do yet: [its known limits](window.md#known-limits).
 
 Only seven of these could cost the pixels of a master, and most took an
 unusual setup (another photo saved under the path of one that a run had archived
@@ -47,6 +48,20 @@ the original JPEG byte for byte, so the toolkit never writes into it) and a
 verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
+
+### A 16-bit photo above some 178 megapixels is not converted — all versions up to v2.31.3 (#1147)
+
+**What:** cjxl does not take a picture that reaches it in one piece of 1 GiB or more. The
+photo ended with `cjxl: Getting pixel data failed`, an error of the run (exit code 1),
+with libjxl 0.11.2, 0.12.0 and 0.13.0 alike. No JXL was written, and the photo stayed,
+also in a run that deletes: no file is wrong. It stands here because such a photo may be
+missing among your masters.
+**Which files:** 16-bit colour TIFFs from some 178 megapixels on (stitched panoramas,
+large scans); with a fourth channel from some 134; 16-bit grey ones from some 537, 8-bit
+colour ones from some 358.
+**How to find them:** the end of each run names them with those words, and since v2.31.2
+so does `jxlphoto_not_perfect.txt` in the destination folder.
+**What to do:** run the folder again with v3.0.0-beta1 or later.
 
 ### A copy of a scan gives a TIFF with wrong colours — with libjxl 0.11, before v2.31.3 (#1144)
 
@@ -121,6 +136,13 @@ the second one ([another photo of the same name](behavior_and_limitations.md#ano
 **Still so in v2.31.3:** two photos with the very same capture time under one
 name (two rolls dated by a rule, two cameras in the same second): the newer one
 replaces the older one's output. Keep each roll and each camera in its own folder.
+**Still so in v2.31.3 and v3.0.0-beta1:** scans that show the same film edge, in a
+run that deletes its sources, or of two different days in any run. The refusal goes
+by how alike the two pictures are, and a wide dark edge makes most scans alike: of
+12 scans under the names of 12 archived ones, 6 were written over. Without an edge,
+or with a white border, none was in the same test. Keep each roll in its own folder
+or give every scan a name of its own. Where the window's *Free up space* took the
+older originals out, likeness does not count, and all 12 are refused.
 
 ### A rare maker note under a folder with a `%` in its name: no TIFF from the decode — still so in v2.31.3
 

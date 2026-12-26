@@ -1,12 +1,14 @@
 # jxl_photo.py — the wizard
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 `jxl_photo.py` is the menu that runs the four scripts for you. You pick a task (archive TIFFs, get them back, make copies, archive JPEGs, ...), a folder, where the outputs go and a quality; the last screen shows every option with its value and where that value came from, and runs the job. Nothing it does is out of reach of the scripts themselves: the review's `[c]` prints the exact command line.
 
 In short: run `py jxl_photo.py`, press `1`, answer four questions (Enter takes the default), check the review, press `d` for a dry run or `r` to run. A job you like can be saved as a preset and run again from the menu or from a scheduled task. Deleting the originals is never a default: it is chosen with `[D]` in the mode step and confirmed with the current time.
 
 Every setting and option of the scripts, with its default: [settings.md](settings.md). Where each mode writes: [modes.md](modes.md).
 
-* * *
+**On this page:** [Quick start](#quick-start) · [Main menu](#main-menu) · [New job](#new-job-menu-1) · [Repeat and presets](#repeat-last-job-and-presets) · [Folder lists](#running-a-list-of-folders-manifest) · [Maintenance](#maintenance-menus) · [Settings](#settings-menu-9) · [Status bar](#dependency-status-bar) · [Setup](#setup-the-tools-on-path-and-the-python-packages) · [Command line](#command-line) · [Logs](#logs)
 
 ## Quick start
 
@@ -125,7 +127,7 @@ Folders to skip (names separated by ';', '-' = none; recursive modes only) (-):
 
 One folder per job; for several folders in one session, use a [folder list](#running-a-list-of-folders-manifest). Surrounding quotes are taken off (Explorer's "Copy as path" works), and `%VAR%` and `~` are expanded; the same holds at every folder question of the wizard.
 
-The second question comes only for TIFF → JXL and JXL → TIFF, the two scripts that take `--exclude-folders` (folder names, matched below the input folder: [Leaving folders out](modes.md#leaving-folders-out)). Enter keeps the last answer of the same task; `-`, `none` or an empty answer means none. It is asked here, before the mode, so the file count the `[D]` panel shows is the count the script will take.
+The second question comes only for TIFF → JXL and JXL → TIFF, the two scripts that take `--exclude-folders` (folder names, matched below the input folder: [Leaving folders out](modes.md#leaving-folders-out)). Enter keeps the last answer of the same task, or, before the first one, the script's setting `EXCLUDE_FOLDERS`; `-`, `none` or an empty answer means none, whatever the setting says. It is asked here, before the mode, so the file count the `[D]` panel shows is the count the script will take.
 
 **A long count says where it is.** In modes 6 and 7, when the transcoder's `EXPORT_JPEG_FOLDER` was renamed, counting the files means comparing same-named JPEGs by their content. When that takes more than 3 s, a grey line every 3 s shows how far it is and the time left:
 `Checking 24 name collision(s) of JPEG files in 'jpeg_back' (EXPORT_JPEG_FOLDER) by their content: 9/24, about 15 s left`, and a last line `24/24, done in 24 s`. The same line appears while a folder list is checked for collisions. A shorter check prints nothing.
@@ -205,7 +207,7 @@ A folder list adds "(in every manifest row that deletes)". Before the token of a
 
 - **Modes 6/7:** the export marker (default: the wizard's, `_EXPORT`), then for mode 7 the subfolder inside it (empty = all subfolders, the same as mode 6).
 - **Modes 6/7, for a task that writes JXL, JPEG or PNG under the marker:** the output folder name under it (Enter = the last one of the same task, else the script's: `16B_JXL` for masters, `16B_JXL_small` for JXL copies). This is how one preset writes masters to `_EXPORT/16B_JXL` and another writes copies to `_EXPORT/16B_JXL_sRGB`. The script checks the name (one plain folder name, not the marker, not the input subfolder) and stops with exit 2 and the reason when it cannot use it.
-- **Mode 2:** the output folder (Enter = `output` next to the input folder).
+- **Mode 2:** the output folder (Enter = `output` next to the input folder). *Keep the subfolders*, among all options (`[a]` in the review), writes the same folders there instead of one.
 
 ### Quality
 

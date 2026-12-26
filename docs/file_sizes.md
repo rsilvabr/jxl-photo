@@ -89,7 +89,7 @@ Per photo (MB; "Size" is what is left after cropping):
 
 ## Every distance, from a 16-bit and an 8-bit TIFF
 
-The wizard shows this table when you choose a distance (the medians only). It
+The menu shows this table when you choose a distance (the medians only). It
 uses the photos above plus 10 from a Nikon D700 (12 MP). 45 MP is the Z7 and
 the Z8 together (20 photos), 24 MP the Zf, 12 MP the D700. The 8-bit TIFFs are
 the same exports rounded to 8 bits, with the same ICC profile. ZIP is
@@ -148,8 +148,13 @@ and `1.0` (effort 7) and decoded back to TIFF. The area compared is its unlit
 background: no light reached it, so it holds nothing but grain (little noise
 reduction was applied). Each TIFF was then edited the same way in Capture
 One — shadows +100, blacks +100, exposure unchanged — to pull that black up
-as far as it goes. It is the worst place on purpose: the encoder treats
+as far as it goes. The exposure was left alone so that the lit part could be
+compared in the same picture. The dark area is the worst place on purpose: the encoder treats
 near-black as unimportant and compresses it more.
+
+Looked at again later with the exposure at +2 stops: the same result.
+
+![The photo of the test, and two places of it after the edit at the distances 0.05, 0.1, 0.5 and 1. In the unlit background 0.05 and 0.1 show the same fine grain, 0.5 a coarser one, and at 1 whole blocks have lost it. A golden letter on the lit cake looks the same in all four](images/hard_edit.webp)
 
 That lifted black, against the lossless file:
 
@@ -174,14 +179,14 @@ down. The **colour** grain is what the encoder simplifies first: it stays
 close to the original at `d=0.1` and below, and already differs more at
 `d=0.2`, the next distance measured (nothing between the two was tested, so
 the change may start anywhere in that range). So `d=0.7` is a light file
-that keeps the grain's texture, not its exact colour noise. The wizard offers
+that keeps the grain's texture, not its exact colour noise. The menu offers
 it as "visually lossless (keeps the grain texture)".
 
 ## Film scans
 
 Scans are archived lossless by default (`SCAN_DISTANCE = 0`): a scan can only
-be redone by scanning the film again. Lossless took 40–70% of the
-uncompressed TIFF on most of these scans (29% on the smallest VueScan file).
+be redone by scanning the film again ([why, shown on a negative](film_scans.md)). The lossless file kept 40–70% of the
+uncompressed TIFF's size on most of these scans (29% on the smallest VueScan file).
 Sizes in MB:
 
 | Scan | Software | Size | TIFF | Lossless | `d=0.05` | `d=0.1` | `d=0.5` | `d=1.0` |

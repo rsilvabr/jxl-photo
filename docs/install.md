@@ -1,7 +1,9 @@
 # Installing jxl-photo (the Python version)
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 > Rather not install Python and the tools? A Windows program packages
-> everything: see [jxl-photo-exe](related_projects.md#jxl-photo-as-a-windows-program).
+> everything: see [jxl-photo as a Windows program](related_projects.md#jxl-photo-as-a-windows-program).
 
 ## The easy way: `python jxl_photo.py setup`
 
@@ -56,7 +58,8 @@ and asked first.
 
 The wizard's menu `D` (dependencies) offers the same setup after its check. The
 Windows program has it too, as `jxl-photo.exe setup`: without the Python packages,
-and with its own tools as the starting point.
+and with its own tools as the starting point. Its window has the choice of programs
+in *Settings*, *Programs*, without the PATH ([more](window.md#programs)).
 
 ## Which programs jxl-photo runs
 

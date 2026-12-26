@@ -1,5 +1,7 @@
 # Bug Tracking Since v1.0
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 Every bug fixed since v1.0, one numbered row each, newest round first. Bugs
 #1–#171 (v1.0 up to the first part of the v1.8.1 audit) keep their original
 long-form write-ups in [bug_tracking_archive.md](bug_tracking_archive.md).
@@ -9,7 +11,7 @@ New features and behaviour changes are in
 
 **Numbering.** One sequence for the whole project, shared with the archive: a
 new bug takes the next free number, and a number is never reused.
-**Next free number: #1145.** `tests/test_bug_tracker_numbers.py` fails
+**Next free number: #1148.** `tests/test_bug_tracker_numbers.py` fails
 on a repeated number, a stale "next free" line, or sections out of date order.
 #14 (an improvement, not a bug) and #78 have no row. #481–#495 are the fifteen entries that had been
 numbered #195–#209 a second time (Post-v1.8.1, v1.8.3 and the first
@@ -32,6 +34,8 @@ were never tagged and never shipped.
 
 | Round / release | Date | Shipped in | Bugs |
 |---|---|---|---|
+| [v3.0.0-beta1 — photos above some 178 megapixels](#v300-beta1--photos-above-some-178-megapixels-2026-12-25) | 2026-12-25 | v3.0.0-beta1 | #1147 (1) |
+| [Round-132 — a doubled XMP property, an orientation of 0](#round-132--a-doubled-xmp-property-an-orientation-of-0-2026-12-23) | 2026-12-23 | v3.0.0-beta1 | #1145–#1146 (2) |
 | [Round-131 — which programs run](#round-131--which-programs-run-2026-12-23) | 2026-12-23 | v2.31.3-dev6 (not published), v2.31.3 | #1140–#1144 (5) |
 | [Round-130 — another photo under an existing name, and the worst part of a picture](#round-130--another-photo-under-an-existing-name-and-the-worst-part-of-a-picture-2026-12-23) | 2026-12-23 | v2.31.3-dev4, v2.31.3-dev5 (not published), v2.31.3 | #1126–#1139 (14) |
 | [Round-129 — SilverFast's maker note carried as bytes, and seven neighbours](#round-129--silverfasts-maker-note-carried-as-bytes-and-seven-neighbours-2026-12-22) | 2026-12-22 | v2.31.3-dev3 (not published), v2.31.3 | #1118–#1125 (8) |
@@ -152,6 +156,19 @@ were never tagged and never shipped.
 | [Archive: v1.0 → v1.8.1, original format](bug_tracking_archive.md) | 2026-04 – 2026-07 | v1.0 – v1.8.1 | #1–#171 |
 
 ---
+
+## v3.0.0-beta1 — photos above some 178 megapixels (2026-12-25)
+
+| # | Severity | Bug | Fix |
+|---|---|---|---|
+| 1147 | medium | Since v1.0: a 16-bit RGB picture from some 178 megapixels on was not converted by the encoder, nor by the recompressor for a resized or converted copy: cjxl refuses a PNG with an IDAT chunk of 1 GiB or more ("Getting pixel data failed", libjxl 0.11.2, 0.12.0 and 0.13.0). The file's error, exit code 1, and the source stayed | `make_png_bytes` writes what reaches that size as several IDAT chunks; below it the bytes are what they were (`tests/test_png_large_idat.py`) |
+
+## Round-132 — a doubled XMP property, an orientation of 0 (2026-12-23)
+
+| # | Severity | Bug | Fix |
+|---|---|---|---|
+| 1145 | low | A JXL whose XMP names a property twice (Canon's Digital Photo Professional writes the photo's and its thumbnail's EXIF under one name; 2 of 65 test JPEGs) gave no smaller JXL: ExifTool leaves every edit of such an XMP out, exit 0, so the new file had no marks, and the error said "does not carry its integrity record" | A property that is there twice with one value is kept once (ExifTool's `-m`, for that command of that file only). Two different values stay the file's error, which names them: Windows and ImageMagick show the first, ExifTool the last of a Rating (`_doubled_xmp_problem`, `tests/test_v300_k2_doubled_xmp.py`). The encoder and the decoder still make an error of such a TIFF or JXL |
+| 1146 | low | An EXIF Orientation of 0 ("none": some phones' screenshots) was taken for damage, on tifffile's "0 is not a valid ORIENTATION": the decoder threw its own new TIFF away, and the encoder called a TIFF that has it cut short | Among the messages of tifffile that say nothing of the page (`_TIFFFILE_BENIGN`); the value is carried as it is, and any other wrong number is still refused (`tests/test_v300_k2_orientation_zero.py`) |
 
 ## Round-131 — which programs run (2026-12-23)
 

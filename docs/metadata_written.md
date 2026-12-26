@@ -1,5 +1,7 @@
 # What jxl-photo writes into your photos
 
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+
 Everything your source file carries — the EXIF and XMP from Capture One,
 Lightroom, the camera — is **copied** to the output. So is a TIFF's IPTC
 block, the older keyword and caption block some programs still write: its
@@ -98,6 +100,8 @@ or computer name. Two of them are hashes of the source's path, so they cover
 whatever that path holds (`C:\Users\<name>\...` includes your user name). See
 [What these fields reveal](#what-these-fields-reveal) for what a hash can and
 cannot give away.
+
+**On this page:** [At a glance](#the-fields-at-a-glance) · [Markers](#markers-in-xmp-dcrelation) · [IPTC](#iptc-copied-into-the-xmp) · [History](#processing-history-xmpmmhistory) · [Copies](#derivatives) · [Where nothing is written](#where-nothing-is-written) · [What it reveals](#what-these-fields-reveal) · [Check a file](#checking-a-file-yourself)
 
 ## The fields at a glance
 

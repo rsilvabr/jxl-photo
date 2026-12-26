@@ -1,10 +1,14 @@
 # jxl_tiff_decoder.py
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 Batch JPEG XL → TIFF converter. It decodes JXL files back to editable TIFFs (16-bit by default) and puts the metadata back: EXIF, XMP, IPTC and the ICC colour profile.
 
 It reads any JXL, lossless or lossy, made by the encoder, by `cjxl`, by an export from Capture One or by any other libjxl-based program. **The original ICC profile comes back:** `jxl_tiff_encoder.py` keeps the exact profile of the TIFF (curves, copyright and all) in the JXL's XMP, and the decoder attaches it to the new TIFF. That matters most for lossy JXLs, which plain `djxl` decodes with a generic profile built from the primaries ([ICC profile](#icc-profile)).
 
 How to use it, step by step: [Archive TIFFs as JXL and get them back](guide_archive_tiffs.md#get-the-tiff-back). This page is the reference: every setting, every option, every rule of the script.
+
+**On this page:** [At a glance](#at-a-glance) · [Settings](#settings) · [Options](#options) · [Output modes](#output-modes) · [Decode modes](#decode-modes) · [Original TIFFs](#original-tiff-masters-are-never-overwritten) · [Colour profile](#icc-profile) · [JPEG preview](#jpeg-preview) · [Metadata](#metadata-what-comes-back) · [Private tags](#private-tiff-tags-and-the-iptc-block) · [Limits](#known-limits) · [Multi-page TIFFs](#multi-page-tiff-reconstruction) · [Exit codes and logs](#exit-codes-logs-and-serve-mode)
 
 ## At a glance
 
@@ -85,7 +89,7 @@ The folder and word settings below take effect only in the mode named in each ro
 | `EXPORT_MARKER` | `--export-marker` | `"_EXPORT"` | Modes 6 and 7: the folder name that anchors them (a folder that starts or ends with it, any case) | overlay |
 | `EXPORT_TIFF_FOLDER` | — | `"16B_TIFF"` | Modes 6 and 7: the output folder made under the marker folder | overlay |
 | `EXPORT_JXL_SUBFOLDER` | `--export-subfolder` | `""` | Mode 7: only the JXLs in this subfolder of the marker folder; empty means all of them | overlay |
-| `EXCLUDE_FOLDERS` | `--exclude-folders` | `()` | Folder names left out of the search, in every mode. The flag takes names separated by `;` | script |
+| `EXCLUDE_FOLDERS` | `--exclude-folders` | `()` | Folder names left out of the search, in every mode. The flag takes names separated by `;`. Up to 3.0.0-beta1 only the flag has an effect, not the setting | script |
 
 ### Existing outputs and deleting
 
@@ -132,7 +136,8 @@ py jxl_tiff_decoder.py <input> [output] [options]
 | `--mode 0-8` | `0` | Where the TIFFs go ([Output modes](#output-modes)) |
 | `--export-marker M` | `EXPORT_MARKER` | Folder name that anchors modes 6 and 7, matched on folder names that start or end with it |
 | `--export-subfolder NAME` | `EXPORT_JXL_SUBFOLDER` | Mode 7: only the JXLs inside this subfolder of the marker folder |
-| `--exclude-folders NAMES` | none | Folder names (not paths) left out of the search, separated by `;`. An entry with `\` or `/` is rejected at the start. [Leaving folders out](modes.md#leaving-folders-out) |
+| `--keep-folders` | off | Mode 2 with an output folder: each TIFF goes into the same subfolder there, not all into one folder. Refused in other modes, with a delete and with an output folder inside the input. [Keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2) |
+| `--exclude-folders NAMES` | setting `EXCLUDE_FOLDERS` | Folder names (not paths) left out of the search, separated by `;`. An entry with `\` or `/` is rejected at the start. [Leaving folders out](modes.md#leaving-folders-out) |
 | `--workers N` | `min(CPU threads, 16)` | Parallel files. The decoder does not lower it when memory is short |
 | `--dry-run` | off | Show what would be written, refused or kept; nothing is written and no confirmation is asked. A dry run that would refuse files still exits 0 |
 | `--version` | — | Print the toolkit version and exit |
@@ -348,7 +353,7 @@ Each page of the TIFF gets the metadata its own JXL holds; ExifTool then writes 
 
 A failed copy is not silent. ExifTool's exit code is checked; a corrupt tag or a failed write is logged as `METADATA COPY FAILED` and counts as a file error. The new TIFF is discarded, never promoted to its final name, and with `--delete-source` the JXL stays: it may hold the only copy of that metadata. Maker notes that ExifTool cannot parse are such a failure on page 0, unless `--exiftool-ignore-minor` is given (SilverFast's and plain text ones never are); JPEG and PNG outputs of the same JXL need no such option.
 
-What the toolkit writes into a file, in all: [metadata_written.md](metadata_written.md). What a JXL cannot hold: [behavior and limitations](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc).
+What the toolkit writes into a file, in all: [metadata_written.md](metadata_written.md). What a JXL cannot hold: [behavior and limitations](behavior_and_limitations.md#what-a-jxl-cannot-hold).
 
 ## Private TIFF tags and the IPTC block
 

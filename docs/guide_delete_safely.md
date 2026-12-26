@@ -1,6 +1,10 @@
 # Delete the originals safely
 
+*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+
 Every script can delete its sources once their outputs are written: the TIFFs after archiving them, the JPEGs after a lossless archive, the JXLs after a decode or a recompression. This page says what each conversion proves before it deletes, what is never deleted, how the confirmation works, and what to do when a run was stopped. It is the one place for those rules; the script pages give their own details and link here.
+
+**On this page:** [In short](#in-short) · [What is proven](#what-each-conversion-proves-before-it-deletes) · [What is never deleted](#what-is-never-deleted) · [An interrupted archive](#finishing-an-interrupted-archive) · [Imperfect outputs](#the-list-of-imperfect-outputs) · [The confirmation](#the-confirmation) · [In the menu](#in-the-wizard) · [Originals set aside](#the-folder-jxl-photo-set-aside) · [On a schedule](#in-a-manifest-or-a-scheduled-run) · [Stopping](#stopping-a-run) · [What the checks cost](#what-the-checks-cost) · [If a check fails](#if-a-check-fails)
 
 ## In short
 
@@ -45,7 +49,7 @@ A source in this list is kept with a `KEEP` (or `KEPT`) line that names the reas
 **TIFFs (encoder)**
 - A **damaged or cut-short TIFF**: a strip missing or past the end of the file, a Deflate strip that does not inflate whole, a chain of pages cut. It is an `ERROR` and nothing is written for it (exit 1), so it is never deleted.
 - A TIFF encoded above distance 0.1 ([above distance 0.1](behavior_and_limitations.md#above-distance-01---delete-source-keeps-the-tiff)).
-- A TIFF with a page the run left out (`--multipage-mode ignore` or `skip`; pages marked as previews that the run leaves out do not hold it back), or with Photoshop layers, images in SubIFDs or a private tag too large to carry: the JXL does not hold them ([what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold-layers-odd-bit-depths-iptc)). No flag releases it.
+- A TIFF with a page the run left out (`--multipage-mode ignore` or `skip`; pages marked as previews that the run leaves out do not hold it back), or with Photoshop layers, images in SubIFDs or a private tag too large to carry: the JXL does not hold them ([what a JXL cannot hold](behavior_and_limitations.md#what-a-jxl-cannot-hold)). No flag releases it.
 - A TIFF with Photoshop image resources (tag 34377) larger than 64 MB (`PRIVATE_TAG_BOX_MAX_BYTES`) or stored in a type other than bytes, or with DNG private data (tag 50740): left out of the JXL. A block up to 64 MB, and a private tag over 4 KB, ride in the master's tag box: the delete first checks that the box holds them as the TIFF does and agrees with the master's `jxlphoto-tagbox` mark (a box missing, unreadable, different, or without its mark, or a mark with no box, on any page, keeps the TIFF), and the decoder keeps a JXL whose box and mark do not agree or whose TIFF does not hold them on that JXL's own page. A recompression whose new file does not hold the same box and mark is that file's error: nothing is replaced or deleted. The run names them per file, with or without a delete.
 - A TIFF with a camera maker note ExifTool cannot read: the JXL holds it as stored, but a decode may not give it back. A note that another program moved without mending its offsets counts too, although its decode may work. Only the encode finds it: a dry run does not say it. One with rows of picture below the last one its header names (an uncompressed strip that is too long; the rows a compressed strip hides are not found).
 - A TIFF, JPEG, PNG or JXL whose output name **another photo** holds: both files stay, exit 1 ([another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name)).
@@ -156,6 +160,39 @@ The time is shown on the screen (`Current time: 14:37 -> to confirm, type: 1437`
 `[D]` in the mode step ("Convert and DELETE the originals") picks the layout and arms the delete. It asks, in order: a plain yes/no (default no), the layout, the consequence with the file count ("N TIFF file(s) under ... will be converted ... and then DELETED"; the question that catches a wrong folder), whether to also delete sources already converted by an earlier run ([finishing an interrupted archive](#finishing-an-interrupted-archive)), and, in the modes that drop the folder structure, how an existing output is matched to its source. Then the review, `[d]` for a dry run, and `[r]`, which asks for the current time.
 
 The wizard refuses a job that would delete after a JPEG export or an 8-bit PNG, or that makes a derivative, before asking for the time. A `--delete-source` typed in the expert flags, or `DELETE_SOURCE = True` at the top of a script, is a delete too: the same questions, the same refusals. Every question of `[D]`, and what the red line says per task: [the wizard's `[D]`](README_jxl_tools.md#d--convert-verify-then-delete-the-originals).
+
+## The folder `jxl-photo set aside`
+
+The window of jxl-photo can free space in two steps. In the first one each original that proves itself against its JXL is **renamed, on the same drive**, into
+
+```
+D:\jxl-photo set aside\2026-12-23 14-37\<the path the photo had on D:>
+```
+
+For photos in your own Windows folder (`C:\Users\<you>\Pictures`), the folder lies in there instead. Nothing is deleted in this step, and the window can put the photos back. A file at the old place is never written over: then the original stays in the folder and is named. So is every file whose old place nothing tells.
+
+- **What went in was proven at that moment**, by the checks of [the table above](#what-each-conversion-proves-before-it-deletes): a TIFF against its JXL's pixels, a JPEG byte for byte. A photo that did not pass stayed where it was. So does a TIFF whose lossy JXL was made before v2.31.1: that JXL can't prove how it was encoded; made again, it can.
+- **A folder `<date and time> older JXLs, keep` is another matter.** It holds the JXLs that made room for a newer export ([`--new-export replace`](behavior_and_limitations.md#a-jpeg-exported-again)), never originals. Each of them is the only file that still gives the older JPEG back: keep the folder as long as you may want the export before.
+- **The space is free only when the originals in the dated folders are deleted.** You can do that in Explorer, one date at a time; the ones named `older JXLs, keep` are not part of it. Or let jxl-photo do it, which checks every photo once more: [deleting them for good](#deleting-for-good-what-was-set-aside).
+- **The names are free then, the JXLs are not.** When a scanner starts again at 0001, the new scan is not converted over the older one's JXL: both stay, and the run names it ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)). Give the new scans other names or another folder. The journal is what tells: leave it in the dated folder when you delete the photos by hand.
+- **`jxlphoto_set_aside.jsonl` in it is the journal:** for each photo its old place, its SHA-256 and its JXLs. Keep it beside the photos: without it the window cannot put them back, only name them. The path of a photo below the dated folder is the one it had on the drive, so you can move it back by hand.
+- **A photo you changed in there** comes back too, and is named as changed, unless its size and its date are what they were: then it comes back without a word.
+- **Every search for photos passes over this folder**, in the scripts and in the wizard, and says how many files it passed over. A photo in there is never converted a second time. It is the journal that counts: a folder of that name without one, or photos of your own that lie beside the dated folder, are searched as any other.
+- **A backup of the whole drive would copy it too.** Leave the folder out if you do not want that.
+- **Photos in a cloud folder** (OneDrive, Dropbox, Google Drive) are refused: taking them out would delete them in the cloud and on your other devices.
+
+### Deleting for good what was set aside
+
+This is the second step, later and on your word: the originals of **one** dated folder, after jxl-photo has shown which of them may go and you have typed how many. It never happens by itself: not after some days, not in a job, a preset or a scheduled task.
+
+- **They are deleted for good, never into the Recycle Bin**, on any drive. The Bin is no safety net here: on a network drive and with long paths Windows deletes at once and says nothing. Keep a backup of the JXLs, and make it before this step.
+- **Each photo is proven again right before it goes**, against its JXL as it is at that moment, by the checks of [the table above](#what-each-conversion-proves-before-it-deletes): a TIFF against the decoded pixels, a JPEG byte for byte. What the journal says of the first step is no proof.
+- **A photo stays, and is named,** when its JXL is gone, moved, damaged, changed since you were shown the list, or made from a newer export; when a page of a scan has no JXL any more; when a lossy JXL has no integrity record; when you changed the photo in the folder, when it is write-protected or open in another program; and whenever something cannot be read.
+- **A TIFF whose JXL you rated, titled or tagged since stays too.** That JXL no longer holds the same data as the TIFF, so it is no proof of it any more. JPEGs are not touched by this: the JPEG is still rebuilt byte for byte.
+- **A whole folder is refused** when its journal is missing or damaged; when the journal does not say that the folder holds originals, or a later version wrote it; when the folder was moved to another place or another drive; when a second journal lies in it; and **when any `.jxl` is found in it, however deep** (a folder inside it that cannot be looked into is named, and nothing in there is touched). No original is a JXL: it came from elsewhere, perhaps from a folder `older JXLs, keep` that was put together with this one in Explorer, and it may be the only file that gives an older JPEG back. Take it out, and the rest can be deleted. You can still put the photos back, or delete by hand.
+- **Two folders of originals put together** in Explorer, with one journal left: the photos of that journal can go, each one of the other folder stays and is named.
+- **Everything else in the folder stays:** a file you put there, a sidecar, a folder of yours. The journal stays too: it says what was deleted, when, and which JXL proved it.
+- **Stopped in the middle?** Each photo is whole in the folder, or deleted with its proven JXL in the library. Look again: it shows what is left. The photo in hand at that moment can end up as "could not be told", when it is found nowhere: the program had begun to delete it and could not write down the end.
 
 ## In a manifest or a scheduled run
 
