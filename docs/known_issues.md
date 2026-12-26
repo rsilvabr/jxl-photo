@@ -6,11 +6,12 @@ versions wrote such files, how to tell, and what to do. Everything else that
 was fixed is in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md). What the
 window can't do yet: [its known limits](window.md#known-limits).
 
-Only seven of these could cost the pixels of a master, and most took an
+Only eight of these could cost the pixels of a master, and most took an
 unusual setup (another photo saved under the path of one that a run had archived
 and deleted, #1128; a reduced copy left beside its master, then an ordinary run,
 #1111 for a TIFF, #1113 for a JPEG or PNG; `--provenance adopt` over archives older than
-v2.0.0, #732, or over a JPEG archive named like the TIFF's output, #799; a
+v2.0.0, #732, or over a JPEG archive named like the TIFF's output, #799, or, with
+`--delete-skipped`, over very dark scans that share names with others; a
 16-bit PNG export retouched in place, then a deleting export run with
 `--delete-skipped`, #747; a reduced decode to TIFF, then a deleting decode
 run with `--delete-skipped`, #801). The rest are metadata, a few derived
@@ -48,6 +49,26 @@ the original JPEG byte for byte, so the toolkit never writes into it) and a
 verbatim copy of one. The entries below say how to find those.
 
 ## The list, newest first
+
+### `--provenance adopt --delete-skipped` can delete a very dark scan whose JXL is another photo's — still so in v2.31.3 and v3.0.0-beta1
+
+**What:** `--provenance adopt` takes an old JXL without a record for the archive of the
+TIFF of its name when the two pictures are near enough (35 dB). Two very dark pictures
+are that near whatever they show. With `--delete-source --delete-skipped` the TIFF is
+then deleted, exit 0, and the JXL that stays is another photo's.
+**Which files:** all of this together: scans that are almost black (a linear negative,
+nothing brighter than some 5 % of white), lossy JXLs without a record (made before
+v2.0.0, or by another program), new scans under the names of the old ones, and those
+three options chosen together, in a command or among the menu's advanced options. In a
+test all 6 of 6 such TIFFs were deleted at 4 % brightness, 1 of 6 at 7 %, none at 15 %.
+A lossless JXL must be the same pixel by pixel and is safe. The window never deletes
+this way, and a run without `adopt` does not take such a JXL for the TIFF's archive.
+**How to tell:** the log of that run names each TIFF it deleted. Open a JXL made that
+way: it shows its own photo, not the scan that was deleted.
+**What to do:** do not use `--provenance adopt` on very dark scans, also not without a
+delete: it marks the JXL as the TIFF's, and later runs trust that mark. Keep those TIFFs.
+One that was deleted comes back only from a backup. The next version asks for a better
+proof.
 
 ### A 16-bit photo above some 178 megapixels is not converted — all versions up to v2.31.3 (#1147)
 
@@ -143,6 +164,10 @@ by how alike the two pictures are, and a wide dark edge makes most scans alike: 
 or with a white border, none was in the same test. Keep each roll in its own folder
 or give every scan a name of its own. Where the window's *Free up space* took the
 older originals out, likeness does not count, and all 12 are refused.
+**An ordinary sync does not ask about scans without a date.** When an earlier run deleted
+the originals and new scans take their names, the sync writes the new JXLs over the old
+ones, with an edge or without: it cannot know that the old originals are gone. The next
+version will ask there, for JXLs it made itself.
 
 ### A rare maker note under a folder with a `%` in its name: no TIFF from the decode — still so in v2.31.3
 
