@@ -19,7 +19,7 @@ Past that, grain is lost first, and then blocks may appear.
 
 [![Six photos, 2 to 7 stops brighter, each from the TIFF, from JXL 0.1 and from JPEG 100](images/distances_summary.webp)](images/distances_summary.webp)
 
-Up to 4 stops the three look alike; the JXL is smallest. At 5 the JPEG gets specks in the dark, at 6 it loses detail. With little grain, the last JXL holds even 7.
+Up to 3 stops the three look alike; the JXL is smallest. From 4 the JPEG gets specks in the dark, at 6 it loses detail. With little grain, the last JXL holds even 7.
 
 Measured on ten 16-bit photos, in the darkest part with detail. The lower number held for all ten, the higher for seven. Negatives: [film scans](film_scans.md).
 
