@@ -8,6 +8,8 @@ This tab moves originals that have a checked JPEG XL file out of your photo fold
 
 You don't have to do any of this. If the room is there, keep the originals.
 
+**With v3.0.0-beta1, please wait with this tab until the next beta.** If you have used it, don't rename that photo folder ([why](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)).
+
 ## Before you start
 
 - **Copy the JPEG XL files to another disk first.** After the second step they are all that is left of these photos.

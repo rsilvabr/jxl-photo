@@ -16,7 +16,7 @@ The window offers only what fits the photos you chose.
 | **sRGB copies** | All | Full size, in the colours every screen and the web understand |
 | **Smaller copies** | All | Resized, sharpened, in sRGB. It starts with the recipe for the phone |
 | **Lighter JPEG XL** | JPEG XL | The same size and colours, more compression |
-| **JPEGs kept whole, smaller** | Only JPEGs | JPEG XL files about 20% smaller. The very same JPEG can come back |
+| **JPEGs kept whole, smaller** | Only JPEGs | JPEG XL files 12 to 20 % smaller. The very same JPEG can come back |
 | **Get the TIFF back** | JPEG XL | 16-bit TIFFs, to edit again |
 | **Get the JPEG back** | JPEG XL made from a JPEG without loss | The same JPEG file |
 
@@ -30,7 +30,7 @@ The distance applies to TIFFs from a camera or an editor. Three kinds are kept w
 - **JPEGs and PNGs.**
 - **8-bit TIFFs**, when you choose 0.1 or lower. At 8 bits the lossless file is small already.
 
-**Check every file** starts switched on. Each JPEG XL made from a TIFF is opened again and compared with it, page by page. Without loss, every pixel must be the same. With loss, it must be the same picture, by its brightness and by how far the pixels are from the original. That finds a black, cut or wrong picture; how good it looks is for [Compare](window_compare.md) to show. If the check fails, the new file is removed and the window lists the photo. A JPEG is compared byte by byte (below); a PNG gets no such check.
+**Check every file** starts switched on. Each JPEG XL made from a TIFF is opened again and compared with it, page by page. With lossless compression, every pixel must be the same. With lossy compression, it must be the same picture, by its brightness and by how far the pixels are from the original. That finds a black, cut or wrong picture; how good it looks is for [Compare](window_compare.md) to show. If the check fails, the new file is removed and the window lists the photo. A JPEG is compared byte by byte (below); a PNG gets no such check.
 
 ### sRGB copies
 
@@ -54,7 +54,7 @@ In the new folder there is a small file, **`checksums.md5`**. Keep it beside the
 
 Open the folder with the JPEG XL files in *Photos*, then go to Convert. Both ways write new files, never over your originals.
 
-- **Get the TIFF back** makes a TIFF with the pixels, the profile and the data of the master, with the master's own depth: 16 bits, or 8 if it had 8. (*More options* can ask for 8 bits, for a program that opens no 16. That TIFF holds less than the master, so keep the master.) From a lossless master you get the original's pixels exactly; from a master at 0.1 you get the master's pixels, with its small loss. Either way it is a new TIFF file, not the old one byte for byte. The pages of a scan become one TIFF again; if one is missing, it is made of those that are there, and the window says so.
+- **Get the TIFF back** makes a TIFF with the pixels, the profile and the data of the master, with the master's own depth: 16 bits, or 8 if it had 8. (*More options* can ask for 8 bits, for a program that opens no 16. That TIFF holds less than the master, so keep the master.) From a lossless master you get the original's pixels exactly; from a master at 0.1 you get the master's pixels: close to the original's, not identical. Either way it is a new TIFF file, not the old one byte for byte. The pages of a scan become one TIFF again; if one is missing, it is made of those that are there, and the window says so.
 - **Get the JPEG back** takes out the JPEG that was packed. *The very same files: every byte checked* means it was compared with `checksums.md5`. Without that file the JPEG comes back too, but "unproven".
 
 ## Where the new files go
@@ -135,7 +135,7 @@ At the end the window lists every photo that is not as you might expect:
 | **do not say they were made from them** | Files of the right names are there, but from another place: often the photos were moved since. Nothing was replaced |
 | **were broken off** | You pressed *Stop now*. The next run makes them |
 
-The same list waits in [History](window.md#history), and a text file `jxlphoto_not_perfect.txt` in the new folder may hold it too; you can delete that. Keep your originals until you have opened some results in the programs you use, and keep a backup.
+What needs a look waits in [History](window.md#history) too, and a text file `jxlphoto_not_perfect.txt` in the new folder may hold it too; you can delete that. Keep your originals until you have opened some results in the programs you use, and keep a backup.
 
 ### Run it again
 

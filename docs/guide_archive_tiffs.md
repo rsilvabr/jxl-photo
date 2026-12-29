@@ -4,7 +4,7 @@
 
 How to turn 16-bit TIFF exports and film scans into JPEG XL masters, what the master keeps, and how to get the TIFF back. This page is the guide; every setting and option of the two scripts is in their reference pages ([encoder](README_jxl_tiff_encoder.md), [decoder](README_jxl_tiff_decoder.md)), and the reasons behind the design are in [design_notes.md](design_notes.md).
 
-**On this page:** [In short](#in-short) · [Quick start](#quick-start) · [Which distance](#which-distance) · [Where the JXLs go](#where-the-jxls-go) · [What is kept](#what-is-kept) · [Run it again](#run-it-again) · [The TIFF back](#get-the-tiff-back) · [Check it yourself](#check-a-round-trip-yourself) · [Scans and 8-bit](#film-scans-and-8-bit-tiffs) · [Deleting](#deleting-the-tiffs) · [After archiving](#after-archiving) · [If something goes wrong](#when-something-goes-wrong) · [Every option](#every-option)
+**On this page:** [In short](#in-short) · [Quick start](#quick-start) · [Which TIFF to export](#which-tiff-to-export) · [Which distance](#which-distance) · [Where the JXLs go](#where-the-jxls-go) · [What is kept](#what-is-kept) · [Run it again](#run-it-again) · [The TIFF back](#get-the-tiff-back) · [Check it yourself](#check-a-round-trip-yourself) · [Scans and 8-bit](#film-scans-and-8-bit-tiffs) · [Deleting](#deleting-the-tiffs) · [After archiving](#after-archiving) · [If something goes wrong](#when-something-goes-wrong) · [Every option](#every-option)
 
 ## In short
 
@@ -43,7 +43,14 @@ py jxl_tiff_encoder.py "D:\Photos\2025\富士山 trip [final]" --mode 8 --distan
 
 Each run ends with a summary (converted, skipped, errors) and the path of its log. Nothing else is needed for a first archive: the TIFFs are still there, and you can compare the two at leisure ([check a round trip yourself](#check-a-round-trip-yourself)).
 
+## Which TIFF to export
+
+16 bits and ProPhoto: the JXL keeps the colours and the bits it is given. For a JPEG, sRGB or Adobe RGB.
+Why, in two pictures: [what to export](two_choices.md#1-what-to-export).
+
 ## Which distance
+
+`0.1` for what you keep, `0.5` to `1` for copies to look at. The choice at a glance, with a picture: [which distance](two_choices.md#2-which-distance).
 
 The distance is the only quality setting (default: `0.1`). `0` is lossless; above it, the higher the number, the smaller the file and the more is lost.
 
@@ -54,7 +61,7 @@ The distance is the only quality setting (default: `0.1`). `0` is lossless; abov
 | `0.1` | near-lossless (the default) | 31 MB | masters; grain matched lossless at 100 % in a heavy-editing test |
 | above `0.1` | a smaller copy, not an archive | 11 MB at `0.5` | copies you look at; `--delete-source` keeps the TIFF |
 
-- **`d=0.1` is the recommendation for masters.** The grain tests and every size behind it: [why JPEG XL](why_jxl.md) and [file sizes](file_sizes.md#grain-after-heavy-editing-and-as-it-is). A photo can be half or twice these sizes, depending on its detail and noise.
+- **`d=0.1` is the recommendation for masters.** The grain tests and every size behind it: [sizes and quality](why_jxl.md) and [all the measurements](file_sizes.md#grain-after-heavy-editing-and-as-it-is). A photo can be half or twice these sizes, depending on its detail and noise.
 - **Below `0.05` buys nothing** with cjxl 0.12 or newer: every lossy distance up to 0.05 gives the same file ([the distance floor](behavior_and_limitations.md#the-distance-floor-depends-on-your-cjxl-005-from-libjxl-012-on-001-on-011)).
 - **Above `0.1` the JXL is not an archive of its TIFF.** It is written as usual, but `--delete-source` keeps the TIFF (`MASTER_MAX_DISTANCE`, default `0.1`): [above distance 0.1](behavior_and_limitations.md#above-distance-01---delete-source-keeps-the-tiff). Lighter copies are better made from the master: [guide_copies.md](guide_copies.md).
 - **Film scans and 8-bit TIFFs** get their own distance in the same run, lossless by default ([below](#film-scans-and-8-bit-tiffs); [why film scans are](film_scans.md)).
@@ -73,7 +80,7 @@ The mode decides where the encoder looks and where it writes; the quality is the
 | `7` | like 6, one subfolder of the marker (`--export-subfolder TIFF16`) | the same folder as 6 | |
 | `8` | the whole tree | next to each TIFF | `Lake trip\Day 2\DSC_0412.jxl` |
 
-**One folder per roll.** Scanners count from 0001 again for each roll. Two rolls that end in one folder, or one after the other under the same path, give the second photo the name of the first one's JXL: a photo with another capture time is refused, a scan without one can be taken for up to date ([another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name)).
+**One folder per roll.** Scanners count from 0001 again for each roll. Two rolls that end in one folder, or one after the other under the same path, give the second photo the name of the first one's JXL: a photo with another capture time is refused, a scan without one can be taken for up to date, or replace the first one's JXL in a run that deletes nothing ([another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name)).
 
 Every mode, the folder names of each script, what modes 6 and 7 leave out, `--exclude-folders` and what happens when two TIFFs would land on one JXL: [modes.md](modes.md).
 
@@ -99,7 +106,7 @@ To see that a master carries it: `exiftool -XMP-dc:Relation photo.jxl | findstr 
 
 The TIFF that comes back is not the same file byte for byte (its compression and layout are the decoder's), but its pixels, profile and metadata are the original's.
 
-**In a viewer.** A master may look slightly different in some viewers, and a film scan with a scanner profile can show shifted colours in the JXL while its decoded TIFF is right: [viewers](troubleshooting.md#viewers), [colours look wrong](troubleshooting.md#colours-look-wrong).
+**In a viewer.** A master may look slightly different in some viewers, and a film scan with a scanner profile can show shifted colours in the JXL while its decoded TIFF is right: [viewers](messages.md#viewers), [colours look wrong](messages.md#colours-look-wrong).
 
 ## Run it again
 
@@ -162,7 +169,7 @@ magick compare -metric AE "DSC_0412.tif[0]" "original.tif[0]" null:     # lossle
 magick compare -metric PSNR "DSC_0412.tif[0]" "original.tif[0]" null:   # lossy master: a high number, in dB
 ```
 
-ImageMagick reads `[ ]` and `%` in a file name as its own syntax: for such names, compare copies with plain names. When the profile or the colours differ, the checks in order: [colours look wrong](troubleshooting.md#colours-look-wrong).
+ImageMagick reads `[ ]` and `%` in a file name as its own syntax: for such names, compare copies with plain names. When the profile or the colours differ, the checks in order: [colours look wrong](messages.md#colours-look-wrong).
 
 **Or let the encoder check as it writes.** `--verify-roundtrip` (in a run that does not delete) decodes every page the run writes and compares it with its TIFF page before the JXL takes its final name: identical pixels for a lossless page, the same picture (brightness and a PSNR floor that rises as the distance falls: 32 dB up to `0.1`, 25 dB up to `0.25`, 22 dB up to `0.5`, 20 dB above) for a lossy one. A page that fails is an error and gets no JXL; the log file lists each page checked (`Round-trip verified page 0`, a DEBUG line: in the log only, not on the screen). It costs about a quarter more time ([what can be turned off](speed_and_checks.md#what-can-be-turned-off)). A run with `--delete-source` makes the same check before each delete without being asked.
 
@@ -200,15 +207,15 @@ From the masters you can also make lighter copies: a 16-bit sRGB JXL, JPEGs for 
 
 ## When something goes wrong
 
-- **A TIFF is skipped although you changed a setting.** The sync compares dates only. `--overwrite` redoes it ([skipped when you wanted it redone](troubleshooting.md#skipped-when-you-wanted-it-redone)).
-- **A file is refused because its output "names another source".** Usually a renamed folder: `--restamp-moved` once, or menu 5 ([a file was refused](troubleshooting.md#a-file-was-refused)).
-- **The run stops before the first file with exit code 2.** A wrong option, two TIFFs that would land on one JXL, or a temp folder the tools cannot use; the reason is on the screen ([errors at the start of a run](troubleshooting.md#errors-at-the-start-of-a-run)).
+- **A TIFF is skipped although you changed a setting.** The sync compares dates only. `--overwrite` redoes it ([skipped when you wanted it redone](messages.md#skipped-when-you-wanted-it-redone)).
+- **A file is refused because its output "names another source".** Usually a renamed folder: `--restamp-moved` once, or menu 5 ([a file was refused](messages.md#a-file-was-refused)).
+- **The run stops before the first file with exit code 2.** A wrong option, two TIFFs that would land on one JXL, or a temp folder the tools cannot use; the reason is on the screen ([errors at the start of a run](messages.md#errors-at-the-start-of-a-run)).
 - **An ERROR for one TIFF.** A 10- or 12-bit TIFF, a damaged file, a tool that failed, a JXL whose metadata check found an unexpected difference (`metadata check: N unexpected difference(s) from the source`; nothing takes the final name, please report it). The other files go on; the run ends with exit code 1 and lists the failures again at the end. The TIFF is never touched.
 - **A file named `<name>_jxlphoto-error.jxl`.** A JXL that failed its pixel check before a delete: it is kept for a look, the TIFF stays, and the next run encodes it again ([if a check fails](guide_delete_safely.md#if-a-check-fails)).
-- **A TIFF kept with `Metadata left out`.** The JXL was written and is usable, but it cannot hold something the TIFF has (a private tag over the box limit, an EXIF that had to be copied tag by tag, a camera note ExifTool cannot read); the line names it and the TIFF is never deleted for it ([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
-- **`its picture data does not match its integrity record`** when decoding a master. A bit changed on the disk, or another program rewrote the file; nothing was decoded or deleted on its word. Take the master from a backup ([a file was refused](troubleshooting.md#a-file-was-refused)).
-- **The JXL looks dark or off in a viewer.** Decode it and look at the TIFF first ([colours look wrong](troubleshooting.md#colours-look-wrong)).
-- **The run is slow.** The effort, the workers and the staging folder are what count ([what is worth changing](speed_and_checks.md#what-is-worth-changing), [a run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow)).
+- **A TIFF kept with `Metadata left out`.** The JXL was written and is usable, but it cannot hold something the TIFF has (a private tag over the box limit, an EXIF that had to be copied tag by tag, a camera note ExifTool cannot read); the line names it and the TIFF is never deleted for it ([the messages](messages.md#metadata-check-n-differences-in-the-log)).
+- **`its picture data does not match its integrity record`** when decoding a master. A bit changed on the disk, or another program rewrote the file; nothing was decoded or deleted on its word. Take the master from a backup ([a file was refused](messages.md#a-file-was-refused)).
+- **The JXL looks dark or off in a viewer.** Decode it and look at the TIFF first ([colours look wrong](messages.md#colours-look-wrong)).
+- **The run is slow.** The effort, the workers and the staging folder are what count ([what is worth changing](speed_and_checks.md#what-is-worth-changing), [a run seems stuck or slow](messages.md#a-run-seems-stuck-or-slow)).
 
 ## Every option
 

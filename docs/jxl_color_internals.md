@@ -6,7 +6,7 @@ Deep dive into how JPEG XL handles color management internally — XYB vs non-XY
 ICC blobs vs native primaries, CICP encoding, and how to verify your files.
 
 This is background reading. If a viewer shows colours or metadata you did not
-expect, start with [troubleshooting.md](troubleshooting.md#colours-look-wrong);
+expect, start with [messages.md](messages.md#colours-look-wrong);
 for the reasons behind the toolkit's choices, see
 [design_notes.md](design_notes.md).
 
@@ -400,7 +400,7 @@ exiftool -ProfileDescription -ProfileCopyright roundtrip.tif
 When colours look different after a round trip, a viewer shows "sRGB" for a
 wide-gamut file, or a calibrated monitor shows a muted image, the checks and
 the explanations of each viewer's behaviour are in
-[troubleshooting.md](troubleshooting.md#colours-look-wrong). The commands to
+[messages.md](messages.md#colours-look-wrong). The commands to
 check a file yourself are under [How to Verify Your Files](#how-to-verify-your-files).
 
 ---

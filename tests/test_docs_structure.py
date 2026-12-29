@@ -40,17 +40,89 @@ def test_guides_stay_short():
     assert not long_, f"guides over {GUIDE_LIMIT} lines: {long_}"
 
 
-def test_every_page_is_in_one_of_the_two_tables():
+def test_every_page_is_in_one_of_the_three_tables():
+    """The window's pages in the README's table, the scripts' in python.md's, how it
+    works inside and the history in the map of the folder, docs/README.md."""
     root = Path(__file__).resolve().parents[1]
     main = (root / "README.md").read_text(encoding="utf-8").split("## Documentation\n")[1]
     scripts = (root / "docs" / "python.md").read_text(encoding="utf-8").split("## Documentation\n")[1]
-    rows = [[x for x in part.splitlines() if x.startswith("| ")] for part in (main, scripts)]
+    inside = (root / "docs" / "README.md").read_text(encoding="utf-8").split("## You want to know how it works, or what happened\n")[1]
+    rows = [[x for x in part.splitlines() if x.startswith("| ")] for part in (main, scripts, inside)]
     for p in (root / "docs").glob("*.md"):
         if p.name in ("README.md", "python.md", "performance_details.md"):      # the last: from the top of performance.md
             continue
-        found = [any(f"({pre}{p.name})" in x for x in r) for pre, r in zip(("docs/", ""), rows)]
+        found = [any(f"({pre}{p.name})" in x for x in r) for pre, r in zip(("docs/", "", ""), rows)]
         assert sum(found) == 1, (p.name, found)
     assert "docs/python.md#documentation" in main and "../README.md#documentation" in scripts
+    assert len(rows[0]) - 1 <= 8, "the README's table: eight pages at most (the owner, 2026-12-28)"      # one row is its head
+
+
+# What a new user reads (the owner, 2026-12-28: "um usuario, mesmo avancado, precisa ler
+# tudo isso?"). Counted in words: a limit in lines is kept by longer lines.
+USER_PAGES = [("README.md", 1800), ("docs/start.md", 800), ("docs/your_originals.md", 1400), ("docs/troubleshooting.md", 1400)]
+INSIDE = ("metadata_written.md", "file_sizes.md", "performance.md", "performance_details.md", "design_notes.md",
+          "jxl_color_internals.md", "version_history.md", "bug_tracking_since_v1.0.md", "bug_tracking_archive.md",
+          "new_features_since_v1.0.md", "prerelease_archive.md", "code_quality_refactoring.md")
+
+
+@pytest.mark.parametrize("doc,limit", USER_PAGES, ids=[d for d, _ in USER_PAGES])
+def test_what_a_new_user_reads_stays_short(doc, limit):
+    text = (REPO / doc).read_text(encoding="utf-8")
+    assert len(text.split()) <= limit, f"{doc}: at most {limit} words"
+    if doc != "README.md":
+        long_ = [len(x.split()) for x in text.splitlines() if not x.startswith("|") and len(x.split()) > 120]
+        assert not long_, f"{doc}: a paragraph of {long_} words; at most 120"
+
+
+@pytest.mark.parametrize("doc,limit", [("docs/why_jxl.md", 700), ("docs/distances.md", 500)])
+def test_the_pages_about_quality_stay_short(doc, limit):
+    """The measurements are in file_sizes.md (the owner, 2026-12-28: "a pessoa so quer ter
+    uma ideia do tamanho")."""
+    lines = (REPO / doc).read_text(encoding="utf-8").splitlines()
+    n = sum(len(x.split()) for x in lines if not re.match(r"<sub>.* ISO \d|▶|\[!\[", x))   # the camera's data, a picture and its links are not read
+    assert n <= limit, f"{doc} has {n} words; at most {limit}"
+
+
+def test_the_pictures_of_the_distances():
+    """WebP without loss (a lossy picture would show its own faults), below 1 MB, 1376 wide (the
+    bars of the sky 900: made narrower by GitHub, the JPEG's blocks would be lost); each leads
+    to its animation, which is not shown in the page."""
+    text = (REPO / "docs/distances.md").read_text(encoding="utf-8")
+    shown = re.findall(r"^\[!\[[^\]]+\]\(images/(distances_\w+)\.webp\)\]\(images/(\w+)\.webp\)$", text, re.MULTILINE)
+    assert text.count("distances_summary.webp") == 2 and len((REPO / "docs/images/distances_summary.webp").read_bytes()) < 1_500_000      # the whole page in one picture (the owner, 2026-12-29)
+    shown = [x for x in shown if x[0] != "distances_summary"]
+    assert len(shown) == 6 == text.count("![") - 1 == text.count("<details>") and all(moving == still.replace("_bars", "") + "_moving" for still, moving in shown)
+    raw = (REPO / "docs/images/one_photo_stops.webp").read_bytes()      # the README's: the best lossy file of each kind
+    assert raw[8:16] == b"WEBPVP8L" and len(raw) < 1_200_000 and (REPO / "README.md").read_text(encoding="utf-8").count("one_photo_stops.webp") == 2
+    for still, moving in shown:
+        assert f"](images/{moving}.webp)**" in text, still
+        assert still.endswith("_bars") or f"](images/{still}.webp)</sub>" in text, still
+        raw = (REPO / "docs/images" / f"{still}.webp").read_bytes()
+        assert raw[:4] == b"RIFF" and raw[8:16] == b"WEBPVP8L", still
+        assert (int.from_bytes(raw[21:23], "little") & 0x3FFF) + 1 == (900 if still.endswith("_bars") else 1376), still
+        assert len(raw) < 1_000_000, still
+        raw = (REPO / "docs/images" / f"{moving}.webp").read_bytes()
+        assert b"ANIM" in raw[:64] and b"VP8 " not in raw[:200] and len(raw) < 3_000_000, moving
+
+
+def test_the_page_for_everybody_stays_short():
+    """What to export and which distance, for people who read nothing else (the owner,
+    2026-12-28): the answer first, no word of the scripts."""
+    text = (REPO / "docs/two_choices.md").read_text(encoding="utf-8")
+    n = len(re.sub(r"!\[[^\]]*\]", "", text).split())
+    assert n <= 400, f"docs/two_choices.md has {n} words without the alt texts; at most 400"
+    assert text.index("The short answer") < text.index("## 1.") < text.index("## 2.")
+    for word in ("--", "cjxl", "ICC", ".py", "SSIMULACRA", " mode"):
+        assert word not in re.sub(r"\|[-|]+\|", "", text), word
+
+
+@pytest.mark.parametrize("doc", [d for d, _ in USER_PAGES] + ["docs/two_choices.md"])
+def test_what_a_new_user_reads_leads_to_no_page_about_the_inside(doc):
+    """But in a line that says for whom: "for the curious"."""
+    for line in (REPO / doc).read_text(encoding="utf-8").splitlines():
+        if "curious" in line:
+            continue
+        assert not [n for n in INSIDE if f"{n})" in line or f"{n}#" in line], line[:120]
 
 
 def test_on_this_page_names_every_part_in_order():

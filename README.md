@@ -1,66 +1,68 @@
 # JXL Photo
 
-**Keep your photos in a fraction of the space, still ready to edit.** A Windows program with a graphical interface (GUI) that turns TIFFs and JPEGs into JPEG XL, and gives them back when you need them.
+**English** · [Português](README.pt-BR.md) · [日本語](README.ja.md)
 
-A 45-megapixel TIFF of 273 MB becomes a master of 31 MB that keeps its 16 bits, its ICC colour profile and its metadata. It is lossy, but the difference is hard to find even after heavy editing. If you want no loss at all, it is 173 MB, and every pixel is the same.
+**Keep your photos in a fraction of the space, in high quality and 16-bit, ready even for heavy editing.** A Windows program with a window that turns TIFFs and JPEGs into JPEG XL, and gives them back when you need them.
 
-**[Download and first start](#download-and-first-start)** · [Features](#features) · [Is it for you?](#is-it-for-you) · [The guide to the window](docs/window.md)
+**You no longer have to choose between the headroom of a TIFF and the size of a JPEG** ([why](#why-jpeg-xl)). A 45-megapixel TIFF of 273 MB becomes 31 MB (distance 0.1) and keeps its 16 bits, its colour profile and its camera data. Even with this lossy compression, a difference is hard to find after heavy editing: [see for yourself](docs/distances.md). Lossless, with every pixel the same, it is still 37 % smaller: 173 MB.
+
+**[Download and first start](#download-and-first-start)** · [Is it for you?](#is-it-for-you) · [Two choices before you convert](docs/two_choices.md) · [Your first conversion](docs/start.md) · [How your photos stay safe](docs/your_originals.md)
 
 ![The tabs Photos, Compare, Convert and Sync, one after the other, with a folder of 52 photos](docs/images/tour.webp)
 
-*Photos* shows what you have. *Compare* shows what each quality costs. *Convert* makes the new files, or gives the old ones back. *Sync* keeps folders up to date, *Lists* puts several into one job, and *History* tells what was done. *Free up space* takes checked originals out of the library, if you want that. [The window, tab by tab](docs/window.md)
+*Photos* shows what you have. *Compare* shows what each quality costs. *Convert* makes the new files, or gives the old ones back. *Sync* keeps folders up to date, *Lists* puts several into one job, and *History* tells what was done. *Free up space* takes checked originals out of the library, if you want that.
 
-**This is a test version, v3.0.0-beta1.** The current stable release is [v2.31.3](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.3). It has a text menu instead of a window, and also comes [as a program that needs no Python](https://github.com/rsilvabr/jxl-photo-exe/releases/latest).
+**This is a test version, v3.0.0-beta1.** Please try it on copies of a few photos first. The stable release, [v2.31.3](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.3), has a text menu instead of a window.
 
-**Converting, comparing and syncing only read your originals.** One tab, *Free up space*, can take them out of the library, only when you press its button. [What happens to your originals](#what-happens-to-your-originals)
+## Your originals
 
-## Features
+**Converting, comparing and syncing only read your originals.** The new files go into a new folder beside yours, and a name that is already there is skipped, not replaced. Only *Sync* replaces files, and only JPEG XL files: when you export a TIFF again, its old JPEG XL is replaced. One tab, *Free up space*, can take originals out of your folders, only when you press its button: you can put them back, and deleting them is a second step, a week later. Please wait with this tab until the next beta ([why](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)). Everything runs on your computer; your photos are not sent anywhere.
 
-- **Much smaller masters that you can still edit hard.** At distance 0.1, a 16-bit TIFF shrinks to about a ninth. With shadows and blacks at +100 in Capture One, and again with the photo two stops brighter, its grain matched the lossless file's at 100 % ([the test](docs/file_sizes.md#after-heavy-editing-stress-test)). Distance 0 keeps every pixel and is still about 40 % smaller. [Sizes](docs/file_sizes.md)
-- **You see it before you convert.** *Compare* shows the original and the result close up, on your own photo, and finds the place where a difference is easiest to see. [Compare](docs/window_compare.md)
-- **The colours stay right, with exotic ICC profiles too.** ProPhoto RGB, Adobe RGB, Display P3, eciRGB v2, LargeRGB, a monitor's own profile, or the one of an Epson film scanner: the ICC profile of your TIFF is kept byte for byte, and comes back with it. Copies for the web are converted to sRGB, so they look right there. [Colour profiles](docs/jxl_color_internals.md)
-- **The metadata comes along:** camera, lens, date, GPS, keywords, rating, captions, the maker's own notes, a film scanner's settings. If a photo has something the new file cannot hold, it is listed, never dropped in silence.
-- **Every master is checked:** opened again and compared with its original.
-- **The TIFF comes back when you need it,** in its own colour profile and bit depth.
-- **JPEGs get some 12 to 20 % smaller, and the same JPEG comes back,** byte for byte.
-- **A whole library stays up to date.** Choose a folder once, or many in a list. Press a button in *Sync*, and it makes only what is new or was exported again. [Sync](docs/window_sync.md)
-- **Copies for the web and the phone:** sRGB, resized and sharpened, as JPEG or JPEG XL.
-- **The new files go where you want them:** into a new folder, beside each photo, or into your export folders. You see it on your own folders first. [Where](docs/window_convert.md#where-the-new-files-go)
-- **Film scans are recognised and kept without loss** automatically, the infrared page too. [Why](docs/film_scans.md)
-- **It is fast, and you set the pace.** 25 checked masters of 45 megapixels a minute on a 16-core computer. *Light*, *Normal* or *Maximum*, even while it runs. [Speed](docs/performance.md)
-
-**More:** [what does not come along, and what to know before an archive](docs/window.md#before-you-trust-it-with-an-archive) · [how the check works](docs/window_convert.md#masters-to-keep). For the technically curious: [every tag that is written](docs/metadata_written.md).
-
-### See for yourself what is lost
-
-![Compare at 200 %: the eye of a tree frog, the original on the left, distance 0.1 on the right, 254 MB against 22 MB](docs/images/split.jpg)
-
-This is *Compare*, in the program: the eye of a tree frog at 200 %. On the left is the original, 254 MB; on the right the result at distance 0.1, 22 MB. Drag the line, or switch to *Hold* and press the mouse button to see the original in place of the result. **To test it as an edit would, press *+2 stops* or *Shadows*:** both sides get brighter in the same way, and what the compression did in the dark parts comes out. [More about Compare](docs/window_compare.md)
+What a new file keeps, how it is checked, how a photo comes back, and what is different with the menu and the scripts: [How your photos stay safe](docs/your_originals.md)
 
 ## Why JPEG XL
 
-**JPEG XL makes small files that keep the 16 bits per colour of a TIFF.** A TIFF keeps them and is large. A JPEG is small and keeps only 8, which can show when you edit it again.
+**The headroom of a TIFF, at the size of a JPEG.** A good JPEG is enough for many photos, but has 8 bits per colour, and you can't know which will need more: a smooth sky, a heavy edit. JPEG XL keeps a TIFF's 16 bits. You choose the quality with one number, the **distance**: how far the picture may be from the original. 0 is identical; even 0.05, the best lossy one, is usually smaller than a JPEG at quality 100.
 
-You choose the quality with one number, the **distance**: how far the picture may be from the original. 0 is identical. The lower the number, the closer to the original, and the larger the file. A **master** is the file you keep as the best version of a photo, and make copies from.
+[![Towers at sunrise: TIFF 144 MB, JPEG XL 7.6 MB, JPEG 14 MB](docs/images/one_photo_stops.webp)](docs/images/one_photo_stops.webp)
 
-Typical sizes of a 45-megapixel photo, measured on 10 to 20 photos:
+This photo compresses very well, as JPEG and JXL. On average, a JXL at distance 0.1 is 1/9 of an uncompressed TIFF and 2/3 of a JPEG 100. [More photos](docs/distances.md)
 
-| File | Size | Good for |
-|---|---|---|
-| 16-bit TIFF | 273 MB | |
-| JPEG XL, distance 0 | 173 MB | identical, every pixel: film scans |
-| JPEG XL, distance 0.05 | 42 MB | masters, with extra caution |
-| JPEG XL, distance 0.1 | 31 MB | masters: the recommendation |
-| JPEG XL, distance 1 | 5.5 MB | copies to look at: a difference is hard to find |
+Typical sizes of 16-bit photos (MB):
 
-[Why JPEG XL, the long version: every size, and the tests behind it](docs/why_jxl.md)
+| File | 45 MP | 24 MP | Good for |
+|---|---|---|---|
+| TIFF, uncompressed | 273 | 146 | |
+| TIFF, ZIP | 255 | 139 | |
+| JXL 0 | 173 | 89 | lossless: film scans |
+| JXL 0.05 | 42 | 21 | masters, extra caution |
+| JXL 0.1 | 31 | 15 | masters: recommended |
+| JXL 1 | 5.5 | 2.7 | copies to look at |
+
+[Sizes and quality, with the tests](docs/why_jxl.md)
+
+## What it does
+
+- **Much smaller files that you can still edit hard.** A **master** is the file you keep as the best version of a photo.
+- **You see it before you convert.** *Compare* shows the original and the result close up, on your own photo. One button makes both two stops brighter, another lifts the shadows by up to three stops: see for yourself whether the quality holds in a heavy edit. [Compare](docs/window_compare.md)
+- **The colours and the camera data stay:** the colour profile of your TIFF, also an unusual one, and camera, lens, date, GPS, keywords, rating, captions. If a photo has something the new file cannot hold, it is listed, never dropped in silence.
+- **Masters are checked:** each one made from a TIFF is opened again and compared with it, and a JPEG is unpacked and compared byte for byte.
+- **The TIFF comes back when you need it,** in its own colour profile and bit depth.
+- **JPEGs get 12 to 20 % smaller, and the same JPEG comes back,** byte for byte.
+- **A whole library stays up to date.** Choose a folder once; *Sync* makes only what is new or was exported again. [Sync](docs/window_sync.md)
+- **Copies for the web and the phone:** sRGB, resized and sharpened, as JPEG or JPEG XL. [Convert](docs/window_convert.md)
+- **Film scans that it recognises are kept without loss.** *Photos* says how many it found. [Why](docs/film_scans.md)
+
+![Compare at 200 %: the eye of a tree frog, the original on the left, distance 0.1 on the right, 254 MB against 22 MB](docs/images/split.jpg)
+
+*Compare* at 200 %: the original, 254 MB, and distance 0.1, 22 MB.
 
 ## Is it for you?
 
 - **Yes**, if you export TIFFs from Capture One, Lightroom or another editor, scan film, or keep JPEGs, and want them to take less room.
 - **Yes**, if you want light copies for the web and the phone as well.
-- **Only JPEGs?** They get some 12 to 20 % smaller, not more, and the same JPEG can come back at any time. Fewer programs open the new files: good for an archive, not for photos you send to others.
-- **Nothing runs by itself.** *Sync* looks and converts when you press its button. For scheduled runs there are [the scripts](docs/python.md).
+- **Only JPEGs?** They get 12 to 20 % smaller, not more, and the same JPEG can come back at any time. Fewer programs open the new files: good for an archive, not for photos you send to others.
+- **Nothing runs by itself.** *Sync* looks and converts when you press its button.
 - **No**, if you look for a RAW converter or a viewer. It takes no RAW files: it starts from what your editor exports.
 
 ## Download and first start
@@ -70,22 +72,11 @@ You need Windows 11, 64-bit. Windows 10 has not been tried yet. Nothing else has
 1. Download **`jxl-photo-3.0.0-beta1-windows-x64.zip`** from the [release page](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1).
 2. Right-click the zip and choose **Extract All**. Pick a place of your own, such as `D:\Programs`. The program does not start from inside the zip.
 3. Open the new folder `jxl-photo` there and double-click **`jxl-photo`**.
-4. Drop a folder with a few copies of your photos on the window. Click a photo to see it in *Compare*, then go to *Convert*.
+4. Drop a folder with a few copies of your photos on the window. Then follow [your first conversion](docs/start.md).
 
-**If a blue page says "Windows protected your PC":** Windows shows it for downloaded programs it does not know. This one is not signed, because a certificate costs money every year. Click **More info**, then **Run anyway**. A window without that button comes from Smart App Control ([what it is](docs/window.md#windows-protected-your-pc)). If you would rather check the file first, the release page has its SHA-256, a fingerprint you can compare ([how](docs/window.md#check-your-download)).
+**If a blue page says "Windows protected your PC":** Windows shows it for downloaded programs it does not know. This one has no digital signature yet (it is being prepared). Click **More info**, then **Run anyway**. No such button, or you want to check the file first: [more](docs/window.md#windows-protected-your-pc).
 
 To remove the program, delete its folder ([what else it leaves](docs/window.md#remove-the-program)).
-
-## What happens to your originals
-
-**Converting, comparing and syncing never change, move or delete an original.** Only a program that you add yourself, photo-origin-tag, can write into them, after a yes each time ([more](docs/window_sync.md#the-origin-of-each-photo)). The menu and the scripts can delete or replace originals, but only when you ask for it. Everything runs on your computer; your photos are not sent anywhere.
-
-- **Convert** writes new files into a new folder beside yours, such as `Travel - JXL masters`, or where you tell it to. A name that is already there is skipped, not replaced.
-- **Sync**, only if you set it up to run, replaces older JPEG XL files with newer ones made from the same originals.
-- **Free up space**, only when you press its button, compares each original with its JPEG XL file and moves it into a folder on the same drive. You can put all of them back. Deleting them for good is a second step, a week later, and you type how many. [How it works](docs/window_free_space.md)
-- A TIFF kept as JPEG XL takes its colour profile, camera data, keywords and rating along. If a photo has something the new file cannot hold, such as Photoshop layers, the window lists that photo when the run ends.
-
-Keep your originals until you have opened some results in the programs you use, and keep a backup. Above distance 0.1, keep the originals for good: such files are good copies, not masters. [Before you trust it with an archive](docs/window.md#before-you-trust-it-with-an-archive)
 
 ## Where the files open
 
@@ -96,60 +87,36 @@ JPEG XL is still new, so try one file in your own programs first.
 | **IrfanView** | Yes, with its JPEG XL plugin. It also shows the camera data |
 | **XnView MP** | Yes |
 | **Windows Explorer** | Thumbnails (the small pictures in a folder) need a helper. One comes in the zip, [jxl-thumb](https://github.com/rsilvabr/jxl-thumb): turn it on in *Settings*, *Programs* |
-| **Lightroom Classic** | Adobe lists JPEG XL among its formats. Not tried here |
-| **Capture One** | Do not count on it. Use *Get the TIFF back* |
+| **Lightroom Classic** | Yes: JPEG XL is among [the formats Adobe supports](https://helpx.adobe.com/lightroom-classic/help/supported-file-formats.html) |
+| **Capture One** | Not yet: tried with 16.9.2 (December 2026). Use *Get the TIFF back* |
 | **Phones** | iPhones read it since iOS 17. On Android it depends on the app |
 
-For anything else, *Convert* also makes ordinary JPEGs, and *Get the TIFF back* makes a 16-bit TIFF for your editor. If a photo looks wrong in a viewer: [common problems](docs/troubleshooting.md#viewers).
-
-## Use it with Python
-
-The window works with the same scripts jxl-photo has always had. They do more than the window, such as scheduled runs.
-
-- **The menu, without Python:** `jxl-photo-cui` in the same folder asks step by step in a text window. *Open the JXL Photo menu* in *Settings*, *Sync* starts it too.
-- **With Python 3.9 or newer:** download `jxl-photo-3.0.0-beta1-python.zip`. It has the same menu, and the scripts.
-
-```powershell
-pip install tifffile numpy pillow rich imagecodecs
-py jxl_photo.py setup      # finds or downloads the other programs it needs; without "setup" it is the menu
-```
-
-[The scripts, from the start](docs/python.md) · [Install](docs/install.md) · [Every setting](docs/settings.md)
+For anything else, *Convert* also makes ordinary JPEGs, and *Get the TIFF back* makes a TIFF for your editor. If a photo looks wrong in a viewer: [what to do](docs/troubleshooting.md#viewers).
 
 ## What's new
 
-v3.0.0-beta1 is the first version with a window, and the first where the program and the scripts come from one place. The conversions are those of v2.31.3, and everything the program did before still works in its menu, `jxl-photo-cui`. [All changes](docs/whats_new.md) · [Upgrading](docs/upgrading.md)
+v3.0.0-beta1 is the first version with a window. The conversions are those of v2.31.3, and everything the program did before still works in its menu, `jxl-photo-cui`. [All changes](docs/whats_new.md)
 
 ## Documentation
 
-New here? Start with **[the window](docs/window.md)**.
+New here? Start with **[your first conversion](docs/start.md)**. You need no other page to use the program, and two minutes for [two choices](docs/two_choices.md) are worth it for everybody.
 
 | Page | What it is about |
 |---|---|
-| **The window** | |
-| [The window](docs/window.md) | Checking the download, Photos, History, Settings, what to know before an archive, known limits, updating, removing |
-| [Compare](docs/window_compare.md) | What each quality does to your photo, and where it shows |
-| [Convert](docs/window_convert.md) | What photos can become, the way back, where the files go, how much of the computer to use |
-| [Sync](docs/window_sync.md) | Keeping folders up to date, in which order, and presets |
-| [Lists](docs/window_lists.md) | Several folders in one job, each in its own way |
-| [Free up space](docs/window_free_space.md) | Taking originals out of the library, putting them back, and deleting them for good |
-| [Where the new files go](docs/modes.md) | A new folder beside, and the modes 0 to 8, in one picture |
-| [Common problems](docs/troubleshooting.md) | Windows' blue page, viewers, colours, refused or kept files |
-| **About JPEG XL and your files** | |
-| [Why JPEG XL](docs/why_jxl.md) | Sizes, and the tests behind the settings |
-| [Film scans](docs/film_scans.md) | Why they are kept lossless, shown on a negative |
-| [File sizes](docs/file_sizes.md) | Per camera and for scans, at every distance |
-| [What is written into your files](docs/metadata_written.md) | Every field, and what it reveals |
-| [Related programs](docs/related_projects.md) | Thumbnails in Explorer, the backup script, the program for those who stay with TIFF |
-| How it works: [speed](docs/performance.md) · [design](docs/design_notes.md) · [colour](docs/jxl_color_internals.md) | For the curious: why it is fast, why it is made this way, how a JXL stores colour |
-| **Releases** | |
-| [What's new](docs/whats_new.md) | Each release in a few lines |
-| [Known issues](docs/known_issues.md) | Faults that changed files: which versions, how to find them, what to do |
-| [Version history](docs/version_history.md) | Every release in detail |
+| [Your first conversion](docs/start.md) | Ten minutes with copies of a few photos, step by step |
+| [Two choices before you convert](docs/two_choices.md) | What to export, and which distance: the answer, and why, in three pictures |
+| [How your photos stay safe](docs/your_originals.md) | What is read and what is written, how each file is checked, the way back, when originals may go |
+| [When something goes wrong](docs/troubleshooting.md) | It does not start, photos on the list at the end, a full drive, a photo that looks wrong elsewhere |
+| [The window](docs/window.md), tab by tab: [Compare](docs/window_compare.md) · [Convert](docs/window_convert.md) · [Sync](docs/window_sync.md) · [Lists](docs/window_lists.md) · [Free up space](docs/window_free_space.md) | To look something up: every choice of every tab |
+| [Film scans](docs/film_scans.md) | Why they are kept without loss, shown on a negative |
+| [Sizes and quality](docs/why_jxl.md), also [in pictures](docs/distances.md) | How large the files get, how good they stay, which distance to take |
+| [What's new](docs/whats_new.md) · [Related programs](docs/related_projects.md) | Each release in a few lines · Thumbnails in Explorer, the backup script, the program for those who stay with TIFF |
 
-**Commands, Python and scheduled runs** have [their own documentation](docs/python.md#documentation). The window needs none of it.
+**The menu, the scripts, Python and scheduled runs** do more than the window and have [their own pages](docs/python.md#documentation). If you used them in an earlier version: [known issues](docs/known_issues.md) names the faults that changed files, and what to do.
 
-JXL Photo is used on its author's own archive of about 9,000 photos. The TIFFs are still there: the JPEG XL files serve as the copy that goes onto other disks. Please try it on a few copies first. If something goes wrong or a sentence is unclear, [open an issue](https://github.com/rsilvabr/jxl-photo/issues): that is what a test version is for.
+**For the curious, and for the history:** how it works inside, [every field that is written into a file](docs/metadata_written.md), every release and every fault that was mended: [the map of all pages](docs/README.md).
+
+JXL Photo is used on its author's own archive of about 9,000 photos. The TIFFs are still there: the JPEG XL files serve as the copy that goes onto other disks. If something goes wrong or a sentence is unclear, [open an issue](https://github.com/rsilvabr/jxl-photo/issues): that is what a test version is for.
 
 ## License
 

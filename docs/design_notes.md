@@ -27,7 +27,7 @@ You do not need any of it to use jxl-photo. The task guides and the script pages
 - [Paths](#paths)
 - [How it is tested](#how-it-is-tested)
 
-For how JPEG XL itself stores colour (XYB, native primaries, ICC blobs), see [jxl_color_internals.md](jxl_color_internals.md). For what a viewer shows and why, see [troubleshooting.md](troubleshooting.md#viewers).
+For how JPEG XL itself stores colour (XYB, native primaries, ICC blobs), see [jxl_color_internals.md](jxl_color_internals.md). For what a viewer shows and why, see [messages.md](messages.md#viewers).
 
 ## The encoder writes masters only
 
@@ -92,7 +92,7 @@ The simpler strategies (`heuristic`: skip above 50 KB or for a `scnr` profile; `
 
 ## Box order
 
-**The problem.** A JXL file is a container of named boxes, like a zip of sections. The metadata can sit before or after the image data (`jxlc`, or several `jxlp` boxes in a lossy file). IrfanView reads the boxes in order and stops when it reaches the image data, assuming that everything important comes first. After ExifTool injected the EXIF, the box order was `ftyp`, `jxll`, `jxlc`, `Exif`, `xml `: the EXIF was in the file and confirmed with `exiftool -v3`, and IrfanView showed no metadata at all. Lightroom's own files put `Exif` and `xml ` before the codestream. A second trap sat in the first fix: a lossy file has many `jxlp` boxes, and a reorder that keyed boxes by name in a dictionary collapsed them into one and silently cut the image. And cjxl's default for the EXIF and XMP it copies from a JPEG is a Brotli-compressed `brob` box, which IrfanView cannot read.
+**The problem.** A JXL file is a container of named boxes, like a zip of sections. The metadata can sit before or after the image data (`jxlc`, or several `jxlp` boxes in a lossy file). IrfanView looks for the EXIF in the first 1,024 bytes of the file and nowhere else (asked of version 4.76): a plain `Exif` box, offset 0, that begins at byte 1,008 at the latest. After ExifTool injected the EXIF, the box order was `ftyp`, `jxll`, `jxlc`, `Exif`, `xml `: the EXIF was in the file and confirmed with `exiftool -v3`, and IrfanView showed no metadata at all. Lightroom's own files put `Exif` and `xml ` before the codestream. A second trap sat in the first fix: a lossy file has many `jxlp` boxes, and a reorder that keyed boxes by name in a dictionary collapsed them into one and silently cut the image. And cjxl's default for the EXIF and XMP it copies from a JPEG is a Brotli-compressed `brob` box, which IrfanView cannot read.
 
 **What was chosen.** One rule, written once (`_ordered_box_parts` in the common module) and used by every script that writes boxes. The order:
 
@@ -104,7 +104,7 @@ The simpler strategies (`heuristic`: skip above 50 KB or for a `scnr` profile; `
 
 Lossy output is made with `--container=1`, so there is a container for ExifTool to write into; lossless output already has one, and forcing it there changes how the profile is stored. The transcoder asks `cjxl` for plain metadata boxes, never `brob` unless `--compress-metadata` is given. The encoder assembles the finished master in one pass with this rule, and the maintenance modes that rewrite existing files (the Explorer thumbnail refresh, `--repair-jbrd`) keep the same order.
 
-**What it costs.** One more rule that every path writing boxes must keep. A JPEG's lossless archive (a `jbrd` container) is the exception to rewriting: it is never edited, because its boxes must rebuild the JPEG byte for byte. What each viewer shows is in [troubleshooting.md](troubleshooting.md#viewers).
+**What it costs.** One more rule that every path writing boxes must keep. A JPEG's lossless archive (a `jbrd` container) is the exception to rewriting: it is never edited, because its boxes must rebuild the JPEG byte for byte. What each viewer shows is in [messages.md](messages.md#viewers).
 
 ## A damaged input is an error
 

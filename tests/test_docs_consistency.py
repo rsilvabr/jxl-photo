@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DOCS = ([REPO / "README.md", REPO / "AGENTS.md"]
+DOCS = ([REPO / "README.md", REPO / "AGENTS.md"] + sorted(REPO.glob("README.*.md"))
         + sorted(p for p in (REPO / "docs").glob("*.md")
                  if not p.name.startswith("RELEASE_")))
 SCRIPT_READMES = ["README_jxl_tiff_encoder.md", "README_jxl_tiff_decoder.md",

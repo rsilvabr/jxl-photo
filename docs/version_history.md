@@ -1595,7 +1595,7 @@ fixes, the master's integrity record:
   the Explorer thumbnail refresh and `--restamp-moved` leave such a master
   as it is. A JXL a version before v2.31.1 (or an editor that keeps the
   XMP) writes from such a master inherits its record and is refused the
-  same way ([the way out](troubleshooting.md#a-file-was-refused)). A JXL
+  same way ([the way out](messages.md#a-file-was-refused)). A JXL
   without the record
   (written before, by another program, with `--strip`) is used as before,
   and a line at the end of the run counts them

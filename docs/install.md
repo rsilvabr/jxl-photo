@@ -90,7 +90,7 @@ stay as they are: a version alone makes nothing again.
 **A choice that cannot be obeyed stops the run** before anything is written (exit code
 2): the folder is gone, a disk is not connected, a program does not start, the folder
 holds another version. Another version never runs in its place
-([the messages](troubleshooting.md#errors-at-the-start-of-a-run)). Every log names the
+([the messages](messages.md#errors-at-the-start-of-a-run)). Every log names the
 copy that ran: `Program: libjxl 0.11.2, chosen in jxl-photo for masters: C:\...`.
 
 The choice is a small file, `.jxl_photo_programs.json`, in your user folder: every copy
@@ -225,6 +225,6 @@ You should see: `[✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffil
 | The setup says `CURRENT_FOLDER_COPY` | A copy of the tool is in the folder you start the scripts from: a script started there runs it before anything on PATH | Move or delete it by hand, or start the scripts from another folder |
 | The scripts run another ExifTool than the one the setup shows | One case the setup does not see: the PATH has ExifTool only as `exiftool-k.exe` or `exiftool(-k).exe`, and the folder you start the scripts from holds an `exiftool.exe`. The scripts look for the name `exiftool` first and find it there (unless `NoDefaultCurrentDirectoryInExePath` is set) | Move or delete that `exiftool.exe`, or start the scripts from another folder |
 
-Problems after the install (a run that stops before the first file, a run that seems stuck, a viewer): [troubleshooting.md](troubleshooting.md#errors-at-the-start-of-a-run).
+Problems after the install (a run that stops before the first file, a run that seems stuck, a viewer): [messages.md](messages.md#errors-at-the-start-of-a-run).
 
 Setup feels heavy? [tiff-workflow](related_projects.md#a-simpler-tiff-only-alternative) needs no libjxl at all.

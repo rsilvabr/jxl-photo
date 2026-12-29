@@ -87,7 +87,7 @@ def test_the_readme_does_not_invent_flags(script: str, doc: str) -> None:
 # written yet is skipped.
 OTHER_PAGES = ["README.md", "docs/features.md", "docs/settings.md", "docs/modes.md",
                "docs/automation.md", "docs/speed_and_checks.md",
-               "docs/troubleshooting.md", "docs/guide_archive_tiffs.md",
+               "docs/troubleshooting.md", "docs/messages.md", "docs/guide_archive_tiffs.md",
                "docs/guide_jpeg_archive.md", "docs/guide_copies.md",
                "docs/guide_delete_safely.md"]
 

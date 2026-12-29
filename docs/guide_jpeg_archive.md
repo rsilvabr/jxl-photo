@@ -2,7 +2,7 @@
 
 *This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
 
-How to store JPEGs (camera, phone or scanned) as JXL files about 20 % smaller, from which the very same JPEG comes back, byte for byte, whenever you need it.
+How to store JPEGs (camera, phone or scanned) as JXL files 12 to 20 % smaller, from which the very same JPEG comes back, byte for byte, whenever you need it.
 
 ## In short
 
@@ -22,7 +22,7 @@ How to store JPEGs (camera, phone or scanned) as JXL files about 20 % smaller, f
 
 - **Yes**, when the JPEGs are your originals (a camera's, a phone's, a lab's scans) and you want the space back without giving up a single byte of them. Nothing about the photo changes; only the container does.
 - **Yes**, for phone photos with extras (an HDR gain map, a short Motion Photo): the archive keeps the whole file ([phone photos](#phone-photos)).
-- **Keep in mind** that a program that cannot open JXL needs the JPEG rebuilt first (one command, above). The saving is about 20 %; for far smaller files at the cost of the original, see [lossy instead](#lossy-instead).
+- **Keep in mind** that a program that cannot open JXL needs the JPEG rebuilt first (one command, above). The saving is 12 to 20 %; for far smaller files at the cost of the original, see [lossy instead](#lossy-instead).
 - **Not for** JPEGs cjxl cannot repack (CMYK, 12-bit, 4:1:1 and arithmetic-coded JPEGs, a few progressive ones, and files with more than about 4 MB after the picture, such as a Motion Photo with a long video): they stay JPEGs, with an error line each.
 
 ## Quick start
@@ -44,14 +44,14 @@ py jxl_jpeg_transcoder.py "D:\Photos\Phone 2023 携帯" --force-transcode --mode
 - **A file that is not a JPEG** in spite of its name (a PNG saved as `.jpg`) is an error: no JXL is written, the file stays. A real JPEG cjxl cannot repack (CMYK, arithmetic coding) fails in cjxl, and stays too.
 - **Effort** (`--effort`, default: `7`) changes the size a little and the time a lot; 7 is right for JPEGs.
 
-Viewers: Windows Explorer needs a JXL thumbnail handler, and IrfanView reads the EXIF because the script writes it the way IrfanView expects ([viewers](troubleshooting.md#viewers)).
+Viewers: Windows Explorer needs a JXL thumbnail handler, and IrfanView reads the EXIF because the script writes it the way IrfanView expects ([viewers](messages.md#viewers)).
 
 ### When something goes wrong
 
 - **`cjxl did not transcode it losslessly`**: the file is not a JPEG cjxl can repack (often another format named `.jpg`; also CMYK, 12-bit, 4:1:1 and arithmetic-coded JPEGs, a few progressive ones, and files with more than about 4 MB after the picture). It stays; rename it to its real extension, or use [lossy instead](#lossy-instead).
 - **`MD5 FAIL` on the way back**: the JXL is not the file the line was written for (rewritten since, or another program's JXL). The rebuilt JPEG is removed and the JXL kept.
 - **An archive or a JPEG was not deleted**: the proof was missing for that file (no line, a rebuild that gave other bytes, a file changed meanwhile; for a lossy JXL, a picture that is not the same or a JXL that leaves metadata out). The log says why on a `KEEP` line.
-- Every message about archives: [troubleshooting](troubleshooting.md#jpeg-archives).
+- Every message about archives: [messages](messages.md#jpeg-archives).
 
 ## Get the original JPEG back
 
@@ -164,4 +164,4 @@ A file is replaced only by a repaired copy that rebuilds; the same run also rewr
 - The transcoder, every option and setting: [README_jxl_jpeg_transcoder.md](README_jxl_jpeg_transcoder.md).
 - Every setting and flag of the four scripts, with its default: [settings.md](settings.md#deleting-and-verification).
 - JPEG and PNG copies made from JXL masters: [the copies guide](guide_copies.md#jpeg-or-png-for-sharing).
-- Messages about archives: [troubleshooting](troubleshooting.md#jpeg-archives).
+- Messages about archives: [messages](messages.md#jpeg-archives).

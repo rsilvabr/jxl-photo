@@ -2,7 +2,7 @@
 
 *This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
 
-The JPEG, PNG and JXL script. It keeps a JPEG as a JXL that rebuilds the very same file (lossless, about 20 % smaller), converts PNGs and JPEGs to lossy JXL, and decodes JXLs to JPEG or PNG, with colour conversion, resizing and sharpening when you ask for them.
+The JPEG, PNG and JXL script. It keeps a JPEG as a JXL that rebuilds the very same file (lossless, 12 to 20 % smaller), converts PNGs and JPEGs to lossy JXL, and decodes JXLs to JPEG or PNG, with colour conversion, resizing and sharpening when you ask for them.
 
 This page is the reference: every setting, every option and the rules the script follows. To do a job, start with [keep JPEGs as JXL and get them back](guide_jpeg_archive.md) or [make JPEG and PNG copies](guide_copies.md). The wizard runs this script for those jobs ([the wizard](README_jxl_tools.md)). Every setting and option of the four scripts, with its default, is in [settings and options](settings.md).
 
@@ -284,7 +284,7 @@ The script reads the extension and, for a JXL, the box chain:
 
 | Input | Detection | Operation | Output |
 | --- | --- | --- | --- |
-| `.jpg`, `.jpeg`, `.jfif`, `.jpe` | extension | Lossless encode | JXL with a `jbrd` box, about 20 % smaller |
+| `.jpg`, `.jpeg`, `.jfif`, `.jpe` | extension | Lossless encode | JXL with a `jbrd` box, 12 to 20 % smaller |
 | `.jxl` with a `jbrd` box | box chain read to the end of the file | Lossless decode | The original JPEG |
 | `.jxl` without one | box chain | Lossy convert (decode) | A new JPEG or PNG |
 | `.png` | extension | Convert | JXL, lossy or modular lossless |
@@ -575,7 +575,7 @@ A pixel re-encode (`--force-convert`) of a JPEG or PNG whose metadata carries no
 
 ### IrfanView and the EXIF
 
-IrfanView reads a JXL's EXIF only from a plain `Exif` box placed before the XMP and the image data. This script writes plain boxes with the Exif first (`COMPRESS_METADATA_BOXES = False`); cjxl's own default would Brotli-compress them, and IrfanView would then show only the file name. The EXIF is in the file in every case, and the JPEG rebuilt from the JXL is byte-identical either way. Files written before v2.19.2 are put right by `--repair-jbrd`. The viewer table and the measured saving of compressing: [viewers](troubleshooting.md#viewers).
+IrfanView reads a JXL's EXIF only from a plain `Exif` box near the start of the file. This script writes plain boxes with the Exif first (`COMPRESS_METADATA_BOXES = False`); cjxl's own default would Brotli-compress them, and IrfanView would then show only the file name. The EXIF is in the file in every case, and the JPEG rebuilt from the JXL is byte-identical either way. Files written before v2.19.2 are put right by `--repair-jbrd`. The viewer table and the measured saving of compressing: [viewers](messages.md#viewers).
 
 ## Performance
 

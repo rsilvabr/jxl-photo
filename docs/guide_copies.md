@@ -82,7 +82,7 @@ Every option of the transcoder: [its page](README_jxl_jpeg_transcoder.md#colour-
 - **Refused before the run** (exit 2): a profile file that does not exist, a CMYK or grey profile for the recompressor, and an input or scanner profile that has no way back (A2B tables, no B2A).
 - **A colour-only copy is a copy too**: it records its recipe (`sRGB`, `AdobeRGB`, `icc-<12 characters of its MD5>`), never deletes the master, and is made again when the recipe changes ([what a re-run redoes](#what-a-re-run-redoes)).
 
-How a master keeps its original profile, and why: [design notes](design_notes.md#the-original-icc-travels-in-the-xmp). Colours that look wrong in a viewer: [troubleshooting](troubleshooting.md#colours-look-wrong).
+How a master keeps its original profile, and why: [design notes](design_notes.md#the-original-icc-travels-in-the-xmp). Colours that look wrong in a viewer: [messages](messages.md#colours-look-wrong).
 
 ## Resize and sharpening
 
@@ -209,8 +209,8 @@ py jxl_jpeg_transcoder.py "D:\Photos\2025\Wedding [final]\_EXPORT\16B_JXL" --mod
 - **Exit 2 before any file**: the command line asks for something a copy never does (a delete, in place), names a profile file that is not there, or gives two resize options. The message says which.
 - **`REFUSED` at a destination**: a file there is not one of this recipe's copies (your own export, a master, an export you retouched). Move it, or write the copies to another folder.
 - **A folder stays empty, with a warning about copies that got none**: the copy was asked at the master's own distance ([what a re-run redoes](#what-a-re-run-redoes)).
-- **Colours look dull** in one program and right in another: that program ignores the profile. Make an sRGB copy for it ([colours look wrong](troubleshooting.md#colours-look-wrong)).
-- **A master was not replaced (`REPLACE HELD`, `GROUP HELD IN PLACE`)**: the re-encode would have left metadata out of it, or a page of its document did not convert. The new file is dropped and the master stays as it was ([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
+- **Colours look dull** in one program and right in another: that program ignores the profile. Make an sRGB copy for it ([colours look wrong](messages.md#colours-look-wrong)).
+- **A master was not replaced (`REPLACE HELD`, `GROUP HELD IN PLACE`)**: the re-encode would have left metadata out of it, or a page of its document did not convert. The new file is dropped and the master stays as it was ([the messages](messages.md#metadata-check-n-differences-in-the-log)).
 - **A JXL master whose maker notes ExifTool cannot parse is an error** when the copy needs ExifTool to edit its EXIF; `--exiftool-ignore-minor` carries the note over unchecked (refused in place and with a delete) ([the recompressor's options](README_jxl_recompressor.md#deleting-and-checking)).
 
 ## Every option

@@ -13,7 +13,7 @@ The number you choose is called **distance**: how far the result may be from the
 | Distance | Name in the window | Good for |
 |---|---|---|
 | 0 | Lossless | Film scans, and what must come back exactly |
-| 0.05 | Extra-fine masters | The closest a file with loss gets |
+| 0.05 | Extra-fine masters | The closest a lossy file gets |
 | 0.1 | Masters | Recommended for masters of 16-bit TIFFs. The program starts here |
 | 0.2 | Near master | Where space is short: after a heavy edit the grain may differ a little from the original's |
 | 0.5 | Visually lossless | Finished photos and large prints |
@@ -26,7 +26,7 @@ The number you choose is called **distance**: how far the result may be from the
 
 ![Compare with a JPEG: 0, lossless, is recommended and makes it 20 % smaller](images/compare_jpeg.jpg)
 
-**A JPEG** opens at 0, *Lossless*: the same JPEG, about 17 % smaller, and it can come back byte for byte. The steps below stand under *Compress again, with more loss*: 0.5 (*Looks the same as the JPEG*), 1, 2, 5, 10 and 15 (*Very low quality*). That is worth it only for a heavy JPEG, and only if you can do without the way back:
+**A JPEG** opens at 0, *Lossless*: the same JPEG, 12 to 20 % smaller, and it can come back byte for byte. The steps below stand under *Compress again, with more loss*: 0.5 (*Looks the same as the JPEG*), 1, 2, 5, 10 and 15 (*Very low quality*). That is worth it only for a heavy JPEG, and only if you can do without the way back:
 
 | The JPEG | At 0 | At 0.5 | At 1 |
 |---|---|---|---|
@@ -36,7 +36,7 @@ The number you choose is called **distance**: how far the result may be from the
 
 (Eight photos, each made into JPEGs from its 16-bit TIFF.) A light JPEG has lost much already, and its faults cost room when they are compressed again. The size beside each step shows how it is with your photo.
 
-**A JPEG XL with loss** has a list of its own too, from 0.2 up to 15, because the closest steps would only make a larger file.
+**A lossy JPEG XL** has a list of its own too, from 0.2 up to 15, because the closest steps would only make a larger file.
 
 *Exact distance* takes any other value, up to 25. The menu (`jxl-photo-cui`) uses other words for some steps: there, 0.7 and 1 are the ones called "visually lossless".
 
@@ -77,7 +77,7 @@ It can be wrong. Your own eye at the worst part decides.
 
 **+2 stops** and **Shadows** brighten both sides in the same way, one alone or both together, from the photo's 16-bit data. That brings out what compression did in the dark parts, where an edit would find it. The verdict does not count this.
 
-In the dark the loss begins early, long before you see it in the photo as it is. The example has both on, a strong edit: at 0.05 and 0.1 the grain is still whole, at 0.2 it begins to go in the darkest place (A), but nothing there draws the eye. Beyond that small squares appear; at 0.5 they are plain, and at 1 whole blocks show, in a file that looks perfect until somebody edits it. So keep what you may still edit at 0.1 or below, and use the higher steps for copies.
+In the dark the difference begins early, long before you see it in the photo as it is. The example has both on, a strong edit: at 0.05 and 0.1 the grain is still whole, at 0.2 it begins to go in the darkest place (A), but nothing there draws the eye. Beyond that small squares appear; at 0.5 they are plain, and at 1 whole blocks show, in a file that looks perfect until somebody edits it. So keep what you may still edit at 0.1 or below, and use the higher steps for copies. More places like these, at every distance and beside a JPEG: [what each distance does, in pictures](distances.md).
 
 ## The sizes
 

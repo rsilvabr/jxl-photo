@@ -80,7 +80,7 @@ differently:
   two files with different capture times, or a JXL made from `foto.jpg` beside
   `foto.tif`. A corrected clock can be the reason too. Each such file is a photo
   without a JXL of its own, or one whose JXL has another time than it; a dry run
-  lists them ([what to do](troubleshooting.md#a-file-was-refused)). In a run
+  lists them ([what to do](messages.md#a-file-was-refused)). In a run
   that deletes, a file or an output without a capture time (a scan) is compared
   by its picture before one replaces another, and another scene is refused;
   `--undated-other-scene replace` goes back to writing over, and names each one
@@ -288,7 +288,7 @@ that says why. What a command line you already use may do differently:
   recompress, or decode and re-encode, with a version before 2.31.1 what
   this version wrote**: the older version copies the master's record into a
   file it does not describe, and this version refuses that file
-  ([the way out](troubleshooting.md#a-file-was-refused)). Masters written
+  ([the way out](messages.md#a-file-was-refused)). Masters written
   before have no record and are used as before.
 - **A staging folder or `TEMP_DIR` inside the input folder is refused**
   (exit 2): pick a folder outside it.
@@ -328,7 +328,7 @@ that says why. What a command line you already use may do differently:
   and nothing takes its final name. The end of the run counts them
   (`Metadata: N file(s) with something left out, M with an unexpected
   difference`), and `--summary-json` has two new keys, `metadata_left_out`
-  and `metadata_unexpected` ([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
+  and `metadata_unexpected` ([the messages](messages.md#metadata-check-n-differences-in-the-log)).
 - **`--delete-skipped` reads an existing output the same way**: a master that
   never carried its TIFF's metadata (a plain `cjxl` file adopted with
   `--provenance adopt`) keeps its TIFF, and the decoder compares every page

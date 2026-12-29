@@ -1,5 +1,17 @@
 # Known issues by version
 
+**Do you have to read this page?**
+
+- **You start with the window today, on copies of a few photos:** no. Come back if a photo ever looks wrong.
+- **You have files that an earlier version made, or you use the menu or the scripts:** look through the headings of [the list](#the-list-newest-first). Each one names the versions it is about, the newest fault first. Under it stands which files, how to tell, and what to do.
+- **You scan film:** read [the entry about a second photo of the same name](#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129). The first entry too, if you use the menu or the scripts: the window never deletes that way. Scans often carry no date, and two of one name can be taken for one photo. Give each roll a folder of its own.
+
+Most entries are about files that versions before 3 wrote, or about options that only the menu and the scripts have. The window runs the same conversions, so an entry that says "still so" can meet you there too. What the window itself cannot do yet: [its known limits](window.md#known-limits).
+
+The rest of this page is exact rather than short: it is written to be searched.
+
+## What is listed here
+
 The bugs that changed **files the toolkit wrote**, not the ones that only
 stopped a run, refused a file or printed something wrong. For each one: which
 versions wrote such files, how to tell, and what to do. Everything else that
@@ -354,7 +366,7 @@ says which difference held it.
 **Which files:** outputs written by v2.31.0 and earlier versions. This
 version writes none of these differences.
 **How to tell:** the run's `KEEP` lines name the difference
-([the messages](troubleshooting.md#metadata-check-n-differences-in-the-log)).
+([the messages](messages.md#metadata-check-n-differences-in-the-log)).
 **What to do:** to delete such a source anyway, back it up first, run the
 same conversion again with this version and `--overwrite`, so the output is
 written again and checked as it is written, then delete the source

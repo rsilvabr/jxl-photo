@@ -110,7 +110,7 @@ A New job is six pages, always in this order: task, folder, mode, mode settings,
 | Make smaller or resized JXL copies | recompressor | A lighter distance, or a copy with another profile, size or sharpening. [Guide](guide_copies.md) |
 | Export JPEGs for sharing (lossy) | transcoder | Quality, colour conversion, resize, sharpening; the review can switch it to *auto* (the original JPEG when the JXL holds one, else lossy) |
 | Export PNGs | transcoder | 8 or 16 bits; with no answer the PNG takes the master's depth |
-| Archive JPEGs losslessly (bit-exact) | transcoder | About 20 % smaller; the original JPEG comes back byte for byte. [Guide](guide_jpeg_archive.md) |
+| Archive JPEGs losslessly (bit-exact) | transcoder | 12 to 20 % smaller; the original JPEG comes back byte for byte. [Guide](guide_jpeg_archive.md) |
 | Get the original JPEGs back (bit-exact) | transcoder | The bit-exact recovery; the review can switch it to *auto* |
 | Re-encode JPEGs lossy | transcoder | A lossy JXL at a chosen distance |
 

@@ -345,7 +345,7 @@ Measured on 100 photos of 45 MP on a hard disk, cold: a lossless folder 176 s â†
 
 **Small files get none**, even with `on`: an image no larger than the thumbnail, or a file where the thumbnail would be more than `EXPLORER_THUMBNAIL_MAX_SHARE` (10 %) of its size. Those decode fast anyway.
 
-Files that already exist get theirs from the recompressor's `--refresh-explorer-thumbnails` (or menu 6 of `jxl_photo.py`), which changes nothing but the thumbnail and keeps each file's date: see [README_jxl_recompressor.md](README_jxl_recompressor.md#options). Why Explorer and some viewers show what they show: [troubleshooting.md](troubleshooting.md#viewers).
+Files that already exist get theirs from the recompressor's `--refresh-explorer-thumbnails` (or menu 6 of `jxl_photo.py`), which changes nothing but the thumbnail and keeps each file's date: see [README_jxl_recompressor.md](README_jxl_recompressor.md#options). Why Explorer and some viewers show what they show: [messages.md](messages.md#viewers).
 
 ---
 

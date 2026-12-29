@@ -47,7 +47,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 
 ## Archive JPEGs without loss
 
-- **About 20 % smaller, the same JPEG back.** The JPEG's own data is repacked into a JXL that rebuilds the original file byte for byte, metadata and all. [In short](guide_jpeg_archive.md#in-short)
+- **12 to 20 % smaller, the same JPEG back.** The JPEG's own data is repacked into a JXL that rebuilds the original file byte for byte, metadata and all. [In short](guide_jpeg_archive.md#in-short)
 - **No dependence on this toolkit to get them back:** libjxl's own `djxl` rebuilds the same JPEG, with every libjxl from 0.11 on. [Get the original JPEG back](guide_jpeg_archive.md#get-the-original-jpeg-back)
 - **A checksum file** (`checksums.md5`) beside the archives records which JPEG each JXL holds; it is the proof a delete needs. [The checksum file](guide_jpeg_archive.md#the-checksum-file)
 - **Phone photos whole:** an HDR gain map, a Motion Photo's video (up to 4.26 MB; with a longer one the photo stays a JPEG) and a camera's preview images stay in the archive. [Phone photos](guide_jpeg_archive.md#phone-photos)
@@ -96,7 +96,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 - **Repeat last job** (menu 2) runs it again on the same or another folder. [Main menu](README_jxl_tools.md#main-menu)
 - **Presets** save a job under a name, to run from the menu, from Task Scheduler without questions, or from the window's [Sync](window_sync.md#presets-you-already-have). [Run a preset without the menu](automation.md#run-a-preset-without-the-menu)
 - **Two files on one output** stop the run before it writes, in a single run and across the rows of a folder list. [Two files on one output](modes.md#two-files-on-one-output)
-- **A long planning shows its progress** with the time left, so a run on a hard disk is not mistaken for a stuck one. [A run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow)
+- **A long planning shows its progress** with the time left, so a run on a hard disk is not mistaken for a stuck one. [A run seems stuck or slow](messages.md#a-run-seems-stuck-or-slow)
 - **Paths as they really are:** Japanese names, `[ ]`, spaces, `%`, paths over 260 characters, sources on another drive than the temp folder. [Paths](design_notes.md#paths)
 - **What can be turned off for speed, and the risk of each.** [Speed and checks](speed_and_checks.md)
 
@@ -122,18 +122,18 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 
 - **Fast, colour-managed thumbnails** with [jxl-thumb](https://github.com/rsilvabr/jxl-thumb): the outputs carry a 768 px preview it shows at once, even for a lossless 45 MP master. The Windows program brings it and turns it on in *Settings*, *Programs*. [Explorer thumbnails](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)
 - **Thumbnails for the JXLs you already have**, without re-encoding: menu 6, or `--refresh-explorer-thumbnails`. [Maintenance menus](README_jxl_tools.md#maintenance-menus)
-- **EXIF IrfanView can read:** plain metadata boxes, the Exif first, before the image data. [Viewers](troubleshooting.md#viewers)
-- **Viewer quirks explained:** muted colours, a wrong "sRGB" label, slow thumbnails. [Viewers](troubleshooting.md#viewers), [colours look wrong](troubleshooting.md#colours-look-wrong)
+- **EXIF IrfanView can read:** plain metadata boxes, the Exif first, before the image data. [Viewers](messages.md#viewers)
+- **Viewer quirks explained:** muted colours, a wrong "sRGB" label, slow thumbnails. [Viewers](messages.md#viewers), [colours look wrong](messages.md#colours-look-wrong)
 
 ## Safety nets
 
 - **A file is never written over on an old judgement:** a source changed during the run, or an output changed after it was judged, is left alone. [Details](behavior_and_limitations.md#a-file-changed-during-a-run-is-never-deleted-or-written-over-on-an-older-judgement)
 - **A master changed on the disk is never decoded, replaced or trusted:** every JXL encoded from pixels carries an integrity record of its picture data, checked first. [Details](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word)
 - **Every output records the source that made it**, so a re-export into a folder that now holds another photo's master is refused (the overwrite guard). [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
-- **Every output but a lossless JPEG archive is read back and compared with its source's metadata**, tag by tag: what it cannot hold keeps the source, anything unexpected is the file's error. [The messages](troubleshooting.md#metadata-check-n-differences-in-the-log)
-- **A refused or kept file says why** in one log line. [A file was refused](troubleshooting.md#a-file-was-refused), [a file was kept](troubleshooting.md#a-file-was-kept)
+- **Every output but a lossless JPEG archive is read back and compared with its source's metadata**, tag by tag: what it cannot hold keeps the source, anything unexpected is the file's error. [The messages](messages.md#metadata-check-n-differences-in-the-log)
+- **A refused or kept file says why** in one log line. [A file was refused](messages.md#a-file-was-refused), [a file was kept](messages.md#a-file-was-kept)
 - **Settings that protect files** (deleting, confirmations, checks) cannot be changed from the settings file. [Safety settings](settings.md#safety-settings)
-- **Mixed releases are caught:** a script next to a shared module of another version stops with one line. [Errors at the start of a run](troubleshooting.md#errors-at-the-start-of-a-run)
+- **Mixed releases are caught:** a script next to a shared module of another version stops with one line. [Errors at the start of a run](messages.md#errors-at-the-start-of-a-run)
 
 ## For other programs
 
@@ -150,7 +150,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 ## What it does not do
 
 - **It is not a RAW converter.** It starts from what your editor exports: TIFFs, JPEGs and PNGs.
-- **It is not a viewer or an editor.** Viewing a JXL needs a program that reads JPEG XL ([viewers](troubleshooting.md#viewers)).
+- **It is not a viewer or an editor.** Viewing a JXL needs a program that reads JPEG XL ([viewers](messages.md#viewers)).
 - **The TIFF encoder makes masters only:** no colour conversion, resize or sharpening there. Copies are made from the master ([why](design_notes.md#the-encoder-writes-masters-only)).
 - **No CMYK, palette, 10- or 12-bit or float TIFFs**, and no Photoshop layers: the JXL holds the flattened image, and such a TIFF is never deleted.
 - **No CMYK output and no HDR output.** Copies are 8-bit JPEGs, 8- or 16-bit PNGs and 16-bit JXLs, in RGB or grey ([is it for you?](guide_copies.md#is-it-for-you)).

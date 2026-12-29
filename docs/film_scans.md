@@ -18,9 +18,9 @@ The tests behind this, a hard edit included: [grain, after heavy editing and as 
 
 ## A negative: the damage shows after the inversion
 
-![Above, a colour negative and the finished photo made from it: red tulips, a pond with a wooden bridge, a pale sky. Below, branches of a tree in the photo, enlarged five times, from the negative kept at distance 0, 0.1 and 0.3. At 0.3 the grain is gone between the branches, and the edges of small blocks show.](images/film_negative_distances.jpg)
+![Above, a colour negative and the finished photo made from it: red tulips, a pond with a wooden bridge, a pale sky. A small frame marks the top of a tall tree. Below, its branches, enlarged five times, from the negative kept at distance 0, 0.1 and 0.3. At 0.3 the grain is gone between the branches, and the edges of small blocks show.](images/film_negative_distances.jpg)
 
-*Fujifilm Superia 800, a 35 mm film, scanned as a negative. The negative was compressed first and inverted afterwards. JPEG XL files of 125, 18 and 7 MB. The branches are enlarged five times.*
+*Fujifilm Superia 800, a 35 mm film, scanned as a negative. The negative was compressed first and inverted afterwards. JPEG XL files of 125, 18 and 7 MB. Below is the little frame at the top of the tree, enlarged five times.*
 
 JPEG XL saves space where the eye is least likely to notice: above all in the dark parts. For a photo that is right. But in a negative, the dark parts are the **light parts of the photo**: the sky, snow, a white wall. The encoder cannot know that. It throws away what nobody would see in the dark, and then the inversion turns the dark into light and stretches it, and there it is, in the brightest, smoothest places of the picture.
 

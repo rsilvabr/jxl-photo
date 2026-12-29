@@ -18,7 +18,7 @@ Tested with Capture One, Lightroom, NX Studio, Photoshop, and Fuji Hyper Utility
 - **The original ICC profile comes back, lossy too.** Plain cjxl/djxl keep it only in a lossless file; a lossy one comes back with a generic profile. The encoder stores the original profile in the JXL and the decoder puts it back byte for byte, even from a lossy file ([how](guide_archive_tiffs.md#what-is-kept)).
 - **TIFF → JXL masters, and back**: 16-bit, lossless or near-lossless, EXIF/XMP visible in IrfanView and XnView MP, IPTC kept; multi-page TIFFs split and rebuilt page for page; the TIFF back in its original profile, to edit again ([guide](guide_archive_tiffs.md)).
 - **The right distance for each file**: in one run, 8-bit TIFFs and film scans are archived lossless while the rest gets your distance, and a scan's infrared channel comes back ([film scans](guide_archive_tiffs.md#film-scans-and-8-bit-tiffs)).
-- **JPEG ↔ JXL**: lossless and about 20 % smaller, with the bit-exact JPEG back on demand, a phone's HDR gain map or Motion Photo included ([guide](guide_jpeg_archive.md)).
+- **JPEG ↔ JXL**: lossless and 12 to 20 % smaller, with the bit-exact JPEG back on demand, a phone's HDR gain map or Motion Photo included ([guide](guide_jpeg_archive.md)).
 - **Copies made from the masters**: lighter 16-bit JXLs and JPEG/PNG for sharing, with colour conversion, resize and output sharpening fitted to Capture One's presets, made again when a master or the recipe changes ([guide](guide_copies.md)).
 - **Archive and replace, safely**: `--delete-source` deletes a source only after its output is written and checked, and for lossless runs proven identical; when a check cannot tell, the source stays ([what is proven](guide_delete_safely.md)).
 - **Batch work**: folder modes for flat, recursive and Capture One / Lightroom export layouts ([modes](modes.md)), [manifests](README_manifest.md) and presets that run unattended ([automation](automation.md)).
@@ -40,7 +40,7 @@ Everything else it does, one line each with its link: [features.md](features.md)
 
 **On Windows, without Python:** the Windows program brings the same menu, in `jxl-photo-cui.exe` ([more](related_projects.md#jxl-photo-as-a-windows-program)).
 
-**With Python 3.9+:**
+**With Python 3.9+:** download `jxl-photo-3.0.0-beta1-python.zip` from the [release page](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1): the scripts, the menu and the documents of that version. Then:
 
 ```powershell
 pip install tifffile numpy pillow rich imagecodecs
@@ -124,7 +124,7 @@ py jxl_recompressor.py "F:\Photos\Archive" --mode 1 --distance 1.0 --dry-run   #
 - **Re-runs differ per script:** the TIFF encoder/decoder sync by date, the JPEG transcoder skips existing outputs; a changed distance redoes the copies but not the masters. [More](behavior_and_limitations.md#what-a-re-run-redoes)
 - **Renaming folders:** a re-export after renaming its folder is refused by default; `--restamp-moved` (menu 5) fixes the masters' records. [More](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
 - **Deleting the originals is never a default**, and a JXL above distance 0.1 never replaces its TIFF. [More](guide_delete_safely.md)
-- **Viewers:** Windows Explorer thumbnails are slow and not colour-managed without [jxl-thumb](https://github.com/rsilvabr/jxl-thumb); IrfanView reads the EXIF only from an uncompressed box placed first, which jxl-photo writes. [More](troubleshooting.md#viewers)
+- **Viewers:** Windows Explorer thumbnails are slow and not colour-managed without [jxl-thumb](https://github.com/rsilvabr/jxl-thumb); IrfanView reads the EXIF only from an uncompressed box placed first, which jxl-photo writes. [More](messages.md#viewers)
 - **What goes into your files:** your metadata is copied; the toolkit adds the original ICC, the encode record, a few `jxlphoto-*` markers and one `xmpMM:History` entry per write — no readable path or name — plus a 768 px thumbnail for jxl-thumb. [More](metadata_written.md)
 
 ## Why these scripts exist
@@ -133,7 +133,7 @@ I am sharing these scripts because getting all of this to work correctly was une
 
 ## Documentation
 
-The pages about the menu and the scripts. What is not only about commands ([modes 0 to 8](modes.md), common problems, file sizes, film scans, releases) is in [the main table](../README.md#documentation).
+The pages about the menu and the scripts. The pages about the window, film scans and sizes are in [the main table](../README.md#documentation); how it works inside and the whole history, in [the map of all pages](README.md).
 
 | Page | What it is about |
 |---|---|
@@ -152,7 +152,10 @@ The pages about the menu and the scripts. What is not only about commands ([mode
 | **Reference** | |
 | [Every setting](settings.md) · [speed and checks](speed_and_checks.md) | Each option with its default, and what can be turned off |
 | The scripts: [TIFF to JXL](README_jxl_tiff_encoder.md) · [JXL to TIFF](README_jxl_tiff_decoder.md) · [JPEG and PNG](README_jxl_jpeg_transcoder.md) · [JXL to JXL](README_jxl_recompressor.md) | Every rule and option, one page for each script |
+| [Modes 0 to 8](modes.md) | Where a script looks and where it writes, in one picture |
 | [Limits](behavior_and_limitations.md) | Worth knowing before a large batch |
+| [Messages](messages.md) | What a script said, why, and what to do: viewers, colours, refused or kept files, errors at the start |
 | **History** | |
 | [Upgrading](upgrading.md) | What to check when you come from an older version |
+| [Known issues](known_issues.md) | Faults that changed files: which versions, how to find them, what to do |
 | [Bugs mended](bug_tracking_since_v1.0.md) · [older ones](bug_tracking_archive.md) · [features since v1.0](new_features_since_v1.0.md) · [old notes](prerelease_archive.md) · [code quality](code_quality_refactoring.md) | The archive |

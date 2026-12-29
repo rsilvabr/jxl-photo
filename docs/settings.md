@@ -210,11 +210,11 @@ What is written into the files besides pixels. [Every field](metadata_written.md
 |---|---|---|---|---|---|---|
 | `ENCODE_TAG_MODE` | `--encode-tag` | E R | `"history"` | Where a visible copy of the encode record goes: `"history"` (none), `"comment"`, `"title"`, `"software"` or `"off"` | overlay | [the encode record](metadata_written.md#the-encode-record) |
 | `STRIP_METADATA` | `--strip` | E | `False` | Write no EXIF or XMP into the JXL (the encode record stays). Refused with `--delete-source` (exit 2) | **safety** | [metadata written](metadata_written.md#the-fields-at-a-glance) |
-| `EXPLORER_THUMBNAIL` | `--explorer-thumbnail` | E R | `"auto"` | Small JPEG stored in the JXL for jxl-thumb: `"auto"`, `"on"` or `"off"` | overlay · speed | [Explorer thumbnails](troubleshooting.md#viewers) |
-| `EXPLORER_THUMBNAIL_SIZE` | — | E R | `768` | Longest side of that thumbnail, in pixels | overlay | [Explorer thumbnails](troubleshooting.md#viewers) |
-| `EXPLORER_THUMBNAIL_MAX_SHARE` | — | E R | `0.1` | No thumbnail when it would be more than this share of the file | overlay | [Explorer thumbnails](troubleshooting.md#viewers) |
-| — | `--embed-thumbnail` | E | off | Deprecated and ignored; see `--explorer-thumbnail` | flag | [Explorer thumbnails](troubleshooting.md#viewers) |
-| `COMPRESS_METADATA_BOXES` | `--compress-metadata` | T | `False` | Store the EXIF and XMP copied from a JPEG or PNG (lossless and lossy routes) Brotli-compressed; IrfanView then shows no EXIF | overlay | [Windows Explorer and IrfanView](troubleshooting.md#viewers) |
+| `EXPLORER_THUMBNAIL` | `--explorer-thumbnail` | E R | `"auto"` | Small JPEG stored in the JXL for jxl-thumb: `"auto"`, `"on"` or `"off"` | overlay · speed | [Explorer thumbnails](messages.md#viewers) |
+| `EXPLORER_THUMBNAIL_SIZE` | — | E R | `768` | Longest side of that thumbnail, in pixels | overlay | [Explorer thumbnails](messages.md#viewers) |
+| `EXPLORER_THUMBNAIL_MAX_SHARE` | — | E R | `0.1` | No thumbnail when it would be more than this share of the file | overlay | [Explorer thumbnails](messages.md#viewers) |
+| — | `--embed-thumbnail` | E | off | Deprecated and ignored; see `--explorer-thumbnail` | flag | [Explorer thumbnails](messages.md#viewers) |
+| `COMPRESS_METADATA_BOXES` | `--compress-metadata` | T | `False` | Store the EXIF and XMP copied from a JPEG or PNG (lossless and lossy routes) Brotli-compressed; IrfanView then shows no EXIF | overlay | [Windows Explorer and IrfanView](messages.md#viewers) |
 | `JPEG_ORIENTATION` | `--jpeg-orientation` | T | `"original"` | A JPEG made from a rotated one: `"original"` (as the camera wrote it) or `"upright"` | overlay | [rotated JPEGs](guide_jpeg_archive.md#rotated-jpegs) |
 | `PRIVATE_TAG_MAX_BYTES` | — | E | `4096` | Largest private TIFF tag the encoder carries as a marker; a larger one rides in the tag box (`PRIVATE_TAG_BOX_MAX_BYTES`) (the IPTC block is carried whatever its size) | script | [metadata written](metadata_written.md#the-fields-at-a-glance) |
 | `PRIVATE_TAG_BOX_MAX_BYTES` | — | E | `67108864` | Largest private TIFF tag or Photoshop image resource block (34377) the encoder carries in its tag box (a `uuid` box of the master, written back by the decoder byte for byte); a page with a larger private tag keeps none of its private tags, and such a TIFF is never deleted | script | [metadata written](metadata_written.md#the-fields-at-a-glance) |
@@ -252,12 +252,12 @@ Rows marked `speed` change how long a run takes. What each one costs and risks: 
 | `TEMP2_DIR` | `--staging` | E D T R | `None` | Staging folder: outputs are written there and moved to their destination (`--staging`) | overlay · speed | [what is worth changing](speed_and_checks.md#what-is-worth-changing) |
 | `VERIFY_STAGING_COPY` | — | E D T R | `True` | Read back and compare a copy out of staging to another drive, in every run (a deleting run always compares) | overlay · speed | [what can be turned off](speed_and_checks.md#what-can-be-turned-off) |
 | — | `--no-preflight` | E R | off | Skip the advisory space estimate before the run (E encodes a few small sample crops; R checks the free space) | flag · speed | [what can be turned off](speed_and_checks.md#what-can-be-turned-off) |
-| `CJXL_TIMEOUT` | — | E R | `900` | Seconds allowed for one cjxl (or djxl) call; a timeout is an error for that file | overlay | [a run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow) |
-| `CODEC_TIMEOUT` | — | T | `900` | Seconds allowed for one cjxl, djxl or magick call | overlay | [a run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow) |
-| `DJXL_TIMEOUT` | — | D | `900` | Seconds allowed for one djxl call | overlay | [a run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow) |
-| `EXIFTOOL_TIMEOUT` | — | E D T R | `900` | Seconds allowed for one per-file ExifTool call (the codec's timeout unless changed) | overlay | [a run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow) |
-| `EXIFTOOL_BATCH_STALL` | — | E D T R | `180` | Planning reads: stop a batch when ExifTool has printed nothing for this many seconds | overlay | [a run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow) |
-| `EXIFTOOL_BATCH_TIMEOUT` | — | E D T R | `1800` | Planning reads: stop a batch after this many seconds in all | overlay | [a run seems stuck or slow](troubleshooting.md#a-run-seems-stuck-or-slow) |
+| `CJXL_TIMEOUT` | — | E R | `900` | Seconds allowed for one cjxl (or djxl) call; a timeout is an error for that file | overlay | [a run seems stuck or slow](messages.md#a-run-seems-stuck-or-slow) |
+| `CODEC_TIMEOUT` | — | T | `900` | Seconds allowed for one cjxl, djxl or magick call | overlay | [a run seems stuck or slow](messages.md#a-run-seems-stuck-or-slow) |
+| `DJXL_TIMEOUT` | — | D | `900` | Seconds allowed for one djxl call | overlay | [a run seems stuck or slow](messages.md#a-run-seems-stuck-or-slow) |
+| `EXIFTOOL_TIMEOUT` | — | E D T R | `900` | Seconds allowed for one per-file ExifTool call (the codec's timeout unless changed) | overlay | [a run seems stuck or slow](messages.md#a-run-seems-stuck-or-slow) |
+| `EXIFTOOL_BATCH_STALL` | — | E D T R | `180` | Planning reads: stop a batch when ExifTool has printed nothing for this many seconds | overlay | [a run seems stuck or slow](messages.md#a-run-seems-stuck-or-slow) |
+| `EXIFTOOL_BATCH_TIMEOUT` | — | E D T R | `1800` | Planning reads: stop a batch after this many seconds in all | overlay | [a run seems stuck or slow](messages.md#a-run-seems-stuck-or-slow) |
 | `EXIFTOOL_STAY_OPEN` | — | E D T R | `True` | Windows: keep ExifTool open and send it each file's commands, instead of starting it for each one | overlay · speed | [do not turn this off](speed_and_checks.md#do-not-turn-these-off) |
 | `PIL_MAX_IMAGE_PIXELS` | — | E D | `None` | Pillow's decompression-bomb limit in pixels; `None` removes it | script | [encoder settings](README_jxl_tiff_encoder.md#settings) |
 

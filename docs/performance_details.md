@@ -291,7 +291,7 @@ a photo passes through several of them. The toolkit starts as few as it can:
 ### The metadata check
 
 An output is read back and compared with its source (the conversions that
-run no check are listed in [troubleshooting.md](troubleshooting.md)).
+run no check are listed in [messages.md](messages.md#metadata-check-n-differences-in-the-log)).
 It costs one ExifTool reading of both files per output, on the kept-open
 ExifTool, and a read of the EXIF directories in Python (the IFDs only, never
 the pixel data). Measured 2026-12-08, at v2.31.1-dev18: 0.035 s for a 77 MB TIFF and its

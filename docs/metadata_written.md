@@ -93,7 +93,7 @@ box): what the conversion changes on purpose is listed per route in the
 code; what the output cannot hold (a JPEG's comment, an XMP copied field by
 field) keeps its source and is said per file (`Metadata left out`); anything
 else is the file's error. The messages:
-[troubleshooting.md](troubleshooting.md#metadata-check-n-differences-in-the-log).
+[messages.md](messages.md#metadata-check-n-differences-in-the-log).
 
 No field the toolkit writes contains a readable file name, folder, user name
 or computer name. Two of them are hashes of the source's path, so they cover
@@ -384,7 +384,7 @@ which has the details.
     - **A sound file with a record that is not its own:** a version before
       v2.31.1, or an editor that keeps the XMP, copies a master's record
       into the file it writes from that master. The file is refused like a
-      damaged one; [troubleshooting](troubleshooting.md#a-file-was-refused)
+      damaged one; [messages](messages.md#a-file-was-refused)
       says how to remove the record.
     - **Without it** (every JXL written before v2.31.1, another program's,
       `--strip`): the file is used as before, and a line at the end of the

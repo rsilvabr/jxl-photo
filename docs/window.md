@@ -41,7 +41,7 @@ Under a JPEG XL, a label says how the photo is stored:
 | Label | What it means |
 |---|---|
 | **lossless 16-bit** | Every pixel is the same as in the file it was made from; 16-bit is its depth |
-| **lossy d0.1** | Made with a loss, and at which [distance](window_compare.md#distance). If no number is shown, the file does not say which, or it can't be confirmed |
+| **lossy d0.1** | Made with lossy compression, and at which [distance](window_compare.md#distance). If no number is shown, the file does not say which, or it can't be confirmed |
 | **JPEG inside** | A whole JPEG, only packed smaller: the very same file can come back |
 
 ## History
@@ -68,13 +68,11 @@ Every conversion, every step of Sync, and all that *Free up space* did is listed
 
 ### Performance
 
-**How much of the computer to use** is the choice every conversion begins with: *Light*, *Normal* or *Maximum* ([what each is like](window_convert.md#how-much-of-the-computer-to-use)). Most people need nothing else here. The rest is for fine tuning:
+**How much of the computer to use** is the choice every conversion begins with: *Light*, *Normal* or *Maximum* ([what each is like](window_convert.md#how-much-of-the-computer-to-use)). Most people need nothing else here. Until you choose something, the limits are those of the scripts' settings; Sync takes only the priority from here. The rest is for fine tuning:
 
 - **Photos at a time, at most:** how far the number in *Details* can go. *Maximum* does not go beyond it either.
 - **Limit by the free memory:** makes fewer photos at a time when the memory is short. Leave it on.
 - **How much of the free memory to use,** and **which memory to count.** Above 100% the memory may run out and a photo may fail. Nothing is lost: run it again.
-
-Until you choose something, the limits are those of the scripts' settings. Sync takes only the priority from here.
 
 ### The working folder
 
@@ -90,9 +88,9 @@ Choose another one when your main drive has little room, or when you have a fast
 
 ## Before you trust it with an archive
 
-- **When may the TIFFs go?** Nobody has to delete them to gain from the small files: a second copy that fits on another disk is the first use. *Check every file* ([what it finds, and what happens if it fails](window_convert.md#masters-to-keep)) proves the same pixels at distance 0 and the same picture above it, not how your programs show it. So first copy the masters to another disk, and open some in the programs you use. Then [Free up space](window_free_space.md) takes the TIFFs out in two steps, and the first one can be undone.
+- **When may the TIFFs go?** Nobody has to delete them to gain from the small files: a second copy that fits on another disk is the first use. *Check every file* ([what it finds, and what happens if it fails](window_convert.md#masters-to-keep)) proves the same pixels at distance 0 and the same picture above it, not how your programs show it. So first copy the masters to another disk, and open some in the programs you use. Then [Free up space](window_free_space.md) takes the TIFFs out in two steps, and the first one can be undone. Please wait with it until the next beta ([why](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)).
 - **A crash or a power cut?** A new file gets its name only when it is whole. Run the same thing again: it makes what is missing ([more](window_convert.md#run-it-again)).
-- **Without JXL Photo, in twenty years?** Other programs open the masters, and the free libjxl turns them back into pictures. From a file with loss it writes a general colour profile; the original one is kept in the file's notes ([more](jxl_color_internals.md#icc-blob-vs-native-primaries)). With some scanner profiles, only the TIFF from JXL Photo has the right colours ([more](troubleshooting.md#colours-look-wrong)). A packed JPEG comes back with libjxl alone.
+- **Do your photos depend on this program?** No. JPEG XL is an open standard: other programs open the masters, and the free libjxl turns them back into pictures. From a lossy master, libjxl alone writes a general colour profile in place of your own. Your profile is kept in the file, and *Get the TIFF back* puts it back. With some scanner profiles, only the TIFF from JXL Photo has the right colours ([more](troubleshooting.md#colours-look-wrong)). A packed JPEG comes back with libjxl alone.
 - **What does not come along?** Photoshop layers, the file's own date (the day of the photo stays in the camera data), and files beside the photo, such as `.xmp`. Transparency and further pages do. [The full list](behavior_and_limitations.md#what-a-jxl-cannot-hold)
 - **Can the archive be checked years later?** One file: open it alone in *Photos*, and *How this JXL was made* says whether the picture data is as it was written. A folder: *Get the TIFF back* or *Get the JPEG back* into an empty folder checks each file and lists the damaged ones. Masters from before v2.31.1 or from other programs, and packed JPEGs without `checksums.md5`, can't be checked.
 - **Does it use the internet?** Once a week it asks GitHub for a new version; *Settings*, *Programs* switches that off. It downloads only what you ask for, and sends no photos.
