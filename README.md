@@ -89,7 +89,7 @@ JPEG XL is still new, so try one file in your own programs first.
 | **Windows Explorer** | Thumbnails (the small pictures in a folder) need a helper. One comes in the zip, [jxl-thumb](https://github.com/rsilvabr/jxl-thumb): turn it on in *Settings*, *Programs* |
 | **Lightroom Classic** | Yes: JPEG XL is among [the formats Adobe supports](https://helpx.adobe.com/lightroom-classic/help/supported-file-formats.html) |
 | **Capture One** | Not yet: tried with 16.9.2 (December 2026). Use *Get the TIFF back* |
-| **Browsers** | Current Chrome, Firefox and Safari: yes. Edge: not yet (December 2026) |
+| **Browsers** | Chrome, Firefox, Safari: yes. Edge: not yet |
 | **Phones** | iPhones read it since iOS 17. On Android it depends on the app |
 
 For anything else, *Convert* also makes ordinary JPEGs, and *Get the TIFF back* makes a TIFF for your editor. If a photo looks wrong in a viewer: [what to do](docs/troubleshooting.md#viewers).
