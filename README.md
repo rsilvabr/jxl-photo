@@ -61,7 +61,7 @@ Typical sizes of 16-bit photos (MB):
 
 - **Yes**, if you export TIFFs from Capture One, Lightroom or another editor, scan film, or keep JPEGs, and want them to take less room.
 - **Yes**, if you want light copies for the web and the phone as well.
-- **Only JPEGs?** They get 12 to 20 % smaller, not more, and the same JPEG can come back at any time. [Where they open](#where-the-files-open)
+- **Only JPEGs?** Without any loss they get 12 to 20 % smaller, and the same JPEG can come back at any time. [Where they open](#where-the-files-open)
 - **Nothing runs by itself.** *Sync* looks and converts when you press its button.
 - **No**, if you look for a RAW converter or a viewer. It takes no RAW files: it starts from what your editor exports.
 

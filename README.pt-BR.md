@@ -16,7 +16,8 @@ Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e m
 
 - **Sim**, se você exporta TIFFs do Capture One, do Lightroom ou de outro editor, digitaliza filme ou guarda JPEGs, e quer que ocupem menos espaço.
 - **Sim**, se também quer cópias leves para a web e o celular.
-- **Só JPEGs?** Eles ficam de 12 a 20 % menores, não mais, e o mesmo JPEG volta quando você quiser.
+- **Só JPEGs?** Sem perda nenhuma, eles ficam de 12 a 20 % menores, e o mesmo JPEG volta quando você quiser.
+- **Nada roda sozinho.** O *Sincronizar* só olha e converte quando você aperta o botão.
 - **Não**, se você procura um conversor de RAW ou um visualizador. O programa não abre arquivos RAW: começa do que o seu editor exporta.
 
 ## Por que JPEG XL
@@ -59,7 +60,7 @@ O programa roda no seu computador. Suas fotos não são enviadas a lugar nenhum.
 
 ## Escolha a qualidade e o tamanho do arquivo
 
-Um só número, a **distância**, ajusta os dois: quanto maior, menor o arquivo. Comece com 0,1, a recomendação para os masters.
+Um número, a **distância**, ajusta os dois: quanto maior, menor o arquivo. Comece com 0,1, a recomendação para os masters.
 
 As digitalizações de filme que o programa reconhece são guardadas sem perdas (lossless). A aba *Fotos* mostra quantas ele achou; se faltar alguma, use distância 0 nessa pasta.
 
