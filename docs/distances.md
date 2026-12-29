@@ -15,7 +15,7 @@ How many stops you can brighten a photo and keep **very high quality**: 80 or mo
 | 0.7 to 1 | as it is; at normal size it looks the same |
 | above 1 | the difference can show even as it is |
 
-Past that, a JXL turns soft: the finest grain goes first, blocks come last. A JPEG gets blocks and wrong colours in the dark, and their hard edges can make it look sharper than it is.
+Past that, the finest grain goes first; blocks come last.
 
 [![Six photos, 2 to 7 stops brighter, each from the TIFF, from JXL 0.1 and from JPEG 100](images/distances_summary.webp)](images/distances_summary.webp)
 
@@ -29,7 +29,7 @@ In a shuffled test, the author could not tell 0.1 from the TIFF at 3 stops; at 4
 
 [![Five photos, 3 to 7 stops brighter: for a score of 80, 60 and 40 the JXL and the JPEG that come closest, with their sizes; from 4 stops on no JPEG reaches 80](images/distances_levels.webp)](images/distances_levels.webp)
 
-For each photo, the JXL and the JPEG that come closest to a score of 80, 60 and 40, in the dark place of the orange frame. A JPEG may look crisper: those are jumps between its few dark tones, not detail.
+For each photo, the JXL and the JPEG that come closest to a score of 80, 60 and 40, in the dark place of the orange frame. They fail in different ways: a JXL turns smooth and loses grain and detail; a JPEG adds noise, blocks and false detail, so it may look sharper than it is.
 
 ## Every distance, photo by photo
 
