@@ -49,7 +49,7 @@ Você precisa do Windows 11 de 64 bits. Nada mais precisa ser instalado.
 
 **Se aparecer uma página azul, "O Windows protegeu o computador":** o Windows mostra isso para programas baixados que ele não conhece. Este ainda não tem assinatura digital (ela está sendo preparada). Clique em **Mais informações** e depois em **Executar assim mesmo**.
 
-## O que acontece com os originais
+## Os originais não são alterados
 
 **Converter, comparar e sincronizar só leem os originais.** Os arquivos novos vão para uma pasta nova ao lado da sua. Um nome que já existe lá é pulado, não substituído. Só a aba *Sincronizar* substitui arquivos, e só JPEG XL: quando você exporta um TIFF de novo, o JPEG XL antigo dá lugar ao novo.
 
@@ -57,15 +57,17 @@ Só a aba *Liberar espaço* tira originais das suas pastas, e só quando você a
 
 O programa roda no seu computador. Suas fotos não são enviadas a lugar nenhum.
 
-## Qual qualidade
+## A distância ajusta a qualidade e o tamanho
 
-Comece com a distância 0,1, a recomendação para os masters.
-
-Em *Comparar* você vê o original e o resultado lado a lado, na sua própria foto, antes de converter. Um botão clareia os dois em 2 stops, e outro levanta as sombras em até 3 stops: assim você confere se a qualidade se mantém numa edição pesada.
+Quanto maior o número, menor o arquivo. Comece com 0,1, a recomendação para os masters.
 
 As digitalizações de filme que o programa reconhece são guardadas sem perdas (lossless). A aba *Fotos* mostra quantas ele achou; se faltar alguma, use distância 0 nessa pasta.
 
-## Para ter a foto de volta
+## Compare antes de converter
+
+Em *Comparar* você vê o original e o resultado lado a lado, na sua própria foto, antes de converter. Um botão clareia os dois em 2 stops, e outro levanta as sombras em até 3 stops: assim você confere se a qualidade se mantém numa edição pesada.
+
+## Voltar para TIFF ou JPEG
 
 Abra a pasta dos JPEG XL em *Fotos* e vá para *Converter*. **Recuperar o TIFF** faz um TIFF com o perfil de cor e os dados do master, para editar de novo: 16 bits, ou 8 se a foto tinha 8. **Recuperar o JPEG** devolve o mesmo JPEG que foi guardado.
 
