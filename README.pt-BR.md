@@ -57,9 +57,9 @@ Só a aba *Liberar espaço* tira originais das suas pastas, e só quando você a
 
 O programa roda no seu computador. Suas fotos não são enviadas a lugar nenhum.
 
-## A distância ajusta a qualidade e o tamanho
+## Escolha a qualidade e o tamanho do arquivo
 
-Quanto maior o número, menor o arquivo. Comece com 0,1, a recomendação para os masters.
+Um só número, a **distância**, ajusta os dois: quanto maior, menor o arquivo. Comece com 0,1, a recomendação para os masters.
 
 As digitalizações de filme que o programa reconhece são guardadas sem perdas (lossless). A aba *Fotos* mostra quantas ele achou; se faltar alguma, use distância 0 nessa pasta.
 
