@@ -34,7 +34,7 @@ The distance is how far the result may be from the original.
 | **0.1** | What you keep | a ninth |
 | 0.5 to 1 | Copies to look at | a 25th to a 50th |
 
-**0.1 is the recommendation:** you can brighten a photo by 4 to 5 stops and it stays close to the TIFF, even enlarged to 200 %. At 0.3 by 2 to 3, in a file about as large as a JPEG 95. **Beyond that it changes slowly:** a difference begins to show, close up, in the darkest part.
+**0.1 is the recommendation:** you can brighten a photo by 4 stops and it stays close to the TIFF, even enlarged to 200 %. At 0.3 by 2 to 3, in a file about as large as a JPEG 95. **Beyond that it changes slowly:** a difference begins to show, close up, in the darkest part.
 
 Each bar from another file, edited. Look at the sky:
 

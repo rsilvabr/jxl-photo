@@ -7,10 +7,9 @@ How many stops you can brighten a photo and keep **very high quality**: 80 or mo
 | Distance | |
 |---|---|
 | 0 | lossless |
-| 0.05 | 5 to 6 stops |
-| **0.1** | **4 to 5 stops: the recommendation** |
-| 0.2 | 2 to 4 stops |
-| 0.3 | 2 to 3 stops |
+| 0.05 | 5 stops |
+| **0.1** | **4 stops: the recommendation** |
+| 0.2 to 0.3 | 2 to 3 stops |
 | 0.5 | 1 to 2 stops |
 | 0.7 to 1 | as it is; at normal size it looks the same |
 | above 1 | the difference can show even as it is |
@@ -21,7 +20,7 @@ Past that, the finest grain goes first; blocks come last.
 
 Up to 3 stops the three look alike; the JXL is smallest. From 4 the JPEG gets specks in the dark, at 6 it loses detail. With little grain, the last JXL holds even 7.
 
-Measured on ten 16-bit photos, in the darkest part with detail. The lower number held for all ten, the higher for seven. Negatives: [film scans](film_scans.md).
+Measured on ten 16-bit photos, in dark places that do not blow out. The lower number held for nearly all, the higher for seven or more. Negatives: [film scans](film_scans.md).
 
 In a shuffled test, the author could not tell 0.1 from the TIFF at 3 stops; at 4, they found it twice in three.
 
@@ -31,11 +30,13 @@ In a shuffled test, the author could not tell 0.1 from the TIFF at 3 stops; at 4
 
 For each photo, the JXL and the JPEG that come closest to a score of 80, 60 and 40, in the dark place of the orange frame. They fail in different ways: a JXL turns smooth and loses grain and detail; a JPEG adds noise, blocks and false detail, so it may look sharper than it is.
 
-At the same file size the JXL is better almost every time, often by far. And JPEG has a low ceiling: even at 100 it holds about 3 stops; the best lossy JXL holds 5 to 6.
+At the same file size the JXL scored higher in every photo here, often by far. And JPEG has a low ceiling: even at 100 it holds 2 to 3 stops; the best lossy JXL holds 5.
 
 ## Every distance, photo by photo
 
 The orange frame shows the cut-out, at 200%. Sizes: whole file, as Windows counts, TIFFs in ZIP.
+
+Score: 80 or more looks the same to most people. Measured on 300 × 240 pixels in the dark, close to the cut-out, not on the whole photo.
 
 JPEG 95 is about as large as JXL 0.3, 90 as 0.5.
 

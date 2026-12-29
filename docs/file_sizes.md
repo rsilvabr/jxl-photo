@@ -117,8 +117,24 @@ both sides made brighter from 16 bits, and compared with the TIFF by SSIMULACRA 
 The author's own eye, in a shuffled test at 200%, drew nearly the same line. A
 score is no eye, and a bright photo stands more. Measured on 2026-12-28.
 
+**Measured again on 2026-12-29.** In so large a place bright parts blow out when it is
+brightened. They are white on both sides, so they lift the score. So the numbers on the
+pages are now from 300 × 240 pixels with as little blown out as can be, near the same place.
+How many photos have 80 or more there (some have no such place at +5 and +6):
+
+| | +2 stops | +3 | +4 | +5 | +6 |
+|---|---|---|---|---|---|
+| `d=0.05` | 10 of 10 | 10 of 10 | 10 of 10 | 8 of 9 | 4 of 7 |
+| `d=0.1` | 10 of 10 | 10 of 10 | 9 of 10 | 4 of 9 | 2 of 7 |
+| `d=0.2` | 10 of 10 | 8 of 10 | 6 of 10 | 4 of 8 | 1 of 6 |
+| `d=0.3` | 10 of 10 | 7 of 10 | 6 of 10 | 4 of 8 | 1 of 6 |
+| `d=0.5` | 7 of 10 | 5 of 10 | 3 of 10 | 0 of 8 | 0 of 6 |
+| JPEG 100 | 10 of 10 | 7 of 10 | 6 of 10 | 3 of 9 | 1 of 7 |
+
+The two that just miss: 79.9 for `d=0.05` at +5, 79 for `d=0.1` at +4.
+
 <details>
-<summary>The scores: median / worst photo</summary>
+<summary>The first scores, on the large place: median / worst photo</summary>
 
 | | as it is | +1 stop | +2 | +3 | +4 |
 |---|---|---|---|---|---|

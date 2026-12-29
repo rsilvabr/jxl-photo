@@ -45,15 +45,14 @@ How far you can brighten a photo until it differs from the TIFF brightened the s
 | Distance | |
 |---|---|
 | 0 | it is the original |
-| 0.05 | 5 to 6 stops |
-| 0.1 | 4 to 5 stops |
-| 0.2 | 2 to 4 stops |
-| 0.3 | 2 to 3 stops |
+| 0.05 | 5 stops |
+| 0.1 | 4 stops |
+| 0.2 to 0.3 | 2 to 3 stops |
 | 0.5 | 1 to 2 stops |
 | 0.7 to 1 | as it is; at normal size it looks the same |
 | above 1 | the difference can show even as it is |
 
-Measured in the darkest parts of ten photos: the first number holds for all, the second for seven.
+Measured in dark places of ten photos: the first number holds for nearly all, the second for seven or more.
 
 **[See it in pictures](distances.md)**, at every distance.
 
