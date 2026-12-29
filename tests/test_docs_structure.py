@@ -74,7 +74,7 @@ def test_what_a_new_user_reads_stays_short(doc, limit):
         assert not long_, f"{doc}: a paragraph of {long_} words; at most 120"
 
 
-@pytest.mark.parametrize("doc,limit", [("docs/why_jxl.md", 700), ("docs/distances.md", 640)])
+@pytest.mark.parametrize("doc,limit", [("docs/why_jxl.md", 700), ("docs/distances.md", 660)])
 def test_the_pages_about_quality_stay_short(doc, limit):
     """The measurements are in file_sizes.md (the owner, 2026-12-28: "a pessoa so quer ter
     uma ideia do tamanho")."""

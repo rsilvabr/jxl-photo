@@ -31,6 +31,8 @@ In a shuffled test, the author could not tell 0.1 from the TIFF at 3 stops; at 4
 
 For each photo, the JXL and the JPEG that come closest to a score of 80, 60 and 40, in the dark place of the orange frame. They fail in different ways: a JXL turns smooth and loses grain and detail; a JPEG adds noise, blocks and false detail, so it may look sharper than it is.
 
+At the same file size the JXL is better almost every time, often by far. And JPEG has a low ceiling: even at 100 it holds about 3 stops; the best lossy JXL holds 5 to 6.
+
 ## Every distance, photo by photo
 
 The orange frame shows the cut-out, at 200%. Sizes: whole file, as Windows counts, TIFFs in ZIP.
