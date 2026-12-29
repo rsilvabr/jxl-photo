@@ -25,6 +25,12 @@ Measured on ten 16-bit photos, in the darkest part with detail. The lower number
 
 In a shuffled test, the author could not tell 0.1 from the TIFF at 3 stops; at 4, they found it twice in three.
 
+## How much of the shadows do you want to keep?
+
+[![Five photos, 3 to 7 stops brighter: for a score of 80, 60 and 40 the JXL and the JPEG that come closest, with their sizes; from 4 stops on no JPEG reaches 80](images/distances_levels.webp)](images/distances_levels.webp)
+
+For each photo, the JXL and the JPEG that come closest to a score of 80, 60 and 40, in the dark place of the orange frame. A JPEG may look crisper: those are jumps between its few dark tones, not detail.
+
 ## Every distance, photo by photo
 
 The orange frame shows the cut-out, at 200%. Sizes: whole file, as Windows counts, TIFFs in ZIP.
