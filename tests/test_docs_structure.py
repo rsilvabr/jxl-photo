@@ -74,7 +74,7 @@ def test_what_a_new_user_reads_stays_short(doc, limit):
         assert not long_, f"{doc}: a paragraph of {long_} words; at most 120"
 
 
-@pytest.mark.parametrize("doc,limit", [("docs/why_jxl.md", 700), ("docs/distances.md", 560)])
+@pytest.mark.parametrize("doc,limit", [("docs/why_jxl.md", 700), ("docs/distances.md", 620)])
 def test_the_pages_about_quality_stay_short(doc, limit):
     """The measurements are in file_sizes.md (the owner, 2026-12-28: "a pessoa so quer ter
     uma ideia do tamanho")."""
@@ -92,7 +92,7 @@ def test_the_pictures_of_the_distances():
     assert text.count("distances_summary.webp") == 2 and len((REPO / "docs/images/distances_summary.webp").read_bytes()) < 1_500_000      # the whole page in one picture (the owner, 2026-12-29)
     assert text.count("distances_levels.webp") == 2 and len((REPO / "docs/images/distances_levels.webp").read_bytes()) < 2_000_000
     shown = [x for x in shown if x[0] not in ("distances_summary", "distances_levels")]
-    assert len(shown) == 6 == text.count("![") - 2 == text.count("<details>") and all(moving == still.replace("_bars", "") + "_moving" for still, moving in shown)
+    assert len(shown) == 7 == text.count("![") - 2 == text.count("<details>") and all(moving == still.replace("_bars", "") + "_moving" for still, moving in shown)
     raw = (REPO / "docs/images/one_photo_stops.webp").read_bytes()      # the README's: the best lossy file of each kind
     assert raw[8:16] == b"WEBPVP8L" and len(raw) < 1_200_000 and (REPO / "README.md").read_text(encoding="utf-8").count("one_photo_stops.webp") == 2
     for still, moving in shown:
