@@ -107,6 +107,19 @@ Curled blades of grass in what looked black. The dark behind it: the same up to 
 </details>
 
 <details>
+<summary><b>+7 stops — “Before the City Wakes”</b></summary>
+
+<sub>Nikon Zf · 70 mm · f/2.8 · 1/1600 s · ISO 100</sub>
+
+A window in a wall that looked black. 0.05 looks like the TIFF, 0.1 is a touch smoother; at 0.3 the grain is gone. JPEGs turn the window green, with specks at 100 and blocks at 90. This photo has little grain; most hold less.
+
+[![A dark window in a wall, 7 stops brighter](images/distances_towers.webp)](images/distances_towers_moving.webp)
+
+▶ **[See it switch](images/distances_towers_moving.webp)** (animation, 0.8 MB) · <sub>[still](images/distances_towers.webp)</sub>
+
+</details>
+
+<details>
 <summary><b>Black and white — “The Mountain Looks In”</b></summary>
 
 <sub>Nikon Z 7 · 170 mm · f/16 · 1/60 s · ISO 64</sub>
