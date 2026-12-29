@@ -12,6 +12,13 @@ Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e m
 
 **Esta é uma versão de teste, v3.0.0-beta1.** Experimente primeiro com cópias de algumas fotos. A janela fala português: *Configurações*, *Aparência*, *Idioma*. O restante da documentação está em inglês.
 
+| | |
+|---|---|
+| Funciona em | Windows 11 de 64 bits |
+| Preço | Grátis (licença MIT) |
+| Instalação | Nenhuma: descompacte e abra |
+| Idiomas | Português e inglês; japonês a caminho |
+
 ## É para você?
 
 - **Sim**, se você exporta TIFFs do Capture One, do Lightroom ou de outro editor, digitaliza filme ou guarda JPEGs, e quer que ocupem menos espaço.
@@ -40,8 +47,6 @@ Tamanhos típicos de fotos de 16 bits (MB):
 | JXL 1 | 5,5 | 2,7 | cópias para olhar |
 
 ## Baixar e abrir
-
-Você precisa do Windows 11 de 64 bits. Nada mais precisa ser instalado.
 
 1. Baixe **`jxl-photo-3.0.0-beta1-windows-x64.zip`** da [página da versão](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1).
 2. Clique no zip com o botão direito e escolha **Extrair Tudo**. O programa não abre de dentro do zip.

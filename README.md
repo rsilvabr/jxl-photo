@@ -2,7 +2,7 @@
 
 **English** · [Português](README.pt-BR.md) · [日本語](README.ja.md)
 
-**Keep your photos in a fraction of the space, in high quality and 16-bit, ready even for heavy editing.** A Windows program with a window that turns TIFFs and JPEGs into JPEG XL, and gives them back when you need them.
+**Keep your photos in a fraction of the space, in high quality and 16-bit, ready even for heavy editing.** A Windows program that turns TIFFs and JPEGs into JPEG XL, and gives them back when you need them.
 
 **You no longer have to choose between the headroom of a TIFF and the size of a JPEG** ([why](#why-jpeg-xl)). A 45-megapixel TIFF of 273 MB becomes 31 MB (distance 0.1) and keeps its 16 bits, its colour profile and its camera data. Even with this lossy compression, a difference is hard to find after heavy editing: [see for yourself](docs/distances.md). Lossless, with every pixel the same, it is still 37 % smaller: 173 MB.
 
@@ -10,9 +10,16 @@
 
 ![The tabs Photos, Compare, Convert and Sync, one after the other, with a folder of 52 photos](docs/images/tour.webp)
 
-*Photos* shows what you have. *Compare* shows what each quality costs. *Convert* makes the new files, or gives the old ones back. *Sync* keeps folders up to date, *Lists* puts several into one job, and *History* tells what was done. *Free up space* takes checked originals out of the library, if you want that.
+*Photos* shows what you have. *Compare* shows what each quality costs. *Convert* makes the new files, or gives the old ones back. *Sync* keeps folders up to date, *Lists* puts several into one job, and *History* tells what was done. *Free up space* takes checked originals out of the library.
 
-**This is a test version, v3.0.0-beta1.** Please try it on copies of a few photos first. The stable release, [v2.31.3](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.3), has a text menu instead of a window.
+**This is a test version, v3.0.0-beta1.** Try it on copies of your photos first. The stable release, [v2.31.3](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.3), has a text menu instead of a window.
+
+| | |
+|---|---|
+| Runs on | Windows 11, 64-bit (10: not tried) |
+| Price | Free (MIT license) |
+| Installation | None: unzip and start |
+| Languages | English, Portuguese; Japanese is on its way |
 
 ## Your originals
 
@@ -66,8 +73,6 @@ Typical sizes of 16-bit photos (MB):
 - **No**, if you look for a RAW converter or a viewer. It takes no RAW files: it starts from what your editor exports.
 
 ## Download and first start
-
-You need Windows 11, 64-bit. Windows 10 has not been tried yet. Nothing else has to be installed.
 
 1. Download **`jxl-photo-3.0.0-beta1-windows-x64.zip`** from the [release page](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1).
 2. Right-click the zip and choose **Extract All**. Pick a place of your own, such as `D:\Programs`. The program does not start from inside the zip.
