@@ -61,7 +61,7 @@ Typical sizes of 16-bit photos (MB):
 
 - **Yes**, if you export TIFFs from Capture One, Lightroom or another editor, scan film, or keep JPEGs, and want them to take less room.
 - **Yes**, if you want light copies for the web and the phone as well.
-- **Only JPEGs?** They get 12 to 20 % smaller, not more, and the same JPEG can come back at any time. Fewer programs open the new files: good for an archive, not for photos you send to others.
+- **Only JPEGs?** They get 12 to 20 % smaller, not more, and the same JPEG can come back at any time. Current versions of Chrome, Firefox and Safari open the new files; Edge does not yet.
 - **Nothing runs by itself.** *Sync* looks and converts when you press its button.
 - **No**, if you look for a RAW converter or a viewer. It takes no RAW files: it starts from what your editor exports.
 
@@ -89,6 +89,7 @@ JPEG XL is still new, so try one file in your own programs first.
 | **Windows Explorer** | Thumbnails (the small pictures in a folder) need a helper. One comes in the zip, [jxl-thumb](https://github.com/rsilvabr/jxl-thumb): turn it on in *Settings*, *Programs* |
 | **Lightroom Classic** | Yes: JPEG XL is among [the formats Adobe supports](https://helpx.adobe.com/lightroom-classic/help/supported-file-formats.html) |
 | **Capture One** | Not yet: tried with 16.9.2 (December 2026). Use *Get the TIFF back* |
+| **Browsers** | Chrome (since 155), Firefox (since 158) and Safari (since 17): yes. Edge: not yet (tried with 159, December 2026) |
 | **Phones** | iPhones read it since iOS 17. On Android it depends on the app |
 
 For anything else, *Convert* also makes ordinary JPEGs, and *Get the TIFF back* makes a TIFF for your editor. If a photo looks wrong in a viewer: [what to do](docs/troubleshooting.md#viewers).
