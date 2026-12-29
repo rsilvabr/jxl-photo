@@ -16,7 +16,7 @@ Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e m
 
 - **Sim**, se você exporta TIFFs do Capture One, do Lightroom ou de outro editor, digitaliza filme ou guarda JPEGs, e quer que ocupem menos espaço.
 - **Sim**, se também quer cópias leves para a web e o celular.
-- **Só JPEGs?** Eles ficam de 12 a 20 % menores, não mais, e o mesmo JPEG volta quando você quiser. O Chrome, o Firefox e o Safari atuais já abrem JPEG XL; o Edge, ainda não.
+- **Só JPEGs?** Eles ficam de 12 a 20 % menores, não mais, e o mesmo JPEG volta quando você quiser.
 - **Não**, se você procura um conversor de RAW ou um visualizador. O programa não abre arquivos RAW: começa do que o seu editor exporta.
 
 ## Por que JPEG XL
