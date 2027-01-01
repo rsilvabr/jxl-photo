@@ -24,7 +24,9 @@ window can't do yet: [its known limits](window.md#known-limits).
 Only eleven of these could cost the pixels of a master, and most took an unusual setup.
 [The eleven have a list of their own](#the-eleven-that-could-cost-a-master), each with a link to its
 entry. All are mended in v3.0.0-beta2, three of them not in every case: the list says which.
-The rest are metadata, a few derived
+What v3.0.0-beta2 itself still gets wrong stands under
+[Still open in v3.0.0-beta2](#still-open-in-v300-beta2).
+All the other entries are about metadata, a few derived
 copies, scans shown wrong by other programs, a Motion Photo's video, and some
 lossless JPEG archives (those of v2.0.0–v2.0.3, those made with libjxl 0.13
 before v2.30.1-rc2, and lineless ones recovered with an older djxl before
@@ -107,7 +109,7 @@ verbatim copy of one. The entries below say how to find those.
 
 ## The eleven that could cost a master
 
-What each one took, newest first as in the list below. The link leads to the entry: which files, how to tell, what to do.
+What it took for each to happen, newest first as in the list below. The link leads to the entry: which files, how to tell, what to do.
 
 1. [A link in an export folder](#modes-6-and-7-took-the-photos-behind-a-link-that-leads-out-of-the-export-folder--up-to-v300-beta1): a junction inside an export folder, with the overwrite guard off and the master's original gone. Mended in v3.0.0-beta2.
 2. [An edited photo after *Free up space*](#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1): originals set aside by v3.0.0-beta1, their folder renamed, and one of them edited there since. Mended in v3.0.0-beta2, **not in every case:** the entry says what is still so.

@@ -100,7 +100,7 @@ For anything else, *Convert* also makes ordinary JPEGs, and *Get the TIFF back* 
 
 ## What's new
 
-v3.0.0-beta2: several qualities side by side, Japanese, renamed folders known again, *Care of the archive*. Used *Free up space* in beta 1? [Read this](docs/known_issues.md#the-list-newest-first). [All changes](docs/whats_new.md)
+v3.0.0-beta2: several qualities side by side, Japanese, renamed folders known again, *Care of the archive*. Used *Free up space* in beta 1? [Read this](docs/known_issues.md#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1). [All changes](docs/whats_new.md)
 
 ## Documentation
 
