@@ -90,6 +90,10 @@ In the dark the difference begins early, long before you see it in the photo as 
 
 ![Several at 200 %: the eye of a tree frog in eight pictures, each with its size, from the original with 254 MB to distance 2 with 1.5 MB, and a JPEG 100 with 39 MB](images/several.jpg)
 
+![Several at 200 %, with +2 stops and Shadows on: the rim of a glass dish and the dark behind it. 0.05 (33 MB) and 0.1 (24 MB) look like the brightened original (189 MB); the grain is a little coarser at 0.3 and 0.5, smeared at 1 and gone at 2; the JPEG 100 (39 MB) is browner, with dark specks](images/several_edit.jpg)
+
+As they are, in the first picture, you would hardly tell the eight apart, the JPEG included. An edit shows more: in the second, **+2 stops** and **Shadows** are on, a strong edit, in the photo of the cake above, at the place the view went to by itself. At 0.05 and 0.1 the dark still looks like the brightened original. At 0.3 and 0.5 its grain is a little coarser (open the picture to see it), at 1 it is smeared, at 2 it is gone. The JPEG 100, made in sRGB with 8 bits, is larger than 0.1, and yet its dark turned browner, with dark specks. Without the two buttons you would hardly tell them apart here either.
+
 - Hold one: its original, at the same place. Space: all of them.
 - Click one: that distance is chosen, as in the list. The chosen one has an amber frame; one that is not among them joins.
 - Press a name for another distance there, a JPEG 95 or 90, or to take it out; *Add another* adds one, up to twelve. Your set is remembered.
