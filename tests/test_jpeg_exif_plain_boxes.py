@@ -159,17 +159,17 @@ def test_repair_jbrd_makes_an_old_archive_readable_and_proves_it(tmp_path):
     image, jbrd = _image_and_jbrd(jxl)
     old = 1_600_000_000
     os.utime(jxl, (old, old))
-    assert tra._irfanview_layout_problem(jxl) == "compressed EXIF/XMP"
+    assert tra._irfanview_layout_problem(jxl) == "compressed EXIF"
 
     # Dry run: reported, nothing written.
     data = jxl.read_bytes()
     log = _run(tmp_path, jxl.parent, "--repair-jbrd", "--dry-run")
-    assert "WOULD MAKE EXIF READABLE (compressed EXIF/XMP)" in log, log[-3000:]
+    assert "WOULD MAKE EXIF READABLE (compressed EXIF)" in log, log[-3000:]
     assert jxl.read_bytes() == data
     assert not list(jxl.parent.glob("*.tmp"))
 
     log = _run(tmp_path, jxl.parent, "--repair-jbrd")
-    assert ("EXIF MADE READABLE (compressed EXIF/XMP; its self-hash line in "
+    assert ("EXIF MADE READABLE (compressed EXIF; its self-hash line in "
             "checksums.md5 updated)") in log, log[-3000:]
     assert _irfanview_ok(jxl), [(t, i) for t, i, _ in _boxes(jxl)]
     assert _image_and_jbrd(jxl) == (image, jbrd), "codestream and jbrd keep their bytes"
@@ -190,9 +190,10 @@ def test_repair_jbrd_makes_an_old_archive_readable_and_proves_it(tmp_path):
 
 
 @needs_tools
-def test_repair_jbrd_moves_a_plain_exif_out_of_the_image_data(tmp_path):
-    """Plain boxes, but the Exif after the first codestream box (what cjxl
-    writes on its own): IrfanView shows nothing at all."""
+def test_repair_jbrd_leaves_the_plain_exif_cjxl_writes_and_moves_a_far_one(tmp_path):
+    """cjxl --compress_boxes=0 writes the Exif behind the first 32 bytes of the
+    image: IrfanView 4.76 shows it (asked on 2026-12-28), so the file stays as
+    it is. Behind a long first piece it does not: moved."""
     folder = tmp_path / HOSTILE
     jpg = _jpeg(folder / "src")
     original = tra.md5_of_file(jpg)
@@ -201,11 +202,19 @@ def test_repair_jbrd_moves_a_plain_exif_out_of_the_image_data(tmp_path):
     r = subprocess.run(["cjxl", str(jpg), str(jxl), "--lossless_jpeg=1",
                         "--compress_boxes=0"], capture_output=True)
     assert r.returncode == 0, r.stderr
-    assert tra._irfanview_layout_problem(jxl) == "EXIF after the image data"
-    image, jbrd = _image_and_jbrd(jxl)
-
+    assert tra._irfanview_layout_problem(jxl) is None
+    data = jxl.read_bytes()
     log = _run(tmp_path, jxl.parent, "--repair-jbrd")
-    assert "EXIF MADE READABLE (EXIF after the image data)" in log, log[-3000:]
+    assert "EXIF MADE READABLE" not in log and jxl.read_bytes() == data, log[-3000:]
+
+    # The same boxes with the Exif at the end of the file.
+    boxes = tra._parse_jxl_boxes(data)
+    far = [b for b in boxes if b[0] == b"Exif"]
+    jxl.write_bytes(b"".join(h + p for t, h, p in [b for b in boxes if b[0] != b"Exif"] + far))
+    assert tra._irfanview_layout_problem(jxl) == "EXIF too far behind in the file"
+    image, jbrd = _image_and_jbrd(jxl)
+    log = _run(tmp_path, jxl.parent, "--repair-jbrd")
+    assert "EXIF MADE READABLE (EXIF too far behind in the file)" in log, log[-3000:]
     assert _irfanview_ok(jxl)
     assert _image_and_jbrd(jxl) == (image, jbrd)
     assert tra._jxl_reconstruct_md5(jxl) == original
@@ -219,11 +228,11 @@ def test_relayout_that_cannot_be_proven_leaves_the_file_untouched(tmp_path, monk
     jpg = _jpeg(folder / "src")
     jxl = _old_archive(jpg, folder / "out" / "DSC_0002 (3).jxl")
     data = jxl.read_bytes()
-    real = tra._jxl_reconstruct_md5
+    real = tra._ask_for_jpeg
     # The rewritten copy rebuilds "another" JPEG: the swap must not happen.
-    monkeypatch.setattr(tra, "_jxl_reconstruct_md5",
-                        lambda p: "0" * 32 if Path(p).suffix == ".tmp" else real(p))
-    state, detail = tra._relayout_one_jbrd(jxl, False, "compressed EXIF/XMP")
+    monkeypatch.setattr(tra, "_ask_for_jpeg",
+                        lambda p: ("0" * 32, "") if Path(p).suffix == ".tmp" else real(p))
+    state, detail = tra._relayout_one_jbrd(jxl, False, "compressed EXIF")
     assert state == "failed" and "does not rebuild the same JPEG" in detail, detail
     assert jxl.read_bytes() == data
     assert not list(jxl.parent.glob("*.tmp"))
@@ -242,17 +251,22 @@ FTYP = (b"ftyp", b"jxl \0\0\0\0jxl ")
 CS = (b"jxlp", b"\0\0\0\0\xff\x0a" + b"c" * 30)
 
 
+EXIF = (b"Exif", bytes(4) + b"II*\0" + b"e" * 20)
+FAR = "EXIF too far behind in the file"
+
+
 @pytest.mark.parametrize("boxes, problem", [
-    ([FTYP, (b"Exif", b"\0" * 8), (b"xml ", b"<x/>"), (b"jbrd", b"j"), CS], None),
+    ([FTYP, EXIF, (b"xml ", b"<x/>"), (b"jbrd", b"j"), CS], None),
     ([FTYP, (b"brob", b"Exif" + b"z" * 9), (b"jbrd", b"j"), (b"xml ", b"<x/>"), CS],
-     "compressed EXIF/XMP"),
-    ([FTYP, (b"Exif", b"\0" * 8), (b"brob", b"xml " + b"z" * 9), CS],
-     "compressed EXIF/XMP"),
-    ([FTYP, CS, (b"jbrd", b"j"), (b"Exif", b"\0" * 8), (b"xml ", b"<x/>")],
-     "EXIF after the image data"),
-    ([FTYP, (b"xml ", b"<x/>"), (b"Exif", b"\0" * 8), CS], "EXIF after the XMP"),
+     "compressed EXIF"),
+    ([FTYP, EXIF, (b"brob", b"xml " + b"z" * 9), CS], None),
+    ([FTYP, CS, (b"jbrd", b"j"), EXIF, (b"xml ", b"<x/>")], None),
+    ([FTYP, CS, (b"jbrd", b"j" * 1200), EXIF, (b"xml ", b"<x/>")], FAR),
+    ([FTYP, (b"xml ", b"<x/>"), EXIF, CS], None),
+    ([FTYP, (b"xml ", b"<x/>" * 300), EXIF, CS], FAR),
     ([FTYP, (b"jbrd", b"j"), CS], None),
-], ids=["good", "brob-exif", "brob-xml", "after-image", "after-xmp", "no-exif"])
+], ids=["good", "brob-exif", "brob-xml", "after-a-short-piece", "far", "after-a-short-xmp",
+        "after-a-long-xmp", "no-exif"])
 def test_irfanview_layout_problem(tmp_path, boxes, problem):
     assert tra._irfanview_layout_problem(_container(tmp_path, *boxes)) == problem
 

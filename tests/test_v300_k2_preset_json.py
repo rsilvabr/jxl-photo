@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from _kept_bytecode import RUN
 from _r128_helpers import HOSTILE, SCRIPTS, needs_tools
 from _r130_helpers import holds, write_jpeg, write_tiff
 
@@ -872,8 +873,8 @@ def test_a_menu_open_meanwhile_keeps_the_new_folder(owner, monkeypatch):
 
 # Ends its own process, as a kill does, right before the n-th thing it does to a
 # file or folder of the test's.
-KILLER = r'''
-import os, runpy, sys
+KILLER = RUN + r'''
+import os, sys
 n, root, script = int(sys.argv[1]), sys.argv[2].lower(), sys.argv[3]
 sys.argv = sys.argv[3:]
 seen = 0
@@ -890,7 +891,7 @@ def hook(event, args):
             os.kill(os.getpid(), 9)
 sys.addaudithook(hook)
 sys.path.insert(0, os.path.dirname(script))
-runpy.run_path(script, run_name="__main__")
+run_script(script)
 '''
 
 

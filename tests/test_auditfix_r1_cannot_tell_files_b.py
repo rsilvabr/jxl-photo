@@ -40,6 +40,7 @@ import tifffile
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from _kept_bytecode import RUN  # noqa: E402
 import jxl_recompressor as rec  # noqa: E402
 
 real = pytest.mark.skipif(
@@ -50,7 +51,8 @@ HOSTILE = "250118_吾妻山公園_菜の花 [FINAL] 100%off %d"
 
 # Runs a script with shutil.which answering for jxlinfo what the test asks:
 # nothing (missing) or a fake that exits 1 (installed, failing).
-_LAUNCHER = '''import os, runpy, shutil, sys
+_LAUNCHER = RUN + '''
+import os, shutil, sys
 from pathlib import Path
 _which = shutil.which
 _fake = os.environ.get("R1_FAKE_JXLINFO") or None
@@ -59,7 +61,7 @@ shutil.which = lambda n, *a, **k: (_fake if str(n).lower().startswith("jxlinfo")
 script = sys.argv[1]
 sys.argv = [script] + sys.argv[2:]
 sys.path.insert(0, str(Path(script).parent))
-runpy.run_path(script, run_name="__main__")
+run_script(script)
 '''
 
 

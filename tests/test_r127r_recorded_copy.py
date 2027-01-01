@@ -32,6 +32,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from _kept_bytecode import RUN
+from _r128_helpers import shot
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(os.environ.get("JXLPHOTO_SCRIPTS_UNDER_TEST") or REPO)
@@ -106,7 +108,7 @@ def _tiff(path, seed=1, layered=False, pages=1):
             img = np.clip(base + rng.normal(0, 300, base.shape) + i * 400, 0,
                           65535).astype(np.uint16)
             w.write(img, photometric="rgb", extratags=extra, metadata=None)
-    return path
+    return shot(path)
 
 
 def _cmyk(path):
@@ -822,8 +824,8 @@ def test_the_owners_chain_never_takes_a_sent_original(tmp_path):
 
 
 # ------------------------------------------------ no whole-file read to decide
-_COUNTING = r'''
-import importlib.util, runpy, sys
+_COUNTING = RUN + r'''
+import importlib.util, sys
 scripts, log, script, *argv = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
 mod = importlib.util.module_from_spec(spec)
@@ -838,7 +840,7 @@ def counted(name):
     setattr(mod, name, f)
 counted("md5_of_file")
 sys.argv = [scripts + "/" + script, *argv]
-runpy.run_path(sys.argv[0], run_name="__main__")
+run_script(sys.argv[0])
 '''
 
 

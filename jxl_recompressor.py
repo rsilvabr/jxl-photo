@@ -39,7 +39,7 @@ import numpy as np
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "3.0.0-beta1"
+TOOLKIT_VERSION = "3.0.0-beta2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -191,6 +191,7 @@ _PATH_UNREADABLE = _common.PATH_UNREADABLE
 
 
 _changed_since = _common._changed_since
+_stat_identity = _common._stat_identity
 
 
 # Why an in-place replacement was refused (process_group). Logged and kept as
@@ -670,7 +671,8 @@ EXPLORER_THUMBNAIL = "auto"
 # A re-encode never inherits the source's (the metadata copy does not carry
 # the box); a verbatim copy keeps it, still valid.
 # --refresh-explorer-thumbnails writes, renews or (with "off") removes them in
-# EXISTING JXLs in place, keeping each file's modified date.
+# EXISTING JXLs in place, keeping each file's modified date (with "keep", a
+# value of its own: leaves them, and only puts the EXIF where IrfanView reads it).
 # Needs djxl and ImageMagick; without them the output is written without it.
 
 EXPLORER_THUMBNAIL_SIZE = 768
@@ -804,13 +806,15 @@ OVERWRITE_GUARD = True
 # folders and the overwrite guard".
 
 UNDATED_OTHER_SCENE = "refuse"
-# Only in a run that deletes its sources, and only where the file or the
-# output it would write over names no capture time (film scans): the two
-# pictures are compared, because that output can be the only copy of an older
-# photo. The same scene goes on, whatever its tones or size. Another scene:
+# Only in a run that deletes its sources, and only where no camera wrote
+# the capture time of both the file and the output it would write over (film
+# scans: no time, or one given to the whole roll). That output can be the only
+# copy of an older photo, so it must be proven that the two are one photo:
+# both were made from the same file, or they are the same picture.
+# Likeness is no proof. Not proven, also a photo that was only edited since:
 # "refuse"  - nothing is written, both files stay, the run ends with exit 1.
 # "replace" - the older one is written over; the log names each (WARNING).
-# Two different capture times are refused with either. Per run:
+# Two different capture times are never replaced so. Per run:
 # --undated-other-scene. Not taken from the settings overlay. Details:
 # docs/behavior_and_limitations.md, "Another photo of the same name".
 
@@ -993,6 +997,12 @@ _FORCE_REDERIVE = set()      # final paths whose derived marker names another ta
 # summary counts them as overwrites too — "ovw" is "an existing output was
 # replaced", whether by a re-encode or by a copy. Run state, reset in main().
 _COPIED_OVER_EXISTING = set()
+# What this run goes on to write over without asking for a proof (_find_other_photos'
+# `unasked`), for the line at its end (_common._over_unproven). Run state.
+_OVER_UNASKED = {}
+# What it skips although the JXL there does not say that it was made of the same photo:
+# the counts (_common._settle_skips). Run state.
+_SKIPS = {}
 
 # --output-icc: how this run's colour conversions were done, for the line at
 # the end of the run (D8 of plan 261120 srgb-fast). Reset at the top of main().
@@ -1040,7 +1050,9 @@ _DERIVED_LABEL = None        # jxlphoto-derived:<recipe> for this run
 # the same class as the encoder's #431), and the reset must restore THESE values
 # and not hardcoded literals: a user who edits a setting in the file must not
 # have it silently revert at the top of every run. New parameters go last.
+_LINKS = None               # the links of this run, in modes 6 and 7 (_common._RunLinks)
 _RUN_DEFAULTS = {
+    "_LINKS": None,
     "OVERWRITE": OVERWRITE,
     "EXIFTOOL_IGNORE_MINOR": EXIFTOOL_IGNORE_MINOR,
     "DELETE_SOURCE": DELETE_SOURCE,
@@ -1394,7 +1406,8 @@ def _sweep_swap_leftovers(finals) -> None:
     — the original of a page that was replaced — is named at WARNING and never
     touched: the document may be in two generations, and only the user can
     tell which pages to put back."""
-    folders = {Path(str(f)).parent for f in finals if f is not None}
+    folders = {Path(str(f)).parent for f in finals
+               if f is not None and not _common._through_link(_G, f)}
     for folder in folders:
         try:
             entries = list(os.scandir(folder))
@@ -1642,7 +1655,9 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
                               summary=enabled)
     if not enabled:
         _log_failure_recap(failures)
+        _common._links_end(_G)
         return
+    _links = _common._links_end(_G)
     failures = failures or []
     unreadable = unreadable or []
     payload = {
@@ -1654,11 +1669,12 @@ def emit_summary_json(enabled: bool, *, ok: int, overwritten: int, skipped: int,
         "unreadable": len(unreadable),
         "dry_run": dry_run,
         **_metadata_summary_keys(),
-        "extras": {k: v for k, v in (extras or {}).items() if v},
+        "extras": {k: v for k, v in {**(extras or {}), **_common._links_counts(_G)}.items() if v},
         "failures": [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]],
         "failures_truncated": len(failures) > SUMMARY_MAX_FAILURES,
         "unreadable_files": [{"file": f, "reason": r} for f, r in unreadable[:SUMMARY_MAX_FAILURES]],
         **_np,
+        **_links,
         "log": str(log_file),
     }
     try:
@@ -2602,38 +2618,90 @@ def _derived_keep_note(label):
     return None
 
 
-def _refuse_another_photo(items, workers):
+def _refuse_another_photo(items, workers, strict=False):
     """Round 130 (#1129): an existing output of ANOTHER photo is neither "up
     to date" (an item _mark_up_to_date_items set aside too) nor written over
     (_common._find_other_photos: the rules). A derivative follows its master:
     only "up to date" is judged. Returns (the items left, the refused ones:
     they still veto the deletion of their multi-page siblings)."""
-    cases = []
+    cases, skips, new_in, masters = [], [], set(), {}
     for it in items:
         aside = it["action"] == "skip_uptodate"
-        if (it["in_place"] or not (aside or _action_runs(it["action"]))
-                or _path_state(it["final"]) != _PATH_PRESENT):
+        if it["in_place"] or not (aside or _action_runs(it["action"])):
+            continue
+        state = _path_state(it["final"])
+        if state == _PATH_ABSENT:
+            new_in.add(Path(it["src"]).parent)
+        if state != _PATH_PRESENT:
             continue
         skip = aside or (_would_skip(it["src"], it["final"])
                          and os.path.normcase(str(it["final"])) not in _FORCE_REDERIVE)
         cases.append(_common._OutputCase(str(it["src"]), it["src"], it["final"], skip, None))
 
     def moment_of(c):
-        m = _common._jxl_says(c.src).moment
+        masters[c.key] = _common._jxl_says(c.src)
+        m = masters[c.key].moment
         return [m] if m else []
+
+    def whose(c, s):
+        # The records of the two against each other: a copy carries its master's. One of
+        # them can have been mended since (--restamp-moved): the bytes are the same.
+        m = masters[c.key]
+        if set(m.srcs) & set(s.srcs) or set(m.sums) & set(s.sums):
+            return "own"
+        return _common._whose_output(c.src, s)
+
+    def same(c):
+        """Do the two JXLs hold one photo (_common._settle_skips)? A packed JPEG is copied
+        byte for byte."""
+        return bool(_jbrd_box_state(c.out) and _common._same_file_bytes(c.src, c.out)
+                    or proof(c) is None)
+
+    def copy(c, said):
+        # A smaller or sRGB copy of a copy has no record by design.
+        return said != "elsewhere" and _common.DERIVED_MARK_PREFIX.encode("ascii") in (
+            _common._jxl_plain_boxes(c.out, exif=False)[1] or b"")
+
+    def proof(c):
+        """Do the two JXLs hold one photo? Both were made from the same bytes, or
+        they are one picture."""
+        if set(_common._jxl_says(c.src).sums) & set(_common._jxl_says(c.out).sums):
+            return None
+        mine, theirs = (_canon_for_compare(_common._jxl_picture(_G, p)) for p in (c.src, c.out))
+        if _common._same_picture(mine, theirs, not _common._says_lossy(_G, c.out)):
+            return None
+        # Or what this run would write has the very picture data of the copy that is there
+        # (its master was made again with another date): nothing of that picture is lost.
+        if mine.shape == theirs.shape:
+            del mine, theirs
+            with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
+                again = Path(tmp) / "again.jxl"
+                if (_recompress_encode(c.src, again)[0] == "encoded"
+                        and _common._codesum_token(again) in {_common._codesum_token(c.out)} - {None}):
+                    return None
+        return "the two were not made from the same file, nor are they the same picture"
 
     other, _n = _common._find_other_photos(
         _G, cases, moment_of, lambda c: _common._jxl_says(c.out), workers=workers,
         deleting=DELETE_SOURCE,
-        names=lambda c, s: not s.srcs or s.srcs == _common._jxl_says(c.src).srcs,
+        names=lambda c, s: not s.srcs or s.srcs == _common._jxl_says(c.src).srcs, proof=proof,
+        unasked=None if DERIVATIVE else _OVER_UNASKED,
+        whose=whose, skips=None if DERIVATIVE else skips,
         scene=None if DERIVATIVE else lambda c: _common._other_scene_why(
-            lambda: _common._jxl_picture(_G, c.src), lambda: _common._jxl_picture(_G, c.out)))
+            lambda: _common._jxl_picture(_G, c.src), lambda: _common._jxl_picture(_G, c.out),
+            middle=True))
+    # Where this run deletes and drops the folders, its strict guard wants a proof of every
+    # output that is there, skipped or not, and names what has none: no probe.
+    _common._say_skips(_G, _common._settle_skips(
+        _G, [] if strict else skips, other, same, copy, _SKIPS, new_in=new_in, workers=workers,
+        packed=lambda c: "line" if _jbrd_box_state(c.out) else ""), "JXL(s)", "JXL", "")
     other = _common._say_other_photos(
         _G, other, "NOT CONVERTED: {n} JXL(s) whose output name is taken by another photo. "
         "Both files of each stay as they are.",
-        "Give one of the two another name, or move the output to another folder.",
-        "The same photo: a copy follows its master. Run this folder once with --overwrite in "
-        "place of --sync, and it is made again with the master's time.")
+        "Give one of the two another name, move the output to another folder, or choose another "
+        "output folder.",
+        f"The same photo: a copy follows its master. To make it again with the master's time, "
+        f"{_common._alone('JXL')}.")
     return ([it for it in items if str(it["src"]) not in other],
             [it for it in items if str(it["src"]) in other])
 
@@ -2881,11 +2949,11 @@ def _iter_jxls(*a, **k): return _common._iter_jxls(_G, *a, **k)
 
 
 def find_files_mode0(input_path: Path):
-    return _iter_jxls(input_path.glob("*"), input_path)
+    return _iter_jxls(input_path.glob("*"), input_path, copies=True)
 
 
 def find_jxls_recursive(input_path: Path):
-    raw = _iter_jxls(input_path.rglob("*"), input_path)
+    raw = _iter_jxls(_common._walk_of(_G, input_path), input_path, copies=True)
     # Skip this tool's own output folders BELOW the input root — but never the
     # root itself: pointing the run AT a "recompressed_jxl" folder to compress
     # it again is a legitimate use, and the files there are its direct content.
@@ -3277,77 +3345,7 @@ def _move_thumbnail_before_codestream(jxl_path) -> None:
 _write_thumbnail_box = _common._write_thumbnail_box
 
 
-def _metadata_box_kinds(f, boxes):
-    """'exif' / 'xml' / None for each box of `boxes` (from _jxl_boxes): a
-    brob box counts as the kind it compresses."""
-    kinds = []
-    for typ, pos, hdr, size in boxes:
-        if typ == b"brob" and size - hdr >= 4:
-            f.seek(pos + hdr)
-            typ = f.read(4)
-        kinds.append({b"Exif": "exif", b"xml ": "xml"}.get(typ))
-    return kinds
-
-
-def _exif_after_xml(jxl_path):
-    """True when an Exif box follows an XMP box: IrfanView then shows no
-    EXIF. The encoder wrote that order from v2.17.0 to v2.19.0 (#561).
-    False when it does not, None when the file cannot be read."""
-    try:
-        with open(jxl_path, "rb") as f:
-            end = f.seek(0, 2)
-            kinds = _metadata_box_kinds(f, _jxl_boxes(f, end))
-    except (OSError, struct.error):
-        return None
-    return "xml" in kinds and "exif" in kinds[kinds.index("xml"):]
-
-
-def _move_exif_first(jxl_path) -> None:
-    """Rewrite `jxl_path` with its Exif box(es) moved to where its first XMP
-    box was. Every other box keeps its bytes and order (the codestream and
-    the thumbnail box included). Through a temp file beside it and
-    os.replace."""
-    jxl_path = Path(jxl_path)
-    tmp = jxl_path.parent / f"{uuid.uuid4().hex}_{jxl_path.name}.tmp"
-
-    def copy_box(f, out, pos, size):
-        f.seek(pos)
-        left = size
-        while left:
-            chunk = f.read(min(left, 1 << 22))
-            if not chunk:
-                raise OSError("short read")
-            out.write(chunk)
-            left -= len(chunk)
-
-    try:
-        with open(jxl_path, "rb") as f:
-            end = f.seek(0, 2)
-            boxes = _jxl_boxes(f, end)
-            if not boxes or boxes[-1][1] + boxes[-1][3] != end:
-                raise ValueError("unreadable container")
-            kinds = _metadata_box_kinds(f, boxes)
-            exif = [b for b, k in zip(boxes, kinds) if k == "exif"]
-            with open(tmp, "wb") as out:
-                placed = False
-                for box, kind in zip(boxes, kinds):
-                    if kind == "exif":
-                        continue
-                    if kind == "xml" and not placed:
-                        for _t, pos, _h, size in exif:
-                            copy_box(f, out, pos, size)
-                        placed = True
-                    copy_box(f, out, box[1], box[3])
-                if not placed:
-                    for _t, pos, _h, size in exif:
-                        copy_box(f, out, pos, size)
-        os.replace(str(tmp), str(jxl_path))
-    finally:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
+_exif_place = _common._exif_place
 
 
 _JXL_THUMB_CLSID = "{EF830030-FBD6-4B62-BFD4-0DBD590D6135}"
@@ -4206,7 +4204,8 @@ def _derivative_metadata_args(jxl_path: Path, converted: bool = True,
     # derivative gets its own (convert_one).
     # Round 123: a derivative carries no tag box (_carry_source_boxes), so
     # not its mark either.
-    drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, CODESUM_PREFIX, TAGBOX_PREFIX)
+    drop = (SRC_PREFIX, SRCSUM_PREFIX, _common.STAMPED_PREFIX, _common.ONLY_PREFIX, _common.WAS_PREFIX,
+            DERIVED_XMP_PREFIX, CODESUM_PREFIX, TAGBOX_PREFIX)
     if converted:
         drop = drop + (ICC_PROFILE_PREFIX,)
     if _extrasamples_not_alpha(tokens):
@@ -4572,6 +4571,13 @@ def convert_one(jxl_path: Path, write_path: Path, final_path: Path,
                                for t in dict.fromkeys(
                                    CODESUM_PREFIX + v
                                    for v in _codesum_values(_src_tokens or ()))]
+            # Its source goes after this (ONLY_MARK). One that is marked keeps it by the
+            # block copy, also where that JXL stays: the original is still gone. A copy
+            # made for delivery is never a photo's only one.
+            _marks = [str(t).strip() for t in _src_tokens or ()]
+            if (DELETE_SOURCE and not in_place and _common.ONLY_MARK not in _marks
+                    and not any(t.startswith(DERIVED_XMP_PREFIX) for t in _marks)):
+                _extra = _extra + ["-XMP-dc:Relation+=" + _common.ONLY_MARK]
         _extra = _extra + ["-XMP-dc:Relation+=" + _new_codesum]
         # jxlphoto-orientation: what the JPEG's orientation was, before this
         # re-encode turned the pixels upright (ORIENTATION_PREFIX).
@@ -5784,12 +5790,14 @@ def _foreign_overwrite_refusals(items):
                 continue
             refused.append((it, (
                 f"the existing output's provenance markers name a different origin "
-                f"({out_info.get('src') or out_info.get('srcsum')}) — it is another "
-                f"photo's archive, and overwriting it would destroy that photo if "
-                f"its TIFF was already deleted; rename one of them or write into "
-                f"another folder"
+                f"({out_info.get('src') or out_info.get('srcsum')}): another place than "
+                f"this source's. It can be the JXL of another photo, perhaps the only file "
+                f"left of it: then rename one of them or write into another folder. Or it "
+                f"was made from this photo before its folder got a new name: then "
                 + ("" if PROVENANCE_CHECK == "content" else
-                   " (if the sources MOVED, re-run with --provenance content)"))))
+                   "re-run with --provenance content, and if it is still refused (the photo "
+                   "was edited since) ")
+                + "move the existing output to another folder and run again")))
     return refused
 
 
@@ -6287,7 +6295,8 @@ def _delete_gate(items, results, promoted, workers=1):
             _note_kept_line(src, f" KEEP ({reason}) | {src.name}")
             return
         try:
-            src.unlink()
+            with _common._source_held(_G, src):
+                src.unlink()
             if status == "skipped":
                 _delete_stats["deleted_archived"] += 1
             else:
@@ -6419,7 +6428,8 @@ def _ask_batch_resolution(asks):
 
 
 # ---------------------------------------------------------------------------
-# --refresh-explorer-thumbnails: thumbnails for JXLs that already exist
+# --refresh-explorer-thumbnails: JXLs that already exist, their thumbnail and
+# the place of their EXIF
 # ---------------------------------------------------------------------------
 def _codestream_sha256(jxl_path):
     """SHA-256 of the whole codestream (the bytes _codestream_fingerprint
@@ -6483,109 +6493,312 @@ def _wrap_bare_codestream(path: Path) -> None:
         f.write(cs)
 
 
-def _refresh_one_thumbnail(jxl_path: Path, dry_run: bool):
+# In the detail of a file whose EXIF was moved; the run's summary counts it.
+_CAMERA_PUT = "camera data put where IrfanView reads it"
+_SIGNED = "it may hold a signature (C2PA), which any change would break"
+
+
+def _too_small_for_a_picture(jxl_path):
+    """Would _add_explorer_thumbnail say "small"? None when that cannot be told. A small
+    file only is decoded for it, and nothing is written into it."""
+    sides, size = _common._header_sides(jxl_path), int(EXPLORER_THUMBNAIL_SIZE)
+    if sides and max(sides) < size:
+        return True
+    limit = float(EXPLORER_THUMBNAIL_MAX_SHARE) * Path(jxl_path).stat().st_size
+    if limit > 1.5 * size * size:           # no JPEG of that size takes as much
+        return False
+    with tempfile.TemporaryDirectory(prefix="jxlrec_thumb_", dir=TEMP_DIR) as ttmp:
+        jpeg = _make_explorer_thumbnail(jxl_path, ttmp)
+    return None if jpeg is None else len(jpeg) > limit
+
+
+def _refresh_one_thumbnail(jxl_path: Path, dry_run: bool, policy=None, may_camera=True,
+                           expect=None, note=None, sure=False):
     """(status, detail) for one existing JXL. status: written / removed /
     reordered / current / skipped / error. "reordered": only boxes were
-    moved — the Exif box before the XMP (#561, files written by
-    v2.17.0-v2.19.0 — IrfanView shows no EXIF otherwise) and/or the existing
-    thumbnail box back before the codestream (E-G: a restamp or adopt stamp
-    had moved it to the end; jxl-thumb still read it there, a reader that
-    stops at the image data would not); written/removed
-    do the Exif move too when needed and say so in the detail. The file is edited only through a temp
-    copy beside it: the box rewrites, the integrity check and the WHOLE
-    codestream compared byte for byte (SHA-256); then its own modified date
-    goes back on and it replaces the file with an atomic same-folder
-    os.replace. Keeping the date matters: the encoder's sync compares it with
-    the TIFF's, and a TIFF re-exported since must still read as newer."""
+    moved — the EXIF to the front, plain and at offset 0, where IrfanView reads
+    it (_exif_place: files of other programs, #561's of v2.17.0-v2.19.0) and/or
+    the existing thumbnail box back before the codestream (E-G: a restamp or
+    adopt stamp had moved it to the end; jxl-thumb still read it there, a
+    reader that stops at the image data would not); written/removed do the
+    EXIF too when needed and say so in the detail. EXPLORER_THUMBNAIL "keep"
+    does the EXIF alone. An EXIF IrfanView shows stays where it is, unless the
+    new thumbnail would push it out of its reach.
+
+    Left alone, and said: a file with a signature box (only a thumbnail is
+    taken out of it), an EXIF that is damaged, doubled or that two readers read
+    differently.
+
+    The file is edited only through a temp copy beside it. Of the copy is
+    proven: the codestream (SHA-256), every other box byte for byte, the EXIF
+    block byte for byte, that IrfanView finds it, the box chain. Then its own
+    modified date goes back on, it is flushed, the file is looked at once more
+    (_changed_since, against its date from before the first look), and an
+    atomic same-folder os.replace. Keeping the date matters: the encoder's sync
+    compares it with the TIFF's, and a TIFF re-exported since must still read as
+    newer.
+
+    For a list (_order_one): `policy` in place of EXPLORER_THUMBNAIL; `may_camera`
+    False: the EXIF is never moved; `expect`: the (size, date) the file must have
+    still; `note`, a dict, gets "did" (camera, picture), "state" (left, unknown)
+    and "reason", by the codes above ORDER_LIST_KIND in jxl_photo_common.py. `sure`: a dry
+    run that finds out whether the file is too small for a picture, as the real run will."""
+    policy = EXPLORER_THUMBNAIL if policy is None else policy
+    note = {} if note is None else note
+    note.update(did=[], state="left", reason="")
+
+    def error(reason, words, state="left"):
+        note.update(did=[], state=state, reason=reason)
+        return "error", words
+    try:
+        st = jxl_path.stat()
+    except OSError as e:
+        return error("open", f"the file could not be read ({e.strerror or e})")
+    if expect is not None and (st.st_size, st.st_mtime_ns) != tuple(expect):
+        return error("changed", "its size or date is not the one of the look")
+    if _common._waits_in_cloud(st):
+        note["reason"] = "cloud"
+        return "skipped", "it waits in the cloud, not on this disk: left as it is"
     _jb = _jbrd_box_state(jxl_path)
     if _jb is None:
         # A-013: "cannot tell" is never "not a jbrd container" — not edited.
-        return "error", "the file could not be read"
+        return error("open", "the file could not be read")
     if _jb:
-        return "skipped", "JPEG recovery (jbrd) container: never edited"
+        note["reason"] = "packed"
+        _hidden = _exif_place(jxl_path)[0] in ("compressed", "behind", "offset")
+        return "skipped", ("JPEG recovery (jbrd) container: never edited here"
+                           + ("; menu 7 (--repair-jbrd) puts its camera data where "
+                              "IrfanView reads it" if _hidden else ""))
+    # A cut or empty file is damaged; ExifTool, asked first, only says that it cannot read it.
+    whole = _common._jxl_whole(jxl_path)
+    if whole is None:
+        return error("open", "the file could not be read")
+    fp = _codestream_fingerprint(jxl_path) if whole else None
+    if fp is None:
+        return error("damaged", "not a JPEG XL file, or not a whole one")
     # Round 115 (checker M-2): the thumbnail is made from a decode; a master
     # whose codestream is not the one its integrity record names (or cannot
     # be checked) is neither decoded nor rewritten.
     _cs_why = _codesum_refusal(jxl_path)
     if _cs_why:
-        return "error", f"{_cs_why} -- left as it is"
-    fp = _codestream_fingerprint(jxl_path)
+        return error(*(("tool", f"{_cs_why} -- left as it is", "unknown")
+                       if _cs_why.startswith(_common.CODESUM_UNREAD)
+                       else ("damaged", f"{_cs_why} -- left as it is")))
     current = _thumbnail_box_fingerprint(jxl_path)
-    misordered = _exif_after_xml(jxl_path)
     misplaced = _thumbnail_box_misplaced(jxl_path)
-    if fp is None or current is None or misordered is None or misplaced is None:
-        return "error", "not a JPEG XL file"
+    if current is None or misplaced is None:
+        return error("damaged", "not a JPEG XL file, or not a whole one")
+    place, place_why = _exif_place(jxl_path)
+    if place == "unread" and place_why != _common._EXIF_PLACE_WORDS["unread"]:
+        return error("open", place_why)
+    signed = _common._holds_signature_box(jxl_path)
+    ahead = _common._exif_before_image(jxl_path)
+
+    # The EXIF: `blob` when it goes to the front, `left` why it does not.
+    blob, left, left_code = None, "", ""
+    if not may_camera:
+        pass
+    elif place in ("compressed", "behind", "offset"):
+        if signed:
+            left, left_code = f"{place_why}, left as it is", "signed"
+        else:
+            try:
+                blob = _common._exif_block_for_front(_G, jxl_path)
+            except (_common._RawTiffError, OSError, RuntimeError,
+                    subprocess.SubprocessError) as e:
+                left = f"its camera data is left as it is: {e}"
+                left_code = ("exif" if isinstance(e, _common._RawTiffError)
+                             and not isinstance(e, _common._ToolSilent)
+                             and not isinstance(e.__cause__, (ImportError, MemoryError))
+                             else "tool")
+    elif place == "unread" or (place == "several" and not _shown_in_irfanview(jxl_path)):
+        left = f"its camera data is left as it is: {place_why}"
+        left_code = "several" if place == "several" else "exif"
+    camera = blob is not None
+
     action, why_not = None, ""      # action: "write" / "remove" / None
-    if EXPLORER_THUMBNAIL == "off":
+    code = ""                       # of why_not
+    if policy == "keep":
+        if place == "none":
+            why_not, code = "no camera data in it", "no_exif"
+    elif policy == "off":
         if current:
             action = "remove"
         else:
             why_not = "no thumbnail"
     else:
-        if EXPLORER_THUMBNAIL == "auto" and not _jxl_thumb_installed():
+        if policy == "auto" and not _jxl_thumb_installed():
             _kind, lossy = _jxlinfo_colour(jxl_path)
             if lossy is None:
-                why_not = "jxlinfo could not tell lossy from lossless"
+                why_not, code = "jxlinfo could not tell lossy from lossless", "tool"
             elif lossy:
+                code = "lossy"
                 why_not = ("lossy (EXPLORER_THUMBNAIL = auto without jxl-thumb "
                            "installed: lossless only)")
         if not why_not and current != fp:
-            action = "write"
+            if signed:
+                why_not, code = "no thumbnail put in", "signed"
+            elif place == "several" and not ahead:
+                code = "several"
+                why_not = ("more than one EXIF block behind the first of the image: a "
+                           "thumbnail before them could hide it from IrfanView")
+            else:
+                action = "write"
     # A box rewrite (write/remove) places the thumbnail itself; only a file
     # left otherwise alone needs its misplaced box moved.
-    relocate = bool(misplaced) and action is None
-    if action is None and not misordered and not relocate:
-        return ("skipped", why_not) if why_not else ("current", "")
-    moved = "; ".join(m for m, on in (
-        ("EXIF box moved before the XMP", misordered),
-        ("thumbnail box moved before the codestream", relocate)) if on)
+    relocate = (bool(misplaced) and action is None and policy != "keep"
+                and not signed and (place != "several" or ahead))
+    # An EXIF that shows from behind the first piece of the image (cjxl's plain
+    # boxes): a thumbnail in front of that piece would push it out of reach.
+    follow = place == "shown" and not ahead and (action == "write" or relocate)
+    if follow and not may_camera:
+        action, relocate, follow = None, False, False
+        why_not, code = ("a small picture would hide its camera data from IrfanView, and "
+                         "moving those was not allowed"), "hides"
+    # (What stays undone: the camera data first, they are the graver of the two.)
+    note["reason"] = left_code or code
+    note["state"] = "unknown" if note["reason"] == "tool" else "left"
+    if action is None and not camera and not relocate:
+        said = "; ".join(w for w in (why_not, left) if w)
+        if signed and (left or why_not == "no thumbnail put in"):
+            said += f": {_SIGNED}"
+        if policy == "keep" and not said:
+            return "current", "IrfanView shows its camera data"
+        return ("skipped" if why_not or (left and policy == "keep")
+                else "current"), said
+    if not os.access(jxl_path, os.W_OK):
+        return error("read_only", "the file is read-only: left as it is")
+    note["did"] = (["camera"] if camera or follow else []) + (
+        ["picture"] if action or relocate else [])
+    said = "; ".join(m for m, on in (
+        (f"{_CAMERA_PUT} (it was: {place_why})", camera),
+        ("thumbnail box moved before the codestream", relocate), (left, left)) if on)
     status = {"write": "written", "remove": "removed", None: "reordered"}[action]
+    if dry_run and action == "write" and sure:
+        small = _too_small_for_a_picture(jxl_path)
+        if small is None:
+            return error("tool", "the thumbnail could not be made (see the warning)", "unknown")
+        if small:
+            note.update(did=["camera"] if camera else [], reason=note["reason"] or "small")
+            if not camera:
+                return "skipped", "; ".join(
+                    w for w in ("small file: decodes fast without one", left) if w)
+            status = "reordered"
     if dry_run:
-        return status, "dry run" + (f"; {moved}" if moved else "")
-    st = jxl_path.stat()
+        return status, "dry run" + (f"; {said}" if said else "")
     before = _codestream_sha256(jxl_path)
     if before is None:
-        return "error", "could not read the codestream"
+        return error("open", "could not read the codestream")
     tmp = jxl_path.parent / f"{uuid.uuid4().hex}_{jxl_path.name}.tmp"
     with tempfile.TemporaryDirectory(prefix="jxlrec_thumb_", dir=TEMP_DIR) as ttmp:
         try:
+            with open(jxl_path, "rb") as f:
+                bare = f.read(2) == b"\xff\x0a"
+            others = None if bare else _common._boxes_beside_exif(jxl_path)
+            exif = _common._exif_boxes_of(jxl_path)
             shutil.copy2(str(jxl_path), str(tmp))
             _wrap_bare_codestream(tmp)
-            if misordered:
-                _move_exif_first(tmp)
+            if camera:
+                _common._put_exif_first(tmp, blob)
             if relocate:
                 _move_thumbnail_before_codestream(tmp)
             if action == "write":
                 added = _add_explorer_thumbnail(tmp, ttmp)
-                if added == "small" and not misordered:
-                    return "skipped", "small file: decodes fast without one"
                 if added == "small":
-                    status = "reordered"
+                    note.update(did=["camera"] if camera else [],
+                                reason=note["reason"] or "small")
+                if added == "small" and not camera:
+                    return "skipped", "; ".join(
+                        w for w in ("small file: decodes fast without one", left) if w)
+                if added == "small":
+                    status, follow = "reordered", False
                 elif added != "written":
-                    return "error", "the thumbnail could not be made (see the warning)"
+                    return error("tool", "the thumbnail could not be made (see the warning)",
+                                 "unknown")
             elif action == "remove":
                 _write_thumbnail_box(tmp, None, None)
+            if follow:
+                blob = _common._exif_block_for_front(_G, jxl_path)
+                _common._put_exif_first(tmp, blob)
             if _codestream_sha256(tmp) != before:
-                return "error", "the codestream changed — file left untouched"
+                return error("proof", "the codestream changed — file left untouched")
+            if others is not None and _common._boxes_beside_exif(tmp) != others:
+                return error("proof", "another box changed — file left untouched")
+            if blob is None:
+                if _common._exif_boxes_of(tmp) != exif:
+                    return error("proof", "the EXIF changed — file left untouched")
+            elif _common._exif_blob_of(_G, tmp, "jxl") != blob:
+                return error("proof", "the EXIF changed — file left untouched")
+            if (camera or place == "shown") and _exif_place(tmp)[0] != "shown":
+                return error("proof", "IrfanView would not show the camera data of the edited "
+                                      "copy — file left untouched")
             if not _verify_jxl_integrity(tmp):
-                return "error", "the edited copy failed the integrity check — file left untouched"
+                return error("proof", "the edited copy failed the integrity check — file left "
+                                      "untouched")
             os.utime(str(tmp), ns=(st.st_atime_ns, st.st_mtime_ns))
-            if _changed_since(jxl_path, st):
-                return "error", ("the file changed while its thumbnail was being made "
-                                 "(another run?) — left untouched")
+            facts = _common._windows_facts(jxl_path)
             if not _flush_to_disk(tmp):         # #1115
-                return "error", ("the edited copy could not be flushed to the disk — file "
-                                 "left untouched")
-            os.replace(str(tmp), str(jxl_path))
+                return error("full", "the edited copy could not be flushed to the disk — file "
+                                     "left untouched")
+            if _changed_since(jxl_path, st):    # right before the swap, after the flush
+                return error("changed", "the file changed while it was being worked on "
+                                        "(another program or run?) — left untouched")
+            with _common._source_held(_G, jxl_path):
+                os.replace(str(tmp), str(jxl_path))
+            # Only now: with an old day of birth another run's sweep takes the copy.
+            _common._set_windows_facts(jxl_path, facts)
         except Exception as e:
-            return "error", str(e)
+            known = _common._refusal_of(e)
+            return error(*known) if known else error("tool", str(e), "unknown")
         finally:
-            try:
-                if tmp.exists():
-                    tmp.unlink()
-            except OSError:
-                pass
-    return status, moved
+            _common._unlink_own_temp(tmp)
+    return status, said
+
+
+def _order_one(row, did, dry_run=False):
+    """The JXL `row` of --only LIST, or of a look: (state, reason, words), `did` gets
+    the mends (_common._order_run; the table: above ORDER_LIST_KIND)."""
+    f = row.path
+    box = _jbrd_box_state(f)
+    if box is None:
+        return "left", "open", "it cannot be read (open in another program?)"
+    if box:
+        return "elsewhere", "packed", ""
+    if _stat_identity(f) != (row.size, row.date):
+        return "left", "changed", "its size or date is not the one of the look"
+    if not row.may & {"camera", "picture"}:
+        return "left", "not_packed", "there is no JPEG in it"
+    note = {}
+    status, words = _refresh_one_thumbnail(
+        f, dry_run, policy=EXPLORER_THUMBNAIL if "picture" in row.may else "keep",
+        may_camera="camera" in row.may, expect=(row.size, row.date), note=note, sure=True)
+    if status not in ("error", "skipped"):
+        did += note["did"]
+    if not did and status == "current" and not note["reason"]:
+        return "right", "", ""
+    return note["state"], note["reason"], words
+
+
+def _order(args) -> int:
+    """--refresh-explorer-thumbnails for a program: --only LIST, or a dry run with
+    --answer. The exit code."""
+    if args.only is not None:
+        return _common._order_run(_G, args, args.only, _order_one, min(args.workers, 4))
+    files, unread, leftovers = _common._every_jxl(args.input)
+    may = frozenset({"camera"} if EXPLORER_THUMBNAIL == "keep" else {"camera", "picture"})
+    rows = [_common._OrderRow(f, *(_stat_identity(f) or (None, None)), may) for f in files]
+    return _common._order_run(_G, args, rows, lambda r, did: _order_one(r, did, True),
+                              min(args.workers, 4), look=(unread, leftovers))
+
+
+def _shown_in_irfanview(jxl_path) -> bool:
+    """IrfanView's own look at the first bytes (_irfanview_sees), for a file
+    with more than one Exif box; False when it cannot be read."""
+    try:
+        with open(jxl_path, "rb") as f:
+            return _common._irfanview_sees(f.read(_common._IRFANVIEW_HEAD))
+    except OSError:
+        return False
 
 
 def _refresh_explorer_thumbnails(files, workers: int, dry_run: bool) -> int:
@@ -6593,23 +6806,27 @@ def _refresh_explorer_thumbnails(files, workers: int, dry_run: bool) -> int:
     Returns the number of errors."""
     _what = {"auto": ("every file: jxl-thumb is installed" if _jxl_thumb_installed()
                       else "lossless files: jxl-thumb is not installed"),
-             "on": "every file", "off": "removing them"}
+             "on": "every file", "off": "removing them",
+             "keep": "left as they are, only the camera data for IrfanView"}
     logger.info(f"Explorer thumbnails ({EXPLORER_THUMBNAIL}: {_what[EXPLORER_THUMBNAIL]}) "
                 f"for {len(files)} JXL(s){' — DRY RUN' if dry_run else ''}")
     counts = {"written": 0, "removed": 0, "reordered": 0, "current": 0, "skipped": 0,
               "error": 0}
+    camera = 0          # files whose EXIF was put where IrfanView reads it
     if not dry_run:
         _sweep_orphan_temps(files)
     t0 = time.time()
     lock = threading.Lock()
 
     def work(f):
+        nonlocal camera
         try:
             status, detail = _refresh_one_thumbnail(f, dry_run)
         except Exception as e:
             status, detail = "error", str(e)
         with lock:
             counts[status] += 1
+            camera += status != "error" and _CAMERA_PUT in detail
             done = sum(counts.values())
             left = (time.time() - t0) / done * (len(files) - done)
             msg = (f"[{done}/{len(files)}] "
@@ -6635,10 +6852,11 @@ def _refresh_explorer_thumbnails(files, workers: int, dry_run: bool) -> int:
                 f"small to need one)" if dry_run else f"{counts['written']} written")
     logger.info(f"Explorer thumbnails: {_written}, {counts['removed']} removed, "
                 f"{counts['current']} already current, {counts['skipped']} skipped, "
-                f"{counts['error']} error(s)")
-    if counts["reordered"]:
-        logger.info(f"EXIF moved before the XMP (IrfanView) in {counts['reordered']} more "
-                    f"file(s) whose thumbnail needed nothing")
+                + (f"{counts['reordered']} only rearranged, " if counts["reordered"] else "")
+                + f"{counts['error']} error(s)")
+    if camera:
+        logger.info(f"Camera data for IrfanView: {camera} file(s) "
+                    f"{'would be put in order' if dry_run else 'put in order'}")
     return counts["error"]
 
 
@@ -6793,13 +7011,15 @@ def build_parser():
                              "never deleted; refused together with --delete-source. "
                              "Same as OVERWRITE_GUARD = False.")
     parser.add_argument("--undated-other-scene", choices=["refuse", "replace"], default=None,
-                        help="Only in a run that deletes its sources, and only where the "
-                             "file or the output it would write over names no capture "
-                             "time (scans): the two pictures are compared. When they show "
-                             "another scene, refuse (default) keeps both files and the "
-                             "run ends with exit code 1; replace writes over the older "
-                             "one and names it in the log. Two different capture times "
-                             "are refused with either. Same as UNDATED_OTHER_SCENE.")
+                        help="Only in a run that deletes its sources, and only "
+                             "where no camera wrote the capture time of both the file and "
+                             "the output it would write over (scans: no time, or one given "
+                             "to the roll). When it is not proven that the two hold the same photo "
+                             "(the same bytes, the same picture, or one made from the other), "
+                             "refuse (default) keeps both files and the run ends with exit "
+                             "code 1; replace writes over the older one and names it in the "
+                             "log. Two different capture times are never replaced so. "
+                             "Same as UNDATED_OTHER_SCENE.")
     parser.add_argument("--staging", type=str, default=None,
                         help="Staging directory (fast SSD); overrides the TEMP2_DIR setting")
     parser.add_argument("--clean-staging", action="store_true",
@@ -6814,18 +7034,28 @@ def build_parser():
                         help="[Modes 6/7] Output folder created under the export marker "
                              "(default: script setting EXPORT_JXL_FOLDER, '16B_JXL_small'). "
                              "Overrides EXPORT_JXL_FOLDER.")
+    parser.add_argument("--links", metavar="FILE", default=None, help=_common.LINKS_HELP)
+    parser.add_argument("--link", nargs=3, action=_common._LinkAnswer, default=None,
+                        metavar=("leave", "LINK", "PLACE"), help=_common.LINK_HELP)
     parser.add_argument("--dry-run", action="store_true",
                         help="Simulate: no files written, copied, replaced or deleted")
-    parser.add_argument("--explorer-thumbnail", choices=["auto", "on", "off"], default=None,
+    parser.add_argument("--explorer-thumbnail", choices=["auto", "on", "off", "keep"],
+                        default=None,
                         help="A small sRGB JPEG of the image stored in the output JXL, "
                              "shown by jxl-thumb in Windows Explorer: auto = lossless "
                              "outputs only (default), on = every output, off = none "
-                             "(EXPLORER_THUMBNAIL)")
+                             "(EXPLORER_THUMBNAIL). keep, with "
+                             "--refresh-explorer-thumbnails only: leave them as they are")
     parser.add_argument("--refresh-explorer-thumbnails", action="store_true",
                         help="Re-encode nothing: write or renew the Explorer thumbnail of "
                              "the JXLs this --mode would take as sources, in place (with "
-                             "--explorer-thumbnail off: remove them). The modified date of "
+                             "--explorer-thumbnail off: remove them; keep: leave them), "
+                             "and put the EXIF where IrfanView reads it. The modified date of "
                              "each file is kept, so sync runs are not fooled")
+    # For a program (AGENTS.md; the shapes stand above ORDER_LIST_KIND, common).
+    parser.add_argument("--answer", metavar="OUT", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--only", metavar="LIST", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--quick", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--summary-json", action="store_true",
                         help="Print one machine-readable line at the end, ##JXLSUM## {...}, "
                              "for a program to read (the wizard's folder list reads it)")
@@ -6911,7 +7141,9 @@ def _configure_run(parser, args):
         EXPORT_JXL_FOLDER = args.export_jxl_folder.strip()
     if args.explorer_thumbnail is not None:
         EXPLORER_THUMBNAIL = args.explorer_thumbnail
-    if EXPLORER_THUMBNAIL not in ("auto", "on", "off"):
+    if args.explorer_thumbnail == "keep" and not args.refresh_explorer_thumbnails:
+        parser.error("--explorer-thumbnail keep goes with --refresh-explorer-thumbnails only")
+    if EXPLORER_THUMBNAIL not in ("auto", "on", "off") and args.explorer_thumbnail != "keep":
         parser.error(f"EXPLORER_THUMBNAIL = {EXPLORER_THUMBNAIL!r}: use 'auto', 'on' or 'off'")
     if args.refresh_explorer_thumbnails:
         _conflicts = [flag for flag, on in (
@@ -6923,6 +7155,22 @@ def _configure_run(parser, args):
         if _conflicts:
             parser.error(f"--refresh-explorer-thumbnails edits existing files in place and "
                          f"encodes nothing: it cannot be combined with {', '.join(_conflicts)}")
+    _common._order_words(parser, args, "refresh_explorer_thumbnails")
+    if args.answer is not None:
+        # (A list that allows no small pictures: each file is done with "keep", _order_one.)
+        if EXPLORER_THUMBNAIL == "off" and not args.quick and (
+                args.only is None or any("picture" in r.may for r in args.only)):
+            parser.error("--answer: small pictures are not removed for a program; use "
+                         "--explorer-thumbnail keep, auto or on")
+        if EXPLORER_THUMBNAIL == "keep" and args.only is not None and any(
+                "picture" in r.may for r in args.only):
+            parser.error("--only: the list allows small pictures, and --explorer-thumbnail "
+                         "keep does not")
+        args.answer = os.path.abspath(args.answer)
+        _why = _common._answer_file_problem(
+            args.answer, _common.ORDER_QUICK_KIND if args.quick else _common.ORDER_ANSWER_KIND)
+        if _why:
+            parser.error(f"--answer: {_why}")
 
     if args.mode in (6, 7):
         _why = _validate_export_folder_name(EXPORT_JXL_FOLDER, EXPORT_MARKER,
@@ -7190,6 +7438,7 @@ def _find_sources(args, drop_derivatives=True):
     wrapper's collision scan checks only the files that collide."""
     keep = _drop_derivative_inputs if drop_derivatives else (lambda files: files)
     single_file = args.input.is_file()
+    _common._links_begin(_G, args)
     if single_file:
         if args.input.suffix.lower() not in JXL_EXTS:
             logger.error(f"Not a JXL file: {args.input}")
@@ -7205,7 +7454,20 @@ def _find_sources(args, drop_derivatives=True):
             files = keep(files)
     else:
         files = find_jxls_recursive(args.input)
+    files, = _common._links_settle(
+        _G, [(files, lambda f: _planned_output(f, args, rename=False))],
+        lambda f: _takes_name(f, args),
+        in_place=bool(getattr(args, "refresh_explorer_thumbnails", False)))
     return single_file, files, _input_root(args, single_file)
+
+
+def _takes_name(f: Path, args) -> bool:
+    """Would modes 6 and 7 take a JXL of this name, were it there? For what lies behind a link."""
+    return (_common._takes_jxl_name(_G, f, args)
+            and _planned_output(f, args, rename=False) is not None
+            and not _common._of_tiff_workflow(_G, f, args.input)
+            and not _is_own_output_path([p.lower() for p in
+                                         f.relative_to(args.input).parts[:-1]]))
 
 
 def _input_root(args, single_file: bool):
@@ -7307,6 +7569,8 @@ def main():
     _SRGB_ICC_PATH = None
     _FORCE_REDERIVE = set()
     _COPIED_OVER_EXISTING.clear()
+    _OVER_UNASKED.clear()
+    _SKIPS.clear()
     _COLOUR_ROUTES = {"python": 0, "magick": 0}
     _COLOUR_TRANSFORMS = {}
     RESIZE_MODE = None
@@ -7395,19 +7659,28 @@ def main():
     if args.clean_staging and not args.dry_run:
         _clean_staging(TEMP2_DIR)
 
+    if args.refresh_explorer_thumbnails and args.answer is not None:
+        if (args.only is not None and any("picture" in r.may for r in args.only)
+                and (shutil.which("djxl") is None or shutil.which("magick") is None)):
+            logger.error("--only: small pictures need djxl and ImageMagick (magick) on PATH")
+            sys.exit(1)
+        sys.exit(_common._order_quick_look(_G, args) if args.quick else _order(args))
+
     # --- Collect files -----------------------------------------------------
     single_file, files, input_root = _find_sources(args)
+    if args.refresh_explorer_thumbnails:
+        _common._say_leftovers(_G, _common._every_jxl(args.input, args.mode not in (0, 1))[2])
 
     if not files:
         logger.warning("No JXL files found.")
         emit_summary_json(args.summary_json, ok=0, overwritten=0, skipped=0,
                           errors=0, log_file=log_file, dry_run=args.dry_run)
-        sys.exit(0)
+        sys.exit(int(_common._links_wait(_G) and not args.dry_run))
     _counter["total"] = len(files)
     logger.info(f"JXLs found: {len(files)}")
 
     if args.refresh_explorer_thumbnails:
-        if (EXPLORER_THUMBNAIL != "off" and not args.dry_run
+        if (EXPLORER_THUMBNAIL not in ("off", "keep") and not args.dry_run
                 and (shutil.which("djxl") is None or shutil.which("magick") is None)):
             logger.error("--refresh-explorer-thumbnails needs djxl and ImageMagick (magick) on PATH")
             sys.exit(1)
@@ -7545,7 +7818,7 @@ def main():
         logger.warning("Nothing to process after folder-mode filtering.")
         emit_summary_json(args.summary_json, ok=0, overwritten=0, skipped=0,
                           errors=0, log_file=log_file, dry_run=args.dry_run)
-        sys.exit(0)
+        sys.exit(int(_common._links_wait(_G) and not args.dry_run))
 
     # Up-to-date outputs first, from two stats each: convert_one SKIPs such an
     # item before it looks at its action, so the encode record and the jbrd
@@ -7783,7 +8056,9 @@ def main():
             logger.info(f"{_n_better} existing derivative(s) kept: already encoded "
                         f"at a higher effort than this run's at the same distance "
                         f"(--rederive-on-lower-effort re-derives them)")
-    items, other_photos = _refuse_another_photo(items, args.workers)
+    items, other_photos = _refuse_another_photo(
+        items, args.workers, strict=DELETE_SOURCE and _run_collapses_structure(
+            args.mode, args.output, args.input))
     # Also runs in a dry run — as a PREVIEW: the refusals are reported (and
     # counted in the summary's errors) but no item leaves the plan. Gating this
     # on `not args.dry_run` made the simulation promise outputs the real run
@@ -7952,11 +8227,15 @@ def main():
         if n_in_place:
             logger.info(f"Dry run: {n_in_place} JXL(s) would be REPLACED in place by their "
                         f"recompressed version.")
+        _common._only_planned(_OVER_UNASKED, (it["final"] for it in _written))
+        _n_unproven = _common._over_unproven(_G, _OVER_UNASKED, dry=True)
         emit_summary_json(args.summary_json, ok=n_convert + n_copy, overwritten=_replaced,
                           skipped=n_skip, errors=len(failures) + n_unread, log_file=log_file,
                           extras={"recompressed": n_convert, "copied": n_copy,
                                   "replaced in place": n_in_place,
-                                  _common.SUMMARY_OTHER_PHOTO: len(other_photos)},
+                                  _common.SUMMARY_OTHER_PHOTO: len(other_photos),
+                                  _common.SUMMARY_UNPROVEN: _n_unproven,
+                                  **_common._skip_extras(_SKIPS)},
                           failures=failures, dry_run=True)
         # A simulation exits 0 even with predicted failures (the refusals above):
         # nothing happened, and errors>0 is already in the JSON summary — same
@@ -8229,7 +8508,9 @@ def main():
               _common.SUMMARY_DELETED_ARCHIVED: _delete_stats["deleted_archived"],
               _common.SUMMARY_KEPT: _delete_stats["kept"],
               _common.SUMMARY_REFUSED: len(provenance_refused),
-              _common.SUMMARY_OTHER_PHOTO: len(other_photos)}
+              _common.SUMMARY_OTHER_PHOTO: len(other_photos),
+              _common.SUMMARY_UNPROVEN: _common._over_unproven(_G, _OVER_UNASKED),
+              **_common._skip_extras(_SKIPS)}
     emit_summary_json(args.summary_json, ok=reencoded + copied,
                       overwritten=overwritten + copied_over,
                       skipped=skipped, errors=errors, log_file=log_file,
@@ -8240,7 +8521,7 @@ def main():
         sys.exit(130)
     if _aborted():
         sys.exit(2)
-    sys.exit(1 if errors > 0 or other_photos else 0)
+    sys.exit(1 if errors > 0 or other_photos or _common._links_wait(_G) else 0)
 
 
 if __name__ == "__main__":

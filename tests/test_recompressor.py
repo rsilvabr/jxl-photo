@@ -65,25 +65,15 @@ def _fake_jxl(path: Path, size: int = 1024, jbrd: bool = False) -> Path:
 # Encode-parameter record: parse / strip / restamp
 # ---------------------------------------------------------------------------
 
-class _FakeExiftoolRun:
-    def __init__(self, stdout="", stderr=b"", returncode=0):
-        self.stdout = stdout
-        self.stderr = stderr
-        self.returncode = returncode
-
-
-class TestReadEncodeParamsBatch:
-    """The batch reader is what replaced the old `_parse_encode_params`
-    helper (removed as dead code, #22 round 40): these keep the SAME parse
-    rules covered — the last entry of the append-only chain wins, and
-    unparseable or absent records stay None — but through the real reader."""
+class TestTheRecordOfAFile:
+    """What the batch reader makes of a file's record (it replaced `_parse_encode_params`,
+    #22 round 40): the last entry of the append-only chain wins, and an unparseable or absent
+    record stays None. (Until 2026-12-31 a second class of the same name hid these five.)"""
 
     def _batch(self, monkeypatch, entries):
-        run = _FakeExiftoolRun(json.dumps(entries))
-        monkeypatch.setattr(rec, "subprocess", type(
-            "S", (), {"run": staticmethod(lambda *a, **k: run),
-                      "TimeoutExpired": subprocess.TimeoutExpired}))
-        monkeypatch.setattr(rec, "_get_exiftool_cmd", lambda: "exiftool")
+        monkeypatch.setattr(rec, "_run_captured",
+                            lambda cmd, timeout=None, text=False, input=None, stall=None:
+                            subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(entries), stderr=""))
         return rec._read_encode_params_batch(["NOFILE.jxl"])
 
     def test_simple_xmp_tag(self, monkeypatch):
@@ -98,7 +88,7 @@ class TestReadEncodeParamsBatch:
         # Encoder concatenates "old | new"; the LAST tag describes the file.
         info = self._batch(monkeypatch, [{
             "SourceFile": "NOFILE.jxl",
-            "Description": "Capture One 23 | cjxl d=0.5 e=7",
+            "Description": "Capture One 23 | cjxl d=0.1 e=9 | cjxl d=0.5 e=7",
             "Software": "",
         }])
         assert info["NOFILE.jxl"]["params"] == (0.5, 7)

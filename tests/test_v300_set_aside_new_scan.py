@@ -83,10 +83,11 @@ def edged(a):
 
 
 EDGED = [edged(scene(n, 208, 288)) for n in (1, 2)]
+ROLL = "2024:01:01 00:00:05"            # no camera wrote it: midnight and its frame's seconds
 LONG = "とても長い名前 [scan] 100%off %d " * 3 + "x"
 # name: (the scan that was archived, the one that comes to its place, its date, what a
 # sync does where the first one left, what it does where it did not). A page list is a
-# scan of several pages; a pair is (photo, its capture time).
+# scan of several pages; a pair is (photo, its capture time), with False a roll's time.
 ROWS = {
     "0001": (1, 2, 60, "refused", "replaced"),
     "0002": (1, 2, OLD - 9, "refused", "kept"),                 # from another computer
@@ -100,7 +101,10 @@ ROWS = {
     "0010": ((1, A), (BRIGHT, A), 60, "replaced", "replaced"),
     "0011": (EDGED[0], EDGED[1], 60, "refused", "replaced"),    # two photos in one frame
     "0012": (EDGED[0], EDGED[1], OLD - 9, "refused", "kept"),
-    "0013": ((EDGED[0], A), (EDGED[1], B), 60, "refused", "replaced"),
+    "0013": ((EDGED[0], A), (EDGED[1], B), 60, "refused", "refused"),   # the edge alone is alike (3.0.0-beta2)
+    "0014": ((1, ROLL, False), (2, ROLL, False), 60, "refused", "replaced"),            # two rolls of one day (M1)
+    "0015": ((1, ROLL, False), (2, ROLL, False), OLD - 9, "refused", "kept"),
+    "0016": ((1, ROLL, False), (1, "2024:01:02 00:00:05", False), 60, "replaced", "replaced"),   # its date corrected
     LONG: (1, 2, 60, "refused", "replaced"),
 }
 
@@ -114,8 +118,8 @@ def put(d, new, only=None):
         if isinstance(what, list):
             pages(f, *what, date=date)
         else:
-            what, taken = what if isinstance(what, tuple) else (what, None)
-            write_tiff(f, what, taken=taken, date=date)
+            what, taken, *shot = what if isinstance(what, tuple) else (what, None)
+            write_tiff(f, what, taken=taken, date=date, shot=shot != [False])
 
 
 def library(tmp, disk, only=None):
@@ -212,9 +216,10 @@ def test_a_new_scan_comes_to_a_name_that_was_made_free(tmp_path, disk, monkeypat
         return
     said = {Path(e["file"]).stem: e["reason"] for e in summary(out)["not_perfect"]}
     assert "neither names a capture time" in said["0001"]
-    assert "Give the TIFF another name, or move that JXL to another folder." in said["0001"]
+    assert "Give the TIFF another name, move that JXL to another folder, or choose another output folder." in said["0001"]
     if how == "damaged":
-        assert "cannot be read" in said["0001"] and out.count("cannot be told whole") == 1
+        # (0002 held the same bytes, and its line is whole: by these it is known all the same.)
+        assert "the only copy of its photo" in said["0001"] and out.count("cannot be told whole") == 1
     else:
         assert "the only copy of its photo" in said["0001"] and "cannot be told whole" not in out
     # Nothing is settled by asking again; the photos that may go on have gone.
@@ -289,7 +294,9 @@ def test_free_up_space_does_not_offer_the_new_scan(tmp_path, disk):
 @pytest.mark.parametrize("how", ["deleted", "set aside", "damaged", "never"])
 def test_a_jpeg_under_a_free_name(tmp_path, disk, how):
     """Its archive was never written over (the checksum guard), but one with an
-    older date was "up to date": in no JXL, and nobody said so."""
+    older date was "up to date": in no JXL, and nobody said so. Named since 3.0.0-beta2 also
+    where no original ever left ("never"): one file of a folder without a capture time is
+    compared with what was packed."""
     d = disk.top / HOSTILE / "Lab"
     for n in ("0001", "0002", "0003", "0004"):
         write_jpeg(d / f"{n}.jpg", 1)
@@ -303,8 +310,7 @@ def test_a_jpeg_under_a_free_name(tmp_path, disk, how):
     rc, out = run(tmp_path, TRA, d, *PACK, "--sync", "--summary-json")
     assert rc == 1 and jxls(d) == before, out[-3000:]   # 0001: refused in every state
     named = {Path(e["file"]).name for e in summary(out)["not_perfect"]}
-    assert ({"0002.jpg", "0004.jpg"} <= named) == (how != "never"), out[-3000:]
-    assert "0003.jpg" not in named and (how != "never" or not {"0002.jpg", "0004.jpg"} & named)
+    assert {"0002.jpg", "0004.jpg"} <= named and "0003.jpg" not in named, out[-3000:]
 
 
 @needs_tools
@@ -536,6 +542,25 @@ def test_a_copy_that_cannot_be_read(base, monkeypatch, start_too):
     assert asked([f])[0] == ["unread"]
     journal(base, [f.with_name("0009.tif")])                            # its folder is there, whole
     assert asked([f])[0] == (["unread"] if start_too else [""])
+
+
+def test_how_a_journal_with_a_cut_line_ends(base, monkeypatch):
+    """The advice of the line in the log, followed step by step: nothing else ends it."""
+    f, kept = scan(base), base.parent / "kept"
+    monkeypatch.setenv("JXLPHOTO_ASIDE_RECEIPTS", str(kept))
+    j = journal(base, [f.with_name("0009.tif"), f.with_name("0008.tif")])
+    j.write_bytes(j.read_bytes().replace(b"0008.tif", b"0008.\n", 1))
+    copy = kept / "receipt-1.jsonl"
+    kept.mkdir()
+    shutil.copyfile(j, copy)
+    for gone in (j.parent, copy):
+        answer, said = asked([f])
+        assert answer == ["unread"] and len(said) == 1 and "It ends when" in said[0]
+        assert f"move {gone} to another place or delete it" in said[0], said
+        shutil.rmtree(gone) if gone.is_dir() else gone.unlink()
+    assert asked([f]) == ([""], [])
+    j = journal(base, [f.with_name("0009.tif")], start={"format": 9})      # a later version reads it
+    assert asked([f])[0] == ["unread"] and "It ends when" not in asked([f])[1][0]
 
 
 def test_the_letter_of_that_day_and_the_folder_itself(base, tmp_path):

@@ -169,7 +169,8 @@ def test_a_png_that_is_the_only_copy(tmp_path, times, sync):
     before = png.read_bytes()
     rc, out = dry_then_real(tmp_path, *go, *DELETE)
     assert rc == 1 and refused_photos(out) == [str(d / "0001.jxl")], out[-3000:]
-    assert png.read_bytes() == before and holds(png) == 1 and "show another scene" in out
+    assert png.read_bytes() == before and holds(png) == 1
+    assert ("show another scene" if times == (A, B) else "nor the same picture") in out
     rc, out = run(tmp_path, *go, *DELETE, "--undated-other-scene", "replace", "--summary-json")
     if times == (A, B):                 # the switch does not touch two times
         assert rc == 1 and png.read_bytes() == before, out[-3000:]

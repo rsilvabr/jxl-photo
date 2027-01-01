@@ -7,6 +7,7 @@ Based on jxl_photo.py - all original features preserved.
 
 import argparse
 import functools
+import hashlib
 import importlib
 import io
 import json
@@ -20,9 +21,11 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
+from contextlib import (ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout,
+                        suppress)
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from stat import S_ISDIR, S_ISLNK
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 # Who wrote a file: recorded in every output's xmpMM:History and printed by
@@ -30,7 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "3.0.0-beta1"
+TOOLKIT_VERSION = "3.0.0-beta2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -374,6 +377,11 @@ def _expert_flags_problem(origin: str, dest: str, flags: Optional[str]) -> Optio
     if _aside:
         return (f"{_aside[0]} takes originals out of the library: it is never part of a job or "
                 f"a preset")
+    _yes = [t for t in tokens if t.split("=", 1)[0].lower().replace("_", "-") in (
+        "--new-export-yes", "--new-export-step")]
+    if _yes:
+        return (f"{_yes[0]} is the answer to one run, typed by hand (jxl_photo.py --run-preset NAME "
+                f"--new-export-yes N): it is never part of a job or a preset")
     try:
         parser = importlib.import_module(module).build_parser()
     except Exception:
@@ -533,6 +541,38 @@ def _place(path: str) -> str:
     Absolute first: a dot at the end of a name that does not exist yet goes
     with it."""
     return _common._real_key(path if path.startswith("\\\\?\\") else os.path.abspath(path))
+
+
+def _by_its_link(folder, marker="_EXPORT") -> Optional[str]:
+    """A folder that was typed by way of a link, as a run over the folder around that link knows it:
+    everything from the link on as typed. None: resolve() says it all. (Modes 6 and 7 need it:
+    `_EXPORT` itself can be the link, and nothing in the place it leads to is called so; and a link
+    is what they are given to convert what lies behind it.) None too where only the place lies in an
+    export folder: `Best`, a link to `Trip\\_EXPORT\\X`, holds nothing for these modes by its own name."""
+    parts = Path(os.path.abspath(folder)).parts
+    inside = lambda path: any(_marker_matches(p.lower(), (marker or "").lower()) for p in Path(path).parts)
+    for n in range(2, len(parts) + 1):
+        if _common._is_a_link(os.path.join(*parts[:n])):
+            way = Path(*parts[:n - 1]).resolve() / Path(*parts[n - 1:])
+            return str(way) if inside(way) or not inside(Path(folder).resolve()) else None
+    return None
+
+
+def _behind_its_link(outer, inner, mode, place=None) -> bool:
+    """Does the run over `outer` in this mode leave `inner`, a path below it, out? Modes 6 and 7 go
+    through no link: one that stands between the two leaves it out, unless its real place (`place`)
+    lies in the outer folder too. A link whose place nobody can tell leads out."""
+    outer, inner = os.path.normcase(os.path.abspath(str(outer))), os.path.normcase(os.path.abspath(str(inner)))
+    if mode not in (6, 7) or not inner.startswith(outer.rstrip(os.sep) + os.sep):
+        return False
+    links = _common._links_between(outer, inner)
+    return bool(links) and (any(_place(x) == _common._link_key(x) for x in links)
+                            or not _common._in_folder(place or _place(inner), _place(outer)))
+
+
+def _links_file() -> Path:
+    """The file with the answers for links in modes 6 and 7, beside the menu's settings."""
+    return ConfigManager._get_config_path(None).with_name(".jxl_photo_links.json")
 
 
 def _same_place(a, b) -> bool:
@@ -812,11 +852,101 @@ def _rows_to_run(file, preset, entries, options):
     return run, ""
 
 
+def _replaces_new_exports(cmd) -> bool:
+    """Does this command of the transcoder set older JXLs aside for new exports
+    (--new-export replace, or the script's own NEW_EXPORT)?"""
+    said = None
+    for t, after in zip(cmd, [*cmd[1:], ""]):
+        if str(t).split("=", 1)[0] == "--new-export":
+            said = str(t).split("=", 1)[1] if "=" in str(t) else str(after)
+    if said is None:
+        try:
+            said = importlib.import_module("jxl_jpeg_transcoder").NEW_EXPORT
+        except ImportError:
+            return False
+    return said == "replace"
+
+
+def _count_new_exports(menu, cmds) -> list:
+    """For a folder list whose rows set older JXLs aside for new exports: what each row's
+    script has to know of the others, "N:OF" (--new-export-step), N JXLs they would replace
+    of OF that exist. The rule that nothing is replaced when ten or more, and over
+    half, would be (the transcoder's _too_many_at_once) is about the whole step, a list
+    here: a program that writes into nine photos of each event is one, an event
+    that was exported again as a whole is none.
+
+    By the dates first, one walk of the folders. Only where these alone would say "too many"
+    are they counted as the run does, by a dry run of each row that has some: a
+    date says nothing of the bytes. None: this row has no such option."""
+    child = importlib.import_module("jxl_jpeg_transcoder")
+    counts = [None] * len(cmds)
+    off = child.logger.disabled
+    child.logger.disabled = True
+    try:
+        for i, cmd in enumerate(cmds):
+            ns = _child_plan_args(child, cmd) if cmd and _replaces_new_exports(cmd) else None
+            if ns is None:
+                continue
+            n = of = 0
+            try:
+                with _with_child_marker(child, *_child_plan_globals(ns, "jpeg2jxl")):
+                    pairs = child._planned_pairs(ns, read_markers=False)
+                for src, out in pairs:
+                    if out.suffix.lower() == ".jxl" and out.exists():
+                        of += 1
+                        n += child.should_process(src, out, ns.sync, ns.overwrite)
+            except (OSError, SystemExit):
+                pass                    # its own run says what is wrong with it
+            counts[i] = [n, of]
+    finally:
+        child.logger.disabled = off
+    rows = [i for i, c in enumerate(counts) if c is not None]
+
+    def total(k):
+        return sum(counts[i][k] for i in rows)
+    if len(rows) > 1 and total(0) >= child._MOST_AT_ONCE and 2 * total(0) > total(1):
+        print(f"\n{total(0)} of {total(1)} JPEGs of this list are newer than their JXLs: counting "
+              f"first how many were exported again...")
+        menu._print_child_line = lambda _line: None
+        try:
+            for i in rows:
+                if counts[i][0]:
+                    menu._run_subprocess([*cmds[i], "--dry-run", "--summary-json",
+                                          "--new-export-step", "0:999999999"])
+                    said = menu._last_child_summary
+                    if said:
+                        counts[i][0] = int((said.get("extras") or {}).get(_common.SUMMARY_NEW_EXPORT) or 0)
+                    print(f"  {counts[i][0]} of {counts[i][1]} | {cmds[i][2]}")
+        finally:
+            del menu._print_child_line
+    return [None if c is None else f"{total(0) - c[0]}:{total(1) - c[1]}" for c in counts]
+
+
+def _cut_elsewhere(menu, cmds) -> list:
+    """For a folder list: which older JXLs, left aside by a stopped run, the script of each row
+    leaves to another row (jxl_photo_common.py: _aside_cut_split). None: a row that does not run."""
+    child = importlib.import_module("jxl_jpeg_transcoder")
+    rows = []
+    for cmd in cmds:
+        ns = _child_plan_args(child, cmd) if cmd else None
+        rows.append(None if ns is None or not ns.input.is_dir()
+                    else child._read_and_filled(ns, not ns.decode))
+    try:
+        return _common._aside_cut_split(rows)
+    except (OSError, ValueError):
+        return [""] * len(cmds)         # each row then names what it finds
+
+
 def _look_command(workflow, cmd, row, source):
     """The command of one folder of a run, with a look of its own when the run
     is a look (--run-preset NAME --set-aside-look OUT); else as it is. None: the
     job says a word that no look can stand beside (its folder is refused in the
     answer, with that word)."""
+    if workflow.get('restamp_moved'):
+        if _job_deletes(workflow):
+            print(f"No record is mended: this job deletes its originals | {source}")
+            return None
+        return _restamp_command(workflow['restamp_moved'], cmd, row, source)
     look = workflow.get('set_aside_look')
     if not look:
         return cmd
@@ -835,6 +965,27 @@ def _look_command(workflow, cmd, row, source):
         print(f"No look: {why} | {source}")
         return None
     return [*cmd[:2], *argv, "--set-aside-look", part]
+
+
+def _restamp_part(out, row) -> str:
+    """The answer of one folder of --run-preset NAME --restamp-moved OUT.jsonl:
+    OUT.<number of its row>.jsonl, written by the encoder itself."""
+    return f"{out[:-len('.jsonl')]}.{row}.jsonl"
+
+
+def _restamp_command(job, cmd, row, source):
+    """The command of one folder of a run that only mends the records of a
+    renamed or moved folder (--run-preset NAME --restamp-moved OUT): it plans as
+    the job does, and converts nothing. None: the job says a word that cannot
+    stand beside it (it deletes, overwrites ...), so nothing of it starts."""
+    parser = importlib.import_module(Path(str(cmd[1])).stem).build_parser()
+    argv, _left, why = _common._aside_job_command(parser, cmd[2:])
+    if why:
+        print(f"No record is mended: {why} | {source}")
+        return None
+    return [*cmd[:2], *_common._aside_argv(parser, parser.parse_args(argv)), "--restamp-moved",
+            "--answer", _restamp_part(job['out'], row),
+            *(["--only", job['only']] if job['only'] else [])]
 
 
 def _join_looks(look, say) -> bool:
@@ -2220,11 +2371,13 @@ def _is_set_aside(folder, sieve=None) -> bool:
     return sieve.passes_over(folder) or bool(inside) and all(map(sieve.passes_over, inside))
 
 
-def _walk_photos(folder):
+def _walk_photos(folder, links=True):
     """Everything below `folder`, as the scripts' own searches see it: without
-    the originals set aside once their JXL was proven."""
+    the originals set aside once their JXL was proven. `links` False: as those
+    of modes 6 and 7, which go through no link."""
     sieve = _common._AsideSieve()
-    for p in Path(folder).rglob('*'):
+    folder = Path(folder)
+    for p in folder.rglob('*') if links else _common._walk_unlinked(folder):
         if not sieve.passes_over(os.path.dirname(p)) and not (
                 _common.ASIDE_FOLDER in str(p).lower() and _is_set_aside(p, sieve)):
             yield p
@@ -2240,6 +2393,33 @@ class FolderAnalyzer:
         self.dest = dest
         self.export_marker = export_marker
 
+    def _no_photos(self, p) -> bool:
+        """Is it tiff-workflow's (_of_tiff_workflow), which no run takes, but one that gives
+        TIFFs back?"""
+        return (self.origin, self.dest) in (("tiff", "jxl"), ("jxl", "jxl"), ("jxl", "jpeg"),
+                                            ("jxl", "png")) and (
+            _common._unfinished_by_tiff_workflow(p.name)
+            or _path_excluded_below_root(p / "x", self.root, _common.TIFF_WORKFLOW_KEEPS))
+
+    def _photos(self, folder, passed=None):
+        """_walk_photos, without those. `passed`: a list that gets what was left out."""
+        for p in _walk_photos(folder):
+            if not self._no_photos(p):
+                yield p
+            elif passed is not None:
+                passed.append(p)
+
+    def _own_photos(self, folder):
+        """_photos of an export folder, or of one in it, as modes 6 and 7 take them: through no link."""
+        if _common._is_a_link(folder) is False:
+            yield from (p for p in _walk_photos(folder, links=False) if not self._no_photos(p))
+
+    @staticmethod
+    def _own_folders(folder) -> List[Path]:
+        """The folders right inside, without links, by name."""
+        return sorted((d for d in folder.iterdir() if d.is_dir() and _common._is_a_link(d) is False),
+                      key=lambda d: d.name.lower())
+
     def analyze(self) -> Dict[str, Any]:
         """Scan folder and return analysis results."""
         result = {
@@ -2247,6 +2427,7 @@ class FolderAnalyzer:
             'total_files': 0,
             'has_export_marker': False,
             'export_marker_paths': [],
+            'export_marker_links': [],
             'has_subfolders': False,
             'subfolders': [],
             'has_flat_structure': False,
@@ -2268,8 +2449,9 @@ class FolderAnalyzer:
         all_folders = []
         origin_files = []
         file_distribution = {}
+        passed = []
 
-        for p in _walk_photos(self.root):
+        for p in self._photos(self.root, passed):
             try:
                 if p.is_dir():
                     if self._is_hidden(p):
@@ -2287,6 +2469,7 @@ class FolderAnalyzer:
                 continue  # unreadable entry (permissions, race with other tools)
 
         result['total_files'] = len(origin_files)
+        result['passed_over'] = sum(p.suffix.lower() in origin_exts and os.path.isfile(p) for p in passed)
         result['folder_count'] = len(all_folders)
 
         # Check for export markers (case-insensitive, prefix or suffix only)
@@ -2294,11 +2477,19 @@ class FolderAnalyzer:
         for folder in all_folders:
             if _marker_matches(folder.name.lower(), marker_lower):
                 result['has_export_marker'] = True
-                result['export_marker_paths'].append(str(folder))
+                # Modes 6 and 7 go through no link: such a folder is no row, and it is said.
+                top = os.path.abspath(str(self.root))
+                link = next(iter(_common._links_between(top, os.path.abspath(str(folder)))), None)
+                if link is None:
+                    result['export_marker_paths'].append(str(folder))
+                elif link not in result['export_marker_links'] and not _common._in_folder(
+                        _common._real_key(link), _common._real_key(top)):
+                    result['export_marker_links'].append(link)
 
         # Analyze structure
         immediate_subfolders = [d for d in self.root.iterdir() if d.is_dir()
-                                and not self._is_hidden(d) and not _is_set_aside(d)]
+                                and not self._is_hidden(d) and not _is_set_aside(d)
+                                and not self._no_photos(d)]
 
         # Origin files in the root itself — with or without subfolders (A-079:
         # it was only looked at when there were subfolders, so a flat folder
@@ -2363,6 +2554,11 @@ class FolderAnalyzer:
         if result['has_export_marker']:
             export_paths = result['export_marker_paths']
             reasoning.append(f"Found {len(export_paths)} folder(s) with '{self.export_marker}' in name")
+            links = result['export_marker_links']
+            if links:
+                reasoning.append(f"{len(links)} link(s) lead to more of them: modes 6 and 7 go through "
+                                 f"no link. Run each as a folder of its own: "
+                                 + ", ".join(links[:3]) + (", ..." if len(links) > 3 else ""))
 
             # Check if there's a source-format subfolder inside _EXPORT (mode 7).
             # Only subfolders that contain ORIGIN files count — the toolkit's
@@ -2383,14 +2579,13 @@ class FolderAnalyzer:
                     break
                 export_dir = Path(export_path)
                 try:
-                    subdirs = sorted((d for d in export_dir.iterdir() if d.is_dir()),
-                                     key=lambda d: d.name.lower())
+                    subdirs = self._own_folders(export_dir)
                 except OSError:
                     continue  # unreadable/removed mid-scan: skip, don't kill analysis
                 for subdir in subdirs:
                     try:
                         if any(f.is_file() and f.suffix.lower() in origin_exts
-                               for f in _walk_photos(subdir)):
+                               for f in self._own_photos(subdir)):
                             origin_sub_names.add(subdir.name)
                     except OSError:
                         continue
@@ -2500,6 +2695,8 @@ class FolderAnalyzer:
         lines.append("FOLDER ANALYSIS")
         lines.append(f"{'='*60}")
         lines.append(f"Total {self.origin.upper()} files: {analysis['total_files']}")
+        if analysis.get('passed_over'):
+            lines.append(_common._tiff_workflow_words(analysis['passed_over']))
         lines.append(f"Total folders scanned: {analysis['folder_count']}")
         lines.append(f"Export folder found: {'Yes' if analysis['has_export_marker'] else 'No'}")
 
@@ -2611,7 +2808,7 @@ class FolderAnalyzer:
             for export_path in analysis['export_marker_paths']:
                 export_dir = Path(export_path)
                 origin_files = [
-                    f for f in _walk_photos(export_dir)
+                    f for f in self._own_photos(export_dir)
                     if f.is_file() and f.suffix.lower() in origin_exts
                     and not _mode6_preview_skips(
                         self.origin, self.dest,
@@ -2632,26 +2829,25 @@ class FolderAnalyzer:
                 jxl_subfolder = export_dir / subfolder_name
                 if not jxl_subfolder.exists() or not any(
                     f.is_file() and f.suffix.lower() in origin_exts
-                    for f in _walk_photos(jxl_subfolder)
+                    for f in self._own_photos(jxl_subfolder)
                 ):
                     # Auto-detect first subfolder containing origin files
                     # (sorted for deterministic previews/manifests)
                     try:
-                        candidates = sorted((d for d in export_dir.iterdir() if d.is_dir()),
-                                            key=lambda d: d.name.lower())
+                        candidates = self._own_folders(export_dir)
                     except OSError:
                         candidates = []
                     for subdir in candidates:
                         if any(
                             f.is_file() and f.suffix.lower() in origin_exts
-                            for f in _walk_photos(subdir)
+                            for f in self._own_photos(subdir)
                         ):
                             jxl_subfolder = subdir
                             break
                     else:
                         jxl_subfolder = export_dir / subfolder_name  # fallback
                 origin_files = [
-                    f for f in _walk_photos(jxl_subfolder)
+                    f for f in self._own_photos(jxl_subfolder)
                     if f.is_file() and f.suffix.lower() in origin_exts
                 ] if jxl_subfolder.exists() else []
                 if origin_files:
@@ -2737,7 +2933,7 @@ class FolderAnalyzer:
             for export_path in analysis['export_marker_paths']:
                 export_dir = Path(export_path)
                 origin_files = [
-                    f for f in _walk_photos(export_dir)
+                    f for f in self._own_photos(export_dir)
                     if f.is_file() and f.suffix.lower() in origin_exts
                     and not _mode6_preview_skips(
                         self.origin, self.dest,
@@ -2753,26 +2949,25 @@ class FolderAnalyzer:
                 jxl_subfolder = export_dir / subfolder_name
                 if not jxl_subfolder.exists() or not any(
                     f.is_file() and f.suffix.lower() in origin_exts
-                    for f in _walk_photos(jxl_subfolder)
+                    for f in self._own_photos(jxl_subfolder)
                 ):
                     # Auto-detect first subfolder containing origin files
                     # (sorted for deterministic previews/manifests)
                     try:
-                        candidates = sorted((d for d in export_dir.iterdir() if d.is_dir()),
-                                            key=lambda d: d.name.lower())
+                        candidates = self._own_folders(export_dir)
                     except OSError:
                         candidates = []
                     for subdir in candidates:
                         if any(
                             f.is_file() and f.suffix.lower() in origin_exts
-                            for f in _walk_photos(subdir)
+                            for f in self._own_photos(subdir)
                         ):
                             jxl_subfolder = subdir
                             break
                     else:
                         jxl_subfolder = export_dir / subfolder_name  # fallback
                 origin_files = [
-                    f for f in _walk_photos(jxl_subfolder)
+                    f for f in self._own_photos(jxl_subfolder)
                     if f.is_file() and f.suffix.lower() in origin_exts
                 ] if jxl_subfolder.exists() else []
                 if origin_files:
@@ -3007,6 +3202,9 @@ def _overlapping_rows(entries: List) -> List[Tuple[int, int, bool]]:
     # Each place asked once, not once a pair: 2000 rows are 2 million pairs.
     roots = [(os.path.normcase(os.path.abspath(source)), _place(str(source)), mode)
              for source, _dest, mode in entries]
+    _left_out = lambda outer, inner, place: _behind_its_link(
+        roots[outer][0], roots[inner][0], entries[outer][2], place)
+
     pairs = []
     for i, (a, place_a, mode_a) in enumerate(roots):
         in_a, below_a = a + os.sep, place_a.rstrip(os.sep) + os.sep
@@ -3016,10 +3214,10 @@ def _overlapping_rows(entries: List) -> List[Tuple[int, int, bool]]:
                 pairs.append((i, j, True))
             elif a.startswith(b + os.sep) or place_a.startswith(place_b.rstrip(os.sep) + os.sep):
                 # b CONTAINS a: a problem only if b's child recurses into it
-                if _recurses(mode_b):
+                if _recurses(mode_b) and not _left_out(j, i, place_a):
                     pairs.append((i, j, False))
             elif b.startswith(in_a) or place_b.startswith(below_a):
-                if _recurses(mode_a):
+                if _recurses(mode_a) and not _left_out(i, j, place_b):
                     pairs.append((j, i, False))
     return pairs
 
@@ -4589,9 +4787,9 @@ REGISTRY: Tuple[Opt, ...] = (
     Opt("undated_other_scene", "--undated-other-scene",
         _D({"tiff2jxl", "jxl2tiff", "jpeg2jxl", "jxl2jxl", "jxl2png"}), "policy", "existing",
         "advanced",
-        "Undated photos", "Only with a delete: an existing output that shows another scene, "
-        "where it or its source names no capture time (scans). refuse = both files stay, "
-        "replace = the older one is written over and named in the log.",
+        "Undated photos", "Only with a delete: an existing output that is not proven to hold "
+        "the new file's photo, where no camera wrote the capture time of both (scans). refuse = "
+        "both files stay, replace = the older one is written over and named in the log.",
         choices=tuple(_common.UNDATED_CHOICES), policy="_append_undated_flag", danger=True),
     # -- deletion & in-place ---------------------------------------------------
     Opt("delete_source", "--delete-source", _ALL_DIRECTIONS, "policy", "deletion",
@@ -4907,9 +5105,30 @@ REGISTRY: Tuple[Opt, ...] = (
 # Child flags the job builder does not pass, and why. Phase 2 of the wrapper
 # redesign offers most of them (plan 261103, section 4).
 NOT_OFFERED: Dict[str, str] = {
+    # The answers for links in modes 6 and 7 (build_child_cmd).
+    "jxl_tiff_encoder:--links": "the menu's own file (_links_file), passed when it is there",
+    "jxl_tiff_encoder:--link": "the same by hand, for one link",
+    "jxl_tiff_decoder:--links": "the menu's own file (_links_file), passed when it is there",
+    "jxl_tiff_decoder:--link": "the same by hand, for one link",
+    "jxl_recompressor:--links": "the menu's own file (_links_file), passed when it is there",
+    "jxl_recompressor:--link": "the same by hand, for one link",
+    "jxl_jpeg_transcoder:--links": "the menu's own file (_links_file), passed when it is there",
+    "jxl_jpeg_transcoder:--link": "the same by hand, for one link",
     # The wizard passes it on for a program (--run-preset NAME --set-aside-look OUT).
     "jxl_tiff_encoder:--set-aside-look": "for a program, never part of a job (AGENTS.md)",
     "jxl_jpeg_transcoder:--set-aside-look": "for a program, never part of a job (AGENTS.md)",
+    "jxl_jpeg_transcoder:--new-export-step": "the wizard's own word (_count_new_exports)",
+    "jxl_jpeg_transcoder:--new-export-yes": "the answer to one run, by hand (--run-preset NAME --new-export-yes N)",
+    "jxl_tiff_encoder:--answer": "for a program, with --restamp-moved (AGENTS.md)",
+    "jxl_tiff_encoder:--only": "for a program, with --restamp-moved (AGENTS.md)",
+    # What came of each JPEG, for the window (jxl_jpeg_transcoder.py --answer OUT).
+    "jxl_jpeg_transcoder:--answer": "for a program, never part of a job (AGENTS.md)",
+    # Finished JXLs put in order (ORDER_LIST_KIND, jxl_photo_common.py).
+    "jxl_jpeg_transcoder:--only": "for a program, with --repair-jbrd (AGENTS.md)",
+    "jxl_jpeg_transcoder:--quick": "for a program, with --repair-jbrd (AGENTS.md)",
+    "jxl_recompressor:--answer": "for a program, with --refresh-explorer-thumbnails (AGENTS.md)",
+    "jxl_recompressor:--only": "for a program, with --refresh-explorer-thumbnails (AGENTS.md)",
+    "jxl_recompressor:--quick": "for a program, with --refresh-explorer-thumbnails (AGENTS.md)",
     # Round 127: the review's "Imperfect photos" row passes --on-imperfect;
     # the per-class refinements go in the expert flags.
     "jxl_tiff_encoder:--on-left-out": "per-class refinement of --on-imperfect (expert flags)",
@@ -7025,6 +7244,10 @@ def _refused(menu) -> bool:
 
 
 class InteractiveMenu:
+    # Of this run: _common._aside_off_words(), once asked, and what its scripts get of it.
+    _aside_off: Optional[str] = None
+    _child_env: Optional[Dict[str, str]] = None
+
     def __init__(self, config_manager: ConfigManager,
                  dependency_checker: DependencyChecker):
         self.config = config_manager
@@ -7106,7 +7329,8 @@ class InteractiveMenu:
             ("4", "Folder list (manifest): run a CSV of folders", True),
             ("", "MAINTAIN", None),
             ("5", "Renamed or moved folders: fix the masters' path records", True),
-            ("6", "Explorer thumbnails for existing JXLs (jxl-thumb)", True),
+            ("6", "JXLs from elsewhere or from long ago: camera data for IrfanView, small pictures",
+             True),
             ("7", "JPEG archives (jbrd): audit, repair, EXIF for IrfanView", True),
             ("8", "Reset the encoder's ICC test cache", True),
             ("", "SETTINGS", None),
@@ -7343,7 +7567,7 @@ class InteractiveMenu:
                          [(str(m), name) for m, name in (
                              (0, "Next to the TIFFs, this folder only (or an output folder)"),
                              (1, "A subfolder next to the TIFFs, this folder only"),
-                             (2, "One flat output folder"),
+                             (2, "One output folder"),
                              (3, "A subfolder inside each TIFF folder"),
                              (4, "A renamed copy of each TIFF folder"),
                              (5, "A sibling folder of each TIFF folder"),
@@ -7358,6 +7582,12 @@ class InteractiveMenu:
                 ""))
             if out:
                 cmd.append(out)
+                if mode == "2" and ui.confirm(
+                        "restamp.keep_folders",
+                        "Do the subfolders of the TIFFs exist in there too (kept folders)?",
+                        bool(last_mode == mode and (cfg.last_mode_config or {}).get(
+                            'keep_folders'))):
+                    cmd.append("--keep-folders")
         cmd += ["--mode", mode, "--export-marker",
                 cfg.export_marker or ToolConfig.export_marker]
         if mode == "7":
@@ -7616,7 +7846,8 @@ class InteractiveMenu:
                               f"setting stopped it — see the log above.")
 
     def explorer_thumbnail_flow(self, status) -> None:
-        """Menu 6: Explorer thumbnails for JXLs that already exist.
+        """Menu 6: JXLs of other programs, or of long ago: their camera data where
+        IrfanView reads it, and Explorer's small pictures.
 
         Thin wrapper over `jxl_recompressor.py <folder> --refresh-explorer-thumbnails`
         (mode 0 = this folder, mode 8 = with subfolders). Nothing is
@@ -7627,28 +7858,29 @@ class InteractiveMenu:
         if not script.exists():
             self._print_error(f"Script not found: {script}")
             return
-        if not (status.get('djxl') and status.get('exiftool') and status.get('magick')):
-            self._print_error("djxl, exiftool and ImageMagick (magick) are required.")
+        if not status.get('exiftool'):
+            self._print_error("exiftool is required.")
             return
-        policies = {"1": "auto", "2": "on", "3": "off"}
+        policies = {"1": "keep", "2": "auto", "3": "off"}
         default_dir = self.config.config.last_input_dir or ""
         ui = self.ui
         if ui.is_rich:
-            console.print("\n[bold cyan]Explorer thumbnails for existing JXLs[/bold cyan]")
+            console.print("\n[bold cyan]JXLs from elsewhere or from long ago[/bold cyan]")
             console.print(
-                "[grey70]A small sRGB JPEG stored inside each file, which jxl-thumb shows "
-                "in Windows Explorer without decoding the photo (most useful for "
-                "lossless files). Nothing is re-encoded; each file keeps its "
-                "modified date. JPEG->JXL lossless files (jbrd) are never touched. "
-                "It also moves the EXIF where IrfanView reads it, in files written "
-                "by v2.17.0 to v2.19.0.[/grey70]")
+                "[grey70]Many programs write the camera data of a JXL where IrfanView does "
+                "not look. This puts it where IrfanView reads it, and can add or remove the "
+                "small picture jxl-thumb shows in Windows Explorer. Nothing is compressed "
+                "again: the photo and every other part of the file stay as they are, and "
+                "each file keeps its modified date. JPEGs kept inside a JXL (jbrd) have "
+                "menu 7.[/grey70]")
         else:
-            print("\n--- Explorer thumbnails for existing JXLs ---")
-            print("A small sRGB JPEG stored inside each file, which jxl-thumb shows in")
-            print("Windows Explorer without decoding the photo. Nothing is re-encoded;")
-            print("each file keeps its modified date. jbrd files are never touched.")
-            print("It also moves the EXIF where IrfanView reads it, in files written")
-            print("by v2.17.0 to v2.19.0.")
+            print("\n--- JXLs from elsewhere or from long ago ---")
+            print("Many programs write the camera data of a JXL where IrfanView does not")
+            print("look. This puts it where IrfanView reads it, and can add or remove the")
+            print("small picture jxl-thumb shows in Windows Explorer. Nothing is compressed")
+            print("again: the photo and every other part of the file stay as they are, and")
+            print("each file keeps its modified date. JPEGs kept inside a JXL (jbrd) have")
+            print("menu 7.")
         # Checked before the next question (A-126), as menus 5 and 7 do.
         folder = self._ask_folder(lambda: ui.ask_line(
             "thumbs.folder", "Folder",
@@ -7662,10 +7894,14 @@ class InteractiveMenu:
         recursive = ui.ask_yes("thumbs.recursive", "Include subfolders?",
                                "Include subfolders? [Y/n]: ", True)
         policy = policies.get(ui.choose(
-            "thumbs.policy", "Which files",
-            [("1", "automatic (recommended): lossless files; every file when jxl-thumb "
-                   "is installed"),
-             ("2", "every file"), ("3", "remove them")], "1"), "auto")
+            "thumbs.policy", "What to do",
+            [("1", "camera data only (small pictures stay as they are)"),
+             ("2", "camera data, and small pictures too: for files without loss; for "
+                   "every file when jxl-thumb is installed"),
+             ("3", "camera data, and remove the small pictures")], "1"), "keep")
+        if policy == "auto" and not (status.get('djxl') and status.get('magick')):
+            self._print_error("Small pictures need djxl and ImageMagick (magick).")
+            return
         # P-24: a dry run by default, like menus 5 and 7 (it edits files in
         # place).
         dry = ui.ask_yes("thumbs.dry", "Dry run first (only list what would change)?",
@@ -8656,28 +8892,31 @@ class InteractiveMenu:
     def _undated_row(self, workflow: Dict):
         """Round 130: the review's "Undated photos" row, in a run that
         deletes. An output that is there can be the only copy of an older
-        photo; where it or its source names no capture time (scans) the
-        script compares the two pictures. Refuse is the default; one typed in
+        photo; where no camera wrote the capture time of both (scans) the
+        script asks for a proof that they are one photo. Refuse is the default; one typed in
         the expert flags goes last on the command line, so the row shows it."""
         ui = self.ui
         adv = workflow.setdefault('advanced_options', {})
         words = {"refuse": "refused: both files stay",
                  "replace": "WRITTEN OVER (!) by the new one, named in the log"}
+        what = "an output that may be another photo's is"
         typed = getattr(_child_flags(workflow['origin_format'], workflow['dest_format'],
                                      workflow.get('expert_flags')), 'undated_other_scene', None)
         if typed:
             return ("undated", "Undated photos",
-                    f"another scene is {words[typed]} (expert flags)", None)
+                    f"{what} {words[typed]} (expert flags)", None)
         now = _undated_choice(workflow)
 
         def _undated():
-            ui.line("Scans often name no capture time. Before this run writes over an output "
-                    "whose photo, or the new one, names none, it compares the two pictures: the "
-                    "same scene goes on. Another scene is another photo under the same name, "
-                    "and its original may be deleted already.")
-            ui.line("The same photo counts as another scene when it was cropped, straightened, "
-                    "turned, mirrored or scanned again since.")
-            key = ui.choose("review.undated", "When the output that is there shows another scene?",
+            ui.line("Scans often name no capture time, or one that a whole roll was given. The "
+                    "output of that name can then be another photo's, and its original may be "
+                    "deleted already. So this run writes over it only when the two are proven to "
+                    "be one photo: the same file, the same picture, or a TIFF that came back from "
+                    "that JXL.")
+            ui.line("A photo that was edited, cropped or scanned again since has no such proof. "
+                    "To archive it, refuse here, then give it another name or move the old "
+                    "output to another folder.")
+            key = ui.choose("review.undated", "When it is not proven to be the same photo?",
                             [("1", "Refuse: nothing is written, both files stay and are named"),
                              ("2", "Replace: the older photo's output is written over and lost")],
                             "2" if now == "replace" else "1")
@@ -8685,7 +8924,7 @@ class InteractiveMenu:
             workflow.setdefault('_pending_session_fields', {})[
                 'last_undated_other_scene'] = adv['undated_other_scene']
             (workflow.setdefault('_from', {}))['undated'] = 'you'
-        return ("undated", "Undated photos", f"another scene is {words[now]}", _undated)
+        return ("undated", "Undated photos", f"{what} {words[now]}", _undated)
 
     def _imperfect_row(self, workflow: Dict, delete_on: bool):
         """Round 127: the review's "Imperfect photos" row -- what to do with a
@@ -8823,7 +9062,7 @@ class InteractiveMenu:
         if (_step6_delete_on(workflow) and _undated_choice(workflow) == "replace"
                 and _undated_applies(workflow.get('origin_format'), workflow.get('dest_format'),
                                      workflow.get('conversion_type'))):
-            info.append("Undated photos: an output of another scene is WRITTEN OVER (!)")
+            info.append("Undated photos: an output that may be another photo's is WRITTEN OVER (!)")
         if _workflow_moves_originals(workflow):
             # Round M2: the "Imperfect photos" row's [m].
             info.append("Imperfect photos: their ORIGINALS are MOVED into the JXL's folder "
@@ -9139,6 +9378,8 @@ class InteractiveMenu:
         def _p_mode(wf):
             ok = (self._wizard_run_from_manifest(wf) if manifest
                   else self._wizard_select_mode(wf))
+            if ok and wf.get('mode') in (6, 7) and wf.get('_input_by_link'):
+                wf['input_dir'] = wf['_input_by_link']
             return wf if ok else None
 
         def _p_mode_cfg(wf):
@@ -9211,6 +9452,8 @@ class InteractiveMenu:
         path = Path(folder).resolve()
 
         workflow['input_dir'] = str(path)
+        workflow['_input_by_link'] = _by_its_link(     # taken where the mode is 6 or 7
+            folder, self.config.config.export_marker)
 
         # Folder exclusions, ONLY for the directions whose child has the
         # flag (--exclude-folders exists in the TIFF encoder and decoder).
@@ -9262,6 +9505,10 @@ class InteractiveMenu:
         analyzer = FolderAnalyzer(input_dir, origin, dest, export_marker)
         try:
             analysis = analyzer.analyze()
+            if analysis['recommended_mode'] in (6, 7) and workflow.get('_input_by_link'):
+                input_dir = Path(workflow['_input_by_link'])
+                analyzer = FolderAnalyzer(input_dir, origin, dest, export_marker)
+                analysis = analyzer.analyze()
         except Exception as e:
             self._print_error(f"Auto Mode analysis failed: {e}")
             logger.error(f"Auto Mode analysis failed: {e}")
@@ -10255,7 +10502,8 @@ class InteractiveMenu:
                 # recursive like the modes.
                 if root.is_file():
                     return 1
-                it = _walk_photos(root) if mode in _RECURSIVE_MANIFEST_MODES else root.glob('*')
+                it = (_walk_photos(root, links=mode not in (6, 7))
+                      if mode in _RECURSIVE_MANIFEST_MODES else root.glob('*'))
                 return len([f for f in it if f.suffix.lower() in exts and f.is_file()])
 
             # The run's own command line, as the child parses it: the mode,
@@ -11208,6 +11456,21 @@ class InteractiveMenu:
                 print("DRY RUN MODE")
             print()
 
+        # What the rows' scripts have to know of each other (_count_new_exports, _cut_elsewhere).
+        _step = [None] * total_entries
+        _elsewhere = _cut_elsewhere(self, [
+            self.build_child_cmd(script, origin, dest, _s, _d, _m, workers, _wr, _ar,
+                                 manifest=True, quiet=True) if Path(_s).exists() else None
+            for (_s, _d, _m), (_wr, _ar) in zip(resolved_entries, _row_effs)]) if (
+                total_entries > 1 and Path(script).stem == "jxl_jpeg_transcoder") else _step
+        if (origin, dest) == ('jpeg', 'jxl') and total_entries > 1 and not (
+                workflow.get('set_aside_look') or workflow.get('restamp_moved')):
+            _cmds = [self.build_child_cmd(script, origin, dest, _s, _d, _m, workers, _wr, _ar,
+                                          manifest=True, quiet=True)
+                     for (_s, _d, _m), (_wr, _ar) in zip(resolved_entries, _row_effs)]
+            if any(_replaces_new_exports(_c) for _c in _cmds):
+                _step = _count_new_exports(self, _cmds)
+
         # resolved_entries, not manifest_entries: the modes were resolved once
         # above (detect_mode_for_entry preserves an explicit Mode cell and only
         # detects for legacy manifests), so the guards and the run can never
@@ -11259,6 +11522,8 @@ class InteractiveMenu:
                 })
                 continue
 
+            if _step[i - 1]:
+                cmd += ["--new-export-step", _step[i - 1]]
             # Execute
             cmd = _look_command(workflow, cmd, _row_no[i - 1], source)
             if cmd is None:
@@ -11268,6 +11533,7 @@ class InteractiveMenu:
                     "state": "not started", "summary": None,
                 })
                 continue
+            self._elsewhere = _elsewhere[i - 1]
             try:
                 rc = self._run_subprocess(cmd)
             except KeyboardInterrupt:
@@ -11796,6 +12062,8 @@ class InteractiveMenu:
         _del_arch = extras_total.pop(_common.SUMMARY_DELETED_ARCHIVED, 0)
         _kept = extras_total.pop(_common.SUMMARY_KEPT, 0)
         _refused = extras_total.pop(_common.SUMMARY_REFUSED, 0)
+        _unproven = extras_total.pop(_common.SUMMARY_UNPROVEN, 0)
+        _skips = {k: extras_total.pop(k, 0) for k in _common.SUMMARY_SKIPS}
         # W8 (2026-10-08 audit): the totals come from the ##JXLSUM## lines, and
         # a child killed (idle timeout), crashed or interrupted emits none — so
         # whatever its delete gate had already removed was missing from
@@ -11834,6 +12102,50 @@ class InteractiveMenu:
                               f"({', '.join(sorted({str(r.get('state')) for r in _uncounted}))})"
                               f" — whatever {'it' if _n == 1 else 'they'} deleted is not in "
                               f"the number above; see the child log(s)", "bold red"))
+
+        if _unproven:
+            # Read by the window too (gui/summary.py). Everyday for who edits scans:
+            # no warning's colour.
+            lines.append((rule, "dim"))
+            lines.append((f"  {_common.SUMMARY_UNPROVEN}: {_unproven} JXL(s)", ""))
+            lines.append(("  Nothing to do if you had edited those photos (scans, mostly). If other", "dim"))
+            lines.append(("  photos took over their names, look for the older ones in your backup.", "dim"))
+
+        _again = extras_total.pop(_common.SUMMARY_NEW_EXPORT, 0)
+        _data = extras_total.pop(_common.SUMMARY_NEW_DATA, 0)
+        _back, _wait = (extras_total.pop(k, 0) for k in (_common.SUMMARY_PUT_BACK, _common.SUMMARY_WAITING))
+        if _again:
+            # Read by the window too (gui/summary.py), as the two below.
+            lines.append((rule, "dim"))
+            lines.append((f"  {_common.SUMMARY_NEW_EXPORT}: {_again} JXL(s)", ""))
+            if _data:
+                lines.append((f"  {_common.SUMMARY_NEW_DATA}: {_data} JXL(s)", ""))
+            lines.append(("  The older ones are whole, each the only file with its older JPEG.", "dim"))
+        if _back or _wait:
+            lines.append((rule, "dim"))
+            if _back:
+                lines.append((f"  {_common.SUMMARY_PUT_BACK}: {_back} JXL(s)", "yellow"))
+            if _wait:
+                lines.append((f"  {_common.SUMMARY_WAITING}: {_wait} JXL(s), named below", "yellow"))
+
+        _behind, _untold = (extras_total.pop(k, 0) for k in (_common.SUMMARY_BEHIND_LINKS,
+                                                             _common.SUMMARY_LINKS_UNTOLD))
+        if _behind or _untold:
+            # Read by the window too (gui/summary.py). Such a run ends with code 1, and no file failed.
+            lines.append((rule, "dim"))
+            if _behind:
+                lines.append((f"  {_common.SUMMARY_BEHIND_LINKS}: {_behind} photo(s)", "yellow"))
+            if _untold:
+                lines.append((f"  {_common.SUMMARY_LINKS_UNTOLD}: {_untold} link(s)", "yellow"))
+            lines.append(("  Modes 6 and 7 go through no link. The end of each child log names them,", "dim"))
+            lines.append(("  and says what to do.", "dim"))
+
+        if any(_skips.values()):
+            # Read by the window too (gui/summary.py). Nothing went wrong: no warning's colour.
+            lines.append((rule, "dim"))
+            lines.extend((f"  {k}: {n} file(s)", "") for k, n in _skips.items() if n)
+            if _skips[_common.SUMMARY_ELSEWHERE]:
+                lines.append(("  A renamed or moved folder. For TIFFs, menu 5 mends the records.", "dim"))
 
         if extras_total:
             lines.append((rule, "dim"))
@@ -12563,6 +12875,9 @@ class InteractiveMenu:
         subfolder of one never receives outputs — flagging it would only warn
         about harmless disjoint trees.
 
+        Nor is one that a link leaves out of B: modes 6 and 7 go through none
+        (_behind_its_link), so B never reads what A writes behind it.
+
         Returns a list of (source_a, source_b, out_folder) tuples, at most one
         per (A, B) pair.
         """
@@ -12583,7 +12898,7 @@ class InteractiveMenu:
                         continue
                     if norm_b != out and not _same_place(src_b, out) and not (
                             (out.startswith(norm_b + os.sep) or _place_below(out, src_b))
-                            and _recurses(mode_b)):
+                            and _recurses(mode_b) and not _behind_its_link(norm_b, out, mode_b)):
                         continue
                     key = (os.path.normcase(os.path.abspath(str(src_b))), out)
                     if key in seen_pairs:
@@ -12712,7 +13027,14 @@ class InteractiveMenu:
         self._append_overwrite_guard_flag(cmd, ctx.advanced, deletes=_deletes)
         self._append_undated_flag(cmd, ctx, _deletes)
         self._policy_format(cmd, ctx)
+        links = _links_file()
+        if mode in (6, 7) and links.is_file():      # the answers for links (_common.LINKS_HELP)
+            cmd.extend(['--links', str(links)])
         _append_expert_flags(cmd, workflow.get('expert_flags'), origin, dest)
+        # (After the expert flags: --new-export replace may be one of them.)
+        if (workflow.get('new_export_yes') and ctx.direction == "jpeg2jxl"
+                and _replaces_new_exports(cmd)):
+            cmd.extend(['--new-export-yes', str(workflow['new_export_yes'])])
         return cmd
 
     def _policy_exclude_folders(self, cmd: List, ctx: "_CmdCtx") -> None:
@@ -12977,7 +13299,7 @@ class InteractiveMenu:
                 bufsize=1,
                 encoding="utf-8",
                 errors="replace",
-                env={**os.environ, "PYTHONUNBUFFERED": "1"}
+                env={**os.environ, "PYTHONUNBUFFERED": "1", **(self._child_env or {})}
             )
         except FileNotFoundError:
             self._print_error(f"Script not found: {cmd[1] if len(cmd) > 1 else cmd}")
@@ -13095,8 +13417,18 @@ class InteractiveMenu:
         code exists, and a manifest run treats it as the same fatal class
         as exit 2.
         """
-        # (_stream_child clears the per-run state, including this one.)
-        return self._stream_child(cmd)
+        # A network drive that is off and that only a copy of a journal of "Free up
+        # space" names is asked once a run, not once a line of its list.
+        if self._aside_off is None:
+            self._aside_off = _common._aside_off_words()
+        self._child_env = {_common.ASIDE_OFF_ENV: self._aside_off} if self._aside_off else {}
+        self._child_env[_common.ASIDE_ELSEWHERE_ENV] = getattr(self, "_elsewhere", None) or ""
+        self._elsewhere = None
+        try:
+            # (_stream_child clears the per-run state, including this one.)
+            return self._stream_child(cmd)
+        finally:
+            self._child_env = None
 
     def execute_workflow(self, workflow: Dict, status: Dict[str, bool]) -> bool:
         """Execute the workflow - Build command dynamically"""
@@ -13108,6 +13440,7 @@ class InteractiveMenu:
         # execution path — direct and manifest (mode 99, dispatched below) —
         # funnels through here, so resetting at the entry covers both (F-7).
         self._exclude_folder_warned = set()
+        self._aside_off = None
 
         # The checks every run gets before anything else (expert flags,
         # option rules): _GATE_RULES, path "common".
@@ -13285,7 +13618,9 @@ class InteractiveMenu:
             if _skipped_all:
                 self.ui.markup(f"[yellow]{_rich_safe(_skipped_all)}[/yellow]", _skipped_all)
                 return True
-            self._print_success("Dry run finished — nothing was written.\n"
+            self._print_success("Records of moved folders: finished — nothing was converted.\n"
+                                if workflow.get('restamp_moved')
+                                else "Dry run finished — nothing was written.\n"
                                 if workflow.get('dry_run')
                                 else "Conversion completed successfully!\n")
             return True
@@ -13305,6 +13640,13 @@ class InteractiveMenu:
                 self._print_error("Aborted by a safety check (see log above — e.g. duplicate output destinations or output/input collisions)")
             return False
         elif returncode == 1:
+            _s = self._last_child_summary or {}
+            if (any((_s.get("extras") or {}).get(k) for k in (_common.SUMMARY_BEHIND_LINKS,
+                                                             _common.SUMMARY_LINKS_UNTOLD))
+                    and not _s.get("errors") and not _s.get("failures")):
+                self._print_error("The run finished and no file failed, but photos behind links "
+                                  "stayed out (code 1): see the last lines above.")
+                return False
             self._print_error("The run finished, but some files failed (code 1) — "
                               "the others were processed; see the errors listed above.")
             return False
@@ -13596,8 +13938,8 @@ class InteractiveMenu:
                                                 'undated_other_scene'))
             if (str(_undated_shown).strip().lower() == "replace"
                     and _undated_applies(last_origin, last_dest, last_conv_type)):
-                _extra_rows.append(["Undated photos", "an output of another scene is WRITTEN "
-                                                      "OVER"])
+                _extra_rows.append(["Undated photos", "an output that may be another photo's is "
+                                                      "WRITTEN OVER"])
         if last_mode in (2, 99) and (session.get('last_mode_config') or {}).get('keep_folders'):
             _extra_rows.append(["Subfolders", "kept in the output folder (mode 2)"])
         if session.get('last_adopt_scan') is False or _replay_adv.get('adopt_scan') is False:
@@ -13731,13 +14073,27 @@ class InteractiveMenu:
         # simulation, and hardcoding False would turn a repeat into a REAL
         # conversion without any notice.
         _look = (answers or {}).get('set_aside_look')
-        self._looking = bool(_look)
+        _restamp = (answers or {}).get('restamp_moved')
+        self._looking = bool(_look or _restamp)
+        if _restamp and (origin, last_dest) != ('tiff', 'jxl'):
+            self._print_error("Only the JXLs a preset makes of TIFFs have a record that can "
+                              "be mended. Nothing was started.")
+            return _refused(self)
         if _look and (origin, last_dest) not in (('tiff', 'jxl'), ('jpeg', 'jxl')):
             self._print_error("Only TIFFs and JPEGs that a preset keeps as JXL can be set "
                               "aside. Nothing was started.")
             return _refused(self)
+        _yes = (answers or {}).get('new_export_yes')
+        if _yes and ((origin, last_dest) != ('jpeg', 'jxl')
+                     or (session.get('last_extra_options') or {}).get('new_export') != 'replace'
+                     and not _replaces_new_exports(
+                         _split_expert_flags(session.get('last_expert_flags') or ''))):
+            self._print_error("--new-export-yes is for a preset with 'JPEG exported again: "
+                              "replace', and this one has not. Nothing was started.")
+            return _refused(self)
         if unattended:
-            dry_choice = bool(answers.get('dry_run') or _look)
+            # (Neither converts anything: no question about it. _restamp_command.)
+            dry_choice = bool(answers.get('dry_run') or _look or _restamp)
         else:
             dry_choice = self.ui.ask_yes(
                 "session.dry_run", "Run it as a dry run only (nothing written)?",
@@ -13828,6 +14184,7 @@ class InteractiveMenu:
             _src = session.get('last_mode_config') or {}
             workflow['mode_config'] = {k: _src[k] for k in _keep.get(workflow['mode'], ()) if k in _src}
 
+        workflow['new_export_yes'] = _yes           # this run's answer, never saved
         workflow['origin_format'] = origin
         workflow['dest_format'] = last_dest
         # TOP-LEVEL, never inside the per-mode _keep of mode_config: folder
@@ -13928,6 +14285,8 @@ class InteractiveMenu:
         workflow['unattended'] = unattended
         if _look:
             workflow['set_aside_look'] = {'out': _look, 'parts': []}
+        if _restamp:
+            workflow['restamp_moved'] = _restamp
         
         # Use saved conversion type or fallback to defaults
         if last_conv_type:
@@ -18457,6 +18816,1674 @@ def _preset_main(argv) -> int:
 # === END OF PRESETS FOR A PROGRAM ============================================
 
 
+# === A RENAMED EVENT, FOR A PROGRAM (`renamed --json`) =======================
+#
+# For jxl-photo's window: an event (a folder of photos) got another name, and its JXLs,
+# made with --keep-folders, still lie under the old one, so every photo would be made
+# again. `look` finds such events and only reads. `give` gives the folders of JXLs the
+# new name, in every step or in none. AGENTS.md has the words, and says why the help does
+# not name it. The rules a change must keep:
+# - Names prove nothing: a JXL belongs to the photo whose BYTES it names (srcsum, the line
+#   in checksums.md5, the JPEG it gives back). What cannot be read is a doubt (_RenameStop),
+#   and a doubt is no offer. A copy says nothing of its master: it follows the master.
+# - The JXL of a photo that was saved again never stands under the new name: it leaves
+#   FIRST, into the set-aside folder ("older JXLs, keep"), its copy before it. So no cut
+#   leaves a state that a sync takes for up to date, or ends in an error.
+# - Then one rename a step (masters, packed JPEGs, copies), never over a folder; one
+#   refused: all go back. Then the notes: the copies' first (_note_copies), then the
+#   masters', by the encoder's own --restamp-moved.
+# - `give` finds out everything anew, also after a cut: the disk is the only memory.
+
+_RENAMED_KINDS = ("masters", "packed", "copies")
+RENAMED_WHY = {
+    "not_proven": "no photo in the new folder has the bytes a JXL in the old one was made from",
+    "too_few": "in this folder of JXLs as many photos are missing as are there, or more",
+    "below_too": "a folder below the event has a new name as well, and a photo of it is missing",
+    "many": "more folders than any new name of an event makes: a library that was moved, or many "
+            "names changed at once",
+    "gone": "one of the two folders of photos is not as it was asked about",
+    "two": "more than one folder holds these photos",
+    "old_exists": "a folder of photos with the old name is there",
+    "new_exists": "a folder with the new name is there already",
+    "other_line": "another line works in this folder",
+    "shared_output": "two steps write into one folder",
+    "inside": "the folder of the JXLs and that of the photos lie in each other",
+    "away": "a folder or its drive is not there",
+    "network": "it is on a network drive",
+    "unread": "it cannot be read",
+    "cloud": "it waits in the cloud",
+    "link": "a link or junction lies in it",
+    "name_too_long": "its path would be too long under the new name",
+    "name_not_openable": "a name in its path ends in a dot or a space",
+    "no_record": "this JXL does not say what it was made from",
+    "other_source": "this JXL was made from a file of another folder",
+    "other_photo": "another photo of the same name is in the new folder, and this JXL can be the "
+                   "only copy of the one it was made from",
+    "from_jxl": "this photo was made from a JXL: the JXL is what it came from",
+    "other_files": "pictures that are no JXLs lie among the copies",
+    "originals_aside": "originals of this event lie in the set-aside folder, or were freed there",
+    "place": "the JXLs of photos that were saved again cannot be set aside",
+    "in_use": "another program uses it",
+    "rename_failed": "Windows refused the rename",
+    "half": "not every folder could get its old name back",
+    "busy": "another run is at it",
+    "stopped": "it was stopped",
+}
+_RENAMED_WORDS: dict[str, tuple[tuple, Callable]] = {
+    "schema": (("look", "give"), _whole(1, 1)),
+    "steps": (("look", "give"), lambda v: isinstance(v, list) and 0 < len(v) <= 1000
+              and all(_is_renamed_step(s) for s in v) and len({s["id"] for s in v}) == len(v)),
+    # Every other line that works on these disks, of whatever preset: [] is an answer.
+    "others": (("look", "give"), lambda v: isinstance(v, list) and all(
+        isinstance(o, dict) and set(o) == {"source", "output"} and _is_path(o["source"])
+        and (o["output"] == "" or _is_path(o["output"])) for o in v)),
+    # "": the folders have their name, only the notes are missing ("unfinished" of a look).
+    "old": (("give",), lambda v: v == "" or _is_path(v)),
+    "new": (("give",), _is_path),
+}
+_RENAMED_ASKED = 3              # photos whose bytes a look compares, the smallest
+_RENAMED_NAMED = 200            # paths named in one answer
+_RENAMED_MANY = 20              # events at once: with more, no photo is read and none offered
+
+
+def _is_renamed_step(s) -> bool:
+    """{"id", "kind", "source", "output"} and perhaps "on": false for a step that is
+    switched off: it is known, and nothing of it is touched."""
+    return (isinstance(s, dict) and {"id", "kind", "source", "output"} <= set(s)
+            <= {"id", "kind", "source", "output", "on"} and _is_text(s["id"])
+            and s["kind"] in _RENAMED_KINDS and _is_path(s["source"]) and _is_path(s["output"])
+            and isinstance(s.get("on", True), bool))
+
+
+class _RenameStop(Exception):
+    """No offer, or nothing was done: why (RENAMED_WHY), and what it lies at."""
+
+    def __init__(self, why: str, path="", words: str = "", **more):
+        super().__init__(words or RENAMED_WHY[why])
+        self.why, self.path, self.more = why, str(path), more
+
+
+def _same_name(a, b) -> bool:
+    return os.path.normcase(str(a)) == os.path.normcase(str(b))
+
+
+def _rel_key(rel) -> str:
+    return os.path.normcase(rel)
+
+
+def _below(top, rel) -> str:
+    """The folder `rel` below `top` ("": `top` itself, without a "\\" at its end)."""
+    return os.path.join(top, rel) if rel else top
+
+
+def _there_or_stop(path) -> bool:
+    """Is something at `path`? "Cannot tell" is a doubt."""
+    state = _common._path_state(_common._long_path(path))
+    if state == _common.PATH_UNREADABLE:
+        raise _RenameStop("unread", path)
+    return state == _common.PATH_PRESENT
+
+
+def _no_such_drive(path) -> bool:
+    """Is its drive letter one that this computer does not have now?"""
+    if os.name != "nt":
+        return False
+    import ctypes
+    drive = os.path.splitdrive(str(path))[0]
+    return drive[1:] == ":" and ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == 1
+
+
+class _Tree:
+    """The photos (or JXLs) below a folder, by the names as they are: folders = {key:
+    (path below the top, {file name without its ending, in lower case: [paths]})}. A link or
+    junction is noted, never entered; so is a folder that cannot be looked into."""
+
+    def __init__(self, top, ends, below=""):
+        self.top, self.folders, self.links, self.shut, self.files = str(top), {}, [], [], []
+        todo = [below]
+        while todo:
+            rel = todo.pop()
+            here = os.path.join(self.top, rel) if rel else self.top
+            try:
+                with os.scandir(_common._long_path(here)) as it:
+                    entries = sorted(it, key=lambda e: e.name)
+            except OSError:
+                self.shut.append(here)
+                continue
+            some = {}
+            for e in entries:
+                path = os.path.join(here, e.name)
+                try:
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    self.shut.append(path)
+                    continue
+                if S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) & 0x20000000:
+                    self.links.append(path)
+                elif S_ISDIR(st.st_mode):
+                    if e.name.lower() not in (_common.ASIDE_FOLDER, "$recycle.bin",
+                                              "system volume information"):
+                        todo.append(os.path.join(rel, e.name))
+                else:
+                    self.files.append(path)
+                    stem, end = os.path.splitext(e.name)
+                    if end.lower() in ends and not _common._is_error_output(e.name):
+                        some.setdefault(os.path.normcase(stem), []).append(path)
+            if some:
+                self.folders[_rel_key(rel)] = (rel, some)
+
+
+def _bare_stems(stem) -> list:
+    """The names (without ending) a photo can have whose JXL is called `stem`."""
+    bare = re.sub(r"(_page\d+)?(_thumbnail)?$", "", stem, flags=re.IGNORECASE)
+    return [stem] if bare == stem or not bare else [stem, bare]
+
+
+def _photos_of(some, stem) -> list:
+    """The photos of a folder ({name: paths}) a JXL of this name can be of."""
+    return next((some[k] for k in map(os.path.normcase, _bare_stems(stem)) if k in some), [])
+
+
+class _RenamedStep:
+    """One step of the request, and what lies in its folders."""
+
+    def __init__(self, d):
+        self.id, self.kind, self.on = d["id"], d["kind"], d.get("on", True)
+        self.source, self.output = d["source"], d["output"]
+        self.of = None                  # copies: the step whose JXLs they are made from
+        self.jxls = None                # the _Tree of its output; None: there is none yet
+
+
+class _Renamed:
+    """One look, or one press. `said(at, n, of)`: how far it is."""
+
+    def __init__(self, d, said=lambda *a: None):
+        self.enc = importlib.import_module("jxl_tiff_encoder")
+        self.tra = importlib.import_module("jxl_jpeg_transcoder")
+        self.steps = [_RenamedStep(s) for s in d["steps"]]
+        self.others, self.said = d["others"], said
+        self.doubts = []                # what kept a whole family from being looked at
+        self.records = {}               # {JXL: its _JxlSays}
+        self.seen = {}                  # {photo: (size, date, id) before it was compared}
+        self.photos = {}                # {key of a source: _Tree}
+        self.failed = None              # why the names were refused
+        self.deeper = {}                # {folder below the old name: where its photos are now}
+        self.all_deeper = {}            # the same of each pair: {(old, new): ...}
+        self.left = None                # _aside_left's question, for the photos of one event
+        self.differ = set()             # photos of which the encoder said "other_bytes"
+        self.times = {}                 # {(photo, its JXL, what both are now): their capture times}
+        self.noted = 0                  # copies whose note was looked after, before the masters' turn
+        self.asked, self.unnamed = set(), {}    # masters the encoder was asked about; {one without its note: its photos}
+        for s in self.steps:
+            if s.kind == "copies":
+                s.of = next((o for o in self.steps if o.kind != "copies"
+                             and _same_name(o.output, s.source)), None)
+                if s.of is None:
+                    raise _PresetRefused("value", f"'steps': the source of the copies "
+                                         f"{s.id!r} is the output of no other step", word="steps")
+
+    # -- the folders of the steps
+
+    def families(self) -> list:
+        """The steps that have the same photos, their copies among them."""
+        by = {}
+        for s in self.steps:
+            by.setdefault(os.path.normcase((s.of or s).source), []).append(s)
+        return list(by.values())
+
+    def _roots(self, family) -> None:
+        """Are its folders where a rename can be thought of? Reads the trees."""
+        source = next(s for s in family if s.kind != "copies").source
+        for p in [source, *(s.output for s in family)]:
+            if _common._aside_on_network(p):        # (True for a letter nobody has now, too)
+                raise _RenameStop("away" if _no_such_drive(p) else "network", p)
+        for p in [source, *(s.output for s in family)]:
+            state = _common._path_state(p)
+            top = os.path.splitdrive(os.path.abspath(p))[0] + os.sep
+            if state == _common.PATH_UNREADABLE or state == _common.PATH_ABSENT and (
+                    _same_name(p, source) or _common._path_state(top) != _common.PATH_PRESENT):
+                raise _RenameStop("away", p)
+        real = {id(s): _common._real_key(s.output) for s in self.steps}
+        src = _common._real_key(source)
+        for o in self.steps:
+            other = _common._real_key(o.source) if o.on and o.kind != "copies" else src
+            if other != src and (_common._in_folder(other, src) or _common._in_folder(src, other)):
+                # One event would be two, and each press do half of it.
+                raise _RenameStop("inside", o.source, "the photos of two steps lie in each other")
+        for s in family:
+            mine = real[id(s)]
+            if _common._in_folder(mine, src) or _common._in_folder(src, mine):
+                raise _RenameStop("inside", s.output)
+            for o in self.steps:
+                if o is not s and (_common._in_folder(real[id(o)], mine)
+                                   or _common._in_folder(mine, real[id(o)])):
+                    raise _RenameStop("shared_output", s.output)
+        key = os.path.normcase(source)
+        ends = self.enc.TIFF_EXTS | self.tra.JPEG_EXTS
+        self.photos[key] = _Tree(source, ends)
+        for s in family:
+            s.jxls = _Tree(s.output, {".jxl"}) if _there_or_stop(s.output) else None
+        for t in [self.photos[key], *(s.jxls for s in family if s.jxls)]:
+            if t.shut:
+                raise _RenameStop("unread", t.shut[0])
+
+    def _of(self, step, rel) -> dict:
+        """The photos of this step in the folder `rel` of its source."""
+        ends = self.enc.TIFF_EXTS if step.kind == "masters" else self.tra.JPEG_EXTS
+        got = self.photos[os.path.normcase(step.source)].folders.get(_rel_key(rel), ("", {}))[1]
+        return {k: x for k, v in got.items()
+                if (x := [p for p in v if os.path.splitext(p)[1].lower() in ends])}
+
+    # -- what one JXL says
+
+    def _says(self, jxl):
+        if jxl not in self.records:
+            self._here(jxl)
+            says = _common._jxl_says(jxl)
+            if "xml " in says.packed and self.enc._common._open_packed(self.enc._G, [jxl]):
+                says = _common._jxl_says(jxl)
+            if says.why or "xml " in says.packed:
+                raise _RenameStop("unread", jxl)
+            self.records[jxl] = says
+        return self.records[jxl]
+
+    @staticmethod
+    def _here(*paths) -> None:
+        """Never open what waits in the cloud: that would download it."""
+        for p in paths:
+            if _common._only_in_cloud(p):
+                raise _RenameStop("cloud", p)
+
+    def _note(self, photo) -> None:
+        """Remember what the photo is, before its bytes are read for the first time: another
+        step, or another page of it, may read it again later."""
+        now = self._now(photo)
+        if now is None:
+            raise _RenameStop("unread", photo)
+        self.seen.setdefault(photo, now)
+
+    @staticmethod
+    def _now(photo):
+        try:
+            st = os.stat(_common._long_path(photo))
+        except OSError:
+            return None
+        return st.st_size, st.st_mtime_ns, st.st_ino
+
+    def _made_of(self, step, jxl, photo) -> bool:
+        """Was this JXL made from the very bytes of this photo? No = the photo was saved
+        again. Every doubt raises."""
+        self._here(photo, jxl)
+        self._note(photo)
+        try:
+            jbrd = _common._jbrd_box_state(jxl)
+            if jbrd is None:
+                raise _RenameStop("unread", jxl)
+            if jbrd and step.kind == "masters":
+                raise _RenameStop("other_source", jxl)
+            if not jbrd:
+                sums = self._says(jxl).sums
+                if not sums:
+                    raise _RenameStop("no_record", jxl)
+                return self.enc._file_content_id(Path(photo)) in sums
+            self.tra._checksum_lines_of(Path(jxl))          # raises where it cannot be read
+            line, mine = self.tra.read_md5_db(Path(jxl)), self.tra.md5_of_file(Path(photo))
+            if line and line.lower() == mine.lower():
+                return True
+            if line and not self.tra._line_is_the_jxls_own_md5(Path(jxl), line):
+                return False
+            back = self.tra._jxl_rebuilt_jpeg(Path(jxl))
+            if not back:
+                raise _RenameStop("unread", jxl)
+            return hashlib.md5(back).hexdigest() == mine.lower()
+        except OSError as e:
+            raise _RenameStop("unread", getattr(e, "filename", None) or photo, str(e)) from None
+
+    def _another(self, photo, jxl) -> bool:
+        """Do both name a capture time, and not the same? Then this is no photo that was saved
+        again, whatever its name."""
+        return _common._other_moment(*self._moments(photo, jxl))
+
+    def _moments(self, photo, jxl) -> tuple:
+        """The capture times of both, from their headers."""
+        self._here(photo, jxl)
+        key = photo, jxl, self._now(photo), self._now(jxl)
+        if key not in self.times:
+            self.times[key] = (self.enc._common._picture_moments(photo),
+                               _common._jxl_says(jxl).moment)
+        return self.times[key]
+
+    # What makes a JXL "older": a newer version of its photo is there. A JXL whose photo is gone,
+    # and whose name a scanner that counts from 0001 again gave to another photo, looks the
+    # same by names and bytes. It can be an only copy, and never leaves as an older one.
+
+    def _by_camera(self, photo, jxl) -> bool:
+        """The same time, written by a camera in both: the one sure sign of one photo."""
+        mine, theirs = self._moments(photo, jxl)
+        return _common._by_camera(mine, theirs) and not _common._other_moment(mine, theirs)
+
+    def _gone_before(self, was, photo, jxl, whole) -> str:
+        """Does anything say that the original of this JXL left (what Sync asks, _aside_left:
+        the journals of "Free up space", by the place `was`, also if it was deleted since, or
+        by its bytes under any other name), or that a job deleted it (ONLY_MARK)? "" = nothing.
+        A packed JPEG has its bytes in itself only: they are asked at a press."""
+        says = self._says(jxl)
+        if says.only:
+            return "only"
+        path = os.path.join(was, os.path.basename(photo))
+        gone = self.left(path, False, says)
+        if not gone and whole and _common._jbrd_box_state(jxl):
+            gone = self.left(path, False, says._replace(sums=self._own_sums(jxl)))
+        return gone
+
+    def _own_sums(self, jxl) -> tuple:
+        """The content id of the JPEG a packed one gives back."""
+        back = self.tra._jxl_rebuilt_jpeg(Path(jxl))
+        return (hashlib.sha256(hashlib.sha256(back).digest()).hexdigest()[:16],) if back else ()
+
+    def _no_older_one(self, was, photo, jxl, whole) -> bool:
+        """The bytes differ: is something there that says this is another photo of the name?"""
+        if self._another(photo, jxl):
+            return True
+        if self._by_camera(photo, jxl):
+            return False
+        gone = self._gone_before(was, photo, jxl, whole)
+        if gone == "unread" and whole:
+            raise _RenameStop("unread", jxl, "a journal of the set-aside folder cannot be read")
+        return bool(gone) and gone != "unread"
+
+    def _same_scene(self, step, photo, jxl) -> bool:
+        """Deleted by hand there is no trace. Then the pictures are asked: a photo that was
+        edited still shows its scene. What cannot be compared is no yes."""
+        page = re.search(r"_page(\d+)(?:_thumbnail)?$", os.path.splitext(os.path.basename(jxl))[0],
+                         re.IGNORECASE)
+
+        def mine():
+            if step.kind == "masters":
+                with self.enc.tifffile.TiffFile(photo) as tif:
+                    return self.enc._page_array_strict(tif, int(page.group(1)) if page and not
+                                                       _same_name(Path(jxl).stem, Path(photo).stem)
+                                                       else 0)
+            return self.tra._orient_upright(self.tra._image_pixels(Path(photo)),
+                                            self.tra._jxl_orientation(Path(jxl)) or 1)
+        why, _sure = _common._other_scene_why(
+            mine, lambda: self.enc._common._jxl_picture(self.enc._G, Path(jxl)), middle=True)
+        return not why
+
+    def _ask_of_places(self, parts, old, new) -> None:
+        """self.left: _aside_left's question for every photo of the event that has a JXL there, by
+        the place it had under the old name. The journals are read once."""
+        paths, outs = set(), set()
+        for s, where in parts:
+            outs.add(os.path.join(s.output, old if where == "old" else new, "x.jxl"))
+            for rel, stem, _j in self._jxls(s, old if where == "old" else new):
+                if s.kind != "copies":
+                    paths.update(os.path.join(s.source, _below(old, rel), os.path.basename(p))
+                                 for p in _photos_of(self._of(s, self._now_at(new, rel)), stem))
+        self.left = self.enc._common._aside_left(self.enc._G, paths, outs)
+
+    def _freed(self, source, old) -> bool:
+        """Do the journals of "Free up space" name originals of this event, by its old name?"""
+        receipts = _common._aside_receipts()
+        for top in {source, os.path.realpath(source)}:
+            event, up = os.path.normcase(os.path.join(top, old)), top
+            while True:
+                went, unread = _common._aside_went_below(up, receipts)
+                if unread:
+                    raise _RenameStop("unread", unread[0][0], str(unread[0][1]))
+                if any(_common._in_folder(os.path.normcase(os.path.join(up, k)), event)
+                       for k in went):
+                    return True
+                if os.path.dirname(up) == up:
+                    break
+                up = os.path.dirname(up)
+        return False
+
+    def _now_at(self, new, rel) -> str:
+        """Where the photos of the folder `rel` of the event are now, below the source: a folder
+        below it can have another name too (self.deeper)."""
+        for was in sorted(self.deeper, key=len, reverse=True):
+            if _common._in_folder(_rel_key(rel), was):
+                return _below(self.deeper[was], rel[len(was) + 1:])
+        return _below(new, rel)
+
+    def _was_decoded(self, photo) -> bool:
+        try:
+            if os.path.splitext(photo)[1].lower() in self.enc.TIFF_EXTS:
+                return any(t.startswith((self.enc.SRC_PREFIX, self.enc.REDUCED_XMP_PREFIX))
+                           for t in self.enc._tiff_marks(photo, [])["tokens"])
+            return self.tra._made_here(Path(photo))
+        except Exception as e:    # noqa: BLE001
+            raise _RenameStop("unread", photo, str(e)) from None
+
+    def _names(self, jxl, folder) -> bool:
+        """Does its record name the file of its own name in this folder of photos?"""
+        ids = self._says(jxl).srcs
+        stem = os.path.splitext(os.path.basename(jxl))[0]
+        return any(_common._record_names_kind(ids, os.path.join(folder, b + end))
+                   for b in _bare_stems(stem) for end in (".tif", ".jpg", ".jxl"))
+
+    # -- which folder is which
+
+    def look(self) -> dict:
+        pairs, unfinished = [], []
+        for family in self.families():
+            try:
+                self._roots(family)
+                mine = []
+                try:
+                    mine = self._pairs(family)
+                except _RenameStop as e:
+                    if e.why != "many":
+                        raise
+                    self._doubt(e, family)
+                pairs += mine
+                unfinished += [x for x in self._unfinished(family) if not any(
+                    not p["stop"] and _common._under(x["new"], p["new"]) for p in pairs)]
+            except _RenameStop as e:
+                self._doubt(e, family)
+        return {"changed": False, "pairs": pairs, "unfinished": unfinished, "doubts": self.doubts}
+
+    def _doubt(self, e, family) -> None:
+        self.doubts.append({"why": e.why, "path": e.path, "error": str(e),
+                            "steps": [s.id for s in family]})
+
+    def _pairs(self, family) -> list:
+        """Every event of the family that has another name now, with why it cannot be
+        offered ("stop", "" = it can)."""
+        found, source = {}, next(s for s in family if s.kind != "copies").source
+        maybe = []
+        for s in family:
+            if not s.on or s.jxls is None or s.kind == "copies" and s.of.jxls is None:
+                continue
+            for key, (old, some) in s.jxls.folders.items():
+                if not old or _there_or_stop(os.path.join(source, old)):
+                    continue
+                if s.kind == "copies" and key in s.of.jxls.folders:
+                    continue                                # it follows its master
+                maybe += [(self._top(family, source, old, new), s, both, doubt)
+                          for new, both, doubt in self._candidates(s, old, some)]
+        # Counted by the new names, before a photo is read: old archives whose photos are gone
+        # can be hundreds, and an event of many days is one (the names that lie below another).
+        new = {_rel_key(pair[1]) for pair, _s, _b, _d in maybe}
+        if sum(not any(k != m and _common._in_folder(k, m) for m in new)
+               for k in new) > _RENAMED_MANY:
+            raise _RenameStop("many", source)
+        for pair, s, both, doubt in maybe:
+            asked, same, doubt = self._ask(s, both, doubt)
+            if same or doubt:
+                at = found.setdefault(tuple(map(_rel_key, pair)), [pair, 0, 0, None])
+                at[1], at[2], at[3] = at[1] + asked, at[2] + same, at[3] or doubt
+        by = {}
+        for (o, n), v in found.items():
+            by.setdefault(o, {})[n] = v
+        for o, some in by.items():                          # the topmost of several in each other
+            tops = [n for n in some if all(_common._in_folder(m, n) for m in some)]
+            if len(some) > 1 and tops:
+                by[o] = {tops[0]: some[tops[0]]}
+        flat = [(o, n, v) for o, some in by.items() for n, v in some.items()]
+        out = []
+        for o, n, v in flat:
+            above = [(o2, n2) for o2, n2, _v in flat if o2 != o and _common._in_folder(o, o2)]
+            if any(_common._in_folder(n, n2) for _o2, n2 in above):
+                continue                    # found again when the folder above has its name
+            two = len(by[o]) > 1 or above or any(
+                n2 != n and o2 != o and _common._in_folder(o2, o) and not _common._in_folder(n2, n)
+                or n2 == n and o2 != o and not _common._in_folder(o2, o) for o2, n2, _v in flat)
+            (old, new), asked, same, doubt = v
+            pair = {"old": os.path.join(source, old), "new": os.path.join(source, new),
+                    "asked": asked, "same": same, "stop": "", "path": "", "unfinished": False}
+            try:
+                self.deeper = self.all_deeper[o, n] = self._new_below(family, source, o, n, flat)
+                parts, off = self._parts(family, old, new)
+                pair["unfinished"] = len({where for _s, where in parts}) > 1
+                pair.update(self._numbers(parts, old, new), off=[s.id for s in off])
+                if doubt:
+                    raise doubt
+                if two:
+                    raise _RenameStop("two", pair["old"])
+                self._may(family, parts, old, new)
+                sort = self._sort(parts, old, new, whole=False)
+                pair.update(lone=len(sort["lone"]), lone_silent=len(sort["silent"]))
+                for x in pair["steps"]:
+                    x["lone"] = sort["by_step"].get(x["id"], 0)
+            except _RenameStop as e:
+                pair.update(stop=e.why, path=e.path, error=str(e), **e.more)
+            out.append(pair)
+        return out
+
+    def _new_below(self, family, source, o, n, flat) -> dict:
+        """{folder below the event `o`: where it is now}, for those that have another name as
+        well: their JXLs go along now, what was saved again leaves now, and the next look offers
+        that folder. One that is still there under its own name has none, whatever other
+        folder holds copies of its photos; nor is a folder the new name of another one that had
+        its own JXLs under the old name of the event."""
+        out = {}
+        for o2, n2, v2 in flat:
+            if o2 == o or not _common._in_folder(o2, o) or not _common._in_folder(n2, n):
+                continue
+            rel, its = o2[len(o) + 1:], n2[len(n) + 1:]
+            if not its or _there_or_stop(os.path.join(source, n, rel)) or any(
+                    s.jxls is not None and _rel_key(_below(o, its)) in s.jxls.folders
+                    for s in family):
+                continue
+            if rel in out and not _same_name(out[rel], v2[0][1]):
+                raise _RenameStop("two", os.path.join(source, v2[0][1]))
+            out[rel] = v2[0][1]
+        return out
+
+    def _candidates(self, step, old, some):
+        """(folder, [(photo, its JXL)], a doubt or None): the folders of photos without JXLs
+        that can hold the photos of the folder `old`, by names and capture times alone, and the
+        photos to ask. No photo is read whole."""
+        if step.kind == "copies":
+            # They say nothing of their photo; their master, which has the new name
+            # already, still notes the old one.
+            for key, (new, theirs) in step.of.jxls.folders.items():
+                if new and key not in step.jxls.folders and any(
+                        self._names(v[0], os.path.join(step.of.source, old))
+                        for k, v in theirs.items() if k in some):
+                    yield new, None, None
+            return
+        for key, (new, _x) in self.photos[os.path.normcase(step.source)].folders.items():
+            if not new or key in step.jxls.folders:
+                continue
+            theirs, both = self._of(step, new), []
+            for stem, jxls in some.items():
+                for photo in _photos_of(theirs, stem):
+                    both += [(photo, j) for j in jxls]
+            both.sort(key=lambda x: (self._now(x[0]) or (0,), x))
+            ask, doubt = [], None
+            for photo, jxl in both[:_RENAMED_ASKED]:
+                try:
+                    if not self._another(photo, jxl):
+                        ask.append((photo, jxl))
+                except _RenameStop as e:
+                    doubt = doubt or e
+            if ask or doubt:
+                yield new, ask, doubt
+
+    def _ask(self, step, both, doubt) -> tuple:
+        """(how many photos were asked, how many have the bytes, the doubt or None)."""
+        if both is None:
+            return 1, 1, None
+        same = 0
+        for n, (photo, jxl) in enumerate(both, 1):
+            self.said("look", n, len(both))
+            try:
+                same += self._made_of(step, jxl, photo)
+            except _RenameStop as e:
+                if e.why not in ("no_record", "other_source"):
+                    doubt = doubt or e
+        return len(both), same, doubt
+
+    def _top(self, family, source, old, new) -> tuple:
+        """The folder that really got another name: what both paths end with in common
+        lies below it. Not above a folder that is there under its old name, nor above one
+        whose JXLs lie under both names."""
+        while True:
+            (o, a), (n, b) = os.path.split(old), os.path.split(new)
+            if not o or not n or not _same_name(a, b) or _same_name(o, n) \
+                    or _there_or_stop(os.path.join(source, o)) \
+                    or any(all(_there_or_stop(os.path.join(s.output, x)) for x in (o, n))
+                           for s in family):
+                return old, new
+            old, new = o, n
+
+    def _parts(self, family, old, new) -> tuple:
+        """([(step, where its folder is: "old" or "new")], [the steps that are switched off
+        and have one])."""
+        parts, off = [], []
+        for s in sorted(family, key=lambda s: _RENAMED_KINDS.index(s.kind)):
+            if s.jxls is None:
+                continue
+            o, n = (_there_or_stop(os.path.join(s.output, x)) for x in (old, new))
+            if not o and not n:
+                continue
+            if not s.on or s.of is not None and all(p is not s.of for p, _w in parts):
+                off += [s] if o else []         # (copies stay beside masters that stay)
+                continue
+            if o and n:
+                raise _RenameStop("new_exists", os.path.join(s.output, new), step=s.id)
+            parts.append((s, "old" if o else "new"))
+        return parts, off
+
+    def _numbers(self, parts, old, new) -> dict:
+        """How many JXLs lie in each step, and how many photos a sync would make again."""
+        steps, again = [], set()
+        for s, where in parts:
+            at = os.path.join(s.output, old if where == "old" else new)
+            jxls = list(self._jxls(s, old if where == "old" else new))
+            steps.append({"id": s.id, "kind": s.kind, "jxls": len(jxls), "folder": at,
+                          "named": where == "new"})
+            if where == "old" and s.kind != "copies":
+                for rel, stem, _j in jxls:
+                    again.update(_photos_of(self._of(s, self._now_at(new, rel)), stem))
+        return {"steps": steps, "photos": len(again)}
+
+    def _jxls(self, step, top):
+        """(folder below `top`, name without ending, path) of the JXLs of a step there."""
+        for rel, some in step.jxls.folders.values():
+            if _common._in_folder(_rel_key(rel), _rel_key(top)):
+                for stem, paths in some.items():
+                    for p in paths:
+                        yield os.path.relpath(rel, top) if len(rel) > len(top) else "", stem, p
+
+    # -- may it be offered
+
+    def _may(self, family, parts, old, new) -> None:
+        """Everything but the photos themselves: the two names, the places, the others."""
+        source = next(s for s in family if s.kind != "copies").source
+        for p in (old, new):
+            if any(x[-1:] in (" ", ".") for x in Path(p).parts):
+                raise _RenameStop("name_not_openable", os.path.join(source, p))
+        if _there_or_stop(os.path.join(source, old)):
+            raise _RenameStop("old_exists", os.path.join(source, old))
+        inner = _Tree(source, (), new)
+        for link in inner.links:
+            raise _RenameStop("link", link)
+        self._originals_aside(source, old)
+        roots = [_common._real_key(p) for s in self.steps for p in (s.source, s.output)]
+        for s, where in parts:
+            was, now = os.path.join(s.output, old), os.path.join(s.output, new)
+            top = was if where == "old" else now
+            up = top
+            while not _same_name(up, s.output):
+                if getattr(os.lstat(_common._long_path(up)), "st_reparse_tag", 0) & 0x20000000:
+                    raise _RenameStop("link", up)
+                up = os.path.dirname(up)
+            tree = _Tree(s.output, (), old if where == "old" else new)
+            for link in tree.links:
+                raise _RenameStop("link", link)
+            if tree.shut:
+                raise _RenameStop("unread", tree.shut[0])
+            for f in tree.files:
+                if s.kind == "copies" and os.path.splitext(f)[1].lower() in _RENAMED_PICTURES:
+                    raise _RenameStop("other_files", f)
+                if _common._utf16_units(now + f[len(top):]) > _common._ASIDE_PATH_MAX:
+                    raise _RenameStop("name_too_long", f)
+            other = self._written_by(was, now) or next((
+                o["source"] for o in self.others if _common._in_folder(
+                    _common._real_key(o["source"]), _common._real_key(was))), None)
+            if other:
+                raise _RenameStop("other_line", other, step=s.id)
+            self._place(s, was, roots)
+
+    def _written_by(self, *folders):
+        """The source of another line whose JXLs go into one of these folders, or None."""
+        mine = [_common._real_key(p) for p in folders]
+        for o in self.others:
+            out = _common._real_key(o["output"]) if o["output"] else None
+            if out and any(_common._in_folder(m, out) or _common._in_folder(out, m)
+                           for m in mine):
+                return o["source"]
+        return None
+
+    def _place(self, step, folder, roots) -> None:
+        """The place for JXLs of photos that were saved again, for what lies in `folder`."""
+        try:
+            base = _common._aside_base(step.output)
+        except OSError as e:
+            raise _RenameStop("place", step.output, str(e), aside="place") from None
+        where = os.path.join(base, _common.ASIDE_FOLDER)
+        if _common._AsideSieve().passes_over(step.output):
+            raise _RenameStop("place", step.output, aside="in_aside_folder")
+        if _common._in_cloud(step.output) or _common._in_cloud(base):
+            raise _RenameStop("place", folder, aside="cloud")
+        if any(_common._in_folder(_common._real_key(where), r) for r in roots):
+            raise _RenameStop("place", where, aside="inside_run")
+
+    def _originals_aside(self, source, old) -> None:
+        """Originals of the event in a set-aside folder: they come back by the old name, and
+        find their JXLs by it."""
+        for top in {source, os.path.realpath(source)}:
+            try:
+                base = _common._aside_base(top)
+                where = os.path.join(base, _common.ASIDE_FOLDER)
+                with os.scandir(_common._long_path(where)) as it:
+                    dated = [e.path for e in it if e.is_dir()]
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                raise _RenameStop("unread", source, str(e)) from None
+            for d in [where, *dated]:
+                at = os.path.join(d, os.path.relpath(os.path.join(top, old), base))
+                if _there_or_stop(at):
+                    inner = _Tree(at, ())
+                    if inner.shut:
+                        raise _RenameStop("unread", inner.shut[0])
+                    if inner.files:
+                        raise _RenameStop("originals_aside", inner.files[0])
+
+    # -- which JXL goes along, and which stays behind
+
+    def _alone(self, step, jxl, names) -> bool:
+        """A JXL without its photo: True when its record names it in one of the folders `names`,
+        False when it can have no record (_proven_there decides). Else no offer: another
+        source can feed this folder. The record is a sum of the whole path: whether it is
+        one of these can be asked, which one it is cannot. So of a folder that was renamed twice
+        nobody can say that it is gone, nor that its drive is there."""
+        jbrd = _common._jbrd_box_state(jxl)
+        if jbrd is None:
+            raise _RenameStop("unread", jxl)
+        if step.kind != "masters" or not jbrd:
+            if self._says(jxl).srcs:
+                if any(self._names(jxl, folder) for folder in names):
+                    return True
+                raise _RenameStop("other_source", jxl)
+            if jbrd or step.kind == "copies":
+                return False
+        raise _RenameStop("no_record", jxl)
+
+    def _proven(self, beside, same, than) -> int:
+        """How many photos of these [(step, photos, JXL)] are the ones their JXLs were made of,
+        byte for byte? No more are asked than `than` and one. `same`: the JXLs known to be. The smallest photos first. One
+        photo that was copied into another event proves itself, not the archive beside it."""
+        proven = {photos[0] for _s, photos, jxl in beside if jxl in same}
+        todo = sorted((x for x in beside if x[2] not in same),
+                      key=lambda x: (self._now(x[1][0]) or (0,), x[2]))
+        for s, photos, jxl in todo:
+            if len(proven) > than:
+                break
+            if photos[0] not in proven and any(self._made_of(s, jxl, p) for p in photos):
+                proven.add(photos[0])
+        return len(proven)
+
+    def _sort(self, parts, old, new, whole=True, only=None) -> dict:
+        """Of every JXL: does it go along, or was its photo saved again? {"same": [(step,
+        photo, JXL)], "again": [(step, photo, JXL)], "lone": [JXL] (without its photo: they go
+        along), "silent": [JXL] (those of them that have no record), "by_step": {id: how many
+        without their photo}}. `whole`: the bytes of
+        every photo are compared; else only what the names and records say. `only`: these
+        photos, after the folders have their name. A step whose folder has the new name
+        already is asked for the JXLs alone whose record still says the old one."""
+        out = {"same": [], "again": [], "lone": [], "silent": [], "by_step": {}}
+        beside, alone = {}, []          # {(step, folder): [(step, photos, JXL)]}
+        bare, asked = set(), []         # the masters without a photo; what the pictures decide
+        if only is None:
+            self._ask_of_places(parts, old, new)
+        done, todo = 0, 0
+        for s, where in parts:
+            if s.kind != "copies":
+                todo += sum(1 for _x in self._jxls(s, old if where == "old" else new))
+        gone, masters = {}, {}
+        for s, where in parts:
+            top = old if where == "old" else new
+            for rel, stem, jxl in self._jxls(s, top):
+                was = os.path.join(s.source, _below(old, rel))
+                if s.kind == "copies":
+                    key = (id(s.of), _rel_key(rel), stem)
+                    if key in gone:
+                        out["again"].append((s, gone[key], jxl))
+                    elif key not in masters and where == "old" and only is None:
+                        there = _photos_of(self._of(s.of, self._now_at(new, rel)), stem)
+                        if there:
+                            out["again"].append((s, there[0], jxl))     # its master is made anew
+                            asked.append((s.of, there[0], jxl))
+                        else:
+                            alone.append((s, rel, jxl, self._alone(
+                                s, jxl, [os.path.join(x, _below(n, rel)) for n in (old, new)
+                                         for x in (s.source, s.of.source)])))
+                    elif key in bare:
+                        out["by_step"][s.id] = out["by_step"].get(s.id, 0) + 1
+                    continue
+                self._here(jxl)
+                masters[(id(s), _rel_key(rel), stem)] = jxl
+                done += 1
+                photos = _photos_of(self._of(s, self._now_at(new, rel)), stem)
+                if only is not None:
+                    photos = [p for p in photos if p in only]
+                    if not photos:
+                        continue
+                else:
+                    if photos:
+                        beside.setdefault((id(s), _rel_key(rel)), []).append((s, photos, jxl))
+                    if where == "new" and (_common._jbrd_box_state(jxl)
+                                           or not self._names(jxl, was)):
+                        continue        # its place is right, whoever wrote it there
+                if not photos:
+                    if where == "new":
+                        continue
+                    # (Under the new name: the event has its first one back.)
+                    alone.append((s, rel, jxl, self._alone(
+                        s, jxl, [was, os.path.join(s.source, _below(new, rel))])))
+                    bare.add((id(s), _rel_key(rel), stem))
+                    continue
+                if not whole:
+                    if not _common._jbrd_box_state(jxl) and not self._says(jxl).sums:
+                        raise _RenameStop("no_record", jxl)
+                    # (The time in the JXL can have been corrected since: the bytes decide.)
+                    if all(self._no_older_one(was, p, jxl, False)
+                           and not self._made_of(s, jxl, p) for p in photos):
+                        raise _RenameStop("other_photo", photos[0])
+                    continue
+                self.said("compare", done, todo)
+                hit = next((p for p in photos if self._made_of(s, jxl, p)), None)
+                if hit is not None:
+                    out["same"].append((s, hit, jxl))
+                    continue
+                if only is not None and not _common._jbrd_box_state(jxl) \
+                        and not self._names(jxl, was):
+                    continue            # its note is written already: an edit like any other
+                if any(self._was_decoded(p) for p in photos):
+                    raise _RenameStop("from_jxl", photos[0])
+                if not _common._jbrd_box_state(jxl) and not self._names(jxl, was):
+                    raise _RenameStop("other_source", jxl)
+                if all(self._no_older_one(was, p, jxl, True) for p in photos):
+                    raise _RenameStop("other_photo", photos[0])
+                out["again"].append((s, photos[0], jxl))
+                asked.append((s, photos[0], jxl))
+                gone[(id(s), _rel_key(rel), stem)] = photos[0]
+        # Of a scan one page that shows the same is enough: another one can be all black.
+        for s, photo in dict.fromkeys((s, p) for s, p, _j in asked):
+            if not any(self._by_camera(photo, j) or self._same_scene(s, photo, j)
+                       for s2, p, j in asked if s2 is s and p == photo):
+                raise _RenameStop("other_photo", photo)
+        self._go_along(alone, beside, out, old)
+        # The copy before its master: a master that is left alone by a cut still says which
+        # photo it is of, a copy says nothing (and that photo can be deleted meanwhile).
+        out["again"].sort(key=lambda x: x[0].kind != "copies")
+        return out
+
+    def _go_along(self, alone, beside, out, old) -> None:
+        """The JXLs without their photo ([(step, folder, JXL, does its record name it)]): they go
+        along where more JXLs beside them are proven to be this event's, or there is no offer.
+        For a copy: where more copies there have a master that is."""
+        same = {jxl for _s, _p, jxl in out["same"]}
+        differ = {jxl for _s, _p, jxl in out["again"]}
+        folders = {}
+        for s, rel, jxl, named in alone:
+            folders.setdefault((id(s), _rel_key(rel)), []).append((s, rel, jxl, named))
+        for (_id, key), some in folders.items():
+            s, rel, first, _n = some[0]
+            silent = [jxl for _s, _r, jxl, named in some if not named]
+            known = next((x for x in some if x[3]), None)
+            if known and any(_common._in_folder(key, was) for was in self.deeper):
+                # Its record would name a folder that nobody can tell any more at the next press.
+                raise _RenameStop("below_too", known[2])
+            there = beside.get((id(s.of or s), key), [])
+            if s.of is not None:
+                mine = s.jxls.folders[_rel_key(_below(old, rel))][1]
+                there = [x for x in there if os.path.normcase(Path(x[2]).stem) in mine]
+            photos = {_bare_stems(os.path.normcase(Path(x[2]).stem))[-1] for x in some}
+            proven = self._proven([x for x in there if x[2] not in differ], same, len(photos))
+            if proven <= len(photos):
+                raise _RenameStop("no_record" if silent and not proven else "too_few",
+                                  silent[0] if silent else first)
+            if silent:
+                source = (s.of or s).source
+                if self._freed(source, old) or s.kind == "packed" and any(
+                        self.left(os.path.join(source, _below(old, rel), "x.jpg"), False,
+                                  self._says(j)._replace(sums=self._own_sums(j))) for j in silent):
+                    raise _RenameStop("originals_aside", silent[0],
+                                      "originals of this event were freed: this JXL can be the "
+                                      "only copy of one, and nothing in it says so")
+            out["lone"] += [x[2] for x in some]
+            out["silent"] += silent
+            out["by_step"][s.id] = out["by_step"].get(s.id, 0) + len(some)
+
+    # -- a press that did not end
+
+    def _unfinished(self, family) -> list:
+        """The folders of photos whose JXLs have their name, and whose masters still note another
+        place: a press was stopped before its notes were written, or somebody renamed both by
+        hand. Two masters of each folder are asked, the first and the last the notes come to,
+        by their headers; then one photo of each event is read, the smallest of these, and
+        none where there are more events than any press leaves (_RENAMED_MANY: "many").
+        "old": the name it had, where the journal of the older JXLs knows it, else ""."""
+        found = {}
+        for s in family:
+            if s.kind != "masters" or not s.on or s.jxls is None:
+                continue
+            for key, (rel, some) in s.jxls.folders.items():
+                theirs = self._of(s, rel) if rel else {}
+                both = sorted((j, _photos_of(theirs, stem)) for stem, js in some.items()
+                              for j in js if _photos_of(theirs, stem))
+                for jxl, photos in both[:1] + both[1:][-1:]:
+                    with suppress(_RenameStop):
+                        if not self._names(jxl, os.path.join(s.source, rel)) \
+                                and not self._another(photos[0], jxl):
+                            found.setdefault(key, (rel, []))[1].append((s, jxl, photos[0]))
+        events = {}                     # the folders below an event that is there are part of it
+        for key, (rel, some) in sorted(found.items()):
+            some = [x for x in some if not self._written_by(os.path.join(x[0].output, rel))]
+            up = next((k for k in events if _common._in_folder(key, k)), key)
+            if some:
+                events.setdefault(up, (rel, []))[1].extend(some)
+        if len(events) > _RENAMED_MANY:
+            raise _RenameStop("many", next(s for s in family if s.kind != "copies").source)
+        out = []
+        for rel, some in events.values():
+            s, jxl, photo = min(some, key=lambda x: (self._now(x[2]) or (0,), x[1]))
+            old, proven = "", False
+            with suppress(_RenameStop):
+                proven = self._made_of(s, jxl, photo)
+            if not proven:
+                continue
+            for was in self._older_names(s, rel):
+                with suppress(_RenameStop):
+                    if any(self._names(j, os.path.join(was, os.path.relpath(
+                            os.path.dirname(p), os.path.join(s.source, rel)))) or self._names(
+                            j, was) for _s, j, p in some):          # the digits prove it
+                        old = was
+            out.append({"old": old, "new": os.path.join(s.source, rel),
+                        "steps": sorted({x[0].id for x in some})})
+        return out
+
+    def _older_names(self, step, rel) -> set:
+        """The folders of photos that this command's journals name as the old ones of `rel`."""
+        out, new = set(), os.path.join(step.source, rel)
+        with suppress(OSError):
+            top = os.path.join(_common._aside_base(step.output), _common.ASIDE_FOLDER)
+            with os.scandir(_common._long_path(top)) as it:
+                folders = [os.path.join(top, e.name) for e in it if e.is_dir()]
+            for folder in folders:
+                with suppress(OSError):
+                    for e in _common._aside_journal_lines(folder):
+                        full, photo = e.get("full"), e.get("new")
+                        if e["at"] == "going" and e.get("reason") == _OlderAside.REASON and all(
+                                isinstance(x, str) for x in (full, photo)) and _common._under(
+                                photo, new) and _common._under(full, step.output):
+                            was = os.path.dirname(os.path.relpath(full, step.output))
+                            below = os.path.dirname(os.path.relpath(photo, new))
+                            if not below or _common._in_folder(_rel_key(was)[-len(below):],
+                                                               _rel_key(below)):
+                                out.add(os.path.join(step.source, was[:len(was) - len(below) - 1]
+                                                     if below else was))
+        return out
+
+    # -- the press
+
+    def _finish(self, new_path) -> dict:
+        """`give` with "" as the old name: only the notes of the masters below `new_path`, and
+        of their copies."""
+        family = next((f for f in self.families() for s in f if s.kind != "copies"
+                       and _common._under(new_path, s.source)
+                       and not _same_name(new_path, s.source)), None)
+        if family is None:
+            raise _PresetRefused("value", "'new' lies in the source of no step", word="new")
+        source = next(s for s in family if s.kind != "copies").source
+        self._roots(family)
+        if not _there_or_stop(new_path):
+            raise _RenameStop("gone", new_path)
+        new = self._as_written(source, os.path.relpath(new_path, source))
+        parts = [(s, "new") for s in family if s.kind == "masters" and s.on and s.jxls is not None
+                 and _there_or_stop(os.path.join(s.output, new))]
+        if not parts:
+            raise _RenameStop("not_proven", new_path)
+        parts += [(s, "new") for s in family if s.kind == "copies" and s.on and s.jxls is not None
+                  and any(s.of is m for m, _w in parts)
+                  and _there_or_stop(os.path.join(s.output, new))]
+        for s, _w in parts:
+            # A master of a source that is still there has the right place already, and the same
+            # bytes can lie here too.
+            other = self._written_by(os.path.join(s.output, new))
+            if other:
+                raise _RenameStop("other_line", other, step=s.id)
+        return self._after_names(parts, "", new, self._answer(parts, [], "", new, {}), None)
+
+    def _answer(self, parts, off, old, new, sort) -> dict:
+        source = next(s for s, _w in parts if s.kind != "copies").source
+        return {"changed": False, "already": False,
+                "old": os.path.join(source, old) if old else "",
+                "new": os.path.join(source, new), "off": [s.id for s in off],
+                "steps": [{"id": s.id, "kind": s.kind, "folder": os.path.join(s.output, new)}
+                          for s, _w in parts],
+                "same": len({p for _s, p, _j in sort.get("same", ())}),
+                "lone": len(sort.get("lone", ())), "lone_silent": len(sort.get("silent", ())),
+                "aside": {"photos": [], "jxls": 0, "folders": []}, "notes": {}, "not_told": 0,
+                "not_told_photos": [], "unfinished": ""}
+
+    def _after_names(self, parts, old, new, out, names) -> dict:
+        """The names (`names`(aside), or None), then steps 3 and 4, and the answer."""
+        aside, named, doubt = _OlderAside(self, out), False, set()
+        try:
+            if names:
+                # Held: a Stop waits until every folder has one name.
+                _common._run_with_ctrl_c_held(lambda: names(aside))
+            parts, named = [(s, "new") for s, _w in parts], True
+            if old:
+                self._saved_since(parts, old, new, aside, out, doubt)
+            self._note_copies(parts, new, out, doubt)
+            self._write_notes(parts, new, out)
+            if old:
+                # What the encoder found to have other bytes too: a save can keep size and date.
+                self._saved_since(parts, old, new, aside, out, doubt, self.differ)
+            for s, _w in parts:
+                if s.kind == "masters":
+                    photos, unread = self._not_named(s, new)
+                    doubt.update(photos, unread)
+            doubt.update(p for p, was in self.seen.items() if self._now(p) != was)
+        except KeyboardInterrupt:
+            if self.failed:
+                raise self.failed from None
+            out["unfinished"] = "stopped"       # the folders have their name, some notes not
+        except Exception as e:
+            if not named:
+                raise
+            logger.exception("renamed")
+            out["unfinished"] = f"{type(e).__name__}: {e}"
+        finally:
+            aside.close()
+        out["aside"]["n"] = len(out["aside"]["photos"])
+        del out["aside"]["photos"][_RENAMED_NAMED:]
+        out["not_told"], out["not_told_photos"] = len(doubt), sorted(doubt)[:_RENAMED_NAMED]
+        out["already"] = not (out["changed"] or doubt or out["unfinished"])
+        return out
+
+    def give(self, old_path, new_path) -> dict:
+        if not old_path:
+            return self._finish(new_path)
+        family = next((f for f in self.families() for s in f if s.kind != "copies"
+                       and all(_common._under(p, s.source) and not _same_name(p, s.source)
+                               for p in (old_path, new_path))), None)
+        if family is None:
+            raise _PresetRefused("value", "'old' and 'new' lie in the source of no step",
+                                 word="old")
+        source = next(s for s in family if s.kind != "copies").source
+        old, new = (os.path.relpath(p, source) for p in (old_path, new_path))
+        if _common._in_folder(_rel_key(old), _rel_key(new)) or _common._in_folder(
+                _rel_key(new), _rel_key(old)):
+            raise _RenameStop("gone", old_path)
+        self._roots(family)
+        if not _there_or_stop(os.path.join(source, new)):
+            raise _RenameStop("gone", new_path)
+        for s in family:
+            _clear_empty_older(s.output)
+        pairs = self._pairs(family)
+        pair = next((p for p in pairs if _same_name(p["old"], old_path)
+                     and _same_name(p["new"], new_path)), None)
+        if pair and pair["stop"]:
+            raise _RenameStop(pair["stop"], pair["path"], pair["error"],
+                              **{k: pair[k] for k in ("step", "aside") if k in pair})
+        # The disk writes the name, not the program that asks.
+        new = self._as_written(source, new)
+        self.deeper = self.all_deeper.get((_rel_key(old), _rel_key(new)), {})
+        parts, off = self._parts(family, old, new)
+        if not parts:
+            raise _RenameStop("not_proven", old_path)
+        if pair is None:
+            self._may(family, parts, old, new)
+        sort = self._sort(parts, old, new)
+        to_do = [s for s, where in parts if where == "old"]
+        # A second press: the look finds no pair any more where the masters have the new name,
+        # but their notes still say the old one.
+        named = [s for s, where in parts if where == "new"]
+        if to_do and not (sort["same"] if pair else any(s in named for s, _p, _j in sort["same"])):
+            raise _RenameStop("not_proven", old_path)
+        out = self._answer(parts, off, old, new, sort)
+        return self._after_names(parts, old, new, out, lambda aside: self._names_for_all(
+            parts, sort, old, new, aside, out))
+
+    @staticmethod
+    def _as_written(source, rel) -> str:
+        at, out = source, []
+        for part in Path(rel).parts:
+            with os.scandir(_common._long_path(at)) as it:
+                out.append(next((e.name for e in it if _same_name(e.name, part)), part))
+            at = os.path.join(at, out[-1])
+        return os.path.join(*out)
+
+    def _names_for_all(self, parts, sort, old, new, aside, out) -> None:
+        """Steps 1 and 2: what was saved again leaves, then every folder gets the name; or
+        everything is as it was, and _RenameStop says why."""
+        to_do = [s for s, where in parts if where == "old"]
+        aside.finish_lines([(s, old if where == "old" else new) for s, where in parts], old)
+        done, made = [], []
+        try:
+            aside.ask(sort["again"])
+            for n, (s, photo, jxl) in enumerate(sort["again"], 1):
+                self.said("aside", n, len(sort["again"]))
+                aside.go(photo, jxl)
+            for n, s in enumerate(to_do, 1):
+                self.said("names", n, len(to_do))
+                a, b = os.path.join(s.output, old), os.path.join(s.output, new)
+                made += _make_above(b, s.output)
+                _rename_folder(a, b)
+                done.append((s, a, b))
+                out["changed"] = True
+        except Exception as e:    # noqa: BLE001
+            if not isinstance(e, _RenameStop):
+                e = _RenameStop("rename_failed", os.path.join(to_do[0].output, old) if to_do
+                                else "", f"{type(e).__name__}: {e}")
+            self.failed, left = e, []
+            for s, a, b in reversed(done):
+                try:
+                    _rename_folder(b, a)
+                except _RenameStop:
+                    left.append(b)
+            for d in reversed(made):
+                with suppress(OSError):
+                    os.rmdir(_common._long_path(d))         # only what is empty
+            if left:
+                # Never a JXL back into a folder that is not there: it would be made
+                # anew beside the one with the new name.
+                self.failed = _RenameStop(
+                    "half", left[0], f"{e}; and {left[0]} could not get its old name back: "
+                    f"press again", first=e.why, first_path=e.path, folders=aside.places())
+            elif stuck := aside.back():
+                self.failed = _RenameStop(e.why, e.path, str(e), kept=stuck, **e.more)
+            raise self.failed from None
+
+    def _saved_since(self, parts, old, new, aside, out, doubt, more=()) -> None:
+        """Step 3: a photo that was saved after its bytes were compared for the first time (or one
+        of `more`). Its JXL, under the new name by now, is an older one too. What cannot be
+        told goes into `doubt`."""
+        now = {p for p, was in self.seen.items() if self._now(p) != was} | set(more)
+        if not now:
+            return
+        for s, _w in parts:
+            s.jxls = _Tree(s.output, {".jxl"})
+        self.photos = {k: _Tree(t.top, self.enc.TIFF_EXTS | self.tra.JPEG_EXTS)
+                       for k, t in self.photos.items()}
+        self.records.clear()
+        self.enc._content_id_cache.clear()          # it goes by size and date
+        for photo in sorted(now):
+            self.seen.pop(photo, None)
+            try:
+                for _s, p, jxl in self._sort(parts, old, new, only={photo})["again"]:
+                    _common._run_with_ctrl_c_held(lambda p=p, jxl=jxl: (
+                        aside.ask([(None, p, jxl)]), aside.go(p, jxl)))
+                    if photo in more and _s.kind == "masters":
+                        rest = out["notes"].pop("other_bytes", 0) - 1       # said by `aside`
+                        if rest > 0:
+                            out["notes"]["other_bytes"] = rest
+            except _RenameStop:                 # being written now, open, or another photo
+                doubt.add(photo)
+
+    def _note_copies(self, parts, new, out, doubt) -> None:
+        """Step 4, its first half: the copies note the new place too. A sync makes a copy again
+        only where it and its master name one place (_foreign_overwrite_refusals), so a copy
+        with the old one would be refused for good once its photo is edited. Before the
+        masters: as long as one of these names the old place a look offers to finish a press
+        that was cut, and a photo that is edited meanwhile takes both its JXLs along. A copy
+        that is not proven stays as it is, and goes into `doubt`."""
+        coming = sum(len(self._not_named(s, new)[0]) for s, _w in parts if s.kind == "masters")
+        todo = []
+        for s, _w in parts:
+            if s.kind != "copies" or s.of.kind != "masters":        # (a packed JPEG names no place)
+                continue
+            s.jxls = _Tree(s.output, {".jxl"}, new)
+            masters = {(_rel_key(rel), stem): j for rel, stem, j in self._jxls(s.of, new)}
+            for rel, stem, jxl in self._jxls(s, new):
+                master = masters.get((_rel_key(rel), stem))
+                if master is None:
+                    continue                    # nothing will ever be made over it
+                here = os.path.join(s.of.source, _below(new, rel))
+                try:
+                    if self._says(jxl).srcs and not self._names(jxl, here):
+                        todo.append((s, here, _photos_of(self._of(s.of, _below(new, rel)), stem),
+                                     jxl, master))
+                except _RenameStop:
+                    doubt.add(jxl)
+        for self.noted, (s, here, photos, jxl, master) in enumerate(todo, 1):
+            self.said("notes", self.noted, len(todo) + coming)
+            try:
+                place = self._place_of_copy(s, here, photos, jxl, master)
+                if place is None:
+                    continue                    # its master keeps its note as well, and is named
+                # A Stop waits for the copy in hand.
+                why = _common._run_with_ctrl_c_held(
+                    lambda jxl=jxl, place=place: self._note_copy(jxl, place))
+            except _RenameStop as e:
+                why = str(e)
+            if why:
+                logger.warning(f"A copy keeps its old note | {jxl}: {why}")
+                doubt.add(jxl)
+            else:
+                out["notes"]["mended"] = out["notes"].get("mended", 0) + 1
+                out["changed"] = True
+
+    def _place_of_copy(self, step, here, photos, jxl, master):
+        """The id of the place this copy is to name: that of its master, or, where that one is
+        about to get it, of the photo in the folder `here` whose bytes the master was made of.
+        None: its master gets none. _RenameStop where nothing proves that the copy was made
+        from this master: both were made from the same bytes, or name one place until now (the
+        master was made again since, and the copy waits for its turn)."""
+        mine, its = self._says(jxl), self._says(master)
+        if any(len(set(x)) != 1 for x in (mine.srcs, mine.sums, its.srcs, its.sums)):
+            raise _RenameStop("no_record", jxl)
+        if self._names(master, here):
+            place, proven = its.srcs[0], mine.sums[0] == its.sums[0]
+        else:
+            photo = next((p for p in photos if self._made_of(step.of, master, p)), None)
+            if photo is None:
+                return None
+            place = self.enc._source_path_id(photo)
+            proven = mine.sums[0] == its.sums[0] or mine.srcs[0] == its.srcs[0]
+        if not proven:
+            raise _RenameStop("other_source", jxl)
+        return place
+
+    def _note_copy(self, jxl, place):
+        """Written as --restamp-moved writes a master. Why it could not be, or None."""
+        says, enc, jxl = self._says(jxl), self.enc, Path(jxl)
+        return enc._codesum_refusal(jxl) or enc._rewrite_master_relation(
+            jxl, [f"-XMP-dc:Relation-={enc.SRC_PREFIX}{says.srcs[0]}",
+                  f"-XMP-dc:Relation+={enc.SRC_PREFIX}{place}"], place, says.sums[0])
+
+    def _write_notes(self, parts, new, out) -> None:
+        """Step 4: the masters note the new place, by the encoder's own --restamp-moved."""
+        notes = out["notes"]
+        for s, _w in parts:
+            if s.kind != "masters":
+                continue
+            before = notes.pop("failed", 0)
+            for _turn in (1, 2):
+                # The encoder of a press that was cut can still be at it: what it writes is
+                # refused to this one, and is right the next moment.
+                left = notes.pop("failed", 0)
+                photos, _unread = self._not_named(s, new)
+                if photos and (_turn == 1 or left):
+                    self._restamp(s, new, photos, out)
+                if not notes.get("failed"):
+                    break
+            # A job can keep the small page of a TIFF, which the encoder leaves out by its own
+            # settings (Capture One's): it was not asked about then, and is asked with every page.
+            self._not_named(s, new)
+            pages = {p for j, ps in self.unnamed.items() if os.path.normcase(j) not in self.asked
+                     for p in ps} - self.differ
+            if pages:
+                self._restamp(s, new, sorted(pages), out, "--multipage-mode", "split",
+                              "--thumbnail-mode", "include")
+            if before:
+                notes["failed"] = notes.get("failed", 0) + before
+
+    def _not_named(self, step, new) -> tuple:
+        """([the photos whose master does not name them where they are now], [the masters that
+        could not be asked])."""
+        step.jxls = _Tree(step.output, {".jxl"}, new)
+        self.records.clear()
+        self.unnamed = {}
+        photos, unread = set(), []
+        for rel, stem, jxl in self._jxls(step, new):
+            try:
+                if not self._names(jxl, os.path.join(step.source, _below(new, rel))):
+                    self.unnamed[jxl] = _photos_of(self._of(step, _below(new, rel)), stem)
+                    photos.update(self.unnamed[jxl])
+            except _RenameStop:
+                unread.append(jxl)
+        return sorted(photos), unread
+
+    def _restamp(self, step, new, photos, out, *words) -> None:
+        with tempfile.TemporaryDirectory(prefix="jxlphoto_renamed_") as d:
+            only, answer = os.path.join(d, "only.json"), os.path.join(d, "answer.jsonl")
+            with open(only, "w", encoding="utf-8") as f:
+                json.dump(photos, f)
+            cmd = [sys.executable, str(SCRIPT_DIR / "jxl_tiff_encoder.py"),
+                   os.path.join(step.source, new), os.path.join(step.output, new), "--mode", "2",
+                   "--keep-folders", "--restamp-moved", "--answer", answer, "--only", only, *words]
+            # A press waits for the master in hand: the encoder hears it too.
+            _common._run_with_ctrl_c_held(lambda: self._heard(cmd, answer, len(photos), out))
+
+    def _heard(self, cmd, answer, of, out) -> None:
+        """Run it, and count into out["notes"] what became of each master."""
+        with open(answer + ".log", "wb") as log:
+            child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log,
+                                     stderr=subprocess.STDOUT)
+            read, over, at, n = 0, False, out["notes"], 0
+            while True:
+                ended = child.poll() is not None
+                with suppress(OSError), open(answer, "rb") as f:
+                    f.seek(read)
+                    new = f.read()
+                    new = new[:new.rfind(b"\n") + 1]
+                    read += len(new)
+                    for line in new.splitlines():
+                        d = json.loads(line)
+                        over = over or "over" in d
+                        if "state" in d:
+                            self.asked.add(os.path.normcase(d["jxl"]))
+                            at[d["state"]] = at.get(d["state"], 0) + 1
+                            if d["state"] == "other_bytes":
+                                self.differ.add(os.path.abspath(d["photo"]))
+                            out["changed"] = out["changed"] or d["state"] == "mended"
+                            n += 1
+                            self.said("notes", self.noted + n, self.noted + max(n, of))
+                if ended:
+                    if not over:
+                        out["unfinished"] = f"the notes ended with {child.returncode}"
+                    return
+                time.sleep(0.05)
+
+
+_RENAMED_PICTURES = frozenset({".jpg", ".jpeg", ".jfif", ".jpe", ".png", ".tif", ".tiff"})
+
+
+def _clear_empty_older(output) -> None:
+    """A press that was killed between making the journal of its older JXLs and that journal's
+    first line leaves a folder with an empty journal. It names nothing, and every run would
+    take it for one that cannot be read (_aside_went). Only such a folder: ours by its name, a
+    journal of 0 bytes, and nothing else in it."""
+    with suppress(OSError):
+        top = os.path.join(_common._aside_base(output), _common.ASIDE_FOLDER)
+        with os.scandir(_common._long_path(top)) as it:
+            names = [e.name for e in it if _common.ASIDE_OLDER_NAME in e.name and e.is_dir()]
+        for name in names:
+            folder = _common._long_path(os.path.join(top, name))
+            journal = os.path.join(folder, _common.ASIDE_JOURNAL)
+            if os.listdir(folder) == [_common.ASIDE_JOURNAL] and not os.path.getsize(journal):
+                with _common._aside_locked(top):
+                    if not os.path.getsize(journal):
+                        os.unlink(journal)
+                        os.rmdir(folder)            # refuses one that holds anything
+
+
+def _make_above(folder, root) -> list:
+    """Make the folders above `folder` that are not there; which."""
+    todo, up, made = [], os.path.dirname(folder), []
+    while not _same_name(up, root) and not _there_or_stop(up):
+        todo.append(up)
+        up = os.path.dirname(up)
+    try:
+        for d in reversed(todo):
+            os.mkdir(_common._long_path(d))
+            made.append(d)
+    except OSError as e:
+        for d in reversed(made):
+            with suppress(OSError):
+                os.rmdir(_common._long_path(d))
+        raise _RenameStop("rename_failed", folder, str(e)) from None
+    return made
+
+
+def _rename_folder(a, b) -> None:
+    """One rename, never over anything, never as a copy to another disk. Tried again for
+    a moment: a virus scanner or Explorer looks into a folder for an instant."""
+    for left in (4, 3, 2, 1, 0):
+        try:
+            os.rename(_common._long_path(a), _common._long_path(b))
+            return
+        except FileExistsError as e:
+            raise _RenameStop("new_exists", b, str(e)) from None
+        except OSError as e:
+            if getattr(e, "winerror", None) not in (5, 32):
+                raise _RenameStop("rename_failed", a, str(e)) from None
+            if not left:
+                raise _RenameStop("in_use", a, str(e)) from None
+        time.sleep(0.25)
+
+
+class _OlderAside:
+    """The JXLs of photos that were saved again, on their way into the folder of older ones:
+    the place, the journal and the held rename of the scripts (_AsideForRun, _aside_rename),
+    one folder for each disk."""
+
+    REASON = "its photo was saved again, and its folder got another name"
+
+    def __init__(self, job, out):
+        self.job, self.tra, self.out = job, job.tra, out
+        self.runs, self.went, self.asked, self.moved = {}, [], {}, {}
+
+    def _run(self, jxl):
+        base = _common._aside_base(os.path.dirname(jxl))
+        key = os.path.normcase(base)
+        if key not in self.runs:
+            self.runs[key] = self.tra._common._AsideForRun(
+                self.tra._G, os.path.dirname(jxl))
+        return self.runs[key]
+
+    def ask(self, again) -> None:
+        """Can every one of them go? Asked before the first one does."""
+        for _s, _photo, jxl in again:
+            try:
+                run = self._run(jxl)
+                why, rel = _common._aside_outer_why(jxl, run.folder, *run.asked)
+                lines = self.tra._checksum_lines_of(Path(jxl))
+                if lines:
+                    db = Path(jxl).with_name(self.tra.CHECKSUMS_FILENAME)
+                    self.tra._checksums_patiently(
+                        db, lambda db=db: self.tra._checksums_changeable(db))
+                    if not why and _common._utf16_units(os.path.join(
+                            run.folder, os.path.dirname(rel), self.tra.CHECKSUMS_FILENAME
+                            + ".lock")) > _common._ASIDE_PATH_MAX:
+                        why = "name_too_long"
+            except OSError as e:
+                raise _RenameStop("in_use" if isinstance(e, PermissionError) else "place", jxl,
+                                  str(e), aside="cannot_tell") from None
+            if why:
+                raise _RenameStop("place", jxl, _common.ASIDE_WHY[why], aside=why)
+            self.asked[jxl] = rel, lines
+
+    def go(self, photo, jxl) -> None:
+        rel, lines = self.asked[jxl]
+        run = self._run(jxl)
+        try:
+            run.open()
+        except OSError as e:
+            raise _RenameStop("busy" if "another run" in str(e) else "place", jxl, str(e),
+                              aside="place") from None
+        place = Path(run.folder) / rel
+        try:
+            with _common._aside_hold(jxl, delete=True) as held:
+                st = held.stat()
+                sha = _common._aside_sha256(held).hexdigest()
+                if st.st_nlink > 1:
+                    raise _common._AsideStays("second_name")
+                # First of all: this JXL waits for nothing. Without that word a run that
+                # finds its old name free would take it for the half of a new export
+                # (_aside_waiting).
+                run.journal.write("replaced", source=rel)
+                if lines:
+                    # Before the JXL goes, so that it never lies without them; the old
+                    # ones leave after it (finish_lines, where that was cut).
+                    os.makedirs(_common._long_path(place.parent), exist_ok=True)
+                    self.tra._edit_checksum_lines(place, add=lines, drop=True)
+                _common._aside_rename(held, rel, run.folder, run.journal, st, sha256=sha,
+                                      full=str(jxl), kind="jxl", reason=self.REASON,
+                                      lines=lines, new=str(photo))
+        except OSError as e:
+            if lines and _common._path_state(jxl) == _common.PATH_PRESENT:
+                with suppress(OSError):
+                    self.tra._edit_checksum_lines(place, drop=True)
+            why = getattr(e, "why", "")
+            busy = why == "open_elsewhere" or getattr(e, "winerror", None) in (5, 32)
+            raise _RenameStop("in_use" if busy else "place", jxl, str(e),
+                              aside=why or "rename_failed") from None
+        self.went.append((run, rel, lines, sha, jxl))
+        self.out["changed"] = True
+        self._count(photo, run)
+        if lines:
+            try:
+                self.tra._edit_checksum_lines(Path(jxl), drop=True)
+            except OSError as e:
+                raise _RenameStop("in_use", Path(jxl).with_name(self.tra.CHECKSUMS_FILENAME),
+                                  str(e)) from None
+
+    def _count(self, photo, run) -> None:
+        a = self.out["aside"]
+        a["jxls"] += 1
+        a["photos"] += [] if str(photo) in a["photos"] else [str(photo)]
+        a["folders"] += [] if run.folder in a["folders"] else [run.folder]
+
+    def places(self) -> list:
+        return [run.folder for run in self.runs.values() if run.journal is not None]
+
+    def back(self) -> list:
+        """The names were refused: every JXL goes back to where it was. Those that could not,
+        by the place where they lie."""
+        stuck = []
+        for run, rel, lines, sha, _jxl in reversed(self.went):
+            try:
+                why, _new = self.tra._common._aside_one_back(
+                    self.tra._G, run.folder, run.base, rel,
+                    [{"kind": "jxl", "sha256": sha, "lines": lines}], run.journal)
+            except Exception as e:    # noqa: BLE001
+                why = str(e) or type(e).__name__
+            if why:
+                stuck.append(os.path.join(run.folder, rel))
+        for run in {id(w[0]): w[0] for w in self.went}.values():
+            _common._aside_empty_folders(run.folder, [w[1] for w in self.went if w[0] is run])
+        self.went.clear()
+        for key, run in list(self.runs.items()):
+            if run.journal is not None and not stuck:
+                run.close()
+                del self.runs[key]
+                with suppress(OSError):         # a folder this press made, and nothing lies in it
+                    if os.listdir(_common._long_path(run.folder)) == [_common.ASIDE_JOURNAL]:
+                        os.unlink(_common._long_path(
+                            os.path.join(run.folder, _common.ASIDE_JOURNAL)))
+                        os.rmdir(_common._long_path(run.folder))
+                        os.rmdir(_common._long_path(os.path.dirname(run.folder)))
+        return stuck
+
+    def finish_lines(self, folders, old) -> None:
+        """A press that was cut between a JXL and its lines in checksums.md5: the journal of the
+        older JXLs names both, and the JXL lies there. The lines follow it."""
+        for step, rel in folders:
+            for d, _x, names in os.walk(_common._long_path(os.path.join(step.output, rel))):
+                if self.tra.CHECKSUMS_FILENAME not in map(str.lower, names):
+                    continue
+                here = _common._plain_path(d)
+                if here is None:
+                    continue
+                was = os.path.join(step.output, old, os.path.relpath(
+                    here, os.path.join(step.output, rel)))
+                self._finish(here, os.path.normpath(was))
+
+    def _finish(self, here, was) -> None:
+        base = _common._aside_base(here)
+        for place, name in self._older(base).get(os.path.normcase(
+                os.path.relpath(was, base)), ()):
+            home = Path(here) / name
+            try:
+                if _there_or_stop(home):
+                    continue
+                lines = self.tra._checksum_lines_of(home)
+                if lines:
+                    if not self.tra._checksum_lines_of(Path(place)):
+                        self.tra._edit_checksum_lines(Path(place), add=lines)
+                    self.tra._edit_checksum_lines(home, drop=True)
+            except OSError as e:
+                raise _RenameStop("in_use", home.with_name(self.tra.CHECKSUMS_FILENAME),
+                                  str(e)) from None
+
+    def _older(self, base) -> dict:
+        """{folder below the base: [(where it lies now, its name)]} of the JXLs this command has
+        set aside."""
+        if base not in self.moved:
+            by, top = {}, os.path.join(base, _common.ASIDE_FOLDER)
+            try:
+                with os.scandir(_common._long_path(top)) as it:
+                    folders = [os.path.join(top, e.name) for e in it if e.is_dir()]
+            except OSError:
+                folders = []
+            for folder in folders:
+                try:
+                    lines = _common._aside_journal_lines(folder)
+                except OSError:
+                    continue
+                for e in lines:
+                    rel = e.get("source")
+                    if e["at"] == "going" and e.get("reason") == self.REASON \
+                            and _common._aside_plain_rel(rel):
+                        place = os.path.join(folder, rel)
+                        if _common._path_state(_common._long_path(place)) == _common.PATH_PRESENT:
+                            by.setdefault(os.path.normcase(os.path.dirname(rel)), []).append(
+                                (place, os.path.basename(rel)))
+            self.moved[base] = by
+        return self.moved[base]
+
+    def close(self) -> None:
+        for run in self.runs.values():
+            run.close()
+
+
+def _renamed_request(raw: bytes, do: str) -> dict:
+    """The question, every word and value known."""
+    try:
+        d = _one_json_object(raw)
+    except (ValueError, RecursionError) as e:
+        raise _PresetRefused("request", f"The request cannot be read: {e}") from None
+    for k in d:
+        if k not in _RENAMED_WORDS or do not in _RENAMED_WORDS[k][0]:
+            raise _PresetRefused("word", f"Not a word of {do}: {k!r}", word=k)
+    for k, (asks, good) in _RENAMED_WORDS.items():
+        if do in asks and k not in d:
+            raise _PresetRefused("missing", f"{k!r} is missing", word=k)
+        if k in d and not good(d[k]):
+            raise _PresetRefused("value", f"{k!r} cannot be {str(d[k])[:300]!r}", word=k)
+    return d
+
+
+@contextmanager
+def _one_give_at_a_time():
+    lock = os.path.join(tempfile.gettempdir(), "jxlphoto_renamed.lock")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0))
+    try:
+        if not _common._ledger_lock_taken(fd):
+            raise _RenameStop("busy")
+        yield
+    finally:
+        os.close(fd)            # ends the lock
+        with suppress(OSError):
+            os.unlink(lock)
+
+
+def _renamed_main(argv) -> int:
+    """`python jxl_photo.py renamed --json --do look|give`. One JSON object on stdin; on
+    stdout perhaps {"at": "compare", "n": 3, "of": 40}, then one line: {"done": true, ...},
+    or {"done": false, "why", "error", "path"}. 0 done, 2 refused and nothing changed, 1 failed,
+    or not all of it could be put back ("half"). Without --do what it can do."""
+    global RICH_AVAILABLE, console
+    out, code = sys.stdout, 1
+
+    class Words(argparse.ArgumentParser):
+        def error(self, message):
+            raise _PresetRefused("command", message)
+    parser = Words(prog="renamed", add_help=False, allow_abbrev=False)
+    parser.add_argument("--json", action="store_true", required=True)
+    parser.add_argument("--do", choices=("look", "give"))
+    RICH_AVAILABLE, console = False, None
+
+    def write(d):
+        out.write(json.dumps(d) + "\n")                     # ASCII: any code page reads it
+        out.flush()
+    told = [0.0, ""]
+
+    def said(at, n, of):
+        now = time.monotonic()
+        if at != told[1] or n == of or now - told[0] > 0.3:
+            told[:] = now, at
+            with suppress(OSError):                         # nobody reads it any more
+                write({"at": at, "n": n, "of": of})
+    job = None
+    try:
+        with redirect_stdout(io.StringIO()):
+            args = parser.parse_args(argv)
+            if args.do is None:
+                answer = {"version": TOOLKIT_VERSION, "do": ["look", "give"],
+                          "why": sorted(RENAMED_WHY)}
+            else:
+                d = _renamed_request(sys.stdin.buffer.readline(1 << 23), args.do)
+                _common._use_chosen_programs(SCRIPT_DIR, __file__)
+                job = _Renamed(d, said)
+                if args.do == "look":
+                    answer = job.look()
+                else:
+                    with _one_give_at_a_time():
+                        answer = job.give(d["old"], d["new"])
+                answer = {"done": True, **answer}
+        code = 0
+    except _PresetRefused as e:
+        answer, code = {"done": False, "why": e.key, "error": str(e), **e.more}, 2
+    except _RenameStop as e:
+        half = e.why == "half" or "kept" in e.more
+        answer, code = {"done": False, "changed": half, "why": e.why, "error": str(e),
+                        "path": e.path, **e.more}, 1 if half else 2
+    except KeyboardInterrupt:
+        answer, code = {"done": False, "changed": False, "why": "stopped",
+                        "error": RENAMED_WHY["stopped"], "path": ""}, 2
+    except Exception as e:
+        logger.exception("renamed")
+        answer = {"done": False, "why": "failed", "error": f"{type(e).__name__}: {e}"}
+    write({"schema": 1, **answer})
+    return code
+
+
+# === END OF A RENAMED EVENT, FOR A PROGRAM ===================================
+
+
 # === FOLDER LISTS FOR A PROGRAM (`list --json`) ==============================
 #
 # For jxl-photo's window: a folder list read, checked and saved. One process
@@ -20373,7 +22400,13 @@ def _main():
     # For a program (jxl-photo's window), not for a person: AGENTS.md says why
     # the help does not name it.
     parser.add_argument("--rows", metavar="FILE", help=argparse.SUPPRESS)
+    parser.add_argument("--new-export-yes", metavar="N", type=int,
+                        help="With --run-preset, typed by hand: N JPEGs were exported again, as "
+                             "an earlier run said, and their JXLs may all be replaced at once "
+                             "(--new-export replace; the older ones are set aside)")
     parser.add_argument("--set-aside-look", metavar="OUT", help=argparse.SUPPRESS)
+    parser.add_argument("--restamp-moved", metavar="OUT", help=argparse.SUPPRESS)
+    parser.add_argument("--only", metavar="LIST", help=argparse.SUPPRESS)
     args = parser.parse_args()
     # A TMP of 261 characters or more: every program the wizard would start
     # (the dependency check, each backend) hangs (#689).
@@ -20389,6 +22422,8 @@ def _main():
         parser.error("--overwrite and --dry-run only apply together with --run-preset")
     if args.rows is not None and not args.run_preset:
         parser.error("--rows only applies together with --run-preset")
+    if args.new_export_yes is not None and (not args.run_preset or args.new_export_yes < 1):
+        parser.error("--new-export-yes takes the number a run named, together with --run-preset")
     if args.set_aside_look is not None:
         if not args.run_preset:
             parser.error("--set-aside-look only applies together with --run-preset")
@@ -20398,6 +22433,18 @@ def _main():
         _why = _common._aside_out_problem(args.set_aside_look)
         if _why:
             parser.error(f"--set-aside-look: {_why}")
+    if args.only is not None and args.restamp_moved is None:
+        parser.error("--only only applies together with --restamp-moved")
+    if args.restamp_moved is not None:
+        if not args.run_preset:
+            parser.error("--restamp-moved only applies together with --run-preset")
+        if args.overwrite or args.dry_run or args.set_aside_look is not None:
+            parser.error("--restamp-moved only mends records: --overwrite, --dry-run and "
+                         "--set-aside-look cannot stand beside it")
+        args.restamp_moved = os.path.abspath(args.restamp_moved)
+        args.only = args.only and os.path.abspath(args.only)
+        if not args.restamp_moved.lower().endswith(".jsonl"):
+            parser.error(f"--restamp-moved: its file must end in .jsonl: {args.restamp_moved}")
 
     # The programs chosen in the setup, or none at all (round 131). A list of
     # presets needs none.
@@ -20464,7 +22511,10 @@ def _main():
             _preset_session(presets[args.run_preset]), status,
             answers={'overwrite': args.overwrite, 'dry_run': args.dry_run,
                      'rows': args.rows, 'preset': args.run_preset,
-                     'set_aside_look': args.set_aside_look})
+                     'set_aside_look': args.set_aside_look,
+                     'new_export_yes': args.new_export_yes,
+                     'restamp_moved': args.restamp_moved and {'out': args.restamp_moved,
+                                                              'only': args.only}})
         # m3 of the round 127R check: refused before anything was started =
         # 2, as a script refusing its command line (RODAR_JXL.bat says
         # "RECUSADO" for 2, "TERMINOU COM ERROS" for 1).
@@ -20660,6 +22710,8 @@ if __name__ == "__main__":
         sys.exit(_setup_main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1].lower() == "preset":
         sys.exit(_preset_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1].lower() == "renamed":
+        sys.exit(_renamed_main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1].lower() == "list":
         sys.exit(_list_main(sys.argv[2:]))
     main()      # a backend command never gets here: see _run_backend's call

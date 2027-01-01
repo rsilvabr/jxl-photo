@@ -122,7 +122,9 @@ def test_sync_plans_only_what_is_not_up_to_date(tmp_path, monkeypatch, caplog):
     assert _run_main(monkeypatch, src) in (0, None)
 
     assert seen["records"] == [NAMES[0]], seen
-    assert set(seen["jbrd"]) == {NAMES[0]}, seen    # conversion reads it again
+    # The conversion reads the first one again. The second one has no record and no capture
+    # time, so one look tells whether it is a packed JPEG (3.0.0-beta2, _settle_skips).
+    assert set(seen["jbrd"]) == set(NAMES) and seen["jbrd"].count(NAMES[1]) == 1, seen
     text = caplog.text
     assert "1 file(s) already up to date at the destination" in text, text
     assert "Planning 1 file(s)" in text, text

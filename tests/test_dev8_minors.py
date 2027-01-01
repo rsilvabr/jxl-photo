@@ -30,6 +30,7 @@ import pytest
 
 import test_m1_move_originals as M1
 import test_m2_move_originals as M2
+from _kept_bytecode import RUN
 from _script_host import end_tree
 
 REPO = M1.REPO
@@ -267,8 +268,8 @@ def test_n1_a_viewer_on_the_photo_does_not_stop_the_next_runs(tmp_path):
     M1._never_zero(s_md5, s, d)
 
 
-_K5B = r'''
-import importlib.util, os, runpy, sys, time
+_K5B = RUN + r'''
+import importlib.util, os, sys, time
 from pathlib import Path
 scripts, flag, *argv = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
@@ -283,7 +284,7 @@ def delete(self):
         time.sleep(1)
 com._HeldFile.delete = delete
 sys.argv = [scripts + "/jxl_tiff_encoder.py", *argv]
-runpy.run_path(sys.argv[0], run_name="__main__")
+run_script(sys.argv[0])
 '''
 
 
@@ -579,13 +580,13 @@ def test_n6_the_refusal_comes_before_anything(tmp_path, mode):
 
 
 # ------------------------------------------------------------------- N7
-_NO_DJXL = r'''
-import os, runpy, shutil, sys
+_NO_DJXL = RUN + r'''
+import os, shutil, sys
 real = shutil.which
 shutil.which = lambda name, *a, **k: None if os.path.basename(str(name)).lower().startswith(
     "djxl") else real(name, *a, **k)
 sys.argv = [sys.argv[1], *sys.argv[2:]]
-runpy.run_path(sys.argv[0], run_name="__main__")
+run_script(sys.argv[0])
 '''
 
 

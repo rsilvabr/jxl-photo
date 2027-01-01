@@ -152,13 +152,19 @@ def test_u1_guard_setting_and_reset(mod, stem):
 
 
 @pytest.mark.parametrize("mod,stem", BACKENDS, ids=[b[1] for b in BACKENDS])
-def test_u2_hint_lines(mod, stem):
+def test_u2_hint_lines(mod, stem, monkeypatch):
     joined = "\n".join(mod._guard_refusal_hint(True))
     assert "--restamp-moved" in joined
     assert "--no-overwrite-guard" in joined
     assert "OVERWRITE_GUARD = False" in joined
     assert mod.GUARD_DOC_URL in joined
     assert "--restamp-moved" not in "\n".join(mod._guard_refusal_hint(False))
+    assert "re-run with --overwrite --provenance content" in joined
+    # What the run did already, or what can't help any more, is not advised.
+    monkeypatch.setattr(mod, "PROVENANCE_CHECK", "content")
+    joined = "\n".join(mod._guard_refusal_hint(True))
+    assert "re-run with" not in joined and "--restamp-moved" not in joined
+    assert "Move the existing output" in joined and "--no-overwrite-guard" in joined
 
 
 def test_u3_doc_url_and_anchor():
@@ -340,8 +346,17 @@ def test_r4_recompressor_different_origin(tmp_path):
     r = _run(RECOMPRESSOR, "B/p.jxl", "OUT", *common, "--overwrite", cwd=tmp_path)
     assert r.returncode == 1, r.stdout
     assert "different origin" in r.stdout, r.stdout
+    # It may as well be this photo's own, from before its folder got a new name.
+    assert "it is another photo's archive" not in r.stdout
+    assert "before its folder got a new name" in r.stdout and "move the existing output" in r.stdout
+    assert "not about a renamed or moved folder" not in r.stdout
     assert _md5(out) == before, "the other origin's archive was overwritten"
     assert rec.GUARD_DOC_URL in r.stdout
+    assert "re-run with --overwrite --provenance content" in r.stdout
+    # With that option already, it is not advised again: what is left is to move the file.
+    r = _run(RECOMPRESSOR, "B/p.jxl", "OUT", *common, "--overwrite", "--provenance", "content", cwd=tmp_path)
+    assert r.returncode == 1 and _md5(out) == before, r.stdout
+    assert "re-run with" not in r.stdout and "Renamed/moved folder: --provenance content was used" in r.stdout
 
     r = _run(RECOMPRESSOR, "B/p.jxl", "OUT", *common, "--overwrite",
              "--no-overwrite-guard", cwd=tmp_path)

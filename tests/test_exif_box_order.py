@@ -200,7 +200,7 @@ def test_refresh_dry_run_reports_and_writes_nothing(tmp_path):
     data = jxl.read_bytes()
     log = _run(tmp_path, "jxl_recompressor.py", jxl.parent, "--mode", "0",
                "--refresh-explorer-thumbnails", "--dry-run")
-    assert "EXIF box moved before the XMP" in log, log[-3000:]
+    assert "camera data put where IrfanView reads it" in log, log[-3000:]
     assert jxl.read_bytes() == data
 
 
@@ -247,15 +247,16 @@ def _container(tmp_path, *boxes):
     return p
 
 
-def test_exif_after_xml_and_move(tmp_path):
-    p = _container(tmp_path, (b"ftyp", b"jxl \0\0\0\0jxl "), (b"xml ", b"<x/>"),
-                   (b"brob", b"Exif" + b"z" * 9), (b"uuid", b"u" * 20),
+def test_the_exif_behind_a_long_xmp_goes_first(tmp_path):
+    """T0: what hid it was the length of the XMP before it, not the XMP."""
+    block = b"II*\0" + b"e" * 20
+    p = _container(tmp_path, (b"ftyp", b"jxl \0\0\0\0jxl "), (b"xml ", b"<x/>" + b" " * 1100),
+                   (b"Exif", bytes(4) + block), (b"uuid", b"u" * 20),
                    (b"jxlc", b"\xff\x0a" + b"c" * 30))
-    assert rec._exif_after_xml(p) is True
-    rec._move_exif_first(p)
-    assert [t for t, _ in _boxes(p)] == [b"JXL ", b"ftyp", b"brob", b"xml ",
+    before = dict(_boxes(p))
+    assert rec._exif_place(p)[0] == "behind"
+    rec._common._put_exif_first(p, block)
+    assert [t for t, _ in _boxes(p)] == [b"JXL ", b"ftyp", b"Exif", b"xml ",
                                          b"uuid", b"jxlc"]
-    assert rec._exif_after_xml(p) is False
-    q = _container(tmp_path, (b"ftyp", b"jxl \0\0\0\0jxl "),
-                   (b"jxlc", b"\xff\x0a" + b"c" * 30))
-    assert rec._exif_after_xml(q) is False
+    assert dict(_boxes(p)) == before
+    assert rec._exif_place(p) == ("shown", "")

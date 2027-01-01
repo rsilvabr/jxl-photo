@@ -565,10 +565,12 @@ def encoder_checks(A1, A2, A3, pool_jxl):
     cp(pool_jxl / A3.with_suffix(".jxl").name, e / "photo.jxl")
     touch(e / "photo.tif", -3600)
     touch(e / "photo.jxl", 0)
+    was = (e / "photo.jxl").read_bytes()
     rc, out = run("enc_foreign", [ENC, e, "--mode", "8", "--sync", "--delete-source",
                                   "--delete-skipped", "--delete-confirm-off"] + FAST)
     check("--delete-skipped: newer same-named JXL of ANOTHER photo keeps the master",
-          (e / "photo.tif").exists() and "provenance check failed" in out, f"rc={rc}")
+          rc == 1 and (e / "photo.tif").exists() and "NOT ARCHIVED: 1 TIFF" in out
+          and (e / "photo.jxl").read_bytes() == was, f"rc={rc}")
 
     e = B / "e_legacy"
     cp(A1, e / "legacy.tif")

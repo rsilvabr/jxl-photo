@@ -209,6 +209,8 @@ def test_delete_skipped_deletes_master_when_marker_matches(tmp_path, monkeypatch
     # the fixture's output is a lossless archive (MASTER_MAX_DISTANCE)
     monkeypatch.setattr(enc, "_read_encode_distance_batch",
                         lambda paths: {str(p): 0.0 for p in paths})
+    # ... whose marks the encoder wrote with its picture (3.0.0-beta2)
+    monkeypatch.setattr(enc, "_only_a_mark", lambda p: False)
 
     def _skipped(*a, **k):
         return ((str(a[0]), a[3]), "skipped", str(a[2]), None)
@@ -288,6 +290,8 @@ def test_dry_run_preview_matches_the_marker_gate(tmp_path, monkeypatch):
     # the fixture's outputs are lossless archives (MASTER_MAX_DISTANCE)
     monkeypatch.setattr(enc, "_read_encode_distance_batch",
                         lambda paths: {str(p): 0.0 for p in paths})
+    # ... whose marks the encoder wrote with its picture (3.0.0-beta2)
+    monkeypatch.setattr(enc, "_only_a_mark", lambda p: False)
 
     foreign_src, match_src = outcomes["foreign"][0], outcomes["match"][0]
     monkeypatch.setattr(sys, "argv",

@@ -913,7 +913,7 @@ def test_windows_refuses_the_delete(x, tra, com, monkeypatch):
     rule, real = Rule(x.home, x.folder), com._HeldFile.delete
 
     def delete(self):
-        if "p1" in self.path:
+        if "p1" in os.path.basename(self.path):
             raise PermissionError(13, "no")
         real(self)
     monkeypatch.setattr(com._HeldFile, "delete", delete)

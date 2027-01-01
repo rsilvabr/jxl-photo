@@ -22,13 +22,15 @@ import jxl_photo_common as common
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows' process numbers")
 SLEEP = "import time; time.sleep(120)"
-# Starts the next one, says its number, and sleeps.
+# Starts the next one, says its number (each in a file of its own: two that append to one at
+# the same moment write over each other), and sleeps.
 CHAIN = """
 import subprocess, sys, time
 n, f = int(sys.argv[1]), sys.argv[2]
 if n:
     p = [subprocess.Popen([sys.executable, "-c", sys.argv[3], str(n - 1), f, sys.argv[3]]) for _ in range(2)]
-open(f, "a").write(f"{__import__('os').getpid()}\\n")
+i = __import__('os').getpid()
+open(f"{f}.{i}", "w").write(str(i))
 time.sleep(120)
 """
 
@@ -56,7 +58,7 @@ def look():
 def numbers(f, n):
     end = time.monotonic() + 60
     while time.monotonic() < end:
-        got = f.read_text().split() if f.exists() else []
+        got = [x for p in f.parent.glob(f.name + "*") for x in p.read_text().split()]
         if len(got) >= n:
             return [int(x) for x in got]
         time.sleep(0.05)

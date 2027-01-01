@@ -407,7 +407,7 @@ def test_auto_dry_run_counts_existing_output_as_skip(monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "logger", fake)
     # Isolate the encode direction: without this the existing output is also
     # scanned as a JXL input and adds a second pair.
-    monkeypatch.setattr(tr, "find_jxls_recursive", lambda root: [])
+    monkeypatch.setattr(tr, "find_jxls_recursive", lambda root, **_k: [])
     tr.cmd_auto(_args(tmp_path, mode=2, dry_run=True, output_suffix=""))
     assert tr._run_summary["skipped"] == 1, tr._run_summary
     assert tr._run_summary["ok"] == 0, tr._run_summary
@@ -420,7 +420,7 @@ def test_auto_dry_run_ok_excludes_provenance_refused_pairs(monkeypatch, tmp_path
     (tmp_path / "b.jxl").write_bytes(_JXL_SIG + b"\x00" * 32)  # unrelated output
 
     monkeypatch.setattr(tr, "setup_logger", lambda: None)
-    monkeypatch.setattr(tr, "find_jxls_recursive", lambda root: [])
+    monkeypatch.setattr(tr, "find_jxls_recursive", lambda root, **_k: [])
     monkeypatch.setattr(tr, "DELETE_SOURCE", True)
     monkeypatch.setattr(tr, "_run_collapses_structure", lambda *a, **k: True)
     monkeypatch.setattr(tr, "_read_source_markers_batch",

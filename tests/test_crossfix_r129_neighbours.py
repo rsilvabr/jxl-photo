@@ -177,7 +177,9 @@ def test_a_restamp_leaves_the_exif_as_it_is(tmp_path):
         now = relation(j)
         src = [t for t in now if t.startswith("jxlphoto-src:")]
         assert len(src) == 1 and src[0] not in rel
-        assert sorted(t for t in now if t != src[0]) == sorted(
+        was = [t for t in now if t.startswith("jxlphoto-was:")]     # the bytes it had (3.0.0-beta2)
+        assert len(was) == 1
+        assert sorted(t for t in now if t not in (src[0], was[0])) == sorted(
             t for t in rel if not t.startswith("jxlphoto-src:")), n
     # The run after it knows them all; the two whose note ExifTool cannot read
     # keep their TIFF (round 130, #1134).

@@ -155,6 +155,8 @@ def test_mixed_source_is_not_labelled_already_archived(tmp_path, monkeypatch, ca
     # the fixture's output is a lossless archive (MASTER_MAX_DISTANCE)
     monkeypatch.setattr(enc, "_read_encode_distance_batch",
                         lambda paths: {str(p): 0.0 for p in paths})
+    # ... whose marks the encoder wrote with its picture (3.0.0-beta2)
+    monkeypatch.setattr(enc, "_only_a_mark", lambda p: False)
     monkeypatch.setattr(
         enc, "convert_one",
         lambda t, w, f, p=0, *a, **k: (((str(t), p), "skipped", str(f), None)

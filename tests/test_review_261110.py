@@ -593,7 +593,8 @@ def test_619_a_damaged_output_is_named_as_damaged(tmp_path, monkeypatch):
     final = tmp_path / HOSTILE / "JXL_jpeg" / "DSC_0005.jxl"
     data = _archive_of(mine, final).read_bytes()
     final.write_bytes(data[: len(data) // 2])                # truncated
-    kept, refused = tra._provenance_filter([(mine, final)], 6, would_write=lambda s, o: True)
+    kept, refused = tra._provenance_filter([(mine, final)], 6, would_write=lambda s, o: True,
+                                           lossless_route=True)      # an archive's own route
     assert not kept
     assert "damaged" in refused[0][2].lower(), refused
 

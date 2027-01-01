@@ -225,25 +225,38 @@ def test_c2_with_delete_skipped(tmp_path):
 
 @needs_tools
 def test_c3_another_scan_at_the_path_of_a_deleted_one(tmp_path):
-    """No time on either side. A run that deletes looks at the pictures: the
-    JXL can be the only copy. Without a delete as before."""
+    """No time on either side. A run that deletes asks for a proof: the JXL can
+    be the only copy. So does one without a delete, for the JXL remembers (3.0.0-beta2;
+    until then this very sync wrote over it)."""
     f = Folder(tmp_path, args=DELETE)
     before = f.jxl.read_bytes()
     write_tiff(f.tif, 2, date=60)
     assert f.sync(*DELETE) == 1 and f.refused() and f.jxl.read_bytes() == before
-    assert "neither names a capture time, and their pictures show another scene" in f.out
-    assert f.sync() == 0 and holds(f.jxl) == 2, f.out[-3000:]
+    assert "neither names a capture time; the JXL there was made by a run that deletes its " \
+           "originals, and the file that is there can be the only copy of its photo, and neither " \
+           "its bytes nor its picture are what that file was made from" in f.out
+    assert f.sync() == 1 and f.refused() and f.jxl.read_bytes() == before
+    assert f.sync("--undated-other-scene", "replace") == 0 and holds(f.jxl) == 2, f.out[-3000:]
 
 
 @needs_tools
 @pytest.mark.parametrize("edit", ["none", "a_new_export", "black_and_white", "half_the_size",
                                   "scanned_again"])
 def test_c3_the_same_scan_again(tmp_path, edit):
-    """A new version of the same scan goes through and its TIFF is deleted."""
+    """The same scan in a new file goes through and its TIFF is deleted. A new
+    version of it did too, until 3.0.0-beta1: it is only like the old one, as the scan
+    of another photo with the same film edge is. Named now; the way out is said."""
     f = Folder(tmp_path)
     again = {"none": lambda a: a, "scanned_again": lambda a: np.clip(np.roll(
         a, 1, 1) * 1.05 + np.random.default_rng(9).normal(0, .004, a.shape), 0, 1)}
     write_tiff(f.tif, {**HONEST, **again}[edit](scene(1)), date=60, compression="zlib")
+    if edit != "none":
+        before = f.jxl.read_bytes()
+        assert f.sync(*DELETE) == 1 and f.refused() and f.jxl.read_bytes() == before
+        assert "or this one edited, cropped" in f.out and "move that JXL to another folder" in f.out
+        f.jxl.rename(f.dir / "old.jxl")
+        assert f.sync(*DELETE) == 0 and not f.tif.exists()
+        return
     assert f.sync(*DELETE) == 0, f.out[-3000:]
     assert "OVERWRITE" in f.out and not f.tif.exists()
 
@@ -253,7 +266,7 @@ def test_c3_a_scan_cropped_since(tmp_path):
     """Refused in a run that deletes (the way out: move the old JXL away)."""
     f = Folder(tmp_path)
     write_tiff(f.tif, scene(1)[40:, 30:], date=60)
-    assert f.sync(*DELETE) == 1 and f.refused() and "this one cropped" in f.out
+    assert f.sync(*DELETE) == 1 and f.refused() and "this one edited, cropped" in f.out
     f.jxl.rename(f.dir / "old.jxl")
     assert f.sync(*DELETE) == 0 and not f.tif.exists()
 
@@ -273,10 +286,10 @@ def _grain(seed, level=.5):
 
 
 @needs_tools
-def test_c3_what_cannot_be_told_goes_on(tmp_path):
+def test_c3_what_cannot_be_told_is_named(tmp_path):
     """Two frames with nothing in them, and an old JXL nobody can decode: no
-    certain answer, so as before. A frame with a picture against an empty one
-    is certain."""
+    certain answer. Until 3.0.0-beta1 they went on ("..._goes_on"); what cannot be
+    told is no proof."""
     d = tmp_path / HOSTILE / "a"
     for name in ("grain", "flat", "broken", "loss"):
         write_tiff(d / f"{name}.tif", scene(1) if name in ("broken", "loss") else _grain(1))
@@ -288,8 +301,10 @@ def test_c3_what_cannot_be_told_goes_on(tmp_path):
     write_tiff(d / "loss.tif", _grain(3), date=60)
     write_tiff(d / "broken.tif", 2, date=60)
     rc, out = encode(tmp_path, d, *SYNC, *DELETE)
-    assert rc == 1 and refused_photos(out) == [str(d / "loss.tif")], out[-3000:]
-    assert sorted(p.name for p in d.glob("*.tif")) == ["loss.tif"]
+    names = ["broken.tif", "flat.tif", "grain.tif", "loss.tif"]
+    assert rc == 1 and refused_photos(out) == [str(d / n) for n in names], out[-3000:]
+    assert sorted(p.name for p in d.glob("*.tif")) == names
+    assert "nothing proves that the two hold one photo (djxl" in out
 
 
 @needs_tools
@@ -323,7 +338,7 @@ def test_c1_the_fraction_of_a_second(tmp_path):
     assert f.sync(*DELETE) == 1 and f.refused() and A + ".87" in f.out
 
 
-CLOCK = "The same photo, its time changed in the TIFF: run this folder once with --overwrite"
+CLOCK = "The same photo, its time changed in the TIFF: run that TIFF alone with --overwrite"
 
 
 @needs_tools
@@ -367,23 +382,22 @@ def test_d6_the_clock_corrected_and_cropped(tmp_path):
 @pytest.mark.parametrize("times", [(A, B), (None, None), (A, A)],
                          ids=["other_times", "no_time", "the_same_time"])
 def test_e1_two_rolls_into_one_folder(tmp_path, times):
-    """Without two different times as before: said to be up to date (open,
-    documented; the TIFF stays)."""
+    """Without two different times too, since 3.0.0-beta2 (until then "up to date",
+    exit 0): the bytes tell (test_b2_whose_output.py)."""
     lib, out = tmp_path / HOSTILE / "lib", tmp_path / HOSTILE / "all"
     write_tiff(lib / "roll A" / "0001.tif", 1, taken=times[0])
     write_tiff(lib / "roll B" / "0001.tif", 2, taken=times[1])
     write_tiff(lib / "roll B" / "0002.tif", 3, taken=times[1])
     go = ("--mode", "2", "--sync")
-    told = times == (A, B)
     assert encode(tmp_path, lib / "roll A", out, *go)[0] == 0
     rc, text = encode(tmp_path, lib / "roll B", out, *go)
-    assert rc == (1 if told else 0), text[-3000:]
-    assert refused_photos(text) == ([str(lib / "roll B" / "0001.tif")] if told else [])
-    assert (ELSEWHERE in text) == (not told)
+    assert rc == 1, text[-3000:]
+    assert refused_photos(text) == [str(lib / "roll B" / "0001.tif")]
+    assert ELSEWHERE not in text
     assert holds(out / "0001.jxl") == 1 and holds(out / "0002.jxl") == 3
     assert encode(tmp_path, lib / "roll A", out, *go)[0] == 0
     rc, text = encode(tmp_path, lib / "roll B", out, *go, "--no-overwrite-guard")
-    assert rc == (1 if told else 0) and holds(out / "0001.jxl") == 1
+    assert rc == 1 and holds(out / "0001.jxl") == 1
 
 
 @needs_tools
@@ -402,15 +416,16 @@ def test_e2_the_second_roll_newer_and_the_guard_off(tmp_path, times):
 
 
 @needs_tools
-def test_f1_two_recipes_of_one_shot_are_open(tmp_path):
-    """The same time: as before, up to date (documented)."""
+def test_f1_two_recipes_of_one_shot(tmp_path):
+    """The same time: until 3.0.0-beta1 up to date, exit 0, and the second recipe in no
+    JXL. Named now."""
     ex = tmp_path / HOSTILE / "trip" / "_EXPORT"
     write_tiff(ex / "Colour" / "DSC_0412.tif", 1, taken=A)
     write_tiff(ex / "BW" / "DSC_0412.tif", 1.0 - scene(1) ** 2, taken=A)
     go = (tmp_path / HOSTILE, "--mode", "7", "--sync", "--export-subfolder")
     assert encode(tmp_path, *go, "Colour")[0] == 0
     rc, out = encode(tmp_path, *go, "BW")
-    assert rc == 0 and ELSEWHERE in out and REFUSED not in out, out[-3000:]
+    assert rc == 1 and refused_photos(out) == [str(ex / "BW" / "DSC_0412.tif")], out[-3000:]
 
 
 @needs_tools

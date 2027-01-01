@@ -90,7 +90,7 @@ def test_a_clock_corrected_with_the_old_date_in_a_jpeg(tmp_path):
     p = Pic(tmp_path, "jpg", taken=A)
     retime(p.src, B)
     assert p.again() == 1 and p.refused()
-    assert "its time changed in the JPEG or PNG: run this folder once with --overwrite" in p.out
+    assert "its time changed in the JPEG or PNG: run that file alone with --overwrite" in p.out
     over = ("--mode", "8", "--force-convert", "--distance", "0.1", "--overwrite")
     assert p.again(how=over) == 0 and moment(p.jxl) == B, p.out[-3000:]
     assert p.again() == 0 and p.up_to_date()
@@ -140,11 +140,13 @@ def test_a_jpeg_s_own_archive_is_its_jxl_for_a_converting_run(tmp_path):
 @needs_tools
 @pytest.mark.parametrize("kind", ["jpg", "png"])
 def test_c3_a_scan_without_a_time(tmp_path, kind):
-    """In a run that deletes the pictures decide; without one as before."""
+    """A proof, in a run that deletes; and in one without a delete too, since a JXL
+    remembers that its original was deleted (3.0.0-beta2)."""
     p = Pic(tmp_path, kind, args=DELETE)
     WRITE[kind](p.src, 2, date=60)
     assert p.again(*DELETE) == 1 and p.refused() and "neither names a capture time" in p.out
-    assert p.again() == 0 and holds(p.jxl) == 2
+    assert p.again() == 1 and p.refused()
+    assert p.again("--undated-other-scene", "replace") == 0 and holds(p.jxl) == 2
     WRITE[kind](p.src, 2, date=120)
     assert p.again(*DELETE) == 0 and not p.src.exists(), p.out[-3000:]
 
@@ -185,7 +187,7 @@ def test_an_export_follows_its_master(tmp_path, fmt):
     set_date(d / "0001.jxl", OLD)
     rc, text = dry_then_real(tmp_path, TRANS, *go)
     assert rc == 1 and refused_photos(text) == [str(d / "0001.jxl")], text[-3000:]
-    assert "a copy follows its master. Run this folder once with --overwrite" in text
+    assert "a copy follows its master. To make it again" in text and "run that JXL alone" in text
     assert dry_then_real(tmp_path, TRANS, *[a for a in go if a != "--sync"], "--overwrite")[0] == 0
     assert moment(out) == B
     write_tiff(d / "s" / "0001.tif", 2, taken=A)

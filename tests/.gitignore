@@ -1,0 +1,3 @@
+# How long each test took in the last whole run on this computer (_times.py)
+times.txt
+times.txt.*.tmp

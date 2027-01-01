@@ -180,9 +180,12 @@ def test_adopt_scan_judges_the_archive_by_its_own_kind(tmp_path):
     (F1) the archive's own kind decides — jxlinfo says lossy, so it is judged
     as lossy, against ADOPT_MIN_PSNR — and this photo's own archive is
     adopted. Its TIFF is a skip (up to date) and stays without
-    --delete-skipped."""
+    --delete-skipped. (A picture with grain: an even one proves nothing since
+    3.0.0-beta2.)"""
     src, jxl_out = tmp_path / "src", tmp_path / "jxl"
-    _tiff(src / "a.tif")
+    src.mkdir()
+    tifffile.imwrite(str(src / "a.tif"), np.random.default_rng(1).integers(
+        20000, 24000, (128, 128, 3), np.uint16), photometric="rgb")
     r = _run(src, jxl_out, "--mode", "2", "--distance", "0.1", "--strip",
              cwd=tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr   # markerless d=0.1 archive

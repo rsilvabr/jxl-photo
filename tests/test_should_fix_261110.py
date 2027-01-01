@@ -33,6 +33,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from _kept_bytecode import RUN
 from PIL import Image
 
 REPO = Path(__file__).resolve().parent.parent
@@ -51,7 +52,8 @@ RECOMPRESS = ["--on-unknown", "convert", "--on-regeneration", "convert",
 
 # Runs a script with jxlinfo hidden from shutil.which (every jxlinfo call of
 # the toolkit goes through _jxlinfo_text, which asks shutil.which first).
-_LAUNCHER = '''import runpy, shutil, sys
+_LAUNCHER = RUN + '''
+import shutil, sys
 from pathlib import Path
 _which = shutil.which
 shutil.which = lambda n, *a, **k: (None if str(n).lower().startswith("jxlinfo")
@@ -59,7 +61,7 @@ shutil.which = lambda n, *a, **k: (None if str(n).lower().startswith("jxlinfo")
 script = sys.argv[1]
 sys.argv = [script] + sys.argv[2:]
 sys.path.insert(0, str(Path(script).parent))
-runpy.run_path(script, run_name="__main__")
+run_script(script)
 '''
 
 

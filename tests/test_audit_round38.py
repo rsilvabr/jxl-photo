@@ -597,9 +597,9 @@ def test_repair_survives_a_raising_file(tmp_path, monkeypatch, capsys):
     _jxl_stub(src)
     monkeypatch.setattr(tr, "has_jbrd_box", lambda p: True)
     monkeypatch.setattr(tr, "_jbrd_box_state", lambda p: True)
-    monkeypatch.setattr(tr, "_jxl_reconstruct_ok", lambda p: False)
+    monkeypatch.setattr(tr, "_ask_twice", lambda p, line=None: ("no", None))
 
-    def boom(p, dry):
+    def boom(p, dry, **k):
         raise OSError("locked by another process")
     monkeypatch.setattr(tr, "_repair_one_jbrd", boom)
 

@@ -15,6 +15,8 @@ A, B = "2024:01:01 10:00:00", "2024:06:01 12:00:00"
 OLD = 1.70e9                         # a date long before any JXL of a test
 DELETE = ("--delete-source", "--delete-confirm-off")
 FAST = ("--effort", "1", "--no-preflight", "--workers", "2")
+# What only a camera writes: a time beside it is the shot's, not a roll's.
+SHOT = ("-ExifIFD:ExposureTime=1/125", "-ExifIFD:FNumber=5.6")
 OTHER_PHOTO = "Refused (the output name is another photo's)"
 
 
@@ -44,35 +46,36 @@ def set_date(path, date):
     os.utime(path, (date, date))
 
 
-def write_tiff(path, seed_or_scene, taken=None, date=OLD, bits=16, compression=None, sub=None):
-    """A TIFF of one photo."""
+def write_tiff(path, seed_or_scene, taken=None, date=OLD, bits=16, compression=None, sub=None,
+               shot=True):
+    """A TIFF of one photo; `taken` by a camera, or (shot=False) a roll's time."""
     a = _photo(seed_or_scene)
     path.parent.mkdir(parents=True, exist_ok=True)
     tifffile.imwrite(str(path), pixels(a, bits), photometric="rgb", software="Capture One",
                      metadata=None, compression=compression)
     if taken:
-        tag(path, f"-ExifIFD:DateTimeOriginal={taken}", "-IFD0:Make=NIKON",
+        tag(path, f"-ExifIFD:DateTimeOriginal={taken}", "-IFD0:Make=NIKON", *(SHOT if shot else ()),
             *([f"-ExifIFD:SubSecTimeOriginal={sub}"] if sub else []))
     set_date(path, date)
     return path
 
 
-def write_jpeg(path, seed, taken=None, date=OLD):
+def write_jpeg(path, seed, taken=None, date=OLD, shot=True, **save):
     from PIL import Image
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(pixels(_photo(seed), 8)).save(path, quality=92)
+    Image.fromarray(pixels(_photo(seed), 8)).save(path, **{"quality": 92, **save})
     if taken:
-        tag(path, f"-ExifIFD:DateTimeOriginal={taken}")
+        tag(path, f"-ExifIFD:DateTimeOriginal={taken}", *(SHOT if shot else ()))
     set_date(path, date)
     return path
 
 
-def write_png(path, seed, taken=None, date=OLD, bits=16):
+def write_png(path, seed, taken=None, date=OLD, bits=16, shot=True):
     import imagecodecs
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(imagecodecs.png_encode(pixels(_photo(seed), bits)))
     if taken:
-        tag(path, f"-ExifIFD:DateTimeOriginal={taken}")
+        tag(path, f"-ExifIFD:DateTimeOriginal={taken}", *(SHOT if shot else ()))
     set_date(path, date)
     return path
 

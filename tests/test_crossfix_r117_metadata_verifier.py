@@ -850,6 +850,7 @@ def test_finding_A_2a_a_mandatory_value_is_replaced(runs):
 
 @needs_tools
 def test_finding_A_2b_values_are_rewritten(runs):
+    # ... and A-4b, unknown ExifIFD tags are lost: the same files, the same question.
     d = _diff(_src(runs, "A_exifvals.tif"), _master(runs, "A_exifvals.jxl"), "tiff->jxl")
     # Round 118: the EXIF is the page's raw block -- nothing of the
     # finding left, and nothing else in the EXIF groups.
@@ -866,25 +867,9 @@ def test_finding_A_3a_mandatory_tags_are_invented(runs):
 
 @needs_tools
 def test_finding_A_3b_private_tags_become_exif_tags(runs):
+    # ... and A-4a, low IFD0 tags are lost: the same files, the same question.
     d = _diff(_src(runs, "B1_private_small.tif"), _master(runs, "B1_private_small.jxl"),
               "tiff->jxl")
-    # Round 118: the EXIF is the page's raw block -- nothing of the
-    # finding left, and nothing else in the EXIF groups.
-    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
-
-
-@needs_tools
-def test_finding_A_4a_low_ifd0_tags_are_lost(runs):
-    d = _diff(_src(runs, "B1_private_small.tif"), _master(runs, "B1_private_small.jxl"),
-              "tiff->jxl")
-    # Round 118: the EXIF is the page's raw block -- nothing of the
-    # finding left, and nothing else in the EXIF groups.
-    assert not [x for x in d if x[0] in _EXIF_GROUPS], d
-
-
-@needs_tools
-def test_finding_A_4b_unknown_exififd_tags_are_lost(runs):
-    d = _diff(_src(runs, "A_exifvals.tif"), _master(runs, "A_exifvals.jxl"), "tiff->jxl")
     # Round 118: the EXIF is the page's raw block -- nothing of the
     # finding left, and nothing else in the EXIF groups.
     assert not [x for x in d if x[0] in _EXIF_GROUPS], d
@@ -939,19 +924,11 @@ def test_finding_C_1_the_lossy_route_drops_maker_note_content(runs):
 
 @needs_tools
 def test_finding_C_2b_xmp_is_copied_by_name(runs):
+    # ... and C-4c, an unknown XMP namespace is lost (acme's Roll and Frame): the same files.
     d = _diff(runs["root"] / "jpg_in" / "x.jpg", runs["root"] / "jxl_out" / "x.jxl",
               "jpeg->jxl")
     # Round 121: the XMP is one block, as stored -- nothing of the finding
     # left, and no other XMP difference.
-    assert not [x for x in d if x[0].startswith("XMP")], d
-
-
-@needs_tools
-def test_finding_C_4c_an_unknown_xmp_namespace_is_lost(runs):
-    d = _diff(runs["root"] / "jpg_in" / "x.jpg", runs["root"] / "jxl_out" / "x.jxl",
-              "jpeg->jxl")
-    # Round 121: the block carries every namespace -- acme's Roll and Frame
-    # arrive, and no other XMP difference.
     assert not [x for x in d if x[0].startswith("XMP")], d
 
 

@@ -34,17 +34,19 @@ pre-run record), so even that test cannot leak its flags.
 
 import ast
 import functools
-import importlib.util
 import logging
 import os
-import py_compile
+import re
 import shutil
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
+import _times
 import pytest
+from _kept_bytecode import keep
 
 # ---------------------------------------------------------------------------
 # Speed (2026-12-23). Nothing here changes what a test sees; each line stands
@@ -54,41 +56,24 @@ import pytest
 #    jxl_photo_common, 18 000 lines that Python compiles again at EVERY start
 #    when it may not keep the result -- and some shells set
 #    PYTHONDONTWRITEBYTECODE=1: 1.2 s of processor per run, thousands of runs.
-#    The main process of the suite writes it once, CHECKED BY CONTENT (PEP 552:
-#    Python compares the source's hash, never its time), so a changed script,
-#    a planted fault in the same second included, never runs as its old self.
+#    The main process of the suite writes it once, CHECKED BY CONTENT
+#    (_kept_bytecode.py, which also takes it along where a test copies the
+#    scripts or starts one through a few lines of its own).
 # 2. The test files' own bytecode, kept while they are collected.
 # 3. While they are collected, one answer per program asked with
 #    shutil.which (519 searches of the PATH, 10 s, in each worker).
 # 4. One syntax tree per source for the many tests that read the scripts as
 #    text (ast.parse: a second each time). No test may change a tree it got
 #    from ast.parse; one that must takes a copy (test_helper_parity.py).
+# 5. The words of a node of such a tree: ast.get_source_segment splits the whole
+#    source into its lines at every call (one test asked 20 000 times: 4 minutes).
 # ---------------------------------------------------------------------------
 _REPO = Path(__file__).resolve().parent.parent
 
 
-def _keep_bytecode(source: Path) -> None:
-    """The bytecode of `source` in its __pycache__, checked by content."""
-    try:
-        want = importlib.util.source_hash(source.read_bytes())
-        cached = Path(importlib.util.cache_from_source(str(source)))
-        try:
-            with open(cached, "rb") as f:
-                head = f.read(16)
-            if head[:4] == importlib.util.MAGIC_NUMBER and head[4:8] == b"\x03\0\0\0" \
-                    and head[8:16] == want:
-                return
-        except OSError:
-            pass
-        py_compile.compile(str(source), cfile=str(cached), doraise=True,
-                           invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
-    except (OSError, ValueError, SyntaxError, py_compile.PyCompileError):
-        pass            # only slower: every start compiles it, as before
-
-
 if "PYTEST_XDIST_WORKER" not in os.environ:
     for _source in (*sorted(_REPO.glob("*.py")), *sorted((_REPO / "tools").glob("*.py"))):
-        _keep_bytecode(_source)
+        keep(_source)
 
 
 _plain_ast_parse = ast.parse
@@ -102,6 +87,83 @@ def _ast_parse_once(source, *args, **kwargs):
 
 
 ast.parse = _ast_parse_once
+
+_plain_segment = ast.get_source_segment
+
+
+@functools.lru_cache(maxsize=4)
+def _lines_of(source):
+    """As Python counts them: \r\n, \r and \n end a line, and nothing else does."""
+    return re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", source)
+
+
+def _segment(source, node, *, padded=False):
+    """ast.get_source_segment, with the lines split once for each source."""
+    end, stop = getattr(node, "end_lineno", None), getattr(node, "end_col_offset", None)
+    if padded or end is None or stop is None or len(source) < 50_000:
+        return _plain_segment(source, node, padded=padded)
+    lines, first = _lines_of(source), node.lineno - 1
+    if end - 1 == first:
+        return lines[first].encode()[node.col_offset:stop].decode()
+    return "".join([lines[first].encode()[node.col_offset:].decode(), *lines[first + 1:end - 1],
+                    lines[end - 1].encode()[:stop].decode()])
+
+
+ast.get_source_segment = _segment
+
+
+# The quick block (`--quick`): what tests/quick.txt names, made by `python tests/which.py
+# --make-quick` from the times of the last whole run. (Given as `@tests/quick.txt`, pytest
+# compares every line with every file: 50 s before the first test.)
+def pytest_addoption(parser):
+    parser.addoption("--quick", action="store_true", default=False,
+                     help="only the tests of tests/quick.txt")
+
+
+def _windows_close_at_once():
+    """A window without a page ends by itself after some 12 s. The whole suite waits for that
+    after each file of pages; the quick block ends it."""
+    from gui.dev import drive
+
+    def leave(self, *exc):
+        self.edge.kill()
+        self.app.kill()
+        self.app.wait(25)
+        time.sleep(0.3)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    drive.Session.__exit__ = leave
+
+
+def _is_quick(test, wanted):
+    """`wanted` holds files, functions and single cases."""
+    return test in wanted or test.split("::")[0] in wanted or test.split("[")[0] in wanted
+
+
+def _quick_list(config):
+    if "_quick" not in config.__dict__:
+        config._quick = set((Path(__file__).parent / "quick.txt").read_text(
+            encoding="utf-8").splitlines())
+        config._quick_files = {q.split("::")[0] for q in config._quick}
+    return config._quick
+
+
+def pytest_ignore_collect(collection_path, config):
+    if config.getoption("--quick") and collection_path.suffix == ".py":
+        _quick_list(config)
+        return True if f"tests/{collection_path.name}" not in config._quick_files else None
+    return None
+
+
+def pytest_collection_modifyitems(config, items):
+    if not config.getoption("--quick"):
+        return
+    wanted, keep_, out = _quick_list(config), [], []
+    for item in items:
+        test = f"tests/{item.path.name}::{item.nodeid.partition('::')[2]}"
+        (keep_ if _is_quick(test, wanted) else out).append(item)
+    config.hook.pytest_deselected(items=out)
+    items[:] = keep_
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
@@ -348,6 +410,10 @@ def _isolate_run_globals():
         if mod is not None and hasattr(mod, "_LET_GO"):
             mod._LET_GO["how"] = "delete"
             mod._ASIDE.clear()
+        # Nor is it a run in modes 6 and 7, whose links another test left: its lock
+        # keeps every source that does not lie in that test's folder.
+        if mod is not None and hasattr(mod, "_LINKS"):
+            mod._LINKS = None
 
     saved = {name: _snapshot(sys.modules[name])
              for name in _CHILD_MODULES if name in sys.modules}
@@ -661,6 +727,13 @@ subprocess.run = _run_ready
 def pytest_configure(config):
     config.addinivalue_line("markers", "own_process: the scripts this test runs get a process "
                                        "of their own, never the ready one (_script_host.py)")
+    if config.getoption("--quick"):
+        sys.path.insert(0, str(_REPO))
+        _windows_close_at_once()
+    # How long each test took: tests/times.txt, and the 20 longest at the end (_times.py).
+    config.pluginmanager.register(_times.Shared(), "jxlphoto_shared")
+    if not hasattr(config, "workerinput"):
+        config.pluginmanager.register(_times.Times(config), "jxlphoto_times")
 
 
 @pytest.fixture(autouse=True)

@@ -20,10 +20,13 @@ ENC = ("--mode", "8", "--distance", "0", "--effort", "1", "--no-preflight",
 
 class Case:
     """One photo, its master in the recompressor's own output folder, and a
-    second JXL of it beside where the first one was."""
+    second JXL of it beside where the first one was. dated: a camera's photo (one
+    without a time is asked for a proof first, 3.0.0-beta2)."""
 
-    def __init__(self, tmp, kind, mode):
+    def __init__(self, tmp, kind, mode, dated_=True):
         self.tmp, self.mode = tmp, mode
+        shot = (lambda p: tag(p, "-ExifIFD:DateTimeOriginal=2024:01:01 10:00:00",
+                              "-ExifIFD:ExposureTime=1/125")) if dated_ else (lambda p: None)
         self.d = tmp / HOSTILE / "photos"
         self.d.mkdir(parents=True)
         self.out = (self.d / "JXL_recompressed" if mode == 3 else tmp / HOSTILE / "archive")
@@ -31,10 +34,12 @@ class Case:
         src = self.d / ("p.png" if png else "p.tif")
         if png:
             src.write_bytes(imagecodecs.png_encode(picture(1)))
+            shot(src)
             self.go("jxl_jpeg_transcoder", self.d, "--mode", "8", "--force-convert", "--distance",
                     "0", "--delete-source", "--delete-confirm-off")
         else:
             self.tif(src, picture(1))
+            shot(src)
             self.go("jxl_tiff_encoder", self.d, *ENC, "--delete-source")
         assert not src.exists()
         self.copy, self.master = self.d / "p.jxl", self.out / "p.jxl"
@@ -52,12 +57,14 @@ class Case:
         if kind == "new_export_8bit":
             self.tif(src, (picture(1) >> 8).astype(np.uint8))
             tag(src, "-XMP-dc:Title=new export")
+            shot(src)
         elif kind == "retouched":
             with tifffile.TiffFile(src) as t:
                 a, x = t.pages[0].asarray().copy(), bytes(t.pages[0].tags[700].value)
             a[10:20, 10:20] = 0
             tifffile.imwrite(src, a, photometric="rgb", metadata=None, software="Editor",
                              iccprofile=profile(), extratags=[(700, 1, len(x), x, True)])
+            shot(src)
         dated(src, 5)
         if png:
             self.go("jxl_jpeg_transcoder", self.d, "--mode", "8", "--force-convert",
@@ -115,6 +122,25 @@ def test_a_picture_of_its_own_replaces_it_as_before(tmp_path, kind, mode):
     assert rc == 0 and "REFUSED" not in out, out[-3000:]
     assert c.master.read_bytes() != before and not c.copy.exists()
     assert (c.count() <= 256) == (kind == "new_export_8bit")
+
+
+@needs_tools
+@pytest.mark.parametrize("kind", ["depth8", "png8", "retouched"])
+def test_without_a_time_both_stay_and_a_smaller_copy_always(tmp_path, kind):
+    """A run that deletes asks a photo without a time for a proof. Whoever says that the
+    one that is there may go still never gets a smaller copy over its master."""
+    c = Case(tmp_path, kind, 2, dated_=False)
+    before, copy = c.master.read_bytes(), c.copy.read_bytes()
+    for more in (("--dry-run",), ()):
+        rc, out = c.recompress(*more)
+        assert rc == (0 if more else 1) and "can be the only copy of its photo" in out, out[-3000:]
+        assert c.master.read_bytes() == before and c.copy.read_bytes() == copy
+    rc, out = c.recompress("--undated-other-scene", "replace")
+    if kind == "retouched":
+        assert rc == 0 and c.master.read_bytes() != before and not c.copy.exists(), out[-3000:]
+    else:
+        assert rc == 1 and "smaller copy" in out, out[-3000:]
+        assert c.master.read_bytes() == before and c.copy.read_bytes() == copy
 
 
 @needs_tools

@@ -1,7 +1,8 @@
 """Round 130, question 1 as a choice (#1130): UNDATED_OTHER_SCENE /
 --undated-other-scene {refuse,replace}. In a run that deletes its sources, a
-file or an output that names no capture time is told by its picture: another
-scene is refused (default) or written over and named. Rows u1 to u9 of the
+file or an output that names no capture time, or a roll's, must be proven to be the
+same photo (3.0.0-beta2; until then by its likeness): another one, and an edited one,
+is refused (default) or written over and named. Rows u1 to u9 of the
 table in the coder's report. Two different times are refused with either."""
 import json
 import re
@@ -22,12 +23,19 @@ ENC, DEC, TRANS, RECOMP = ("jxl_tiff_encoder", "jxl_tiff_decoder", "jxl_jpeg_tra
 REPLACE = ("--undated-other-scene", "replace")
 WAY_OUT = "Only if the photo that is there may go: --undated-other-scene replace"
 GONE = "TO BE WRITTEN OVER"
-# name: (time of the archived photo, time of the new file, is it the same photo)
-STATES = {"u1 other": (None, None, False), "u1 same": (None, None, True),
-          "u2 other": (None, A, False), "u2 same": (None, A, True),
-          "u3 other": (A, None, False), "u3 same": (A, None, True),
-          "u6 clock": (A, B, True), "u6 other": (A, B, False)}
-UNDATED = ["u1 other", "u2 other", "u3 other"]
+ROLL = "2024:01:01 00:00:05"                    # in a tuple below: no camera wrote it
+# name: (time of the archived photo, time of the new file, what the new file is)
+STATES = {"u1 other": (None, None, "other"), "u1 same": (None, None, "same"),
+          "u1 edited": (None, None, "edited"),
+          "u2 other": (None, A, "other"), "u2 same": (None, A, "same"),
+          "u2 edited": (None, A, "edited"),
+          "u3 other": (A, None, "other"), "u3 same": (A, None, "same"),
+          "u6 clock": (A, B, "edited"), "u6 other": (A, B, "other"),
+          "u7 rolls": ((ROLL,), (ROLL,), "other"), "u7 edited": ((ROLL,), (B,), "edited")}
+UNDATED = ["u1 edited", "u1 other", "u2 edited", "u2 other", "u3 other", "u7 rolls"]
+ALWAYS = ["u6 other", "u7 edited"]              # two times: "replace" is not theirs
+OTHERS = [n for n in UNDATED if STATES[n][2] == "other"]
+PICTURE = {"other": 2, "same": 1, "edited": scene(1) ** 1.2}
 WRITE = {"tif": write_tiff, "jpg": write_jpeg, "png": write_png}
 
 
@@ -48,19 +56,26 @@ def written_over(out):
     return got
 
 
+def put(path, picture, taken, date=OLD, **how):
+    """A tuple is a roll's time."""
+    roll = isinstance(taken, tuple)
+    return WRITE[path.suffix[1:]](path, picture, taken=taken[0] if roll else taken, date=date,
+                                  shot=not roll, **how)
+
+
 def new_files(d, ending, date=60):
-    """The photos saved where the archived ones were; the same one with
-    other tones."""
-    for name, (_old, taken, same) in STATES.items():
-        WRITE[ending](d / f"{name}.{ending}", scene(1) ** 1.2 if same else 2, taken=taken,
-                      date=date)
+    """The photos saved where the archived ones were; "edited" with other tones."""
+    for name, (_old, taken, what) in STATES.items():
+        # "same": the picture, in a file of other bytes.
+        put(d / f"{name}.{ending}", PICTURE[what], taken, date,
+            **({"compression": "zlib"} if ending == "tif" else {}))
 
 
 def archived(tmp, script, ending, *args):
     """A folder of the first photos, their JXLs made and the files deleted."""
     d = tmp / HOSTILE / "a"
     for name, (old, _new, _same) in STATES.items():
-        WRITE[ending](d / f"{name}.{ending}", 1, taken=old)
+        put(d / f"{name}.{ending}", 1, old)
     rc, out = run(tmp, script, d, "--mode", "8", *args, *DELETE, *fast(script))
     assert rc == 0 and not list(d.glob(f"*.{ending}")), out[-3000:]
     return d
@@ -71,7 +86,7 @@ def both_answers(tmp, script, d, ending, args, sync="--sync"):
     go = (script, d, "--mode", "8", *args, *DELETE, *fast(script))
     new_files(d, ending)
     rc, out = dry_then_real(tmp, *go, sync)
-    left = sorted(str(d / f"{n}.{ending}") for n in [*UNDATED, "u6 other"])
+    left = sorted(str(d / f"{n}.{ending}") for n in [*UNDATED, *ALWAYS])
     assert rc == 1 and refused_photos(out) == left, out[-4000:]
     assert WAY_OUT in out and not written_over(out)
     assert "names no capture time" in out and "it names no capture time" in out
@@ -83,13 +98,15 @@ def both_answers(tmp, script, d, ending, args, sync="--sync"):
     rc, dry = run(tmp, *go, sync, *REPLACE, "--summary-json", "--dry-run")
     assert rc == 0 and all(holds(d / f"{n}.jxl") == 1 for n in UNDATED), dry[-3000:]
     rc, out = run(tmp, *go, sync, *REPLACE, "--summary-json")
-    assert rc == 1 and refused_photos(out) == [str(d / f"u6 other.{ending}")], out[-4000:]
+    always = [str(d / f"{n}.{ending}") for n in ALWAYS]
+    assert rc == 1 and refused_photos(out) == always, out[-4000:]
     for text in (dry, out):
         assert {k: v[0] for k, v in written_over(text).items()} == {
             str(d / f"{n}.jxl"): str(d / f"{n}.{ending}") for n in UNDATED}
-        assert all("show another scene" in v[1] for v in written_over(text).values())
-    assert all(holds(d / f"{n}.jxl") == 2 for n in UNDATED)
-    assert [p.name for p in d.glob(f"*.{ending}")] == [f"u6 other.{ending}"]
+        assert all("another photo of the same name, or this one edited" in v[1]
+                   for v in written_over(text).values())
+    assert all(holds(d / f"{n}.jxl") == 2 for n in OTHERS)
+    assert sorted(str(p) for p in d.glob(f"*.{ending}")) == always
     assert WAY_OUT not in out and holds(d / "u6 other.jxl") == 1
 
 
@@ -102,7 +119,8 @@ def test_the_encoder(tmp_path, sync):
     both_answers(tmp_path, ENC, d, "tif", ("--distance", "0.1"), sync)
     # The exit code is unchanged where nothing else is refused.
     write_tiff(d / "u1 other.tif", 3, date=120)
-    (d / "u6 other.tif").unlink()
+    for n in ALWAYS:
+        (d / f"{n}.tif").unlink()
     rc, out = run(tmp_path, ENC, d, "--mode", "8", sync, *REPLACE, *DELETE, *FAST)
     assert rc == 0 and len(written_over(out)) == 1 and holds(d / "u1 other.jxl") == 3
 
@@ -143,14 +161,13 @@ def test_the_decoder_and_the_recompressor(tmp_path, script):
     for which in (0, 1):
         t = tmp_path / HOSTILE / "t"            # one path: one record for both
         for name, state in STATES.items():
-            write_tiff(t / f"{name}.tif", 1 if not which else scene(1) ** 1.2 if state[2] else 2,
-                       taken=state[which])
+            put(t / f"{name}.tif", PICTURE[state[2]] if which else 1, state[which])
         made[which] = tmp_path / HOSTILE / "made" / str(which)
         rc, out = run(tmp_path, ENC, t, made[which], "--mode", "2", "--distance", "0.1", *FAST)
         assert rc == 0, out[-3000:]
     small = tmp_path / HOSTILE / "small"
     go = ((script, d, "--mode", "8", "--no-preview") if script == DEC else
-          (script, d, small, "--mode", "2", "--distance", "1", "--effort", "1", "--no-preflight"))
+          (script, d, small, "--mode", "2", "--distance", "0.2", "--effort", "1", "--no-preflight"))
     go += ("--sync", "--workers", "2", *DELETE)
     out_of = (lambda n: d / f"{n}.tif") if script == DEC else (lambda n: small / f"{n}.jxl")
     shutil.copytree(made[0], d)
@@ -160,14 +177,14 @@ def test_the_decoder_and_the_recompressor(tmp_path, script):
         shutil.copyfile(p, d / p.name)
         set_date(d / p.name, 60)
     rc, out = dry_then_real(tmp_path, *go)
-    left = sorted(str(d / f"{n}.jxl") for n in [*UNDATED, "u6 other"])
+    left = sorted(str(d / f"{n}.jxl") for n in [*UNDATED, *ALWAYS])
     assert rc == 1 and refused_photos(out) == left and WAY_OUT in out, out[-4000:]
     assert all(holds(out_of(n)) == 1 for n in STATES)
     assert sorted(str(p) for p in d.glob("*.jxl")) == left
     rc, out = run(tmp_path, *go, *REPLACE, "--summary-json")
-    assert rc == 1 and refused_photos(out) == [str(d / "u6 other.jxl")], out[-4000:]
+    assert rc == 1 and refused_photos(out) == [str(d / f"{n}.jxl") for n in ALWAYS], out[-4000:]
     assert sorted(written_over(out)) == [str(out_of(n)) for n in UNDATED]
-    assert all(holds(out_of(n)) == 2 for n in UNDATED) and holds(out_of("u6 other")) == 1
+    assert all(holds(out_of(n)) == 2 for n in OTHERS) and holds(out_of("u6 other")) == 1
 
 
 @needs_tools
@@ -208,15 +225,17 @@ def test_the_owner_s_scans_that_got_a_time_since(tmp_path):
 
 @needs_tools
 def test_up_to_date_and_no_delete_as_before(tmp_path):
-    """u4 and u5: neither is asked, with either answer."""
+    """u4: an older date, never asked, with either answer. u5, a run without a delete: the JXLs
+    remember that their originals were deleted (3.0.0-beta2; until then it asked nothing)."""
     d = archived(tmp_path, ENC, "tif", "--distance", "0.1")
-    for n in ("u6 clock", "u6 other"):
+    timed = ("u6 clock", *ALWAYS)
+    for n in timed:
         (d / f"{n}.jxl").unlink()
-    keep = [n for n in STATES if n[:2] != "u6"]
+    keep = [n for n in STATES if n not in timed]
     go = (ENC, d, "--mode", "8", "--sync", "--distance", "0.1", *FAST, "--summary-json")
     for answer in ((), REPLACE):
         new_files(d, "tif", date=OLD)
-        for n in ("u6 clock", "u6 other"):
+        for n in timed:
             (d / f"{n}.tif").unlink()
         for more in ((), DELETE, (*DELETE, "--delete-skipped")):
             rc, out = run(tmp_path, *go, *answer, *more)
@@ -225,12 +244,23 @@ def test_up_to_date_and_no_delete_as_before(tmp_path):
             assert "comparing the pictures" not in out
             assert all((d / f"{n}.tif").exists() and holds(d / f"{n}.jxl") == 1 for n in keep)
     new_files(d, "tif")
-    for n in ("u6 clock", "u6 other"):
+    for n in timed:
+        (d / f"{n}.tif").unlink()
+    rc, out = run(tmp_path, *go)
+    assert rc == 1 and refused_photos(out) == sorted(str(d / f"{n}.tif") for n in UNDATED if n not in timed)
+    new_files(d, "tif", date=120)
+    for n in timed:
         (d / f"{n}.tif").unlink()
     rc, out = run(tmp_path, *go, *REPLACE)
+    assert rc == 0 and sorted(written_over(out)) == [str(d / f"{n}.jxl") for n in UNDATED if n not in timed]
+    # Their originals are there again: from here on nothing is asked.
+    new_files(d, "tif", date=240)
+    for n in timed:
+        (d / f"{n}.tif").unlink()
+    rc, out = run(tmp_path, *go)
     assert rc == 0 and not written_over(out) and "comparing the pictures" not in out
     assert "Undated photos" not in out
-    assert all(holds(d / f"{n}.jxl") == 2 for n in UNDATED)
+    assert all(holds(d / f"{n}.jxl") == 2 for n in OTHERS)
 
 
 @needs_tools
@@ -248,33 +278,31 @@ def test_a_record_of_another_path_is_the_guard_s(tmp_path):
         assert holds(out_dir / "0001.jxl") == 1 and (lib / "B" / "0001.tif").exists()
 
 
-def _find(cases, moments, theirs, scenes, **kw):
-    """_find_other_photos over made-up answers."""
+def _find(cases, moments, theirs, proofs, **kw):
+    """_find_other_photos over made-up answers: why nothing is proven, or None."""
     com = load("jxl_photo_common")
     enc = load(ENC)
     return com._find_other_photos(
         enc._G, [com._OutputCase(k, f"{k}.tif", out, skip, None) for k, out, skip in cases],
         lambda c: moments.get(c.key, []),
         lambda c: com._JxlSays(theirs.get(c.out), (), None, None),
-        scene=lambda c: scenes[c.out], **kw)[0]
+        scene=lambda c: 1 / 0, proof=lambda c: proofs[c.out], **kw)[0]
 
 
 def test_two_different_times_come_first():
     """u8: a TIFF of several pages. One page's JXL names another time and
     shows another scene, the other names none: no "replace" of the user's,
     whichever page is compared first."""
-    other = ("their pictures show another scene", True)
+    other = "neither its bytes nor its picture"
     cases = [("t", "p0", False), ("t", "p1", False), ("t", "p2", False)]
     for at in ("p0", "p1", "p2"):
         got = _find(cases, {"t": [(A, None)]}, {at: (B, None)}, dict.fromkeys(("p0", "p1", "p2"),
                                                                             other), deleting=True)
         assert got["t"].out == at and not got["t"].undated
-    got = _find(cases, {"t": [(A, None)]}, {}, {"p0": (None, True), "p1": ("x", False),
-                                               "p2": other}, deleting=True)
+    got = _find(cases, {"t": [(A, None)]}, {}, {"p0": None, "p1": None, "p2": other}, deleting=True)
     assert got["t"].out == "p2" and got["t"].undated and got["t"].more == ()
-    # Every page that shows another scene is kept, whichever answers first.
-    got = _find(cases, {"t": [(A, None)]}, {}, {"p0": other, "p1": (None, True), "p2": other},
-                deleting=True)
+    # Every page that is not proven is kept, whichever answers first.
+    got = _find(cases, {"t": [(A, None)]}, {}, {"p0": other, "p1": None, "p2": other}, deleting=True)
     assert (got["t"].out, got["t"].more, got["t"].undated) == ("p0", ("p2",), True)
     assert not _find(cases, {"t": [(A, None)]}, {}, dict.fromkeys(("p0", "p1", "p2"), other))
 
@@ -299,7 +327,7 @@ def test_every_page_written_over_is_named(tmp_path):
     three(3, 4, 60)
     for more in (("--dry-run",), ()):
         rc, out = run(tmp_path, *go, *REPLACE, *more)
-        assert rc == 0 and "2 existing output(s) that hold another scene" in out, out[-3000:]
+        assert rc == 0 and "2 existing output(s) that are not proven to hold" in out, out[-3000:]
         assert sorted(written_over(out)) == [str(d / n) for n in jxls[:2]]
         assert {v[0] for v in written_over(out).values()} == {str(d / "0001.tif")}
     assert [holds(d / n, (1, 2, 3, 4, 5)) for n in jxls] == [3, 4, 5]

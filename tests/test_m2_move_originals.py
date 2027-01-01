@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 import test_m1_move_originals as M1
+from _kept_bytecode import RUN
 
 REPO = M1.REPO
 SCRIPTS = M1.SCRIPTS
@@ -368,8 +369,8 @@ def test_m1_the_checkers_plants_through_a_real_run(tmp_path, plant):
 
 # The M1 checker's plants (261219_move_M1_checker_scripts\mchk_lib.py), the
 # release's md5_of_file counted as it counted it: read 1 and read 2.
-_CHECKER_PLANT = r'''
-import importlib.util, os, runpy, sys
+_CHECKER_PLANT = RUN + r'''
+import importlib.util, os, sys
 from pathlib import Path
 scripts, plant, script, *argv = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
@@ -415,7 +416,7 @@ def md5_of_file(p):
     return _md5(p)
 com.md5_of_file = md5_of_file
 sys.argv = [scripts + "/" + script, *argv]
-runpy.run_path(sys.argv[0], run_name="__main__")
+run_script(sys.argv[0])
 '''
 
 
@@ -424,8 +425,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 # pixel-checked, as a run that copies checks every page it writes: every
 # page (written this run or skipped) at the gate's thresholds. dev6 decoded
 # only the perfect photo's JXL in a deleting run, with or without the move.
-_DECODE = r'''
-import importlib.util, os, runpy, sys, threading
+_DECODE = RUN + r'''
+import importlib.util, os, sys, threading
 from pathlib import Path
 scripts, script, *argv = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
@@ -447,7 +448,7 @@ def decode(g, jxl_path, *a, **k):
     return real(g, jxl_path, *a, **k)
 com._decode_jxl_for_verify = decode
 sys.argv = [scripts + "/" + script, *argv]
-runpy.run_path(sys.argv[0], run_name="__main__")
+run_script(sys.argv[0])
 '''
 
 

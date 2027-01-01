@@ -521,6 +521,8 @@ def _skip_run(tmp_path, monkeypatch, *, delete_skipped, integrity=True,
     # the fixture's output is a lossless archive (MASTER_MAX_DISTANCE)
     monkeypatch.setattr(enc, "_read_encode_distance_batch",
                         lambda paths: {str(p): 0.0 for p in paths})
+    # ... whose marks the encoder wrote with its picture (3.0.0-beta2)
+    monkeypatch.setattr(enc, "_only_a_mark", lambda p: False)
     if verify is not None:
         monkeypatch.setattr(enc, "_verify_roundtrip_page",
                             lambda *a, **k: (verify, "stubbed"))

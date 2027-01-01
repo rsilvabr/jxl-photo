@@ -549,10 +549,14 @@ def test_a047_control_a_profile_cjxl_refuses_is_still_a_cached_verdict(tmp_path,
 def test_a093_a_failed_version_probe_is_not_remembered(monkeypatch):
     common._tool_version.cache_clear()
     exe = "cjxl"                     # the name _jpeg_archive_flags asks about
-    monkeypatch.setattr(common, "_VERSION_PROBE_TIMEOUTS", (0.000001,))
-    first = common._tool_version(exe)
-    first_flags = tr._jpeg_archive_flags()
-    monkeypatch.setattr(common, "_VERSION_PROBE_TIMEOUTS", (10, 60))
+
+    def too_late(cmd, *a, timeout=None, **k):
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    with monkeypatch.context() as m:        # (a limit of a millionth of a second was met, now and then)
+        m.setattr(subprocess, "run", too_late)
+        first = common._tool_version(exe)
+        first_flags = tr._jpeg_archive_flags()
     second = common._tool_version(exe)
     assert first is None and first_flags == []
     assert second is not None and second >= (0, 13, 0), second

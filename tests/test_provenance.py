@@ -28,6 +28,7 @@ import tifffile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import jxl_tiff_encoder as enc
+from _r128_helpers import shot
 
 REPO = Path(__file__).resolve().parent.parent
 ENCODER = str(REPO / "jxl_tiff_encoder.py")
@@ -74,12 +75,15 @@ def test_a_second_folder_cannot_overwrite_the_first_archive(tmp_path):
 
 def test_re_exporting_in_place_is_still_allowed(tmp_path):
     """The normal sync workflow: same path, new pixels. Must NOT be refused —
-    content-only matching would have broken exactly this."""
+    content-only matching would have broken exactly this. (A camera's photo: one without
+    a time is asked for a proof where the run deletes, 3.0.0-beta2.)"""
     src = tmp_path / "root" / "A" / "foto.tif"
     _tiff(src, 1000)
+    shot(src)
     assert _run("root", *ARCHIVE, cwd=tmp_path).returncode == 0
 
     _tiff(src, 1500)                      # re-edited and re-exported in place
+    shot(src)
     r = _run("root", *ARCHIVE, cwd=tmp_path)
     assert "REFUSING" not in r.stdout, r.stdout
     assert not src.exists(), "a legitimate re-export was not processed"

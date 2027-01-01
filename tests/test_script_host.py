@@ -15,6 +15,7 @@ import pytest
 
 import _script_host
 import conftest
+from _kept_bytecode import keep
 
 REPO = Path(__file__).resolve().parent.parent
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="the ready process is for Windows")
@@ -126,7 +127,7 @@ def test_a_changed_script_never_runs_as_its_old_self(tmp_path):
 def test_the_kept_bytecode_is_checked_by_content(tmp_path):
     s = _script(tmp_path, "X = 1\n", "some_module.py")
     was = os.stat(s)
-    conftest._keep_bytecode(s)
+    keep(s)
     ask = [sys.executable, "-c", "import some_module; print(some_module.X)"]
     run = dict(capture_output=True, text=True, cwd=str(s.parent))
     assert subprocess.run(ask, **run).stdout == "1\n"

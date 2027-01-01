@@ -320,11 +320,11 @@ def test_a_second_run_in_the_process_does_not_see_the_first_one_s_dates(place, t
     opts = [place, "--mode", "8", "--distance", "0", "--workers", "1", "--no-preflight",
             "--effort", "1"]
     _tiff(t, "plain")
-    h.dated(t, -9999)
+    h.dated(h.shot(t), -9999)
     rc, log = _main(enc, monkeypatch, capsys, *opts)
     assert rc == 0, log[-3000:]
-    _tiff(t, "pixels")
-    h.dated(t, 30)
+    _tiff(t, "pixels")                          # (a camera's photo: one without a time is asked for a proof)
+    h.dated(h.shot(t), 30)
     monkeypatch.setattr(enc, "confirm_deletion_tiff", lambda *a: True)
     rc, log = _main(enc, monkeypatch, capsys, *opts, "--sync", "--delete-source")
     assert rc == 0 and not t.exists(), log[-3000:]

@@ -101,7 +101,7 @@ def test_the_old_archive_is_set_aside_and_the_new_one_takes_its_place(lib, stagi
     assert going["reason"] == "replaced by a new export" and going["kind"] == "jxl"
     assert going["holds_md5"] == _md5(lib.old.jpg)
     assert going["sha256"] == hashlib.sha256(lib.old.jxl).hexdigest()
-    assert [e["at"] for e in _journal(folder)] == ["start", "going", "done", "replaced"]
+    assert [e["at"] for e in _journal(folder)] == ["start", "going", "done", "landing", "replaced"]
     assert "New exports: 1" in r.stdout
     assert not list(lib.home.rglob("*.lock")) and not list((lib.home / "lib").rglob("*.tmp"))
     # The next run has nothing to do, with the option or without it.
@@ -109,6 +109,19 @@ def test_the_old_archive_is_set_aside_and_the_new_one_takes_its_place(lib, stagi
     for a in (lib.args, lib.again):
         _run(lib.home, TRA, *a)
     assert _state(lib) == before and len(_aside_jxls(lib.home)) == 1
+
+
+@pytest.mark.parametrize("mark, ours", [("jxlphoto-origin:raw", False), ("jxlphoto-derived:long:200", True)])
+def test_an_export_with_its_origin_written_into_it_is_a_new_export_too(lib, mark, ours):
+    """photo-origin-tag writes jxlphoto-origin into the user's own JPEGs: no copy of this toolkit's."""
+    subprocess.run(["exiftool", "-q", "-overwrite_original", f"-XMP-dc:Relation={mark}", "a.jpg"], cwd=lib.d, check=True)
+    before = _state(lib)
+    r = _run(lib.home, TRA, *lib.again, code=int(ours))
+    if ours:
+        assert "itself a copy this toolkit made" in r.stdout and _state(lib) == before and not _aside_jxls(lib.home)
+        return
+    assert _rebuilt(lib.j / "a.jxl") == (lib.d / "a.jpg").read_bytes()
+    assert [f.read_bytes() for f in _aside_jxls(lib.home)] == [lib.old.jxl]
 
 
 def test_without_the_option_it_is_refused_as_before(lib):
@@ -392,7 +405,7 @@ def test_line_then_rename_then_the_new_one(lib, tra, monkeypatch):
     monkeypatch.setattr(com._HeldFile, "rename_to", see("rename", rename))
     monkeypatch.setattr(tra, "_swap_into_place", see("new in place", swap))
     _main(tra, *lib.again)
-    assert seen == ["start", "going", "rename", "done", "new in place", "replaced"]
+    assert seen == ["start", "going", "rename", "done", "landing", "new in place", "replaced"]
 
 
 @pytest.mark.parametrize("step", ["prove", "journal", "rename", "lines", "swap"])
@@ -561,7 +574,7 @@ def test_every_new_jxl_of_many_has_its_lines(tmp_path, monkeypatch):
                 time.sleep(0.02)
             super().close()
     monkeypatch.setattr(t._common, "_HeldFile", Slow)
-    _main(t, *args, "--new-export", "replace")
+    _main(t, *args, "--new-export", "replace", "--new-export-yes", n)
     lines = (d / "converted_jxl" / "checksums.md5").read_text("utf-8").splitlines()
     want = sorted(x for i in range(n) for j in [d / "converted_jxl" / f"p{i:02d}.jxl"] for x in (
         f"{_md5(d / f'p{i:02d}.jpg')}  {j.name}", f"{_md5(j)}  {j.name}.jxl-md5"))

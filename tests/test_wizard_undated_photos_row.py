@@ -83,7 +83,7 @@ def _row(menu, root):
 def test_shown_only_where_it_matters(menu, calls, root):
     assert _shown(_job(menu, _plain(root, "q"))) is None
     line = _shown(_job(menu, _deleting(root, "q")))
-    assert "another scene is refused: both files stay" in line
+    assert "an output that may be another photo's is refused: both files stay" in line
     # A delete typed in the expert flags counts like [D].
     ui = _job(menu, _plain(root, "x", "q", **{"review.expert": "--delete-source"}))
     assert _shown(ui) is not None
@@ -103,7 +103,7 @@ def test_the_answer_reaches_the_script_the_preset_and_the_repeat(menu, calls, ro
         "review.undated": key, "review.preset_name": "P", "review.preset_overwrite": True}))
     assert _value(calls[-1]) == word
     assert ("WRITTEN OVER" in _shown(ui)) == (word == "replace")
-    explained = [ln for ln in ui.output if "it compares the two pictures" in ln]
+    explained = [ln for ln in ui.output if "only when the two are proven" in ln]
     assert explained, ui.output[-30:]
     last = menu.config.session_snapshot()
     assert last["last_undated_other_scene"] == word
@@ -112,7 +112,7 @@ def test_the_answer_reaches_the_script_the_preset_and_the_repeat(menu, calls, ro
     assert _value(calls[-1]) == word
     panel = capsys.readouterr().out                 # "Last job" is printed
     assert "Delete source: ON" in panel, panel
-    assert (f"{LABEL}: an output of another scene is WRITTEN OVER" in panel) == (word == "replace")
+    assert (f"{LABEL}: an output that may be another photo's is WRITTEN OVER" in panel) == (word == "replace")
     menu._run_saved_session(wp._preset_session(menu.config.config.presets["P"]), STATUS,
                             answers={"overwrite": False, "dry_run": False})
     assert _value(calls[-1]) == word

@@ -92,6 +92,15 @@ def tag(path, *args):
     assert r.returncode == 0, r.stderr
 
 
+def shot(path):
+    """Makes a TIFF a camera's photo: a capture time with an exposure, the same in every
+    version of it. (A run that deletes asks one without for a proof, 3.0.0-beta2.)"""
+    load("jxl_photo_common")._tiff_patch_page(str(path), 0, subdirs={"ExifIFD": {
+        33434: (5, 1, b"\x01\0\0\0\x7d\0\0\0"),
+        36867: (2, 20, b"2024:01:01 10:00:00\0")}, "GPS": {}, "Interop": {}}, src_bo="<")
+    return path
+
+
 def read(path, *tags):
     """{tag: value} as ExifTool reads them."""
     r = subprocess.run(["exiftool", "-j", "-G1", "-charset", "filename=utf8", *tags, "-@", "-"],

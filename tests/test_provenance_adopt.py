@@ -18,6 +18,7 @@ exit code, so a scheduled job saw a clean run.
 """
 
 import subprocess
+import os
 import sys
 from pathlib import Path
 
@@ -114,6 +115,7 @@ def test_adopt_scan_refuses_a_wrong_legacy_pairing(tmp_path):
     import shutil
     shutil.rmtree(tmp_path / "root" / "A")
     _tiff(tmp_path / "root" / "B" / "foto.tif", 60000)      # different photo
+    os.utime(tmp_path / "root" / "B" / "foto.tif", (1.7e9, 1.7e9))      # (older: a newer one is named before adopt looks)
 
     r = _run("root", *ARCHIVE, "--delete-skipped", "--provenance", "adopt", cwd=tmp_path)
     assert "REFUSING" in r.stdout
@@ -122,16 +124,18 @@ def test_adopt_scan_refuses_a_wrong_legacy_pairing(tmp_path):
 
 
 def test_no_adopt_scan_trusts_the_pairing_loudly(tmp_path):
-    """The escape hatch: fast, unproven, and it says so per file."""
+    """The escape hatch: fast, unproven, and it says so per file. The delete asks the
+    picture all the same (3.0.0-beta2): this TIFF is another photo and stays."""
     _legacy_archive(tmp_path)
     import shutil
     shutil.rmtree(tmp_path / "root" / "A")
     _tiff(tmp_path / "root" / "B" / "foto.tif", 60000)
+    os.utime(tmp_path / "root" / "B" / "foto.tif", (1.7e9, 1.7e9))
 
     r = _run("root", *ARCHIVE, "--delete-skipped", "--provenance", "adopt",
              "--no-adopt-scan", cwd=tmp_path)
     assert "ADOPTED without proof" in r.stdout
-    assert not (tmp_path / "root" / "B" / "foto.tif").exists()
+    assert (tmp_path / "root" / "B" / "foto.tif").exists()
 
 
 def test_adopt_scan_is_on_by_default():

@@ -393,13 +393,14 @@ def test_master_limit_reasons_rules(tmp_path, monkeypatch):
         reasons([skipped()])
         assert asked == []
         monkeypatch.setattr(enc, "DELETE_SKIPPED", True)
-        # the limit off: nothing, and nothing read
+        # the limit off: nothing; read all the same, for who wrote its marks
+        # (3.0.0-beta2, _WRITTEN_OUTPUTS)
         asked.clear()
         monkeypatch.setattr(enc, "MASTER_MAX_DISTANCE", None, raising=False)
         monkeypatch.setattr(enc, "CJXL_DISTANCE", 3.0)
         enc._record_scan(tif, None, None, 16)
         assert reasons([fresh(), skipped(1, jxl2)]) == {}
-        assert asked == []
+        assert asked == [[jxl2]]
     finally:
         with enc._SCAN_PLAN_LOCK:
             enc._SCAN_PLAN.clear()

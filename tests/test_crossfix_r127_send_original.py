@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from _r128_helpers import shot
 from _script_host import end_tree
 
 REPO = Path(__file__).resolve().parent.parent
@@ -1366,7 +1367,7 @@ def test_f3_b1_the_owners_case_with_a_delete_never_ends_in_exit_1(tmp_path, mode
     out_args = [root / "out"] if mode == "2" else []
     args = [root, *out_args, "--mode", mode, "--on-imperfect", "complete", "--sync",
             "--summary-json"]
-    _tiff(sub / "a.tif", extratags=_LAYERS, seed=2)
+    shot(_tiff(sub / "a.tif", extratags=_LAYERS, seed=2))
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
     assert rc == 0, text[-3000:]
     sent = [p for p in root.rglob("a.tif") if p.parent != sub]
@@ -1374,11 +1375,11 @@ def test_f3_b1_the_owners_case_with_a_delete_never_ends_in_exit_1(tmp_path, mode
     old = _md5(sent[0])
     for seed in (3, 4):
         _a_minute_passes(tmp_path)
-        _tiff(sub / "a.tif", extratags=_LAYERS, seed=seed)
+        shot(_tiff(sub / "a.tif", extratags=_LAYERS, seed=seed))
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args)
         assert rc == 0 and "an older original" in text, text[-3000:]
     _a_minute_passes(tmp_path)
-    _tiff(sub / "a.tif", seed=5)                  # v4: no layers, a perfect JXL
+    shot(_tiff(sub / "a.tif", seed=5))                  # v4: no layers, a perfect JXL
     for i in range(3):
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *args, "--delete-source",
                         "--delete-confirm-off")
@@ -1553,14 +1554,14 @@ def test_f4_b1_a_deleting_run_killed_after_its_gate_never_leaves_exit_1(tmp_path
     in its folder's list file: m1) and never changed."""
     root = tmp_path / HOSTILE
     sub, base = _layout(root, mode)
-    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    shot(_tiff(sub / NAME, extratags=_LAYERS, seed=2))
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
     assert rc == 0, text[-3000:]
     sent = [p for p in root.rglob("*.tif") if p.name == NAME and p.parent != sub]
     assert len(sent) == 1, sent
     old = _md5(sent[0])
     _a_minute_passes(tmp_path)
-    _tiff(sub / NAME, seed=5)                         # v2: a perfect JXL
+    shot(_tiff(sub / NAME, seed=5))                         # v2: a perfect JXL
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete",
                     *_DEL)
     assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
@@ -1586,7 +1587,7 @@ def test_f4_b1_a_real_kill_after_the_gate_deleted_the_new_version(tmp_path):
     TIFF (40 other photos after it keep the gate busy)."""
     root = tmp_path / HOSTILE
     sub, base = _layout(root, "6")
-    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    shot(_tiff(sub / NAME, extratags=_LAYERS, seed=2))
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
     assert rc == 0, text[-3000:]
     sent = root / "_EXPORT" / "16B_JXL" / NAME
@@ -1594,7 +1595,7 @@ def test_f4_b1_a_real_kill_after_the_gate_deleted_the_new_version(tmp_path):
     for i in range(40):
         _tiff(sub / f"zz_other_{i:02d}.tif", seed=100 + i)
     _a_minute_passes(tmp_path)
-    _tiff(sub / NAME, seed=5)
+    shot(_tiff(sub / NAME, seed=5))
     p = subprocess.Popen([sys.executable, str(SCRIPTS / "jxl_tiff_encoder.py"),
                           *[str(a) for a in base], "--on-imperfect", "complete", *_DEL],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -2022,11 +2023,11 @@ def test_f5_m4_a_moved_tree_keeps_the_older_copy_out(tmp_path, mode):
     WARNING, never touched."""
     root = tmp_path / "before [1]" / HOSTILE
     sub, base = _layout7(root, mode)
-    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    shot(_tiff(sub / NAME, extratags=_LAYERS, seed=2))
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
     assert rc == 0, text[-3000:]
     _a_minute_passes(tmp_path)
-    _tiff(sub / NAME, seed=5)                                    # v2: perfect
+    shot(_tiff(sub / NAME, seed=5))                                    # v2: perfect
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete", *_DEL)
     assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
     new_root = tmp_path / "after 移動 [2] 50%" / HOSTILE
@@ -2156,21 +2157,21 @@ def test_f5_an_edited_copy_whose_photo_is_gone_never_replaces_its_jxl(tmp_path, 
     are the one advice ("give it another name") in both."""
     root = tmp_path / HOSTILE
     sub, base = _layout7(root, "6")
-    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    shot(_tiff(sub / NAME, extratags=_LAYERS, seed=2))
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
     copy = root / "_EXPORT" / "16B_JXL" / NAME
     jxl = copy.with_suffix(".jxl")
     assert rc == 0 and copy.exists(), text[-3000:]
     if case == "owner":
         _a_minute_passes(tmp_path)
-        _tiff(sub / NAME, seed=5)                               # v2: perfect
+        shot(_tiff(sub / NAME, seed=5))                               # v2: perfect
         rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *_DEL)
         assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
     else:
         (sub / NAME).unlink()
     _a_minute_passes(tmp_path)
-    _tiff(copy, extratags=_LAYERS, seed=9,                      # the user's edit
-          pages=2 if edit == "other size" else 1)
+    shot(_tiff(copy, extratags=_LAYERS, seed=9,                      # the user's edit
+          pages=2 if edit == "other size" else 1))
     h, hj = _md5(copy), _md5(jxl)
     for extra in (["--sync"], [], ["--on-imperfect", "complete", "--sync", *_DEL],
                   ["--sync", "--provenance", "content"], ["--overwrite"],
@@ -2264,17 +2265,17 @@ def test_f6_b1_the_advice_for_an_edited_copy_followed_never_loses_the_jxl(tmp_pa
     changes."""
     root = tmp_path / HOSTILE
     sub, base = _layout7(root, mode)
-    _tiff(sub / NAME, extratags=_LAYERS, seed=2)
+    shot(_tiff(sub / NAME, extratags=_LAYERS, seed=2))
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, "--on-imperfect", "complete")
     assert rc == 0, text[-3000:]
     copy = _copy_of(root, sub)
     jxl = copy.with_suffix(".jxl")
     _a_minute_passes(tmp_path)
-    _tiff(sub / NAME, seed=5)                                    # v2: perfect
+    shot(_tiff(sub / NAME, seed=5))                                    # v2: perfect
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base, *_DEL)
     assert rc == 0 and not (sub / NAME).exists(), text[-3000:]
     _a_minute_passes(tmp_path)
-    _tiff(copy, extratags=_LAYERS, seed=9)                       # the user's edit
+    shot(_tiff(copy, extratags=_LAYERS, seed=9))                       # the user's edit
     hj = _md5(jxl)
     rc, text = _run(tmp_path, "jxl_tiff_encoder.py", *base)
     warn = [ln for ln in text.splitlines() if "Left out: " + str(copy) in ln]

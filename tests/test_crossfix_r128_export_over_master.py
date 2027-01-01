@@ -225,13 +225,16 @@ state("own_new_jpeg", "replaced", 0, changed=False)(_new_version(".jpg"))
 
 @state("own_new_png_mode2_delete", "replaced", 0, changed=False)
 def _(c):
+    # (a camera's: one without a time is asked for a proof where the run deletes)
+    shot = "-ExifIFD:DateTimeOriginal=2024:01:01 10:00:00", "-ExifIFD:ExposureTime=1/125"
     a, o = c.d / "a", c.d / "o"
     a.mkdir()
     s = _own(a / f"{NAME}.png")
+    h.tag(s, *shot)
     c.to_jxl(a, out=[o], mode="2")
     j = o / f"{NAME}.jxl"
     b = j.read_bytes()
-    _own(s, seed=9)
+    h.tag(_own(s, seed=9), *shot)
     h.dated(s, 30)
     c.to_jxl(a, "--sync", "--delete-source", "--delete-confirm-off", out=[o], mode="2")
     assert not s.exists(), c.log[-3000:]

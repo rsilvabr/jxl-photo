@@ -267,6 +267,8 @@ def test_g4_encoder_strict_guard_never_adopts_an_unread_output(tmp_path, monkeyp
     src, t, out, j = _enc_tree(tmp_path)
     fake = _FakeLogger()
     captured = _enc_main_plumbing(monkeypatch, tmp_path, fake)
+    # (Asked before the guard, "another photo?" refuses these stubs too, 3.0.0-beta2.)
+    monkeypatch.setattr(enc, "_refuse_another_photo", lambda items, *a, **k: (items, 0, {}))
     monkeypatch.setattr(sys, "argv",
                         ["jxl_tiff_encoder.py", str(src), str(out), "--mode", "0",
                          "--overwrite", "--delete-source", "--delete-confirm-off",
@@ -319,6 +321,8 @@ def test_g5_decoder_overwrite_refuses_an_unread_tiff(tmp_path, monkeypatch):
 
 
 def test_g6_decoder_strict_guard_names_the_unread_reason(tmp_path, monkeypatch):
+    # (Asked before the guard, "another photo?" refuses these stubs too, 3.0.0-beta2.)
+    monkeypatch.setattr(dec, "_refuse_another_photo", lambda tasks, *a, **k: (tasks, 0))
     src, final, captured, fake = _dec_main(
         monkeypatch, tmp_path, ["--overwrite", "--delete-source", "--delete-confirm-off"])
     fails = captured.get("failures") or []

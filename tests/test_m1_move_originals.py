@@ -34,6 +34,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from _kept_bytecode import RUN
+from _r128_helpers import shot
 from _script_host import end_tree
 
 REPO = Path(__file__).resolve().parent.parent
@@ -98,8 +100,8 @@ def _summary(out):
 
 
 def _tiff(path, seed=1, extra=(), pages=1):
-    """A small photo-like 16-bit TIFF (a gradient plus grain); every seed of
-    one kind gives the same size."""
+    """A small photo-like 16-bit TIFF (a gradient plus grain), a camera's; every
+    seed of one kind gives the same size."""
     rng = np.random.default_rng(seed)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -111,7 +113,7 @@ def _tiff(path, seed=1, extra=(), pages=1):
             img = np.clip(base + rng.normal(0, 300, base.shape) + i * 400, 0,
                           65535).astype(np.uint16)
             w.write(img, photometric="rgb", extratags=tags, metadata=None)
-    return path
+    return shot(path)
 
 
 def _layered(path, seed=1, pages=1):
@@ -927,8 +929,8 @@ def test_r4_removes_a_copy_only_under_the_lock(tmp_path, monkeypatch):
 
 
 # ------------------------------------------- plants and kills, in a subprocess
-_PLANT = r'''
-import importlib.util, os, runpy, sys, time
+_PLANT = RUN + r'''
+import importlib.util, os, sys, time
 from pathlib import Path
 scripts, plant, flag, script, *argv = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("jxl_photo_common", scripts + "/jxl_photo_common.py")
@@ -1027,7 +1029,7 @@ elif plant == "changed_before_gate":
         return real_drop(g, sources, dry_run=dry_run, entries=entries)
     com._drop_redundant_copies = drop
 sys.argv = [scripts + "/" + script, *argv]
-runpy.run_path(sys.argv[0], run_name="__main__")
+run_script(sys.argv[0])
 '''
 
 

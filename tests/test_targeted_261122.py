@@ -679,11 +679,17 @@ def test_a1_an_archive_beside_its_jpeg_is_left_out_of_a_colour_run(tmp_path, syn
 def test_a1_a_plain_auto_run_reads_no_jpeg_to_prove_a_pair(tmp_path, monkeypatch):
     """The review's S6: every auto run hashed every JPEG beside its archive,
     even a plain one, where no collision can arise. Only a pair one of whose
-    directions would write is proven now."""
+    directions would write is proven now. (Since 3.0.0-beta2 also one JPEG of a folder where a
+    camera wrote no time: these have one. test_b2_whose_output.py counts the others.)"""
     import jxl_jpeg_transcoder as tr
     d = tmp_path / HOSTILE / "day 1"
     d.mkdir(parents=True)
     _jpeg_photo(d / "a (1).jpg", seed=3)
+    r = subprocess.run(["exiftool", "-q", "-overwrite_original", "-DateTimeOriginal=2024:01:01 10:00:00",
+                        "-ExposureTime=1/125", "-charset", "filename=utf8", "-@", "-"],
+                       input=str(d / "a (1).jpg"), text=True, encoding="utf-8", capture_output=True,
+                       check=False)
+    assert r.returncode == 0, r.stderr
     r = _script("jxl_jpeg_transcoder.py", d, "--mode", "0", "--workers", "1")
     assert r.returncode == 0 and (d / "a (1).jxl").exists(), (r.stdout + r.stderr)[-3000:]
     hashed = []

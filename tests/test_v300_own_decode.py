@@ -558,8 +558,10 @@ def test_what_somebody_changed_in_a_tiff_of_an_older_version(plain, older, what)
     assert enc._own_decode(lib.tif, js) is False
 
 
-def test_another_master_than_the_one_an_older_tiff_names(plain, older):
-    """Made again since, tagged since, or damaged: its bytes are others, and nothing else tells."""
+def test_another_master_than_the_one_an_older_tiff_names(plain, older, monkeypatch):
+    """Its bytes are others. Damaged so that it cannot be decoded: no answer, so it stays, and
+    that is said (a master since 2.31.1 has a record that tells). Tagged since: its pixels tell,
+    and the tag is not lost. Made again since with loss: not this TIFF's."""
     lib = plain
     first = lib.tif.read_bytes()
     came_back(lib, older, older)
@@ -569,10 +571,13 @@ def test_another_master_than_the_one_an_older_tiff_names(plain, older):
     raw = bytearray(good)
     raw[len(raw) * 3 // 4] ^= 0x55
     lib.jxl.write_bytes(raw)
-    assert enc._own_decode(lib.tif, js) is False
+    said = []
+    monkeypatch.setattr(enc.logger, "warning", lambda m, *a: said.append(m))
+    assert enc._own_decode(lib.tif, js) is bool(said)
+    assert not said or "--overwrite makes it again" in said[0]
     lib.jxl.write_bytes(good)
     tag(lib.jxl, "-XMP-xmp:Rating=3")
-    assert enc._own_decode(lib.tif, js) is False
+    assert enc._own_decode(lib.tif, js) is True
     lib.tif.write_bytes(first)
     older(lib.tmp, "jxl_tiff_encoder", lib.d, "--mode", 0, "--effort", 3, "--distance", 1, "--overwrite")
     lib.tif.write_bytes(back)

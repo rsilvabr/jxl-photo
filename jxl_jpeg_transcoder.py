@@ -53,7 +53,7 @@ from typing import Optional
 # even when only one script changed — tests/test_toolkit_version.py pins the
 # five to each other and to the newest section of docs/version_history.md.
 TOOLKIT_NAME = "jxl-photo"
-TOOLKIT_VERSION = "3.0.0-beta1"
+TOOLKIT_VERSION = "3.0.0-beta2"
 TOOLKIT_URL = "https://github.com/rsilvabr/jxl-photo"
 
 
@@ -738,21 +738,24 @@ NEW_EXPORT = "refuse"
 #             the pictures show the same scene. Anything else is refused as
 #             before, with the reason. Without a fraction of a second in both,
 #             two frames of a burst can pass for one photo.
+#             Ten or more, and over half of the JXLs of a run (of a whole folder
+#             list, in the wizard), are never replaced at once: they stay, are
+#             named, exit 1. --new-export-yes N, by hand, says yes to up to N.
 # Never with --delete-source. Per run: --new-export. Not taken from the settings
 # overlay. Details: docs/behavior_and_limitations.md, "A JPEG exported again".
 
 UNDATED_OTHER_SCENE = "refuse"
 # Only in a run that deletes its sources, or where an original was set aside
-# ("jxl-photo set aside") or deleted from there, and only where the file or the
-# output it would write over names no capture time (film scans): the two
-# pictures are compared, because that output can be the only copy of an older
-# photo. The same scene goes on, whatever its tones or size. Another scene:
+# ("jxl-photo set aside") or deleted from there, and only where no camera wrote
+# the capture time of both the file and the output it would write over (film
+# scans: no time, or one given to the whole roll). That output can be the only
+# copy of an older photo, so it must be proven that the two are one photo:
+# the same bytes, the same picture, or a PNG that was made from that very JXL.
+# Likeness is no proof. Not proven, also a photo that was only edited since:
 # "refuse"  - nothing is written, both files stay, the run ends with exit 1.
 # "replace" - the older one is written over; the log names each (WARNING).
-# Two different capture times are refused with either. Per run:
-# --undated-other-scene. Where an original was set aside no likeness counts: what
-# is not proven to be the file the output was made from counts as another scene.
-# Not taken from the settings overlay. Details:
+# Two different capture times are never replaced so. Per run:
+# --undated-other-scene. Not taken from the settings overlay. Details:
 # docs/behavior_and_limitations.md, "Another photo of the same name".
 
 ON_IMPERFECT = "list"
@@ -1023,18 +1026,30 @@ _SERVE_LOG = None
 # Round 130: the sources this run refused because their output's name holds
 # another photo (_refuse_another_photo). Run state.
 _OTHER_PHOTOS = set()
+# What this run goes on to write over without asking for a proof (_find_other_photos'
+# `unasked`), for the line at its end (_common._over_unproven). Run state.
+_OVER_UNASKED = {}
+# What it skips although the output there does not say that it is that source's: the
+# counts (_common._settle_skips). Run state.
+_SKIPS = {}
 
 # How this run lets a proven source go ("delete", "aside" or nothing), read by
 # the gates through _let_source_go; and a run that sets originals aside, or only
 # looks (jxl_photo_common, "Setting originals aside"). Run state.
 _LET_GO = {"how": None}
 _ASIDE = {}
+_LINKS = None              # the links of this run, in modes 6 and 7 (_common._RunLinks)
 
 # {normcase(JXL): what was found out about it} of the archives this run may set
 # aside for a new export of the same photo (--new-export replace), then the
 # folder they go to and how many went. Run state.
 # _CHECKSUMS_STUCK: the checksums.md5 that stayed refused in this run.
 _NEW_EXPORTS = {}
+# What the wizard says of the other folders of the same list, (how many JXLs they would
+# replace, how many they have), and the number of --new-export-yes; how many older JXLs
+# _mend_cut_exports put back, and how many wait.
+_NEW_EXPORT_STEP = {"others": (0, 0), "yes": None}
+_CUT_EXPORTS = {}
 _UNFINISHED_EXPORTS = {}        # normcase(out) -> where the old JXL waits (a run was stopped)
 _CHECKSUMS_STUCK = set()
 _ASIDE_RUN = {}
@@ -1044,6 +1059,7 @@ _ASIDE_RUN_LOCK = threading.RLock()
 def _let_source_go(*a, **k): return _common._let_source_go(_G, *a, **k)
 _SERVE_FILE_CACHES = ("_NOT_PERFECT", "_NOT_PERFECT_HANDLED", "_NOT_PERFECT_LAST",   # round 126
                       "_OTHER_PHOTOS",                      # round 130
+                      "_OVER_UNASKED", "_SKIPS",
                       "_SEND_STATE",                        # round 127
                       "_PIXEL_VERDICTS",                       # round 126: per run
                       "_content_id_cache", "_JXLINFO_CACHE", "_SOURCE_TAGS_CACHE",
@@ -1060,7 +1076,7 @@ _SERVE_TOOL_FACTS = ("_EXIFTOOL_BATCH",)
 # --auto-repair-jbrd too (the owner's decision #14): a serve process never
 # runs a mode that rebuilds a jbrd archive, by its flag or by its setting
 # (_SERVE_REFUSED_SETTINGS, read by _serve_refusal as it reads DELETE_SOURCE).
-_SERVE_REFUSED = ("repair_jbrd", "auto_repair_jbrd", "set_aside_look")
+_SERVE_REFUSED = ("repair_jbrd", "answer", "only", "quick", "auto_repair_jbrd", "set_aside_look")
 _SERVE_REFUSED_SETTINGS = ("AUTO_REPAIR_JBRD",)
 
 
@@ -1485,15 +1501,17 @@ def _copied_token_cleanup(skind: str, dst_path: Path) -> list:
     # an export) never rides into an output, in either direction.
     # Round 115: a JXL's integrity record names THAT codestream: never
     # into an export, and a JXL made here gets its own
-    # (_write_converted_metadata).
-    _drop = (ICC_PROFILE_PREFIX, ORIENTATION_PREFIX, PIXSUM_PREFIX, CODESUM_PREFIX)
+    # (_write_converted_metadata). Nor is an export, or a JXL made from one, a
+    # photo's only copy.
+    _drop = (ICC_PROFILE_PREFIX, ORIENTATION_PREFIX, PIXSUM_PREFIX, CODESUM_PREFIX,
+             _common.ONLY_PREFIX, _common.WAS_PREFIX)
     if skind == "jxl":
         # A-026: the record of a thumbnail page left out of the master
         # follows the jxlphoto-tifftag rule (a TIFF decode reads it).
         _drop += (TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX)
         # Round 123: the mark of a master's tag box names that box, which
-        # no export or copy made here carries.
-        _drop += (_common.TAGBOX_PREFIX,)
+        # no export or copy made here carries. A stamp speaks of the master.
+        _drop += (_common.TAGBOX_PREFIX, _common.STAMPED_PREFIX)
         # Round 123 (U-16): a PNG's chunks go back as chunks
         # (_restore_png_chunks), never as tokens into an export.
         _drop += _PNG_CHUNK_TOKEN_PREFIXES
@@ -1516,12 +1534,12 @@ def _copied_token_cleanup(skind: str, dst_path: Path) -> list:
         clean = re.sub(r'\s*\|\s*$', '', clean).strip()   # trailing pipe
         clean = re.sub(r'^\s*\|\s*', '', clean).strip()   # leading pipe
         clean = re.sub(r'\s*\|\s*\|\s*', ' | ', clean)    # doubled pipe
-        # When the blob was the WHOLE CreatorTool (the common case:
-        # encoder writes bare "ICC:<b64>" when the source had no
-        # CreatorTool of its own), rewriting is still required —
-        # otherwise the blob survives intact.
-        if not clean:
-            clean = "jxl_jpeg_transcoder"
+        # When the blob was the WHOLE CreatorTool (the common case: an encoder
+        # up to v2.18.x wrote a bare "ICC:<b64>" when the source had no
+        # CreatorTool of its own) nothing is left: the empty value removes the
+        # tag. Our own name in its place was a program that never made the
+        # photo, and the metadata check of v2.31.3 made each such export an
+        # error ("CreatorTool added").
         # _argfile_safe like every other CreatorTool write in the
         # toolkit: an argfile is one argument per LINE, so a
         # multi-line CreatorTool copied from another program would
@@ -1607,7 +1625,12 @@ def _write_converted_metadata(src_path: Path, write_path: Path,
     tokens = (["-XMP-dc:Relation+=" + codesum] + _iptc_token_lines(src_path, skind)
               + _icc_token_lines(src_path, skind, write_path)
               + _png_chunk_token_lines(src_path, skind)                # U-16
-              + _leftout_token_lines(src_path))                       # round 126
+              + (_left := _leftout_token_lines(src_path)))            # round 126
+    # Its original goes after this (ONLY_MARK) -- not where a gate keeps it for what the
+    # JXL leaves out; and a copy made for delivery is never a photo's only one.
+    if DELETE_SOURCE and not _left and not _image_xmp_mentions(
+            src_path, DERIVED_XMP_PREFIX.encode("ascii")):
+        tokens.append("-XMP-dc:Relation+=" + _common.ONLY_MARK)
     _copy_metadata(
         src_path, write_path,
         before_final=lambda: _iptc_fill_into_xmp(src_path, write_path),     # A-035
@@ -2291,12 +2314,15 @@ def emit_summary_json(enabled):
                               summary=enabled)
     if not enabled:
         _log_failure_recap(_run_summary["failures"])
+        _common._links_end(_G)
         return
+    _links = _common._links_end(_G)
     failures = _run_summary["failures"]
     payload = dict(_run_summary)
     payload["script"] = Path(__file__).stem
     payload.update(_metadata_summary_keys())
     payload.update(_np)
+    payload.update(_links)
     payload["failures"] = [{"file": f, "reason": r} for f, r in failures[:SUMMARY_MAX_FAILURES]]
     payload["failures_truncated"] = len(failures) > SUMMARY_MAX_FAILURES
     try:
@@ -2461,10 +2487,11 @@ def _ends_without_newline(path: Path) -> bool:
         return False
 
 
-def _lines_without(db_path: Path, names) -> list:
+def _lines_without(db_path: Path, names, again=None) -> list:
     """Write checksums.md5 again without the lines of these names (through a
     temp file: the old one or the new one, never half) and return them. The
-    caller holds the lock. Nothing left: the file goes."""
+    caller holds the lock. Nothing left: the file goes. `again(those lines)`: the
+    text that goes back in, in the same step."""
     try:
         raw = db_path.read_bytes()
     except FileNotFoundError:
@@ -2478,6 +2505,10 @@ def _lines_without(db_path: Path, names) -> list:
         (out if mine else kept).append(text if mine else line)
     if not out:
         return []
+    if again is not None:
+        if kept and not kept[-1].endswith((b"\n", b"\r")):
+            kept.append(b"\n")
+        kept.append(again(out).replace("\n", os.linesep).encode("utf-8"))
     if not b"".join(kept).strip(b"\xef\xbb\xbf \r\n"):
         db_path.unlink()
         return out
@@ -2540,7 +2571,7 @@ def _checksums_changeable(db_path: Path) -> None:
 def _edit_checksum_lines(jxl_path: Path, add=(), drop=False) -> list:
     """Take the lines of this JXL out of its folder's checksums.md5 (`drop`),
     then add `add`. The lines taken out; OSError when it could not be done."""
-    names = {jxl_path.name, jxl_path.name + JXL_SELF_HASH_SUFFIX} if drop else ()
+    names = _names_of_lines(jxl_path) if drop else ()
     db = jxl_path.parent / CHECKSUMS_FILENAME
 
     def edit():
@@ -2554,7 +2585,7 @@ def _edit_checksum_lines(jxl_path: Path, add=(), drop=False) -> list:
 def _checksum_lines_of(jxl_path: Path) -> list:
     """The lines of checksums.md5 that name this JXL, as they stand. "Could not
     read" is never "none": OSError."""
-    names = {jxl_path.name, jxl_path.name + JXL_SELF_HASH_SUFFIX}
+    names = _names_of_lines(jxl_path)
     db = jxl_path.parent / CHECKSUMS_FILENAME
     try:
         text = _checksums_patiently(db, lambda: db.read_text("utf-8-sig", "replace"))
@@ -2566,7 +2597,8 @@ def _checksum_lines_of(jxl_path: Path) -> list:
 
 def _append_checksum_line(db_path: Path, entry: str, drop=(), taken=None):
     """Append one line to checksums.md5, serialized ACROSS PROCESSES (and first
-    take out the lines of the names in `drop`, into `taken`).
+    take out the lines of the names in `drop`, into `taken`). `entry` may be a function:
+    the text that takes the place of the lines in `drop`, given them.
 
     _md5_db_lock (thread lock) only serializes this process; two manifest
     entries targeting the same folder are separate child processes, and their
@@ -2670,6 +2702,9 @@ def _append_checksum_line(db_path: Path, entry: str, drop=(), taken=None):
         with _md5_db_lock:
             # S1: a writer killed inside its append leaves half a line — the
             # next line starts on a line of its own.
+            if callable(entry):
+                taken.extend(_lines_without(db_path, drop, entry))
+                return True
             if drop:
                 taken.extend(_lines_without(db_path, drop))
             if entry:
@@ -2743,6 +2778,48 @@ def _line_is_the_jxls_own_md5(jxl_path: Path, stored) -> bool:
 # existed (no self-hash line) and databases read by older versions (which
 # never ask for the suffixed key) both keep working unchanged.
 JXL_SELF_HASH_SUFFIX = ".jxl-md5"
+
+# When the marks of an old archive are taken out, the JPEG that comes back then can
+# be another than the one its line named (the same picture; its XMP written by
+# another version of ExifTool). The new line names what comes back, or every check
+# would fail; the sum of before stays under the JXL's name plus this suffix,
+# filed right behind it. It holds while no newer line stands under the plain
+# name. All zeros: no line said which JPEG it was. Older versions pass it over.
+JPEG_BEFORE_SUFFIX = ".jpeg-before-md5"
+_NOBODY_KNOWS = "0" * 32
+
+
+def _names_of_lines(jxl_path) -> set:
+    """The names under which checksums.md5 holds something of this JXL."""
+    return {jxl_path.name + x for x in ("", JXL_SELF_HASH_SUFFIX, JPEG_BEFORE_SUFFIX)}
+
+
+def _jpeg_before(jxl_path) -> "str | None":
+    """The MD5 under JPEG_BEFORE_SUFFIX while it holds, else None."""
+    try:
+        text = (jxl_path.parent / CHECKSUMS_FILENAME).read_text("utf-8-sig")
+    except (OSError, ValueError):
+        return None
+    for line in reversed(text.splitlines()):
+        parts = line.strip().split(None, 1)
+        name = parts[1].lstrip("*").strip() if len(parts) == 2 else ""
+        if name == jxl_path.name:
+            return None
+        if name == jxl_path.name + JPEG_BEFORE_SUFFIX:
+            return parts[0].lower()
+    return None
+
+
+def _jpeg_named(jxl_path) -> "str | None":
+    """The MD5 of the JPEG this archive was made from, by its lines, or None."""
+    before = _jpeg_before(jxl_path)
+    if before is not None:
+        return None if before == _NOBODY_KNOWS else before
+    line = (read_md5_db(jxl_path) or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", line) or _line_is_the_jxls_own_md5(jxl_path, line):
+        return None
+    return line
+
 
 def store_jxl_self_hash_db(jxl_path: Path, md5: str):
     db_path = jxl_path.parent / CHECKSUMS_FILENAME
@@ -3032,11 +3109,12 @@ JXL_EXTS = frozenset({".jxl"})
 PNG_EXTS = frozenset({".png"})
 
 
-def _iter_by_ext(paths, exts, root=None, skip_tool_output=False):
+def _iter_by_ext(paths, exts, root=None, skip_tool_output=False, copies=None):
     """The files of `paths` with one of `exts`, sorted, each real file once
     (a folder reached twice through a junction is not converted twice), and
     how many sit in this tool's own output folders (skip_tool_output: True,
-    or the set of folder names, _decode_output_folder_names).
+    or the set of folder names, _decode_output_folder_names). `copies`: the folder
+    a search for JXLs to make JPEGs or PNGs of began in (_common._of_tiff_workflow).
 
     One lstat per candidate. The real path that dedups them is the folder's,
     resolved once per folder, plus the file's name; only a symbolic link to a
@@ -3045,7 +3123,7 @@ def _iter_by_ext(paths, exts, root=None, skip_tool_output=False):
     (#665): the wizard's file count and collision scan ask these finders."""
     # The keys are normcased strings, as Path equality compares them (case
     # folded on Windows), without a Path built and hashed per file.
-    seen, files, skipped = set(), [], 0
+    seen, files, skipped, kept = set(), [], 0, 0
     real_folders = {}
     sieve = _common._AsideSieve()
     _scan = _scan_state(root)
@@ -3081,6 +3159,9 @@ def _iter_by_ext(paths, exts, root=None, skip_tool_output=False):
                 folder = real_folders[parent] = str(f.parent.resolve())
             if sieve.passes_over(parent, folder):
                 continue
+            if copies is not None and _common._of_tiff_workflow(_G, f, copies):
+                kept += 1
+                continue
             if link:
                 key = os.path.normcase(str(f.resolve()))
             else:
@@ -3092,6 +3173,7 @@ def _iter_by_ext(paths, exts, root=None, skip_tool_output=False):
             files.append(f)
     _scan_done(_scan, len(files))
     sieve.say(_G)
+    _common._say_tiff_workflow(_G, kept)
     return sorted(files), skipped
 
 
@@ -3370,30 +3452,50 @@ def _is_tool_output_path(p: Path, root: Path, names=None) -> bool:
 
 def find_jpegs_recursive(input_path: Path, args=None):
     names = _decode_output_folder_names(args)
-    files, skipped = _iter_by_ext(input_path.rglob("*"), JPEG_EXTS,
+    files, skipped = _iter_by_ext(_common._walk_of(_G, input_path), JPEG_EXTS,
                                   root=input_path, skip_tool_output=names)
     if skipped:
         logger.info(f"Skipped {skipped} JPEG file(s) inside toolkit output folders "
                     f"({', '.join(sorted(names))})")
     return _drop_recovered_twins(files, input_path, args, names, "JPEG")
 
-def find_jxls_flat(input_path: Path):
-    files, _ = _iter_by_ext(input_path.glob("*"), JXL_EXTS)
+def find_jxls_flat(input_path: Path, copies=False):
+    files, _ = _iter_by_ext(input_path.glob("*"), JXL_EXTS, copies=input_path if copies else None)
     return files
 
-def find_jxls_recursive(input_path: Path):
+def find_jxls_recursive(input_path: Path, copies=False):
     # Unfiltered on purpose: encoder/transcoder-produced JXL folders are
     # legitimate decode sources (the round-trip depends on finding them).
-    files, _ = _iter_by_ext(input_path.rglob("*"), JXL_EXTS)
+    files, _ = _iter_by_ext(_common._walk_of(_G, input_path), JXL_EXTS, copies=input_path if copies else None)
     return files
 
 def find_pngs_recursive(input_path: Path, args=None):
     names = _decode_output_folder_names(args)
-    files, skipped = _iter_by_ext(input_path.rglob("*"), PNG_EXTS, root=input_path,
+    files, skipped = _iter_by_ext(_common._walk_of(_G, input_path), PNG_EXTS, root=input_path,
                                   skip_tool_output=names)
     if skipped:
         logger.info(f"Skipped {skipped} PNG file(s) inside toolkit output folders")
     return _drop_recovered_twins(files, input_path, args, names, "PNG")
+
+def _without_links(args, groups, exts, copies=False):
+    """The photos a search of this run gave, in their groups, without those that modes 6 and 7 leave
+    out because of a link (_common._links_settle). `exts`: the kinds this run takes; `copies`: its
+    JXLs are wanted to make JPEGs or PNGs of."""
+    names = _decode_output_folder_names(args)
+
+    def place(f):               # both routes put a file of one kind into the same folder there
+        return _planned_output(f, args, lossless=False)
+
+    def takes(f):
+        ext = f.suffix.lower()
+        if ext not in exts or place(f) is None:
+            return False
+        if ext in JXL_EXTS:
+            return not (_is_error_output(f)
+                        or copies and _common._of_tiff_workflow(_G, f, args.input))
+        return not _is_tool_output_path(f, args.input, names)
+    return _common._links_settle(_G, [(files, place) for files in groups], takes)
+
 
 def find_pngs_flat(input_path: Path):
     files, _ = _iter_by_ext(input_path.glob("*"), PNG_EXTS)
@@ -4392,20 +4494,66 @@ def _strip_markers_proving_repair(jxl_path: Path, tmp: Path):
     """(rec_md5, detail) — copy jxl_path to tmp, strip the toolkit's provenance
     markers ON THE COPY and retest reconstruction. (None, why) when the copy
     still does not reconstruct. jxl_path itself is never touched; the caller
-    owns tmp's cleanup."""
+    owns tmp's cleanup. _common._NotKnown when a program gave no answer: that is
+    neither. _common._LeftAlone when the copy is not proven to hold the same
+    picture."""
+    if _common._jxl_whole(jxl_path) is False:       # (ExifTool cannot write into a cut one)
+        raise _common._LeftAlone("damaged", _DAMAGED)
     info = (_read_source_markers_batch([jxl_path]).get(str(jxl_path))
             or {"src": None, "srcsum": None})
     if not (info.get("src") or info.get("srcsum")):
-        return None, "reconstruction fails and there are no toolkit markers to remove"
-    shutil.copy2(str(jxl_path), str(tmp))
-    why = _strip_provenance_markers(tmp, info)
-    if why is not None:
-        return None, f"{why}; the file was left untouched"
-    rec_md5 = _jxl_reconstruct_md5(tmp)
+        srcs, srcsums = _marks_of(jxl_path)     # (a batch that failed says "none" too)
+        if not (srcs or srcsums):
+            return None, "reconstruction fails and there are no toolkit markers to remove"
+        info = {"src": (srcs or [None])[-1], "srcsum": (srcsums or [None])[-1]}
+    rec_md5 = _copy_without_marks(jxl_path, tmp, info)
     if rec_md5 is None:
         return None, ("markers removed on a copy, but the reconstruction "
                       "still fails; the file was left untouched")
     return rec_md5, "markers removable; reconstruction then succeeds"
+
+
+def _copy_without_marks(jxl_path, copy, info) -> "str | None":
+    """Write `copy`, `jxl_path` without our marks (`info`: the values read), and ask it
+    for its JPEG: the MD5, None when it gives none. **What keeps the copy from being
+    made or asked is no "none"**: _common._NotKnown, _LeftAlone, OSError."""
+    if _common._holds_signature_box(jxl_path):
+        raise _common._LeftAlone("signed", "it may hold a signature (C2PA), which any change "
+                                           "would break — left as it is")
+    _writable_copy(jxl_path, copy)
+    why = _strip_provenance_markers(copy, info)
+    if why is not None:
+        if "no space left" in why.lower() or "disk full" in why.lower():
+            raise _common._LeftAlone("full", f"{why}; the file was left untouched")
+        raise _common._NotKnown("tool", f"{why}; the file was left untouched")
+    if any(_marks_of(copy)):
+        raise _common._NotKnown("tool", "ExifTool did not take the markers out of a copy")
+    why = _not_the_same_photo(jxl_path, copy)
+    if why:
+        raise _common._LeftAlone("proof", f"{why}; the file was left untouched")
+    return _with_room(lambda: _until_two_agree(copy))
+
+
+def _writable_copy(jxl_path, tmp) -> None:
+    """copy2, but a read-only file's copy can be edited, and removed again."""
+    shutil.copy2(str(jxl_path), str(tmp))
+    if not os.access(tmp, os.W_OK):
+        os.chmod(tmp, 0o600)
+
+
+def _not_the_same_photo(jxl_path, copy) -> "str | None":
+    """Why `copy`, the JXL without our marks, is not proven to hold the picture of
+    `jxl_path`, or None: the image data, the jbrd box and the EXIF must be the same
+    bytes, and its boxes whole."""
+    old = _parse_jxl_boxes(jxl_path.read_bytes())
+    new = _parse_jxl_boxes(copy.read_bytes())
+    if old is None or new is None or not _verify_file_integrity(copy):
+        return "the edited copy is not a whole JXL"
+    if _codestream_and_jbrd(new) != _codestream_and_jbrd(old):
+        return "the image data or the jbrd box changed in the edited copy"
+    if _common._exif_boxes_of(copy) != _common._exif_boxes_of(jxl_path):
+        return "the EXIF changed in the edited copy"
+    return None
 
 
 def _auto_repair_copy(jxl_path: Path):
@@ -4431,8 +4579,72 @@ def _auto_repair_copy(jxl_path: Path):
     return tmp
 
 
-def _repair_one_jbrd(jxl_path: Path, dry_run: bool):
-    """(state, detail) for one JXL whose reconstruction fails.
+_DAMAGED = "it is damaged: no whole JXL any more; look for it in your backup"
+
+
+def _cannot_mend(jxl_path, expect):
+    """(its os.stat, reason, words): why this file may not be replaced now, or
+    "", "". Asked before a copy of it is made. `expect`: the (size, date) it must
+    have still, or None."""
+    st = jxl_path.stat()
+    if expect is not None and (st.st_size, st.st_mtime_ns) != tuple(expect):
+        return st, "changed", "the file changed meanwhile — left untouched"
+    if not os.access(jxl_path, os.W_OK):
+        return st, "read_only", "the file is read-only: left as it is"
+    try:                                    # locked: "no line" is not known then (A-086)
+        with open(jxl_path.parent / CHECKSUMS_FILENAME, "rb") as f:
+            f.read(1)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return st, "lines", "its checksums.md5 cannot be read — left as it is"
+    return st, "", ""
+
+
+def _file_at_once(jxl_path, lines) -> bool:
+    """Add these lines to checksums.md5, all or none."""
+    try:
+        return _append_checksum_line(jxl_path.parent / CHECKSUMS_FILENAME,
+                                     "".join(f"{x}\n" for x in lines)) is not False
+    except OSError:
+        return False
+
+
+def _take_back(jxl_path, added) -> bool:
+    """Take these lines, filed for a swap that did not come, out of checksums.md5 again:
+    the last one of each. (Another run may have filed the same for its own.) False
+    when that could not be done."""
+    def rest(taken):
+        taken = list(taken)
+        for line in added:
+            want = line.split(None, 1)
+            for i in range(len(taken) - 1, -1, -1):
+                if taken[i].split(None, 1) == want:
+                    del taken[i]
+                    break
+        return "".join(f"{x}\n" for x in taken)
+    db = jxl_path.parent / CHECKSUMS_FILENAME
+    try:
+        return _checksums_patiently(db, lambda: _append_checksum_line(
+            db, rest, _names_of_lines(jxl_path), [])) is not False
+    except OSError:
+        return False
+
+
+def _no_swap(jxl_path, added, words) -> str:
+    """After a swap that did not come: its lines go, or `words` say that they stay."""
+    if not added or _take_back(jxl_path, added):
+        return words
+    return f"{words}; checksums.md5 now holds lines of a copy that never took its place"
+
+
+def _repair_one_jbrd(jxl_path: Path, dry_run: bool, expect=None, note=None):
+    """(state, detail) for one JXL whose reconstruction fails: "repaired" /
+    "repairable" / "broken", and "unknown" when a program gave no answer (nothing
+    is written then). `expect`: _cannot_mend's. `note`, a dict, gets the "reason"
+    (the codes above ORDER_LIST_KIND, common) and, repaired, the "md5" of the JPEG,
+    "original" (is it the one the lines named before? None: nobody can tell) and
+    the "stat" (size, date) of the new file.
 
     The repair runs on a COPY next to the original and replaces it only when
     the copy provably reconstructs: a failed attempt leaves the original
@@ -4443,9 +4655,10 @@ def _repair_one_jbrd(jxl_path: Path, dry_run: bool):
 
     After a real repair the checksums.md5 lines for this name are refreshed:
     the reconstructed JPEG's md5 (the stored one is the ORIGINAL JPEG's, which
-    differs in its re-serialized XMP bytes -- the image data is identical) and
-    the JXL's new self-hash. Without that every later lossless decode failed
-    its MD5 verification and the delete gates refused the file forever.
+    can differ in its re-serialized XMP bytes -- the image data is identical), that
+    one's under JPEG_BEFORE_SUFFIX when they differ, and the JXL's new self-hash.
+    Without that every later lossless decode failed its MD5 verification and the
+    delete gates refused the file forever.
     """
     # .tmp, not .jxl: a crash between here and the finally would otherwise
     # leave a *.jxl next to the source that the next recursive scan treats as
@@ -4454,6 +4667,12 @@ def _repair_one_jbrd(jxl_path: Path, dry_run: bool):
     # temp): the audit promised "nothing is written", and beside-the-source
     # writes fail outright on read-only media — the audit marked every file
     # there STILL BROKEN (2026-09-21 audit, item 27). Same `.tmp` suffix.
+    note = {} if note is None else note
+    filed = []
+
+    def left(reason, words):
+        note["reason"] = reason
+        return "broken", _no_swap(jxl_path, filed, words)
     if dry_run:
         _dry_dir = Path(TEMP_DIR) if TEMP_DIR else Path(tempfile.gettempdir())
         _dry_dir.mkdir(parents=True, exist_ok=True)
@@ -4461,20 +4680,24 @@ def _repair_one_jbrd(jxl_path: Path, dry_run: bool):
     else:
         tmp = jxl_path.parent / f"{uuid.uuid4().hex}_repair_{jxl_path.stem}.tmp"
     try:
-        st = jxl_path.stat()
+        st, reason, words = _cannot_mend(jxl_path, expect)
+        if reason and not dry_run:
+            return left(reason, words)
         rec_md5, detail = _strip_markers_proving_repair(jxl_path, tmp)
         if rec_md5 is None:
-            return "broken", detail
+            return left("broken", detail)
         if dry_run:
-            return "repairable", detail
+            return "repairable", detail + (f"; but a real run would leave it: {words}"
+                                           if reason else "")
         if _changed_since(jxl_path, st):
-            return "broken", ("the file changed while it was being repaired (another "
-                              "run?) — left untouched; run --repair-jbrd again")
+            return left("changed", "the file changed while it was being repaired (another "
+                                   "run?) — left untouched; run --repair-jbrd again")
+        facts = _common._windows_facts(jxl_path)
         # #1115: on the disk before the only copy goes, and before the lines
         # below name its bytes (A-086).
         if not _flush_to_disk(tmp):
-            return "broken", ("the repaired copy could not be flushed to the disk — the file "
-                              "was left as it was; run --repair-jbrd again")
+            return left("full", "the repaired copy could not be flushed to the disk — the file "
+                                "was left as it was; run --repair-jbrd again")
         # The archive keeps its date, like the relayout (#580): exiftool
         # stamped the copy with "now", and a sync run compares this mtime
         # with its source's.
@@ -4488,29 +4711,42 @@ def _repair_one_jbrd(jxl_path: Path, dry_run: bool):
         # files them again, the newest line wins.)
         has_lines = (read_md5_db(jxl_path) is not None
                      or read_jxl_self_hash_db(jxl_path) is not None)
+        named = _jpeg_named(jxl_path)
+        original = None if named is None else named == rec_md5
         if has_lines:
-            try:
-                _filed = (store_md5_db(jxl_path, rec_md5) is not False
-                          and store_jxl_self_hash_db(jxl_path, md5_of_file(tmp)) is not False)
-            except OSError:
-                _filed = False
-            if not _filed:
-                return "broken", ("its checksums.md5 lines could NOT be updated (held by "
-                                  "another program?) — the file was left as it was; run "
-                                  "--repair-jbrd again")
-            if _changed_since(jxl_path, st):
-                return "broken", ("the file changed while it was being repaired (another "
-                                  "run?) — left untouched; run --repair-jbrd again")
+            _new = [f"{rec_md5}  {jxl_path.name}"]
+            if not original:
+                _new.append(f"{named or _NOBODY_KNOWS}  {jxl_path.name}{JPEG_BEFORE_SUFFIX}")
+            _new.append(f"{md5_of_file(tmp)}  {jxl_path.name}{JXL_SELF_HASH_SUFFIX}")
+            if not _file_at_once(jxl_path, _new):
+                return left("lines", "its checksums.md5 lines could NOT be updated (held by "
+                                     "another program?) — the file was left as it was; run "
+                                     "--repair-jbrd again")
+            filed = _new
+        if _changed_since(jxl_path, st):        # right before the swap
+            return left("changed", "the file changed while it was being repaired (another "
+                                   "run?) — left untouched; run --repair-jbrd again")
+        note.update(reason="", md5=rec_md5, original=original, stat=_stat_identity(tmp))
         os.replace(str(tmp), str(jxl_path))
+        filed = []
+        _common._set_windows_facts(jxl_path, facts)
         if has_lines:
-            return "repaired", "checksums.md5 updated for the repaired file"
+            return "repaired", ("checksums.md5 updated for the repaired file"
+                                + ("; the MD5 of the JPEG it named before is kept there under "
+                                   f"{jxl_path.name}{JPEG_BEFORE_SUFFIX}" if original is False else ""))
         return "repaired", "no checksums.md5 entry to update"
+    except _common._NotKnown as e:
+        note["reason"] = e.reason
+        return "unknown", str(e)
+    except _common._LeftAlone as e:
+        return left(e.reason, str(e))
+    except OSError as e:
+        known = _common._refusal_of(e)
+        if known is None:
+            raise
+        return left(*known)
     finally:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
+        _common._unlink_own_temp(tmp)
 
 
 _JXL_SIGNATURE = b"\x00\x00\x00\x0cJXL \r\n\x87\n"
@@ -4541,50 +4777,12 @@ def _parse_jxl_boxes(data: bytes):
 
 
 def _irfanview_layout_problem(jxl_path: Path) -> Optional[str]:
-    """Why IrfanView would show no EXIF for this JXL, or None.
-
-    IrfanView reads the EXIF only from a PLAIN Exif box placed before the
-    image data and before the XMP (#561, #562). Reads box headers only (plus
-    the 4-byte inner type of a brob box); a file it cannot parse is None —
+    """Why IrfanView would show no EXIF for this JXL, when the repair can mend
+    that, or None (_exif_place, common: the one rule). None too for a file
+    without EXIF, with a damaged or a doubled one, or that cannot be read:
     the repair then leaves it alone."""
-    try:
-        with open(jxl_path, "rb") as f:
-            if f.read(12) != _JXL_SIGNATURE:
-                return None
-            end = f.seek(0, 2)
-            pos, kinds = 12, []
-            while pos + 8 <= end:
-                f.seek(pos)
-                head = f.read(8)
-                size, typ, hdr = int.from_bytes(head[:4], "big"), head[4:8], 8
-                if size == 1:
-                    size, hdr = int.from_bytes(f.read(8), "big"), 16
-                elif size == 0:
-                    size = end - pos
-                if size < hdr or pos + size > end:
-                    return None
-                if typ == b"brob":
-                    inner = f.read(4)
-                    if inner in _METADATA_TYPES:
-                        kinds.append(("brob", inner))
-                elif typ in _METADATA_TYPES:
-                    kinds.append(("plain", typ))
-                elif typ in (b"jxlc", b"jxlp"):
-                    kinds.append(("image", typ))
-                pos += size
-    except (OSError, ValueError):
-        return None
-    if any(k == "brob" for k, _t in kinds):
-        return "compressed EXIF/XMP"
-    order = [t for _k, t in kinds]
-    if b"Exif" not in order:
-        return None
-    first_exif = order.index(b"Exif")
-    if any(t in (b"jxlc", b"jxlp") for t in order[:first_exif]):
-        return "EXIF after the image data"
-    if b"xml " in order[:first_exif]:
-        return "EXIF after the XMP"
-    return None
+    state, why = _common._exif_place(jxl_path)
+    return why if state in ("compressed", "behind", "offset") else None
 
 
 def _codestream_and_jbrd(boxes):
@@ -4595,11 +4793,12 @@ def _codestream_and_jbrd(boxes):
     return cs, jb
 
 
-def _plain_metadata_copy(jxl_path: Path, tmp: Path, work: Path):
+def _plain_metadata_copy(jxl_path: Path, tmp: Path, work: Path, jpeg=None):
     """(rec_md5, detail): write to `tmp` a copy of the jbrd JXL `jxl_path`
     whose Exif/XMP boxes are plain and placed where IrfanView reads them.
     (None, why) when that cannot be done and proven; jxl_path is never
-    touched, the caller owns tmp.
+    touched, the caller owns tmp. _common._NotKnown when a program gave no
+    answer. `jpeg`: the MD5 of the JPEG it gave when it was asked before.
 
     The plain boxes come from cjxl itself: the JPEG is rebuilt
     (djxl --reconstruct_jpeg) and encoded again with --compress_boxes=0; its
@@ -4611,16 +4810,25 @@ def _plain_metadata_copy(jxl_path: Path, tmp: Path, work: Path):
     if boxes is None:
         return None, "unreadable container"
     rec_jpg, fresh_jxl = work / "rebuilt.jpg", work / "plain.jxl"
-    r = _run_captured(["djxl", "--reconstruct_jpeg", str(jxl_path), str(rec_jpg)],
-                      CODEC_TIMEOUT)
-    if r.returncode != 0 or not rec_jpg.exists() or rec_jpg.stat().st_size == 0:
+    rebuilt, why = _ask_for_jpeg_itself(jxl_path)
+    if rebuilt is None and why != "no":
+        raise _common._NotKnown(why)
+    if rebuilt is None and jpeg is None:
         return None, "the JPEG could not be rebuilt"
-    rec_md5 = md5_of_file(rec_jpg)
-    r = _run_captured(["cjxl", str(rec_jpg), str(fresh_jxl), "--lossless_jpeg=1",
-                       "--effort", "1"] + _PLAIN_BOXES_FLAG, CODEC_TIMEOUT)
+    rec_md5 = rebuilt and hashlib.md5(rebuilt).hexdigest()
+    if jpeg is not None and rec_md5 != jpeg:
+        raise _common._NotKnown("differs")
+    rec_jpg.write_bytes(rebuilt)
+    rebuilt = None
+    try:
+        r = _run_captured(["cjxl", str(rec_jpg), str(fresh_jxl), "--lossless_jpeg=1",
+                           "--effort", "1"] + _PLAIN_BOXES_FLAG, CODEC_TIMEOUT)
+    except (OSError, subprocess.SubprocessError, MemoryError) as e:
+        raise _common._NotKnown("tool", f"cjxl gave no answer ({e})") from None
     fresh = _parse_jxl_boxes(fresh_jxl.read_bytes()) if r.returncode == 0 and fresh_jxl.exists() else None
     if fresh is None:
-        return None, f"cjxl could not re-read the JPEG ({_stderr_tail(r.stderr)})"
+        raise _common._NotKnown("tool", f"cjxl could not re-read the JPEG "
+                                        f"({_stderr_tail(r.stderr)})")
     plain = {k: [b for b in fresh if b[0] == k] for k in _METADATA_TYPES}
     used = {k: 0 for k in _METADATA_TYPES}
     out = []
@@ -4641,15 +4849,21 @@ def _plain_metadata_copy(jxl_path: Path, tmp: Path, work: Path):
         return None, "the image data or the jbrd box would change"
     if not _verify_file_integrity(tmp):
         return None, "the rewritten copy failed the integrity check"
-    if _jxl_reconstruct_md5(tmp) != rec_md5:
+    _state, _why = _common._exif_place(tmp)
+    if _state != "shown":
+        return None, f"IrfanView would not show it in the rewritten copy either ({_why})"
+    if _ask_twice(tmp, rec_md5) != ("yes", rec_md5):
         return None, "the rewritten copy does not rebuild the same JPEG"
     return rec_md5, "EXIF readable by IrfanView"
 
 
-def _relayout_one_jbrd(jxl_path: Path, dry_run: bool, problem: str):
+def _relayout_one_jbrd(jxl_path: Path, dry_run: bool, problem: str, expect=None, note=None,
+                       jpeg=None):
     """(state, detail) — fix the metadata layout of a jbrd JXL that
     reconstructs fine but shows IrfanView no EXIF (#562). state: "relaid" /
-    "would_relay" / "failed". Same rules as _repair_one_jbrd: the work is
+    "would_relay" / "failed" / "unknown" (a program gave no answer: nothing is
+    written). `expect`, `note`: as _repair_one_jbrd; `jpeg`: the MD5 of the JPEG
+    it gave a moment ago. Same rules as _repair_one_jbrd: the work is
     done on a copy (beside the file, in TEMP_DIR on a dry run), proven, and
     swapped in with os.replace only if the file did not change meanwhile.
     The file keeps its modified date; when checksums.md5 has lines for it,
@@ -4661,48 +4875,559 @@ def _relayout_one_jbrd(jxl_path: Path, dry_run: bool, problem: str):
         tmp = _dir / f"{uuid.uuid4().hex}_repair_{jxl_path.stem}.tmp"
     else:
         tmp = jxl_path.parent / f"{uuid.uuid4().hex}_repair_{jxl_path.stem}.tmp"
+    note = {} if note is None else note
+    filed = []
+
+    def left(reason, words):
+        note["reason"] = reason
+        return "failed", f"{problem}: {_no_swap(jxl_path, filed, words)}"
     work = _common._new_folder_in(TEMP_DIR or tempfile.gettempdir(), "jxl_relayout_")
     try:
-        st = jxl_path.stat()
-        rec_md5, detail = _plain_metadata_copy(jxl_path, tmp, work)
+        st, reason, words = _cannot_mend(jxl_path, expect)
+        if reason:
+            return left(reason, words)
+        if _common._holds_signature_box(jxl_path):
+            return left("signed", "it may hold a signature (C2PA), which any change would "
+                                  "break — left as it is")
+        rec_md5, detail = _with_room(lambda: _plain_metadata_copy(jxl_path, tmp, work, jpeg))
         if rec_md5 is None:
-            return "failed", f"{problem}: {detail}; the file was left untouched"
+            return left("proof", f"{detail}; the file was left untouched")
         if dry_run:
             return "would_relay", problem
+        facts = _common._windows_facts(jxl_path)
         if not _flush_to_disk(tmp):         # #1115, as the repair
-            return "failed", (f"{problem}: the rewritten copy could not be flushed to the "
-                              f"disk — left untouched")
+            return left("full", "the rewritten copy could not be flushed to the "
+                                "disk — left untouched")
         os.utime(str(tmp), ns=(st.st_atime_ns, st.st_mtime_ns))
         if _changed_since(jxl_path, st):
-            return "failed", (f"{problem}: the file changed meanwhile (another run?) "
-                              "— left untouched")
+            return left("changed", "the file changed meanwhile (another run?) "
+                                   "— left untouched")
         # The self-hash line BEFORE the swap (A-086's rule, as the repair):
         # one that cannot be written leaves the file as it was.
-        has_lines = (read_md5_db(jxl_path) is not None
-                     or read_jxl_self_hash_db(jxl_path) is not None)
+        line = read_md5_db(jxl_path)
+        has_lines = line is not None or read_jxl_self_hash_db(jxl_path) is not None
         if has_lines:
-            try:
-                _filed = store_jxl_self_hash_db(jxl_path, md5_of_file(tmp)) is not False
-            except OSError:
-                _filed = False
-            if not _filed:
-                return "failed", (f"{problem}: its self-hash line in checksums.md5 could "
-                                  f"NOT be updated (held by another program?) — left "
-                                  f"untouched")
+            _new = [f"{md5_of_file(tmp)}  {jxl_path.name}{JXL_SELF_HASH_SUFFIX}"]
+            if line and line.lower() != rec_md5 and _line_is_the_jxls_own_md5(jxl_path, line):
+                # A list made by md5sum: its line would name nothing any more, and the
+                # archive read as another JPEG's. Its JPEG came back a moment ago.
+                _new[:0] = [f"{rec_md5}  {jxl_path.name}",
+                            f"{_NOBODY_KNOWS}  {jxl_path.name}{JPEG_BEFORE_SUFFIX}"]
+            if not _file_at_once(jxl_path, _new):
+                return left("lines", "its self-hash line in checksums.md5 could "
+                                     "NOT be updated (held by another program?) — left "
+                                     "untouched")
+            filed = _new
             if _changed_since(jxl_path, st):
-                return "failed", (f"{problem}: the file changed meanwhile (another run?) "
-                                  "— left untouched")
+                return left("changed", "the file changed meanwhile (another run?) "
+                                       "— left untouched")
         os.replace(str(tmp), str(jxl_path))
+        filed = []
+        _common._set_windows_facts(jxl_path, facts)
+        note["reason"] = ""
         if has_lines:
             return "relaid", f"{problem}; its self-hash line in checksums.md5 updated"
         return "relaid", problem
+    except _common._NotKnown as e:
+        note["reason"] = e.reason
+        return "unknown", f"{problem}: {e}; the file was left untouched"
+    except OSError as e:
+        known = _common._refusal_of(e)
+        if known is None:
+            raise
+        return left(*known)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        _common._unlink_own_temp(tmp)
+
+
+# ---------------------------------------------------------------------------
+# --repair-jbrd --dry-run --answer OUT: the audit's answer file by file, for a
+# program (jxl-photo's window). JSON lines, each on the disk as soon as it is
+# known, so what was looked at stays whenever the audit is stopped:
+#
+#   {"kind": ANSWER_KIND, "format": 1, "version", "root", "files": how many,
+#    "folders_unread": [folders that could not be listed]}
+#   {"path", "size", "date" (st_mtime_ns), "state", "reason", "jpeg", "irfanview"}
+#   {"over": true, "exit": the exit code}          (missing: it did not end)
+#
+# state     | reason       | means
+# same      |              | gives back the JPEG its checksums.md5 line names
+# back      | no_line      | gives a JPEG back; no line says which one it was
+#           | mended       | the old marks were taken out of it, and the JPEG is another than
+#           |              | its line named before (the same picture; JPEG_BEFORE_SUFFIX)
+# mendable  | marks        | fails; with the toolkit's old marks removed it works
+# broken    | no_marks     | fails, and there is nothing of ours to remove
+#           | still_fails  | fails without the marks too
+#           | signed       | fails, has our marks, and may hold a signature: left alone
+#           | no_jxl       | no JXL any more, but its line names the JPEG it held
+# another   | line         | gives back another JPEG than its line names
+# differs   | no_yes       | asked twice, it failed once and worked once
+#           | two_jpegs    | asked twice, it gave two different JPEGs
+# damaged   | no_jxl       | no whole JXL, and nothing says it ever held a JPEG
+#           | cut          | fails, has our marks, and is no whole JXL: nothing here can mend it
+# unread    | gone, open, changed, tool, memory, lines, old_djxl | cannot be told now
+# cloud     |              | waits in the cloud (OneDrive...): a look would download it; left alone
+# none      |              | a JXL without a JPEG inside: not asked about
+#
+# "jpeg": the MD5 of the JPEG that came back. "irfanview": "fix", "stays" or
+# "unknown" (a program gave no answer) when it hides its EXIF from IrfanView. "read_only": true, or not there.
+# "marks" and "jpeg_beside" of one with a JPEG in it: as above ORDER_LIST_KIND. The first line
+# also names "leftovers" whose JXL is gone (_lone_leftover, common). **Every "no" is asked a second time, from the
+# disk and not from Windows' memory, before it is written**: a computer with bad
+# memory calls good files damaged. A tool that did not run or found no room in
+# memory, a file that cannot be read or changed meanwhile, and a Ctrl+C are never
+# a "no". A line that holds no MD5 (torn, or of another program) names no JPEG.
+ANSWER_KIND = "jxl-photo jpeg audit"
+
+
+def _answer_out_problem(out):
+    """Why the audit may not write its answer to `out`, or None. Only an earlier
+    answer is written over."""
+    if not out.lower().endswith(".jsonl"):
+        return f"its file must end in .jsonl: {out}"
+    state = _common._path_state(out)
+    if state == _common.PATH_ABSENT:
+        return None if os.path.isdir(os.path.dirname(out)) else f"no such folder: {out}"
+    try:
+        with open(out, encoding="utf-8") as f:
+            ours = json.loads(f.readline()).get("kind") == ANSWER_KIND
+    except (OSError, ValueError, AttributeError, RecursionError):
+        ours = False
+    return None if ours else f"a file that is no earlier answer is there: {out}"
+
+
+_AnswerLost = _common._AnswerLost          # the file of --answer cannot be written
+
+
+class _Answer:
+    """The file of --answer, or nothing at all when none is wanted."""
+
+    def __init__(self, out, root):
+        self.f, self.lock = None, threading.Lock()
+        if out:
+            self.f = open(out, "w", encoding="utf-8", newline="\n")    # noqa: SIM115
+        self.root = root
+
+    def __bool__(self):
+        return self.f is not None
+
+    def line(self, **d):
+        """Raises _AnswerLost: an answer that cannot be written ends the audit."""
         try:
-            if tmp.exists():
-                tmp.unlink()
+            with self.lock:
+                self.f.write(json.dumps(d) + "\n")
+                self.f.flush()
+        except (OSError, ValueError) as e:
+            raise _AnswerLost(str(e)) from None
+
+    def begin(self, files, unread, leftovers):
+        self.line(kind=ANSWER_KIND, format=1, version=TOOLKIT_VERSION,
+                  root=os.path.abspath(self.root), files=len(files), folders_unread=unread,
+                  leftovers=leftovers)
+
+    def file(self, f, state, facts):
+        """One file's line. facts: what the audit noted of it on the way."""
+        rec = _answer_of(f, state, facts)
+        if not _STOP_TOOLS:             # a tool killed by Ctrl+C says nothing about its file
+            self.line(path=os.path.abspath(f), **rec)
+
+    def close(self):
+        if self.f:
+            self.f.close()
+
+
+def _read_from_disk_next(path) -> None:
+    """Windows forgets what it holds of this file in memory: opening it unbuffered
+    does that, unless somebody else has it open. Best effort."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.CreateFileW.restype = ctypes.c_void_p
+        h = k.CreateFileW(_common._long_path(os.path.abspath(path)), 0x80000000, 7, None, 3, 0x20000000, None)
+        if h not in (None, ctypes.c_void_p(-1).value):
+            k.CloseHandle(ctypes.c_void_p(h))
+    except (OSError, AttributeError, ValueError):
+        pass
+
+
+_only_in_cloud = _common._only_in_cloud
+
+
+class _Turns:
+    """Many ask djxl at a time; one that found too little memory asks alone."""
+
+    def __init__(self):
+        self.turn, self.asking, self.waiting, self.alone = threading.Condition(), 0, 0, False
+
+    @contextlib.contextmanager
+    def together(self):
+        with self.turn:
+            self.turn.wait_for(lambda: not self.waiting)
+            self.asking += 1
+        try:
+            yield
+        finally:
+            with self.turn:
+                self.asking -= 1
+                self.turn.notify_all()
+
+    @contextlib.contextmanager
+    def by_itself(self):
+        """From within together(): the others end what they have in hand first."""
+        with self.turn:
+            self.asking -= 1
+            self.waiting += 1
+            self.turn.notify_all()
+            self.turn.wait_for(lambda: self.asking <= 0 and not self.alone)
+            self.alone = True
+        try:
+            yield
+        finally:
+            with self.turn:
+                self.alone = False
+                self.waiting -= 1
+                self.asking += 1
+                self.turn.notify_all()
+
+
+_TURNS = _Turns()
+
+
+def _room_for_jpeg(jxl_path) -> bool:
+    """Is there memory for djxl to make this JPEG again, and for those that ask at the
+    same time? It needs up to 23 bytes a pixel (0.13, 6 to 101 megapixels tried)."""
+    free = _common._available_commit_bytes()
+    if free is None:
+        return True
+    pixels = _common._header_pixels(jxl_path)
+    if pixels is None:                  # its head is damaged: then djxl does not come as far as the picture
+        pixels = 0
+    return free >= (100 * 1024 * 1024 + 30 * pixels) * (1 if _TURNS.alone else max(1, _TURNS.asking))
+
+
+def _ask_for_jpeg(jxl_path):
+    """_ask_for_jpeg_itself, with the MD5 of the JPEG in place of its bytes."""
+    data, why = _ask_for_jpeg_itself(jxl_path)
+    return (hashlib.md5(data).hexdigest(), "") if data else (None, why)
+
+
+def _ask_for_jpeg_itself(jxl_path):
+    """(the JPEG that comes back, ""), (None, "no"), or (None, why) when
+    that was no answer: djxl did not run or did not end by itself, could not
+    open the file, or had no memory for it. djxl ends with 1 for a file it cannot
+    open as for a damaged one, and so does one that was ended from outside: only
+    its words tell them apart. Out of memory it says the words of a damaged file
+    (tried): what was free tells that. Mostly it crashes then: any odd end is taken
+    for that until it was asked alone."""
+    room = _room_for_jpeg(jxl_path)
+
+    def odd():
+        return None, ("tool" if getattr(_ALONE, "now", False) and room and _room_for_jpeg(jxl_path)
+                      else "memory")
+    try:
+        r = _run_to_memory(["djxl", "--reconstruct_jpeg", str(jxl_path), "-",
+                            "--output_format=jpeg"], CODEC_TIMEOUT)
+    except MemoryError:
+        return odd()
+    except (OSError, subprocess.SubprocessError) as e:
+        return odd() if getattr(e, "winerror", None) in (8, 14, 1455) or getattr(
+            e, "errno", None) in (errno.ENOMEM, 1455) else (None, "tool")
+    if r.returncode == 0:
+        return (r.stdout, "") if r.stdout else (None, "no")
+    said = (r.stderr or b"").lower()
+    if r.returncode not in (1, 0xC000013A) and not _STOP_TOOLS or any(
+            w in said for w in (b"out of memory", b"bad_alloc", b"memory alloc")):
+        return odd()
+    if r.returncode != 1 or not any(w in said for w in (b"error", b"fail", b"couldn't")):
+        return None, "tool"
+    if b"couldn't load" in said:
+        return None, "open"
+    return None, "no" if room and _room_for_jpeg(jxl_path) else "memory"
+
+
+_ALONE = threading.local()
+
+
+def _with_room(ask):
+    """ask(), and once more by itself when it raised _NotKnown for too little
+    memory. From within _TURNS.together()."""
+    try:
+        return ask()
+    except _common._NotKnown as e:
+        if e.reason != "memory" or getattr(_ALONE, "now", False):
+            raise
+    with _TURNS.by_itself():
+        _ALONE.now = True
+        try:
+            return ask()
+        finally:
+            _ALONE.now = False
+
+
+def _ask_twice(jxl_path, line=None):
+    """Does the JPEG in this JXL come back? As the look asks (_answer_of), for
+    whoever acts on the answer:
+      ("yes", md5)      it does, and is the one `line` (an MD5, or None) names;
+      ("no", None)      asked twice, the second time from the disk, not from
+                        Windows' memory, it did not;
+      ("another", md5)  asked twice, the same other JPEG came than `line` names.
+    _common._NotKnown for everything else: djxl did not run or did not end by
+    itself, had too little memory (asked again alone), could not open the file, or
+    gave two different answers; the file changed. **None of those is a no.**"""
+    return _with_room(lambda: _two_questions(jxl_path, line))
+
+
+def _two_questions(jxl_path, line):
+    before, answers, missed = _stat_identity(jxl_path), [], False
+    while len(answers) < 2:
+        if missed:
+            time.sleep(0.3)             # a virus scanner holds a new file for a moment
+        if answers or missed:
+            _read_from_disk_next(jxl_path)
+        md5, why = _ask_for_jpeg(jxl_path)
+        if md5 is None and why != "no":
+            if answers or missed:
+                raise _common._NotKnown(why)
+            missed = True
+            continue
+        if md5 and not answers and (line is None or md5 == line
+                                    or _line_is_the_jxls_own_md5(jxl_path, line)):
+            return "yes", md5
+        answers.append(md5)
+    if answers[0] != answers[1]:
+        raise _common._NotKnown("differs")
+    if _stat_identity(jxl_path) != before:
+        raise _common._NotKnown("changed")
+    if _whole_md5(jxl_path) is None:    # its drive went, or somebody took it for themselves
+        raise _common._NotKnown("open")
+    return ("another", md5) if md5 else ("no", None)
+
+
+def _until_two_agree(path):
+    """The MD5 of the JPEG that two of at most three answers name, None when djxl said
+    no twice and nothing else: what is written down is never one answer's word.
+    _common._NotKnown as _ask_twice."""
+    answers, missed = [], False
+    while True:
+        if missed and not answers:
+            time.sleep(0.3)
+        if answers or missed:
+            _read_from_disk_next(path)
+        md5, why = _ask_for_jpeg(path)
+        if md5 is None and why != "no":
+            if missed:
+                raise _common._NotKnown(why)
+            missed = True
+            continue
+        if md5 in answers and (md5 or not any(answers)):
+            return md5
+        answers.append(md5)
+        if len(answers) == 3:
+            raise _common._NotKnown("differs")
+
+
+def _marks_of(jxl_path):
+    """(src values, srcsum values) of the toolkit's own marks in a JXL, by ExifTool.
+    _common._NotKnown when it gave no answer: that is not "none"."""
+    try:
+        r = _run_exiftool_argfile(["-j", "-s", "-s", "-XMP-dc:Relation", str(jxl_path)],
+                                  timeout=EXIFTOOL_TIMEOUT)
+        said = [e for e in json.loads(r.stdout or "[]") if isinstance(e, dict) and e.get("SourceFile")]
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        raise _common._NotKnown("tool", f"ExifTool gave no answer ({e})") from None
+    srcs, srcsums = _read_all_source_marker_values(jxl_path) if said else ([], [])
+    # (Nothing about it at all, or it answered once and then no more.)
+    if not said or not (srcs or srcsums) and SRC_PREFIX in str(said[0].get("Relation")):
+        raise _common._NotKnown("tool", "ExifTool gave no answer")
+    return srcs, srcsums
+
+
+def _marks_answer(jxl_path):
+    """(state, reason, md5) of a JXL whose JPEG does not come back: can the
+    toolkit's own marks be removed, and does it work then? On a copy in TEMP_DIR."""
+    cut = _common._jxl_whole(jxl_path) is False         # (ExifTool cannot write into one)
+    try:
+        srcs, srcsums = _marks_of(jxl_path)
+    except _common._NotKnown:
+        return ("damaged", "cut", None) if cut else ("unread", "tool", None)
+    if not (srcs or srcsums):
+        return "broken", "no_marks", None
+    if cut:
+        return "damaged", "cut", None
+    work = _common._new_folder_in(TEMP_DIR or tempfile.gettempdir(), "jxl_repair_")
+    try:
+        md5 = _copy_without_marks(jxl_path, work / f"{jxl_path.stem}.tmp", {
+            "src": (srcs or [None])[-1], "srcsum": (srcsums or [None])[-1]})
+        return ("mendable", "marks", md5) if md5 else ("broken", "still_fails", None)
+    except _common._NotKnown as e:
+        return "unread", "memory" if e.reason == "memory" else "tool", None
+    except _common._LeftAlone as e:             # (a copy that is not whole says nothing about the file)
+        return ("broken", "signed", None) if e.reason == "signed" else ("unread", "tool", None)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _whole_md5(path):
+    """The MD5 of the file as it is on the disk now, None when it cannot be read."""
+    try:
+        return md5_of_file(path)
+    except OSError:
+        return None
+
+
+def _lines_unread(jxl_path) -> bool:
+    """Is there a checksums.md5 beside it that cannot be read? read_md5_db says
+    "no line" then."""
+    db = jxl_path.parent / CHECKSUMS_FILENAME
+    try:
+        with open(db, "r", encoding="utf-8-sig") as f:
+            f.read()
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return False
+
+
+def _no_whole_jxl(jxl_path):
+    """Is this no JXL any more, as far as its boxes go, up to the picture (the box
+    with the JPEG's data stands before it)? None when it cannot be read."""
+    try:
+        with open(jxl_path, "rb") as f:
+            head, end = f.read(12), f.seek(0, 2)
+            if head[:2] == b"\xff\x0a":
+                return False
+            if head != _JXL_SIGNATURE:
+                return True
+            at = 12
+            while at + 8 <= end:
+                f.seek(at)
+                h = f.read(16)
+                size, kind = int.from_bytes(h[:4], "big"), h[4:8]
+                if kind in (b"jxlc", b"jxlp"):
+                    return False
+                size = int.from_bytes(h[8:16], "big") if size == 1 else size
+                if size < 8:
+                    return True
+                at += size
+            return True
+    except OSError:
+        return None
+
+
+def _answer_of(f, state, facts) -> dict:
+    """What the line of this file says. state: the audit's own answer, counted as
+    always; a "no" of it is asked anew here."""
+    try:
+        st = os.stat(f)
+    except OSError:
+        st = None
+    d = {"size": st and st.st_size, "date": st and st.st_mtime_ns}
+    if st and not os.access(f, os.W_OK):
+        d["read_only"] = True
+
+    def says(state, reason="", jpeg=None):
+        if state not in ("unread", "none") and facts.get("stat") != (st and (st.st_size, st.st_mtime_ns)):
+            state, reason, jpeg = "unread", "changed", None
+        d.update(state=state, reason=reason)
+        if jpeg:
+            d["jpeg"] = jpeg
+        if facts.get("irfanview") and state in ("same", "back"):
+            d["irfanview"] = facts["irfanview"]
+        if state in ("same", "back", "mendable", "another", "broken"):
+            d.update(_order_tells(f, {"jpeg": jpeg}))
+        return d
+    if st is None:
+        return says("unread", "gone")
+    if state == "ok":
+        if facts.get("line"):
+            return says(*_by_its_line(f, facts["jpeg"]))
+        return says("unread", "lines") if _lines_unread(f) else says("back", "no_line", facts.get("jpeg"))
+    try:
+        s, reason, jpeg = _second_answer(f, state, facts)
+        if reason == "memory":
+            with _TURNS.by_itself():
+                _ALONE.now = True
+                try:
+                    s, reason, jpeg = _second_answer(f, state, facts)
+                finally:
+                    _ALONE.now = False
+    except Exception:                   # noqa: BLE001 (nothing here may turn into a "no")
+        s, reason, jpeg = "unread", "tool", None
+    if s in ("broken", "another", "damaged", "differs"):
+        if _whole_md5(f) is None:       # its drive went, or somebody took it for themselves
+            s, reason, jpeg = "unread", "open", None
+        elif not _tool_at_least("djxl", 0, 13) and s != "damaged":
+            s, reason, jpeg = "unread", "old_djxl", None      # (#669: it cannot read what cjxl 0.13 wrote)
+        try:
+            st = os.stat(f)
         except OSError:
-            pass
+            return says("unread", "gone")
+    return says(s, reason, jpeg)
+
+
+def _second_answer(f, state, facts):
+    """(state, reason, md5) of a file the audit said no such good thing of."""
+    if state == "no_jbrd":              # the first bytes tell: a folder of masters is not read whole
+        broken = _no_whole_jxl(f)
+        if not broken:
+            return ("none", "", None) if broken is False else ("unread", "open", None)
+    elif state == "unread" and os.path.isdir(f.parent):
+        time.sleep(0.3)                 # a virus scanner holds a new file for a moment
+    if _whole_md5(f) is None:
+        return "unread", "open", None
+    _read_from_disk_next(f)
+    box, line = _jbrd_box_state(f), read_md5_db(f)
+    if box is None:
+        return "unread", "open", None
+    line = line and line.lower()
+    if line and (not re.fullmatch(r"[0-9a-f]{32}", line) or _line_is_the_jxls_own_md5(f, line)):
+        line = None
+    if not box:
+        broken = _no_whole_jxl(f)
+        if state not in ("no_jbrd", "unread") or broken is None:
+            return "unread", "changed", None    # the audit has seen a JPEG in it
+        if not broken:
+            return "none", "", None
+        if _lines_unread(f):
+            return "unread", "lines", None
+        return ("broken", "no_jxl", None) if line else ("damaged", "no_jxl", None)
+    if state == "no_jbrd":              # there is one after all: whoever wrote it did so just now
+        return "unread", "changed", None
+    if facts.get("differs"):            # the audit asked twice already
+        return "differs", "no_yes", None
+    first = facts.get("jpeg")           # the JPEG the first question brought
+    asked = bool(first) or facts.get("why") == "no"     # was the first question answered at all?
+    md5, why = _ask_for_jpeg(f)
+    if md5 is None and why == "no" and not asked:
+        asked = True
+        _read_from_disk_next(f)
+        md5, why = _ask_for_jpeg(f)
+        if md5:
+            return "differs", "no_yes", md5
+    if md5 is None and why != "no":
+        return "unread", why, None
+    if asked and bool(md5) != bool(first):
+        return "differs", "no_yes", md5 or first
+    if md5 is None:
+        return _marks_answer(f)
+    if first and md5 != first:
+        return "differs", "two_jpegs", None
+    if line is None:
+        return ("unread", "lines", None) if _lines_unread(f) else ("back", "no_line", md5)
+    return _by_its_line(f, md5) if md5 == line else ("another", "line", md5)
+
+
+def _by_its_line(f, md5):
+    """(state, reason, md5) of an archive that gives back the JPEG its line names. After
+    its marks were taken out that need not be the one it was made from."""
+    before = _jpeg_before(f)
+    if before is None or before == md5:
+        return "same", "", md5
+    return "back", "no_line" if before == _NOBODY_KNOWS else "mended", md5
 
 
 def cmd_repair_jbrd(args) -> int:
@@ -4719,7 +5444,10 @@ def cmd_repair_jbrd(args) -> int:
                                 line, only when the rebuilt JPEG is the one the
                                 line names (REBUILDS ANOTHER JPEG otherwise, an
                                 error, nothing changed: rc7, #738)
-      * reconstruction fails -> the markers are stripped ON A COPY and the
+      * nobody could tell    -> NOT KNOWN, an error, nothing written: djxl gave
+                                no answer (no memory for it, ended from outside),
+                                or two different ones (_ask_twice)
+      * reconstruction fails -> asked twice; the markers are stripped ON A COPY and the
                                 reconstruction retested; only a copy that
                                 reconstructs replaces the file (REPAIRED),
                                 otherwise the file is left as it was
@@ -4730,38 +5458,46 @@ def cmd_repair_jbrd(args) -> int:
     so its MD5 is not the original's. With --dry-run nothing is written.
 
     Every jbrd JXL that reconstructs (or was just repaired) is also checked
-    for the EXIF layout IrfanView needs (#562): a Brotli-compressed Exif/XMP
-    box (the cjxl default before v2.19.2), or an Exif box after the XMP or
-    the image data, is rewritten by _relayout_one_jbrd — codestream and jbrd
+    for the EXIF layout IrfanView needs (#562, _exif_place): a
+    Brotli-compressed Exif box (the cjxl default before v2.19.2), or one too
+    far behind in the file, is rewritten by _relayout_one_jbrd — codestream and jbrd
     untouched, the very same JPEG rebuilt, or the file is left as it was.
-    Exit code: 1 when any file is STILL BROKEN, REBUILDS ANOTHER JPEG or
+    Exit code: 1 when any file is STILL BROKEN, REBUILDS ANOTHER JPEG, NOT KNOWN or
     COULD NOT BE READ; 0 otherwise (a layout that could not be fixed is a
     warning: the archive itself is fine).
     """
     log_file = setup_logger()
+    _mend_cut_exports(args, False, args.dry_run)
     root = args.input
-    _sieve = _common._AsideSieve()
-    files = [root] if root.is_file() else sorted(
-        f for f in root.rglob("*.jxl") if not _sieve.passes_over(f.parent))
-    _sieve.say(_G)
-    files = [f for f in files if f.is_file()]
+    _files, _unread, _leftovers = _common._every_jxl(root)
+    if getattr(args, "answer", None):       # for a program: the walk of both scripts
+        files = _files
+    else:
+        _sieve = _common._AsideSieve()
+        files = [root] if root.is_file() else sorted(
+            f for f in root.rglob("*.jxl") if not _sieve.passes_over(f.parent))
+        _sieve.say(_G)
+    found, files = files, [f for f in files if f.is_file()]
     logger.info(f"Repair: auditing {len(files)} JXL file(s) under {root}"
                 + (" (dry run: nothing is written)" if args.dry_run else ""))
+    _common._say_leftovers(_G, _leftovers)
     if not args.dry_run:
         _sweep_orphan_temps(files)
-    counts = {"ok": 0, "repaired": 0, "broken": 0, "no_jbrd": 0,
-              "unread": 0, "mismatch": 0, "relaid": 0, "relay_failed": 0}
+    counts = {"ok": 0, "repaired": 0, "broken": 0, "no_jbrd": 0, "unknown": 0,
+              "unread": 0, "mismatch": 0, "relaid": 0, "relay_failed": 0, "cloud": 0}
     lock = threading.Lock()
     t0 = time.time()
     # The EXIF layout step (#562) needs cjxl; the reconstruction repair does
     # not, and must still run on a machine without it.
+    answer = _Answer(getattr(args, "answer", None), root)
     relayout = not COMPRESS_METADATA_BOXES and shutil.which("cjxl") is not None
     if not COMPRESS_METADATA_BOXES and not relayout:
         logger.warning("cjxl not found: the EXIF layout for IrfanView is not checked "
                        "in this run (the JPEG recovery is)")
 
-    def work(f):
+    def work(f, facts):
         lines = []          # (level, text), logged together under the lock
+        facts["stat"] = _stat_identity(f) if answer else None
         _jb = _jbrd_box_state(f)
         if not _jb:
             if _jb is None:
@@ -4779,8 +5515,20 @@ def cmd_repair_jbrd(args) -> int:
         # archive cjxl 0.13 wrote with its defaults (#669).
         stored = read_md5_db(f)
         self_hash, before = None, None
+
+        def ask():
+            """_ask_twice, or None when that could not be told: said then."""
+            try:
+                said, md5 = _ask_twice(f, stored and stored.lower())
+            except _common._NotKnown as e:
+                facts["differs"] = e.reason == "differs"
+                lines.append((logger.error, (f"NOT KNOWN whether its JPEG comes back ({e}) — "
+                                             f"nothing was written; run --repair-jbrd again")))
+                return None
+            facts.update(jpeg=md5, why="" if md5 else "no")
+            return said
         if stored is None:
-            rebuilds = _jxl_reconstruct_ok(f)
+            said = ask()
         else:
             # rc8 (Fable's S4): a self-hash line naming other bytes (the
             # file rewritten, its new line never filed) made the archive
@@ -4792,13 +5540,13 @@ def cmd_repair_jbrd(args) -> int:
                     before = md5_of_file(f)
                 except OSError:
                     before = None
-            rebuilt_md5 = _jxl_reconstruct_md5(f)
-            rebuilds = rebuilt_md5 is not None
-            if rebuilds and rebuilt_md5 != stored and _line_is_the_jxls_own_md5(f, stored):
+            said = ask()
+            if said == "yes" and facts["jpeg"] != stored.lower():
                 # A-056: another program's checksums.md5 (md5sum *): judged
                 # as an archive without a line — it rebuilds, nothing more.
                 stored, self_hash, before = None, None, None
-            if rebuilds and stored is not None and rebuilt_md5 != stored:
+            facts["line"] = stored is not None
+            if said == "another":
                 hint = ("this djxl is older than 0.13, and an archive cjxl 0.13 wrote with "
                         "its defaults rebuilds another JPEG with it (#669, "
                         "docs/known_issues.md): check it with djxl 0.13 or later"
@@ -4808,7 +5556,7 @@ def cmd_repair_jbrd(args) -> int:
                 lines.append((logger.error, f"REBUILDS ANOTHER JPEG (not the one its "
                                             f"checksums.md5 line names — {hint})"))
                 return "mismatch", False, lines
-            if rebuilds and before is not None and before != self_hash:
+            if said == "yes" and before is not None and before != self_hash:
                 try:
                     _same = md5_of_file(f) == before
                 except OSError:
@@ -4828,21 +5576,33 @@ def cmd_repair_jbrd(args) -> int:
                     lines.append((logger.warning,
                                   "SELF-HASH LINE RE-FILED (it named other bytes; this file "
                                   "rebuilds the JPEG its checksums.md5 line names)"))
-        if not rebuilds:
+        if said is None:
+            return "unknown", False, lines
+        note = {}
+        if said == "no":
             try:
-                state, detail = _repair_one_jbrd(f, args.dry_run)
+                state, detail = _repair_one_jbrd(f, args.dry_run, note=note)
             except Exception as e:
-                # A locked/read-only/in-use file must not abort the whole audit:
-                # report it as still broken and keep walking the remaining files.
-                state, detail = "broken", f"repair raised {type(e).__name__}: {e}"
+                # Nothing of one file may abort the whole audit, and what ended
+                # this question is no word about the file.
+                state, detail = "unknown", f"repair raised {type(e).__name__}: {e}"
             if state == "repaired":
-                lines.append((logger.warning,
-                              f"REPAIRED (JPEG recoverable again with identical image "
-                              f"data; its metadata bytes differ from the original -- "
-                              f"{detail})"))
+                lines.append((logger.warning, (
+                    f"REPAIRED (the very JPEG its line names is recoverable again -- {detail})"
+                    if note.get("original") else
+                    f"REPAIRED (JPEG recoverable again with identical image "
+                    f"data; its metadata bytes "
+                    f"{'can differ' if note.get('original') is None else 'differ'} from the "
+                    f"original -- {detail})")))
             elif state == "repairable":
                 state = "repaired"
                 lines.append((logger.warning, f"WOULD REPAIR ({detail})"))
+            elif state == "unknown" or _old_djxl_says(note):
+                # Its JPEG does not come back; whether the marks are why is not known.
+                _why = detail if state == "unknown" else _common._NotKnown("old_djxl")
+                lines.append((logger.error, (f"NOT KNOWN whether its JPEG can come back ({_why}) — "
+                                             f"nothing was written; run --repair-jbrd again")))
+                return "unknown", False, lines
             else:
                 lines.append((logger.error, f"STILL BROKEN ({detail})"))
                 return "broken", False, lines
@@ -4854,14 +5614,18 @@ def cmd_repair_jbrd(args) -> int:
         problem = _irfanview_layout_problem(f) if relayout else None
         if problem and not (args.dry_run and state == "repaired"):
             try:
-                rstate, rdetail = _relayout_one_jbrd(f, args.dry_run, problem)
+                rstate, rdetail = _relayout_one_jbrd(
+                    f, args.dry_run, problem, note.get("stat"),
+                    jpeg=facts.get("jpeg") if state == "ok" else note.get("md5"))
             except Exception as e:
                 rstate, rdetail = "failed", f"{problem}: {type(e).__name__}: {e}"
-            if rstate == "failed":
+            if rstate in ("failed", "unknown"):
                 lines.append((logger.warning, f"EXIF LAYOUT LEFT AS IS ({rdetail})"))
                 relaid = None
+                facts["irfanview"] = "stays" if rstate == "failed" else "unknown"
             else:
                 relaid = True
+                facts["irfanview"] = "fix"
                 lines.append((logger.info,
                               ("WOULD MAKE EXIF READABLE" if args.dry_run
                                else "EXIF MADE READABLE") + f" ({rdetail})"))
@@ -4870,31 +5634,59 @@ def cmd_repair_jbrd(args) -> int:
         return state, relaid, lines
 
     def run_one(f):
+        if not answer:
+            with _TURNS.together():
+                return look_at(f)
+        st = _only_in_cloud(f)
+        if st:
+            with lock:
+                counts["cloud"] += 1
+            return answer.line(path=os.path.abspath(f), size=st.st_size, date=st.st_mtime_ns, state="cloud", reason="")
+        with _TURNS.together():
+            return look_at(f)
+
+    def look_at(f):
+        facts = {}
         try:
-            state, relaid, lines = work(f)
+            state, relaid, lines = work(f, facts)
         except Exception as e:
-            state, relaid, lines = "broken", False, [
-                (logger.error, f"STILL BROKEN (audit raised {type(e).__name__}: {e})")]
+            state, relaid, lines = "unknown", False, [
+                (logger.error, (f"NOT KNOWN (audit raised {type(e).__name__}: {e}) — run "
+                                f"--repair-jbrd again"))]
         with lock:
             counts[state] += 1
             if relaid:
                 counts["relaid"] += 1
             elif relaid is None:
                 counts["relay_failed"] += 1
-            done = sum(counts[k] for k in ("ok", "repaired", "broken", "no_jbrd",
-                                           "unread", "mismatch"))
+            done = sum(counts[k] for k in ("ok", "repaired", "broken", "no_jbrd", "unknown",
+                                           "unread", "mismatch", "cloud"))
             left = (time.time() - t0) / done * (len(files) - done)
             eta = f"  ~{left / 60:.0f} min left" if done % 25 == 0 and left > 60 else ""
             for log, text in lines:
                 log(f" [{done}/{len(files)}] {text} | {f.name}{eta}")
             if not lines and eta:
                 logger.info(f" [{done}/{len(files)}]{eta}")
+        if answer:
+            answer.file(f, "unread" if state == "unknown" else state, facts)
+
+    if answer:
+        # Listed, and gone before it was its turn: that is no "nothing there".
+        _here = set(files)
+        _lost = [f for f in found if f not in _here and not f.is_dir()]
+        answer.begin(files + _lost, _unread, _leftovers)
+        for f in _lost:
+            answer.line(path=os.path.abspath(f), size=None, date=None, state="unread", reason="gone")
 
     with ThreadPoolExecutor(max_workers=max(1, min(getattr(args, "workers", 1) or 1, 8))) as pool:
         _futs = [pool.submit(run_one, f) for f in files]
         try:
             for _f in _as_completed(_futs):
                 _f.result()
+        except _AnswerLost as e:
+            pool.shutdown(wait=False, cancel_futures=True)
+            logger.error(f"--answer: the file cannot be written ({e}) - stopped")
+            return 2
         except BaseException:
             # What list(pool.map(...)) did when it was left: the queued files
             # are not started (a Ctrl+C here stops the mode; the pool's exit
@@ -4903,13 +5695,15 @@ def cmd_repair_jbrd(args) -> int:
             raise
     ok, repaired = counts["ok"], counts["repaired"]
     still_broken, no_jbrd = counts["broken"], counts["no_jbrd"]
-    unread, mismatch = counts["unread"], counts["mismatch"]
+    unread, mismatch, unknown = counts["unread"], counts["mismatch"], counts["unknown"]
     logger.info(f"Repair summary: {ok} OK, {repaired} "
                 + ("repairable (dry run)" if args.dry_run else "repaired")
                 + f", {still_broken} still broken, {no_jbrd} without jbrd"
                 + (f", {mismatch} rebuild another JPEG than their checksums.md5 line"
                    if mismatch else "")
-                + (f", {unread} could not be read" if unread else ""))
+                + (f", {unread} could not be read" if unread else "")
+                + (f", {unknown} not known (no answer, or two different ones)" if unknown else "")
+                + (f", {counts['cloud']} wait in the cloud and were not looked at" if counts["cloud"] else ""))
     if counts["relaid"] or counts["relay_failed"]:
         logger.info(f"EXIF for IrfanView: {counts['relaid']} file(s) "
                     + ("would be fixed (dry run)" if args.dry_run else "fixed")
@@ -4934,11 +5728,119 @@ def cmd_repair_jbrd(args) -> int:
         _extras["rebuild another JPEG than their checksums.md5 line"] = mismatch
     if unread:
         _extras["could not be read"] = unread
+    if unknown:
+        _extras["not known whether the JPEG comes back"] = unknown
     record_summary(ok=ok + repaired, overwritten=0, skipped=no_jbrd,
-                   errors=still_broken + mismatch + unread, log_file=log_file,
+                   errors=still_broken + mismatch + unread + unknown, log_file=log_file,
                    extras=_extras, dry_run=bool(args.dry_run))
     emit_summary_json(args.summary_json)
-    return 1 if (still_broken or mismatch or unread) else 0
+    _exit = 1 if (still_broken or mismatch or unread or unknown) else 0
+    if answer:
+        answer.line(over=True, exit=_exit)
+        answer.close()
+    return _exit
+
+
+def _old_djxl_says(note) -> bool:
+    """Is this "no" the word of a djxl from before 0.13 alone (#669)?"""
+    return note.get("reason") == "broken" and not _tool_at_least("djxl", 0, 13)
+
+
+def _order_one(row, did):
+    """The packed JPEG `row` of --only LIST: (state, reason, words), `did` gets the
+    mends (_common._order_run; the table: above ORDER_LIST_KIND). Never more than
+    row.may allows: marks go out only with "jpeg". Where the JPEG comes back with them
+    in, "camera" alone moves the EXIF and the marks stay."""
+    f = row.path
+    box = _jbrd_box_state(f)
+    if box is None:
+        return "left", "open", "it cannot be read (open in another program?)"
+    if not box:
+        return "elsewhere", "not_packed", ""
+    expect = (row.size, row.date)
+    if _stat_identity(f) != expect:
+        return "left", "changed", "its size or date is not the one of the look"
+    if not row.may & {"jpeg", "camera"}:
+        return "left", "packed", "a packed JPEG gets no small picture"
+    with _TURNS.together():
+        if _lines_unread(f):
+            return "left", "lines", "its checksums.md5 cannot be read"
+        line = (read_md5_db(f) or "").lower()
+        said, jpeg = _ask_twice(f, line if re.fullmatch(r"[0-9a-f]{32}", line) else None)
+        if said == "another":
+            if not _tool_at_least("djxl", 0, 13):
+                raise _common._NotKnown("old_djxl")
+            return "left", "another", "it gives another JPEG back than its checksums.md5 line names"
+        note = {}
+        if said == "no":
+            if _common._jxl_whole(f) is False:
+                return "left", "damaged", _DAMAGED
+            if "jpeg" not in row.may:
+                marks = _common._own_marks_in_boxes(f)
+                if marks or marks is None and any(_marks_of(f)):
+                    return "left", "marks", ("its JPEG does not come back, it has jxl-photo's old "
+                                             "marks, and only its camera data was allowed")
+                if not _tool_at_least("djxl", 0, 13):
+                    raise _common._NotKnown("old_djxl")
+                return "left", "broken", "its JPEG does not come back, and it has none of our marks"
+            state, words = _repair_one_jbrd(f, False, expect, note)
+            if _old_djxl_says(note):
+                raise _common._NotKnown("old_djxl")
+            if state != "repaired":
+                return ("unknown" if state == "unknown" else "left"), note["reason"], words
+            did.append("jpeg")
+            jpeg, expect = note["md5"], note["stat"]
+        more = {"jpeg": jpeg}
+        if "jpeg" in did:
+            more["original"] = note["original"]
+        if "camera" not in row.may:
+            return "right", "", "", more
+        return *_camera_of(f, expect, note, jpeg, did), more
+
+
+def _camera_of(f, expect, note, jpeg, did):
+    """(state, reason, words) of the camera data of a packed JPEG that comes back."""
+    place, why = _common._exif_place(f)
+    if place == "shown":
+        return "right", "", ""
+    if place in ("none", "several"):
+        return "left", {"none": "no_exif"}.get(place, place), why
+    if place == "unread":
+        return "left", ("exif" if why == _common._EXIF_PLACE_WORDS["unread"] else "open"), why
+    if COMPRESS_METADATA_BOXES:
+        return "left", "setting", "COMPRESS_METADATA_BOXES asks for a compressed EXIF"
+    if shutil.which("cjxl") is None:
+        return "left", "no_tool", "cjxl is not here"
+    state, words = _relayout_one_jbrd(f, False, why, expect, note, jpeg)
+    if state != "relaid":
+        return ("unknown" if state == "unknown" else "left"), note["reason"], words
+    did.append("camera")
+    return "done", "", ""
+
+
+def _order_tells(f, known) -> dict:
+    """"marks" and "jpeg_beside" of a packed JPEG (above ORDER_LIST_KIND). `known`: the
+    MD5 of the JPEG that comes back, as "jpeg", or not."""
+    jpeg = known.get("jpeg")                # (then the JXL itself is not read once more)
+    sums = {_jpeg_named(f)} if not jpeg else {jpeg, _jpeg_before(f), read_md5_db(f)}
+    sums -= {None, _NOBODY_KNOWS}
+    beside = _common._jpegs_beside(f)
+    there = False
+    for p in beside:
+        md5 = p and sums and _whole_md5(p)
+        if md5 in sums:
+            there = True
+            break
+        if not md5:
+            there = None
+    return {"marks": _common._own_marks_in_boxes(f), "jpeg_beside": there}
+
+
+def cmd_order(args) -> int:
+    """--repair-jbrd --only LIST --answer OUT: args.only holds the rows."""
+    setup_logger()
+    return _common._order_run(_G, args, args.only, _order_one,
+                              min(getattr(args, "workers", 1) or 1, 8), tell=_order_tells)
 
 
 @_holds_staging
@@ -5538,7 +6440,9 @@ def _export_over_master_why(src, out, info):
         the export made again in a work folder;
       * a plain export (jxlphoto-src) never replaces the JXL it names, by path
         or by content, nor one whose record names another picture (reached
-        with the overwrite guard off only).
+        with the overwrite guard off only), nor one that names no source at all:
+        another program's, and perhaps the very one, its folder renamed and its
+        bytes changed since (menu 6, a rating).
     A source whose XMP cannot be read for it is "cannot tell": refused when
     the JXL carries no marker of this source either."""
     mine = _provenance_ok(info, src, PROVENANCE_CHECK)
@@ -5567,6 +6471,10 @@ def _export_over_master_why(src, out, info):
         return ("this source is an export OF that JXL (its jxlphoto-src names it): "
                 "converting it would replace the master with a re-encode of its "
                 "own export — never done, even with --overwrite")
+    if not (info.get("src") or info.get("srcsum") or info.get("derived")):
+        return ("this source is an export made from a JXL, and that JXL names no source: it can "
+                "be the very one, changed since — never done, even with --overwrite. If it is "
+                "another one, move it to another folder first")
     return None
 
 
@@ -5602,21 +6510,40 @@ def _set_new_export(parser, args) -> None:
         parser.error("--new-export replace (or NEW_EXPORT) cannot be combined with "
                      "--delete-source (or DELETE_SOURCE = True): a run that takes an older "
                      "archive out of the library deletes no original")
+    yes, step = args.new_export_yes, args.new_export_step
+    if yes is not None and (yes < 1 or NEW_EXPORT != "replace"):
+        parser.error("--new-export-yes takes the number of JXLs that a run named, and only "
+                     "beside --new-export replace")
+    if step is not None and not re.fullmatch(r"\d{1,9}:\d{1,9}", step):
+        parser.error("--new-export-step is the wizard's own word: N:OF")
+    _NEW_EXPORT_STEP.update(others=tuple(map(int, step.split(":"))) if step else (0, 0), yes=yes)
+
+
+# Why a JPEG is not taken as the photo of its JXL exported again: the codes that stand in
+# [ ] behind _AGAIN_NOT, before the words. The window has words of its own for each
+# (gui/routine.py), so a new reason is a new code here and there.
+NEW_EXPORT_WHY = (
+    "own_copy", "no_archive", "other_line", "size_unread", "no_time", "other_time", "other_size",
+    "other_scene", "not_compared", "not_movable", "cloud", "name_too_long", "unread", "changed",
+    "damaged", "most", "only_data")
+_AGAIN_NOT = "Not taken as that photo exported again"
+_MOST_AT_ONCE = 10          # so many, and over half of the step: nobody watches, nothing is replaced
 
 
 def _turned_or_same_size(src: Path, theirs):
     """None when two JPEGs hold the same number of pixels each way, else the
-    quarter turns (1 and 3) that may make them so, or the words when none
+    quarter turns (1 and 3) that may make them so, or [code, words] when none
     does: the web and the print JPEG of one photo are two files to keep."""
     a, b = _common._jpeg_size(src), _common._jpeg_size(theirs)
     if a is None or b is None:
-        return "the size of one of the two cannot be read"
+        return ["size_unread", "the size of one of the two cannot be read"]
     if a == b:
         return None
     if a == b[::-1]:
         return (1, 3)
-    return (f"it has {a[0]} x {a[1]} pixels, the JPEG in that JXL {b[0]} x {b[1]}: another size of "
-            f"a photo is no new export of it, keep it under a name or in a folder of its own")
+    words = (f"it has {a[0]} x {a[1]} pixels, the JPEG in that JXL {b[0]} x {b[1]}: another size of "
+             f"a photo is no new export of it, keep it under a name or in a folder of its own")
+    return ["other_size", words]
 
 
 def _same_moment(mine, theirs) -> bool:
@@ -5628,20 +6555,21 @@ def _same_moment(mine, theirs) -> bool:
         exact(m) for m in theirs} and len({exact(m) for m in mine}) == 1
 
 
-def _new_export_refusal(src: Path, out: Path):
-    """None when the JPEG `src` is a new export of the photo whose exact
-    archive the JXL `out` is, as far as time, size and scene can tell, and
-    `out` can be set aside (then _NEW_EXPORTS knows it); else why not. Writes
-    nothing."""
-    if _image_xmp_mentions(src, b"jxlphoto-") is not False:
-        return "the JPEG is itself a copy this toolkit made, or its XMP cannot be read"
-    st = _stat_identity(out)
+def _other_export_why(src: Path, out: Path):
+    """(code of NEW_EXPORT_WHY, words, None) when the JPEG `src` is no new export of the
+    photo whose exact archive the JXL `out` is, as far as time, size and scene can tell; else
+    ("", "", {"md5": of the JPEG in `out`, "only_data", "exact"}). Writes nothing."""
+    if _made_here(src):
+        return "own_copy", "the JPEG is itself a copy this toolkit made, or its XMP cannot be read", None
     data = _jxl_rebuilt_jpeg(out)
     if not data:
-        return "that JXL does not give its JPEG back, so it is no exact archive"
+        return "no_archive", "that JXL does not give its JPEG back, so it is no exact archive", None
     held, line = hashlib.md5(data).hexdigest(), read_md5_db(out)
     if line is not None and line.lower() != held and not _line_is_the_jxls_own_md5(out, line):
-        return "that JXL gives back another JPEG than its checksum line names"
+        return "other_line", "that JXL gives back another JPEG than its checksum line names", None
+    with open(src, "rb") as f:
+        same = _common._jpeg_picture_sum(f)
+    same = same is not None and same == _common._jpeg_picture_sum(io.BytesIO(data))
     fd, tmp = _common._new_file_in(TEMP_DIR or tempfile.gettempdir(), "jxlexport_", ".jpg")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -5653,20 +6581,34 @@ def _new_export_refusal(src: Path, out: Path):
     del data
     mine = _common._picture_moments(src)
     if not mine or not theirs:
-        return "one of the two names no capture time, or both"
+        return "no_time", "one of the two names no capture time, or both", None
     if not _same_moment(mine, theirs):
-        return (f"it was taken {_common._moment_words(mine[0])}, the photo in that JXL "
-                f"{_common._moment_words(theirs[0])}")
-    if isinstance(turns, str):
-        return turns
-    for turn in turns or (0,):          # a photo turned since: either way round
+        return "other_time", (f"it was taken {_common._moment_words(mine[0])}, the photo in that JXL "
+                              f"{_common._moment_words(theirs[0])}"), None
+    if isinstance(turns, list):
+        return *turns, None
+    why, certain = "", same             # (the same picture bit for bit needs no look at its scene)
+    for turn in () if same else turns or (0,):          # a photo turned since: either way round
         why, certain = _common._other_scene_why(
             lambda: _orient_upright(_turned(_image_pixels(src), turn), _jxl_orientation(out) or 1),
             lambda: _common._jxl_picture(_G, out))
         if certain and not why:
             break
     if why or not certain:
-        return why or "their pictures could not be compared"
+        return ("other_scene", why, None) if why else (
+            "not_compared", "their pictures could not be compared", None)
+    return "", "", {"md5": held, "only_data": same, "exact": bool((mine[0][1] or "").strip("0"))}
+
+
+def _new_export_refusal(src: Path, out: Path):
+    """None when the JPEG `src` is a new export of the photo whose exact
+    archive the JXL `out` is (_other_export_why), and `out` can be set aside
+    (then _NEW_EXPORTS knows it); else (code of NEW_EXPORT_WHY, words). Writes
+    nothing."""
+    st, new_md5 = _stat_identity(out), md5_of_file(src)
+    why, words, facts = _other_export_why(src, out)
+    if why:
+        return why, words
     with _ASIDE_RUN_LOCK:
         run = _aside_run_for(out)
         why, rel = _common._aside_outer_why(out, run.folder, *run.asked)
@@ -5676,19 +6618,20 @@ def _new_export_refusal(src: Path, out: Path):
                 ) > _common._ASIDE_PATH_MAX:
             why = "name_too_long"
     if why:
-        return f"that JXL cannot be set aside: {_common.ASIDE_WHY[why]}"
+        return (why if why in NEW_EXPORT_WHY else "not_movable",
+                f"that JXL cannot be set aside: {_common.ASIDE_WHY[why]}")
     try:
         sha = hashlib.sha256()
         with open(out, "rb") as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 sha.update(chunk)
     except OSError as e:
-        return f"that JXL could not be read ({e})"
+        return "unread", f"that JXL could not be read ({e})"
     if st is None or _stat_identity(out) != st:
-        return "that JXL changed while it was looked at"
+        return "changed", "that JXL changed while it was looked at"
     _NEW_EXPORTS[os.path.normcase(str(out))] = {
-        "src": src, "out": out, "rel": rel, "sha256": sha.hexdigest(), "md5": held, "stat": st,
-        "exact": bool((mine[0][1] or "").strip("0"))}
+        "src": src, "out": out, "rel": rel, "sha256": sha.hexdigest(), "stat": st,
+        "new_md5": new_md5, **facts}
     return None
 
 
@@ -5719,6 +6662,9 @@ def _set_old_archive_aside(out: Path):
         return _take_waiting_lines(out)
     if e.get("place"):
         return None
+    _why = _common._landing_problem(_G, out)
+    if _why:
+        return _why
     db = out.parent / CHECKSUMS_FILENAME
     with _ASIDE_RUN_LOCK:
         try:
@@ -5736,13 +6682,18 @@ def _set_old_archive_aside(out: Path):
                     return "it changed after this run looked at it"
                 if st.st_nlink > 1:
                     return _common.ASIDE_WHY["second_name"]
+                # That a run had put it back is used up now, before it leaves: whoever puts
+                # it back by hand later has the last word, whatever became of the folders.
+                if e.get("went"):
+                    _common._aside_line(*e["went"], "mended_done")
                 _common._aside_rename(
                     held, e["rel"], run.folder, run.journal, st, sha256=sha, full=str(out),
-                    kind="jxl", reason="replaced by a new export", holds_md5=e["md5"],
-                    lines=lines, new=str(e["src"]))
+                    kind="jxl", reason=_common.ASIDE_NEW_EXPORT, holds_md5=e["md5"],
+                    lines=lines, new=str(e["src"]), new_volume=_volume_of(e["src"]),
+                    new_md5=e["new_md5"])
         except OSError as x:
             return f"the JXL of the export before it could not be set aside ({x}); it stays"
-        e["place"], e["lines"] = Path(run.folder) / e["rel"], lines
+        e["place"], e["lines"], e["journal"] = Path(run.folder) / e["rel"], lines, run.journal
         # The new JXL must never stand under the old one's line. Whatever goes
         # wrong from here on, the old one goes back or its place is named.
         try:
@@ -5756,10 +6707,25 @@ def _set_old_archive_aside(out: Path):
             return (f"the line of the export before it could not be taken out of {db} ({x}); "
                     + ("the old JXL is back in its place" if not e.get("place") else
                        f"the old JXL lies whole in {e['place']}"))
+        # The last line before the swap. A run that ends behind it, without "replaced", may have
+        # put the new JXL there or not: nobody puts the older one back by itself then.
+        try:
+            run.journal.write("landing", source=e["rel"])
+        except OSError as x:
+            _old_archive_back(out)
+            return f"the journal of the set-aside folder could not be written ({x})"
     # What this run planned over is no longer there: from here on the place is
     # an empty one, and a file that appears in it is never replaced.
     _planned_outputs[os.path.normcase(os.path.abspath(str(out)))] = None
     return None
+
+
+def _volume_of(path):
+    """The number of the disk `path` lies on, for a line of the journal; None: not known."""
+    try:
+        return os.stat(path).st_dev
+    except OSError:
+        return None
 
 
 def _take_waiting_lines(out: Path):
@@ -5779,12 +6745,24 @@ def _take_waiting_lines(out: Path):
     except OSError as x:
         return (f"checksums.md5 still holds the line of the older JXL, which lies whole in {place}, "
                 f"and cannot be changed ({x})")
+    _waiting_journal(place, "landing")
     return None
+
+
+def _waiting_journal(place, at) -> None:
+    """A line about the older JXL at `place`, which an earlier run left there, into the
+    journal of its folder. It can't be written: a later run asks once more, nothing else."""
+    with contextlib.suppress(OSError, StopIteration, ValueError):
+        folder = next(p for p in place.parents if os.path.lexists(p / _common.ASIDE_JOURNAL))
+        _common._aside_line(folder, os.path.relpath(place, folder), at)
 
 
 def _old_archive_back(out: Path) -> None:
     """The new JXL did not reach its place: the old one goes back there, when
     the place is still free. Where it lies is said when it cannot."""
+    waited = _UNFINISHED_EXPORTS.get(os.path.normcase(str(out)))
+    if waited is not None:
+        _waiting_journal(waited, "not_landed")
     e = _NEW_EXPORTS.get(os.path.normcase(str(out)))
     if e is None or not e.get("place"):
         return
@@ -5798,10 +6776,15 @@ def _old_archive_back(out: Path) -> None:
             why = None if _path_state(out) == _PATH_PRESENT and (
                 _path_state(e["place"]) == _PATH_ABSENT) else f"{type(x).__name__}: {x}"
         if why:
+            with contextlib.suppress(OSError):
+                e["journal"].write("not_landed", source=e["rel"])
             logger.error(f"  The older JXL of {out.name} could not go back to its place ({why}): it "
                          f"lies whole in {e['place']}")
         else:
             e["place"] = None
+            if e.get("went"):
+                with contextlib.suppress(OSError):      # (as it was: a run put it back, this one)
+                    e["journal"].write("mended", source=e["rel"])
 
 
 def _new_export_landed(out: Path) -> None:
@@ -5809,28 +6792,22 @@ def _new_export_landed(out: Path) -> None:
     key = os.path.normcase(str(out))
     waited = _UNFINISHED_EXPORTS.pop(key, None)
     if waited is not None:
-        # What the stopped run would have written; without it a later run would
-        # speak of that JXL once more, nothing else.
-        with contextlib.suppress(OSError, StopIteration, ValueError):
-            folder = next(p for p in waited.parents
-                          if os.path.lexists(p / _common.ASIDE_JOURNAL))
-            journal = _common._AsideJournal(folder)
-            try:
-                journal.write("replaced", source=os.path.relpath(waited, folder))
-            finally:
-                journal.close()
+        _waiting_journal(waited, "replaced")        # what the stopped run would have written
     e = _NEW_EXPORTS.get(key)
     if e is None or not e.get("place"):
         return
+    # First of all, and not under the lock of the run: another worker can hold that for long.
+    try:
+        e["journal"].write("replaced", source=e["rel"])
+    except OSError as x:
+        logger.warning(f"  the journal of {e['place'].parent} could not be written ({x})")
     with _ASIDE_RUN_LOCK:
         _ASIDE_RUN["count"] = _ASIDE_RUN.get("count", 0) + 1
-        try:
-            _aside_run_for(out).journal.write("replaced", source=e["rel"])
-        except OSError as x:
-            logger.warning(f"  the journal of {e['place'].parent} could not be written ({x})")
+        _ASIDE_RUN["data"] = _ASIDE_RUN.get("data", 0) + bool(e["only_data"])
     logger.info(f"  NEW EXPORT | {out.name}: the same {'moment' if e['exact'] else 'second'} and "
                 f"the same scene as the export before it, whose JXL was set aside whole, the only "
-                f"file that still gives that older JPEG back | {e['place']}")
+                f"file that still gives that older JPEG back"
+                f"{'; only the data changed (rating, keywords)' if e['only_data'] else ''} | {e['place']}")
 
 
 def _dry_new_export(out) -> str:
@@ -5842,6 +6819,52 @@ def _close_aside_run() -> None:
     with _ASIDE_RUN_LOCK:
         for run in _ASIDE_RUN.get("runs", {}).values():
             run.close()
+
+
+def _mend_cut_exports(args, packs, dry=False) -> None:
+    """At the start of every run that reads a folder, before it looks for photos: an older
+    JXL that a cut run left in the set-aside folder goes back when its JPEG is gone
+    (_common._aside_mend_cut). `packs`: this run may make JXLs of JPEGs, so what goes to that
+    place in its own plan counts as the JPEG, and the folder it fills is one it reads."""
+    if args.input is None or not args.input.is_dir():
+        return
+    _CUT_EXPORTS.update(_common._aside_mend_cut(
+        _G, *_read_and_filled(args, packs),
+        lambda: [(s, o) for s, o in _planned_pairs(args, read_markers=False)
+                 if o.suffix.lower() in JXL_EXTS] if packs else [],
+        dry=dry, uses=NEW_EXPORT == "replace"))
+
+
+def _read_and_filled(args, packs) -> tuple:
+    """([the folder a run with these arguments reads], [the one it fills with JXLs, where it was
+    named]). The wizard asks it too, for the lines of a list."""
+    return [args.input], ([args.output] if packs and args.output is not None
+                          and args.mode in (0, 2) else [])
+
+
+def _went_back(src: Path, out: Path):
+    """(set-aside folder, path below it) from which a run put the older JXL `out` back by itself,
+    when the new export that a stopped run had begun is this very JPEG, `src`, byte for byte: then
+    this run ends what was begun, with the option or without it, and the older one is set aside once
+    more. "" when it went back so, but for another file than `src`; None: it did not, or its owner
+    put it back since (_common._aside_undo_cut)."""
+    old, new, folder = _CUT_EXPORTS.get("went", {}).get(_common._aside_place_key(out),
+                                                        (None, None, None))
+    try:
+        if not old or DELETE_SOURCE or hashlib.sha256(out.read_bytes()).hexdigest() != old:
+            return None
+        return folder if new and new == md5_of_file(src) else ""
+    except OSError:
+        return None
+
+
+def _would_be_a_new_export(src: Path, out: Path) -> bool:
+    """Would --new-export replace take it? Asked for the advice only."""
+    yes = False
+    with contextlib.suppress(Exception):
+        yes = _new_export_refusal(src, out) is None
+    _NEW_EXPORTS.pop(os.path.normcase(str(out)), None)
+    return yes
 
 
 def _say_unfinished_new_exports(pairs) -> None:
@@ -5872,13 +6895,13 @@ def _say_unfinished_new_exports(pairs) -> None:
                        f"the old JXL aside and before the new one was in place. The new one is "
                        f"made now; the old one is whole in {place}")
         _UNFINISHED_EXPORTS[os.path.normcase(str(out))] = place
-    for folder in sorted(shut):
+    for folder in () if _CUT_EXPORTS.get("shut") else sorted(shut):     # (said at the start)
         logger.warning(f"{folder} cannot be looked into: whether an older JXL waits in there is "
                        f"not known")
 
 
 def _new_exports_of(candidates, workers) -> list:
-    """[(src, out, why refused)] of the (src, out, why) an exact archive of
+    """[(src, out, why refused, code)] of the (src, out, why) an exact archive of
     another JPEG would refuse, without those that are the same photo exported
     again (_new_export_refusal), which this run replaces."""
     from concurrent.futures import ThreadPoolExecutor
@@ -5891,7 +6914,7 @@ def _new_exports_of(candidates, workers) -> list:
         try:
             return _new_export_refusal(c[0], c[1])
         except Exception as e:          # cannot tell = refused as before
-            return f"it could not be compared ({type(e).__name__}: {e})"
+            return "not_compared", f"it could not be compared ({type(e).__name__}: {e})"
     said = [None] * len(candidates)
     prog = _common._batch_read_state(_G, "The same time and scene?", len(candidates))
     with ThreadPoolExecutor(max_workers=max(1, min(4, workers, len(candidates)))) as pool:
@@ -5903,12 +6926,61 @@ def _new_exports_of(candidates, workers) -> list:
         except BaseException:           # a Ctrl+C in the planning stops at once
             pool.shutdown(wait=False, cancel_futures=True)
             raise
-    refused = [(s, o, f"{w}. Not taken as that photo exported again: {why}")
-               for (s, o, w), why in zip(candidates, said) if why]
+    refused = []
+    for (s, o, w), why in zip(candidates, said):
+        if why:
+            damaged = _damaged_output_why(o)
+            code, words = ("damaged", "that JXL is damaged") if damaged else why
+            refused.append((s, o, f"{damaged or w}. {_AGAIN_NOT} [{code}]: {words}", code))
     if len(refused) < len(candidates):
         logger.info(f"--new-export replace: {len(candidates) - len(refused)} JXL(s) hold an "
                     f"export of the same time, size and scene: each is set aside whole, then the "
                     f"new one takes its place")
+    return refused
+
+
+def _too_many_at_once(pairs) -> list:
+    """The rule for a run that nobody watches: when the JXLs that new exports would push out are
+    ten or more, and over half of those there are, none is replaced. More often than a
+    person who exports nearly everything again it is a program that writes into the
+    JPEGs, every night. The step is this run: every JXL that exists for one of its photos
+    (`pairs`); in the wizard the whole folder list (_NEW_EXPORT_STEP). A person
+    says yes with --new-export-yes N, to up to N. Returns them as _new_exports_of does."""
+    mine = [e for _s, o in pairs if (e := _NEW_EXPORTS.get(os.path.normcase(str(o))))]
+    n = len(mine) + _NEW_EXPORT_STEP["others"][0]
+    if not mine or n < _MOST_AT_ONCE:
+        return []
+    of = sum(_path_state(o) == _PATH_PRESENT for _s, o in pairs) + _NEW_EXPORT_STEP["others"][1]
+    if 2 * n <= of:
+        return []
+    if n <= (_NEW_EXPORT_STEP["yes"] or 0):
+        logger.info(f"--new-export-yes {_NEW_EXPORT_STEP['yes']}: {n} of {of} JXLs are replaced")
+        return []
+    data = sum(e["only_data"] for e in mine)
+    logger.error(
+        f"NOT REPLACED: {n} of the {of} JXLs of this step hold an export before the one that is there"
+        + (f"; of the {len(mine)} here only the photo's data changed in {data} (rating, keywords)"
+           if data else "") + ". So many at once can be a program that writes into the photos, "
+        "so all of them stay as they are, JPEG and JXL.")
+    refused = []
+    for e in mine:
+        code = "only_data" if e["only_data"] else "most"
+        refused.append((e["src"], e["out"], (
+            f"it holds the export before this one. {_AGAIN_NOT} [{code}]: "
+            + ("only the photo's data changed (rating, keywords), and " if e["only_data"] else "")
+            + f"{n} of the {of} JXLs of this step would be replaced at once; if they were "
+            f"exported again, --new-export-yes {n}, by hand"), code))
+        _NEW_EXPORTS.pop(os.path.normcase(str(e["out"])), None)
+    for s, o, _w, _c in refused[:10]:
+        logger.error(f"    {s}")
+        logger.error(f"      -> {o}")
+    if len(refused) > 10:
+        logger.error(f"    ... and {len(refused) - 10} more")
+    logger.error(f"  If you did export them again: run it once by hand with --new-export-yes {n} "
+                 f"(a preset: jxl_photo.py --run-preset NAME --new-export-yes {n}). The older JXLs are "
+                 f"set aside whole, as ever.")
+    logger.error("  Until then this holds only while they are ten or more and over half: with more "
+                 "photos in the step a later run replaces them, and sets the older ones aside.")
     return refused
 
 
@@ -5962,7 +7034,9 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
         return pairs, []
     marks = _read_source_markers_batch(sorted({out for _s, out in targets}))
     refused = []
-    exported = []       # (src, out, why): perhaps the same photo, exported again
+    exported = []       # (src, out, why, _went_back's folder): perhaps the same photo, exported again
+    # (Only a run that packs sets the older JXL aside: no other takes the leave of
+    # one that was stopped after it had, _went_back.)
     again = NEW_EXPORT == "replace" and lossless_route and not decode_lossless
     lineless = []       # (src, out, jxl, jpeg, decode): judged by reconstruction below
     _marker_refusal = False
@@ -6010,11 +7084,18 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
                                "this is the same photo edited since, rename the edited "
                                "JPEG, or move the old .jxl to another folder first (do "
                                "not delete it while its own JPEG is gone)")
-                        if again:
-                            exported.append((src, out, why))
+                        began = (_went_back(src, out) if lossless_route and not again
+                                 else None)
+                        if again or began:
+                            exported.append((src, out, why, began))
                             continue
+                        if began == "" and _would_be_a_new_export(src, out):
+                            why += (". A stopped run had set that JXL aside, and it went back: "
+                                    "--new-export replace makes the new one")
                 except OSError as e:
                     why = f"could not hash the source ({e})"
+            elif lossless_route and not again and (began := _went_back(src, out)):
+                exported.append((src, out, "it holds the export before this one", began))
             else:
                 lineless.append((src, out, out, src, False))
         elif _out_jxl and lossless_route and src.suffix.lower() not in JXL_EXTS:
@@ -6082,16 +7163,22 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
         for src, out, jxl, jpeg, decode in lineless:
             why = _lineless_archive_refusal(jxl, jpeg, decode)
             if why and again:
-                exported.append((src, out, why))
+                exported.append((src, out, why, None))
             elif why:
                 refused.append((src, out, _damaged_output_why(out) or why))
-    refused += [(s, o, _damaged_output_why(o) or w)
-                for s, o, w in _new_exports_of(exported, workers)]
-    if not refused:
+    refused += [(s, o, w) for s, o, w, _code in _new_exports_of(
+        [x[:3] for x in exported], workers)]
+    for _s, o, _w, began in exported:
+        if began and (e := _NEW_EXPORTS.get(os.path.normcase(str(o)))):
+            e["went"] = began
+    at_once = [(s, o, w) for s, o, w, _code in _too_many_at_once(pairs)]
+    if not refused and not at_once:
         return pairs, []
-    _bad = {(os.path.normcase(str(s)), os.path.normcase(str(o))) for s, o, _w in refused}
+    _bad = {(os.path.normcase(str(s)), os.path.normcase(str(o))) for s, o, _w in refused + at_once}
     kept = [(s, o) for s, o in pairs
             if (os.path.normcase(str(s)), os.path.normcase(str(o))) not in _bad]
+    if not refused:
+        return kept, at_once            # said in words of its own
     _only_originals = _original_refusals == len(refused)
     if _only_originals:
         # #616: not another source's output — a JPEG/PNG this tool never
@@ -6118,7 +7205,7 @@ def _foreign_overwrite_filter(pairs, decode_lossless, would_write, dry_run=False
     if _marker_refusal:
         for _l in _guard_refusal_hint(False):
             logger.error(_l)
-    return kept, refused
+    return kept, refused + at_once
 
 
 def _provenance_filter(pairs, mode, decode_lossless=False,
@@ -6148,14 +7235,18 @@ def _provenance_filter(pairs, mode, decode_lossless=False,
     (_refuse_another_photo).
     """
     pairs, sent_refused = _sent_original_refusals(pairs, would_write)
-    pairs = _refuse_another_photo(pairs, would_write, lossless_route or decode_lossless, workers)
+    pairs = _refuse_another_photo(
+        pairs, would_write, lossless_route or decode_lossless, workers,
+        strict=DELETE_SOURCE and _run_collapses_structure(mode, output_arg, source_root))
     kept, refused = _provenance_filter_inner(
         pairs, mode, decode_lossless, output_arg, source_root, would_write, dry_run,
         explicit_overwrite, lossless_route, workers)
+    gone = {os.path.normcase(str(o)) for _s, o, _w in refused}
+    _common._only_planned(_OVER_UNASKED, [k for k in _OVER_UNASKED if k not in gone])
     return kept, sent_refused + refused
 
 
-def _refuse_another_photo(pairs, would_write, lossless, workers):
+def _refuse_another_photo(pairs, would_write, lossless, workers, strict=False):
     """Round 130 (#1129): an existing output of ANOTHER photo is neither "up
     to date" nor written over (_common._find_other_photos: the rules), dry run
     or not. A JPEG or PNG over a JXL: all of them; the pictures are not
@@ -6164,9 +7255,12 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
     judged, but in a run that deletes the JXL (a 16-bit PNG) it is no copy any
     more, and is asked like the others (#1139). Returns the pairs left; the
     others are in _OTHER_PHOTOS."""
-    cases = []
+    cases, new_in = [], set()
     for src, out in pairs:
-        if _path_state(out) == _PATH_PRESENT:
+        state = _path_state(out)
+        if state == _PATH_ABSENT:
+            new_in.add(src.parent)
+        if state == _PATH_PRESENT:
             try:
                 skip = would_write is not None and not would_write(src, out)
             except OSError:
@@ -6195,59 +7289,106 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
     def own_export(c):
         # Any mark of this toolkit (a resized or sRGB copy has no jxlphoto-src).
         # XMP that cannot be read is no verdict.
-        return _image_xmp_mentions(c.src, b"jxlphoto-") is not False
+        return _made_here(c.src)
 
     def made_of(jxl, photo):
-        # The JXL's own word: its line in checksums.md5, or its record.
+        # The JXL's own word: its record or, for a packed JPEG, its line in checksums.md5.
+        # That line speaks of a name: another JXL can lie there since, so it counts only
+        # for the very JXL it was written for.
         with contextlib.suppress(OSError):
+            if _file_content_id(photo) in _common._jxl_says(jxl).sums:
+                return True
             stored = read_md5_db(jxl)
-            return (stored is not None and md5_of_file(photo) == stored
-                    or _file_content_id(photo) in _common._jxl_says(jxl).sums)
+            return (stored is not None and bool(_jbrd_box_state(jxl))
+                    and md5_of_file(photo) == stored
+                    and _jxl_binds_to_archived_jpeg(jxl, photo, stored))
         return False
+
+    lines = {}
+
+    def packed(jxl):
+        """_settle_skips' question: "line", "none", or "" (no packed JPEG)."""
+        if not _jbrd_box_state(jxl):
+            return ""
+        folder = jxl.parent
+        if folder not in lines:
+            try:
+                text = (folder / CHECKSUMS_FILENAME).read_text("utf-8-sig", "replace")
+            except OSError:
+                text = ""
+            lines[folder] = {p[1].lstrip("*").strip() for x in text.splitlines()
+                             if not x.startswith("#") and len(p := x.split(None, 1)) == 2}
+        return "line" if jxl.name in lines[folder] else "none"
+
+    def same(c):
+        """Is this the JPEG or PNG its JXL was made from (_common._settle_skips)?"""
+        if made_of(c.out, c.src):
+            return True
+        packed_jpeg = bool(_jbrd_box_state(c.out))
+        if not (_common._jxl_says(c.out).sums or packed_jpeg):
+            return None
+        if not packed_jpeg and _jxl_says_lossless(c.out) is not False:
+            return proof(c) is None
+        with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
+            theirs = _canon_pixels(_decode_in_source_colours(c.out, Path(tmp)))
+        return not _common._another_picture(
+            _canon_pixels(my_pixels(c)), theirs, derived=_common.DERIVED_MARK_PREFIX.encode(
+                "ascii") in (_common._jxl_plain_boxes(c.out, exif=False)[1] or b""))
 
     def proof(c):
         """Is this JPEG or PNG what its JXL was made from? By its bytes, else by
-        its picture (only its metadata was changed)."""
+        its picture (only its metadata was changed). An export of that JXL never
+        replaces it: _export_over_master_why refuses it after this, in its own words."""
         if made_of(c.out, c.src):
             return None
-        try:
-            with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
-                theirs = _canon_pixels(_decode_in_source_colours(c.out, Path(tmp)))
-            if _common._same_picture(_canon_pixels(my_pixels(c)), theirs,
-                                     not _jbrd_box_state(c.out)
-                                     and _jxl_says_lossless(c.out) is not False):
-                return None
-        except Exception as e:
-            return f"nothing proves that it is what that file was made from ({e})"
+        if own_export(c) and _export_over_master_why(c.src, c.out, _read_source_markers_batch(
+                [c.out]).get(str(c.out)) or {}):
+            return None
+        with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
+            theirs = _canon_pixels(_decode_in_source_colours(c.out, Path(tmp)))
+        if _common._same_picture(_canon_pixels(my_pixels(c)), theirs,
+                                 not _jbrd_box_state(c.out)
+                                 and _jxl_says_lossless(c.out) is not False):
+            return None
         return _common._NOT_PROVEN
 
     # "Free up space" (--set-aside) takes originals away without a run that
     # deletes: the JXL of that name can then be the only copy of the older photo.
     # One that would be written over on the lossless route is the checksum guard's.
     left = _common._aside_left(_G, {str(c.src) for c in encode} | {
-        str(c.out) for c in decode if not c.skip and not lossless})
-    other, elsewhere = _common._find_other_photos(
+        str(c.out) for c in decode if not c.skip and not lossless}, {str(c.out) for c in encode})
+    skips = []
+    other, _n = _common._find_other_photos(
         _G, encode, lambda c: _common._picture_moments(c.src),
-        lambda c: _common._jxl_says(c.out),
+        # (The lossless route never writes over a JXL that is no packed JPEG: no mark there.)
+        lambda c: _common._jxl_says(c.out)._replace(**({"only": False} if lossless else {})),
         twin=lambda c, s: None if (why := twin(c, s)) and own_export(c) else why,
         workers=workers, deleting=DELETE_SOURCE,
         scene=None if lossless else lambda c: _common._other_scene_why(
-            lambda: my_pixels(c), lambda: _common._jxl_picture(_G, c.out)),
+            lambda: my_pixels(c), lambda: _common._jxl_picture(_G, c.out), middle=True),
         left=lambda c, s: "" if lossless and not c.skip else left(c.src, c.skip, s),
-        proof=proof)
-    if elsewhere:
-        logger.info(f"{elsewhere} file(s) have an up-to-date JXL that records another folder: a "
-                    f"renamed or moved folder, or another photo of the same name")
+        proof=proof, unasked=None if lossless else _OVER_UNASKED, skips=skips)
+    # A packed JPEG made again from its own JPEG's pixels: proven, not counted.
+    for key in [k for k, v in _OVER_UNASKED.items()
+                if _jbrd_box_state(v[1]) and made_of(v[1], v[0])]:
+        del _OVER_UNASKED[key]
+    # Where this run deletes and drops the folders, its strict guard wants a proof of every
+    # output that is there, skipped or not, and names what has none: no probe. Nor where
+    # originals are set aside, for their gate asks each one and has words of its own.
+    strict = strict or bool(_ASIDE)
+    _common._say_skips(_G, _common._settle_skips(
+        _G, [] if strict else skips, other, same, lambda c, _said: own_export(c), _SKIPS,
+        packed=lambda c: packed(c.out), new_in=new_in, workers=workers), "file(s)", "JXL", "")
     other = _common._say_other_photos(
         _G, other, "NOT ARCHIVED: {n} file(s) whose JXL name is taken by another photo. Both "
         "files of each stay as they are.",
-        "Give the file another name, or move that JXL to another folder.",
+        "Give the file another name, move that JXL to another folder, or choose another "
+        "output folder.",
         "The same photo, its time changed in the JPEG or PNG: move that JXL to another folder "
         "and run again. Changed in the JXL: change it in the JPEG or PNG too."
         if lossless else
-        "The same photo, its time changed in the JPEG or PNG: run this folder once with "
-        "--overwrite in place of --sync. Changed in the JXL: change it in the JPEG or PNG too "
-        "(--overwrite would put the old time back).")
+        f"The same photo, its time changed in the JPEG or PNG: {_common._alone('file')}. Changed "
+        "in the JXL: change it in the JPEG or PNG too (--overwrite would put the old time back).")
 
     def moment_of(c):
         m = _common._jxl_says(c.src).moment
@@ -6262,17 +7403,44 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
 
     def its_copy(c):
         return _common._other_scene_why(
-            lambda: _common._jxl_picture(_G, c.src), lambda: _image_pixels(c.out))
+            lambda: _common._jxl_picture(_G, c.src), lambda: _image_pixels(c.out), middle=True)
 
     def copy_proof(c):
-        # A copy this toolkit made follows its JXL, as ever; any other file goes
-        # only if it is the very one the JXL was made from.
-        if _src_ids_of(c.out):
-            why, certain = its_copy(c)
-            return why if certain else None
-        return None if made_of(c.src, c.out) else "it is not the file that JXL was made from"
+        """Does this JXL hold the photo of that JPEG or PNG? It was made from it, or
+        that file is a copy of it, whatever was done to it since: its mark names
+        these very bytes (a path would name another roll's JXL too), or the two are
+        one picture."""
+        if made_of(c.src, c.out):
+            return None
+        if _image_xmp_mentions(c.out, (SRCSUM_PREFIX + _file_content_id(c.src)).encode("ascii")):
+            return None
+        with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=TEMP_DIR) as tmp:
+            mine = _canon_pixels(_decode_in_source_colours(c.src, Path(tmp)))
+        if _common._same_picture(_canon_pixels(_image_pixels(c.out)), mine,
+                                 _jxl_says_lossless(c.src) is not False):
+            return None
+        return ("that file is not the one this JXL was made from, nor a copy of it, nor the same "
+                "picture")
 
-    copies, groups = {}, {True: [], False: []}
+    def same_copy(c):
+        """Was that JPEG or PNG made from this JXL, or this JXL from it? A copy was made
+        with other settings, perhaps: only another scene makes it another photo's."""
+        if made_of(c.src, c.out) or copy_proof(c) is None:
+            return True
+        why, sure = _common._other_scene_why(
+            lambda: _common._jxl_picture(_G, c.src),
+            lambda: _orient_upright(_image_pixels(c.out), (
+                _jbrd_box_state(c.src) and _jxl_orientation(c.src)) or 1), middle=True)
+        return False if why and sure else None
+
+    def silent(c, said):
+        # A copy that is resized, sharpened or in other colours has no record by design; the
+        # file this JXL was made from has none either.
+        return said != "elsewhere" and (
+            _made_here(c.out)
+            or _common._record_names_path(_common._jxl_says(c.src).srcs, c.out))
+
+    copies, groups, skips = {}, {True: [], False: []}, []
     for c in decode:
         groups[lets_the_jxl_go(c)].append(c)
     for going, group in groups.items():
@@ -6281,13 +7449,17 @@ def _refuse_another_photo(pairs, would_write, lossless, workers):
             lambda c: _common._image_says(c.out)._replace(srcs=_src_ids_of(c.out)),
             workers=workers, deleting=going, scene=its_copy if going else None,
             left=lambda c, s: "" if lossless or c.skip else left(c.out, False, s),
-            proof=copy_proof)[0])
+            proof=copy_proof, skips=skips)[0])
+    _common._say_skips(_G, _common._settle_skips(
+        _G, [] if strict else skips, copies, same_copy, silent, _SKIPS, packed=lambda c: packed(c.src),
+        new_in=new_in, workers=workers), "JXL(s)", "JPEG or PNG", "")
     copies = _common._say_other_photos(
         _G, copies, "NOT CONVERTED: {n} JXL(s) whose JPEG or PNG is another photo's. Both files "
         "of each stay as they are.",
-        "Give one of the two another name, or move that JPEG or PNG to another folder.",
-        "The same photo: a copy follows its master. Run this folder once with --overwrite in "
-        "place of --sync, and it is made again with the JXL's time.")
+        "Give one of the two another name, move that JPEG or PNG to another folder, or choose "
+        "another output folder.",
+        f"The same photo: a copy follows its master. To make it again with the JXL's time, "
+        f"{_common._alone('JXL')}.")
     other.update(copies)
     _OTHER_PHOTOS.update(other)
     return [p for p in pairs if str(p[0]) not in other]
@@ -6812,6 +7984,7 @@ def _transcode_sources(args, decode, read=True):
     """The files a lossless transcode run takes (JXLs to decode, else JPEGs;
     flat in modes 0/1) and its output root: moved out of cmd_transcode
     unchanged, so _planned_sources asks the same finders (refactor C1)."""
+    _common._links_begin(_G, args)
     if args.input.is_file():
         files = [args.input]
         output_root = args.output or args.input.parent
@@ -6821,6 +7994,7 @@ def _transcode_sources(args, decode, read=True):
     else:
         files = find_jpegs_flat(args.input) if args.mode in (0, 1) else find_jpegs_recursive(args.input, args)
         output_root = args.output or args.input
+    files, = _without_links(args, [files], JXL_EXTS if decode else JPEG_EXTS)
     if not decode:
         # Round 127: an original sent earlier into its JXL's folder, still the
         # same bytes as its JPEG, is not a photo of its own.
@@ -6849,6 +8023,7 @@ def cmd_transcode(args, auto_decode: bool = False):
     decode = args.decode or auto_decode
 
     log_file = setup_logger()
+    _mend_cut_exports(args, not decode, args.dry_run)
     if not decode:                    # round 127 (m6 a: a decode sends nothing)
         _common._log_sending(_G)
     _warn_if_temp_path_long()               # R8b: only a warning
@@ -7429,7 +8604,11 @@ def encode_to_jxl(src_path: Path, write_path: Path, final_path: Path,
             _why = _take_waiting_lines(final_path)
             if _why:
                 raise RuntimeError(f"REFUSED to write {final_path.name}: {_why}")
-            _swap_into_place(write_path, final_path)
+            try:
+                _swap_into_place(write_path, final_path)
+            except BaseException:
+                _old_archive_back(final_path)
+                raise
             _new_export_landed(final_path)
             if jbrd_lines:
                 # After the swap, never before it (#556; see encode_one_transcode).
@@ -9055,6 +10234,29 @@ def _png_left_out(src_path: Path) -> list:
     return _png_chunk_plan(src_path)[2]
 
 
+def _png_turn_known(src_path, jxl_path=None) -> bool:
+    """Does every orNT chunk of this PNG (one byte, ImageMagick's own: the
+    EXIF orientation number of the picture) say the turn its JXL says already?
+    Then its loss is no loss: a line in the log, nothing on the run's list.
+    Without `jxl_path` (a dry run) the PNG's EXIF orientation is asked, which
+    cjxl puts into the JXL. Any doubt -- another turn, another length, a file
+    that cannot be read -- is False: it is said. For what is REPORTED only: the
+    gates ask _png_left_out."""
+    try:
+        said = [data for kind, data in _png_chunks_read(Path(src_path)) if kind == "orNT"]
+        if not said:
+            return False
+        if jxl_path is not None:
+            turn = _header_orientation(jxl_path)
+        else:
+            order, dirs = _common._exif_dirs(str(src_path), g=_G)
+            tag = dirs["IFD0"].get(0x0112)
+            turn = 1 if tag is None else struct.unpack(order + "H", tag.value)[0]
+        return turn in range(1, 9) and all(d == bytes([turn]) for d in said)
+    except Exception:
+        return False
+
+
 def _png_chunk_token_lines(src_path: Path, skind: str) -> list:
     """Round 123 (U-16): the dc:Relation lines carrying a PNG source's chunks
     (_png_chunk_plan) into its JXL; [] for any other source, or a PNG whose
@@ -9418,7 +10620,7 @@ def _dry_run_list(dry_pairs, refused=(), distance=None, pixel_to_jxl=False,
         except (TypeError, ValueError):
             lossless_jpeg = False
         if not lossless_jpeg:
-            _note_converted_leftout(f, out)
+            _note_converted_leftout(f, out, planned=True)
 
 
 def _note_existing_leftout(src_path: Path, output: Path) -> None:
@@ -9439,15 +10641,19 @@ def _note_existing_leftout(src_path: Path, output: Path) -> None:
         return
     for cls, what in _common._leftout_entries(marks or ()):
         _note_not_perfect(src_path, cls, f"{what} (its existing JXL carries the mark)",
-                          output=output, action="up to date; source kept")
+                          output=output, action="up to date; source kept",
+                          quiet=what == "ornt" and _png_turn_known(src_path, output))
 
 
-def _note_converted_leftout(src_path: Path, output) -> None:
+def _note_converted_leftout(src_path: Path, output, planned=False) -> None:
     """Round 126: the run's list entries (class B or A) of what this JPEG or
-    PNG's JXL does not carry (_converted_leftout)."""
+    PNG's JXL does not carry (_converted_leftout). `planned`: a dry run, the
+    output is not made (a file there is an older one)."""
     for kind, what in _converted_leftout(src_path):
         _note_not_perfect(src_path, NP_PICTURE if kind == "picture" else NP_METADATA,
-                          what, output=output, action="source kept")
+                          what, output=output, action="source kept",
+                          quiet=what.startswith("orNT (")
+                          and _png_turn_known(src_path, None if planned else output))
 
 
 def _note_png_chunks_left_out(src_path: Path, output=None) -> None:
@@ -9466,6 +10672,12 @@ def _note_png_chunks_left_out(src_path: Path, output=None) -> None:
         return
     if what:
         _note_converted_leftout(src_path, output)
+        if (len(what) == 1 and what[0].startswith("orNT (")
+                and _png_turn_known(src_path, output)):
+            logger.info(f"  >Not carried | {src_path.name} | {what[0]}: ImageMagick's note of "
+                        f"the photo's turn, which the JXL says too: nothing is lost. This "
+                        f"PNG is never deleted by its conversion")
+            return
         logger.warning(f"  >Not carried | {src_path.name} | {'; '.join(what)}: the JXL holds "
                        f"the picture, its EXIF, XMP, colour and up to "
                        f"{_PNG_TOKEN_BUDGET:,} bytes of its other chunks only. This PNG is "
@@ -10196,6 +11408,14 @@ def _image_xmp_mentions(path: Path, needle: bytes):
     return _image_xmp_find(path, lambda d: True if needle in d else None)[0]
 
 
+def _made_here(path) -> bool:
+    """Did this toolkit make the JPEG or PNG, by a mark in its XMP? Not by jxlphoto-origin
+    alone: photo-origin-tag writes that one into the user's own exports. True as well when
+    its XMP cannot be read: no verdict."""
+    return _image_xmp_find(
+        path, lambda d: True if _common._MADE_HERE_RE.search(d) else None)[0] is not False
+
+
 def _coded_image_sum(path: Path) -> Optional[str]:
     """"c1:<md5>" of the coded image of a JPEG or PNG — what an edit of the
     pixels changes and a metadata write does not (measured: ExifTool copies
@@ -10680,7 +11900,8 @@ def _derivative_metadata_args(jxl_path: Path, label: str, size) -> list:
     # clear; a stale pixel record must not come back.
     # CODESUM_PREFIX (round 115): the master's integrity record names ITS
     # codestream; a JPEG/PNG carries none.
-    drop = (SRC_PREFIX, SRCSUM_PREFIX, DERIVED_XMP_PREFIX, ICC_PROFILE_PREFIX,
+    drop = (SRC_PREFIX, SRCSUM_PREFIX, _common.STAMPED_PREFIX, _common.ONLY_PREFIX, _common.WAS_PREFIX,
+            DERIVED_XMP_PREFIX, ICC_PROFILE_PREFIX,
             ORIENTATION_PREFIX, TIFFTAG_PREFIX, DROPPEDPAGE_PREFIX, PIXSUM_PREFIX,
             CODESUM_PREFIX, _common.TAGBOX_PREFIX, LEFTOUT_PREFIX) + _PNG_CHUNK_TOKEN_PREFIXES
     if _extrasamples_not_alpha(tokens):
@@ -11322,6 +12543,7 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
                     if direction == "to_jxl":
                         _file_checksums(final_out, result_by_src.get(str(src)))
                 else:
+                    _old_archive_back(final_out)
                     failed_moves.add(str(src))
             elif _path_state(write_out) != _PATH_ABSENT:
                 # Failed conversion: do not promote a partial/corrupt file to the
@@ -11444,6 +12666,11 @@ def process_group_convert(group_pairs: list, workers: int, direction: str,
     # the old file and delete the source anyway).
     return results, moved_finals
 
+def _jxls_to_copy(args):
+    find = find_jxls_flat if args.mode in (0, 1) else find_jxls_recursive
+    return find(args.input, copies=True)
+
+
 def _convert_sources(args, direction, announce=True, read=True):
     """The files a convert run takes, its output root and its direction (a
     JPEG/PNG -> JXL run over a folder with neither falls back to its JXLs):
@@ -11451,6 +12678,7 @@ def _convert_sources(args, direction, announce=True, read=True):
     (refactor C1). announce=False skips the walks whose files the run never
     takes and only names in a log line (the PNGs --from-jpeg leaves out, the
     JXLs of a JPEG/PNG folder): the file list is the same."""
+    _common._links_begin(_G, args)
     if args.input.is_file():
         files = [args.input]
         output_root = args.output or args.input.parent
@@ -11471,7 +12699,7 @@ def _convert_sources(args, direction, announce=True, read=True):
         # If no JPEGs/PNGs found, fall back to JXLs (auto-detect direction).
         # Suppressed under --from-jpeg (the direction was explicit).
         if not files and not getattr(args, "from_jpeg", False):
-            jxls = find_jxls_flat(args.input) if args.mode in (0, 1) else find_jxls_recursive(args.input)
+            jxls = _jxls_to_copy(args)
             if jxls:
                 files = jxls
                 direction = "from_jxl"
@@ -11485,14 +12713,17 @@ def _convert_sources(args, direction, announce=True, read=True):
         elif direction == "to_jxl" and announce:
             # Mixed folder with --force-convert: JXLs are silently ignored
             # without this note (use auto mode for mixed content instead).
-            jxls_present = find_jxls_flat(args.input) if args.mode in (0, 1) else find_jxls_recursive(args.input)
+            jxls_present = _jxls_to_copy(args)
             if jxls_present:
                 logger.warning(f"{len(jxls_present)} JXL file(s) present but ignored "
                                f"(JPEG/PNG -> JXL direction). Use auto mode for mixed folders.")
         output_root = args.output or args.input
     else:
-        files = find_jxls_flat(args.input) if args.mode in (0, 1) else find_jxls_recursive(args.input)
+        files = _jxls_to_copy(args)
         output_root = args.output or args.input
+    kinds = (JXL_EXTS if direction != "to_jxl" else JPEG_EXTS if getattr(args, "from_jpeg", False)
+             else JPEG_EXTS | PNG_EXTS | (JXL_EXTS if not files else frozenset()))
+    files, = _without_links(args, [files], kinds, copies=True)
     if direction == "to_jxl":
         # Round 127: the originals sent earlier (_drop_sent_originals).
         files = _drop_sent_originals(files, lambda f: _planned_output(f, args, lossless=False),
@@ -11520,6 +12751,7 @@ def cmd_convert(args, from_jxl: bool = True):
         DELETE_SOURCE = True
 
     log_file = setup_logger()
+    _mend_cut_exports(args, not from_jxl, args.dry_run)
     if not from_jxl:                  # round 127 (m6 a: a decode sends nothing)
         _common._log_sending(_G)
     _warn_if_temp_path_long()               # R8b: only a warning
@@ -12097,6 +13329,7 @@ def _auto_sources(args, announce=True, untouched=None, read=True):
     leaves out the JXLs in this run's own encode output folders
     (CONVERTED_JXL_FOLDER below the input root) while it encodes too: the
     archives it just wrote are not decoded again (A-050, the owner's P-05)."""
+    _common._links_begin(_G, args)
     _from_jxl = getattr(args, "from_jxl", False)
     _from_jpeg = getattr(args, "from_jpeg", False)
     _walk_jpeg = announce or not _from_jxl
@@ -12105,11 +13338,11 @@ def _auto_sources(args, announce=True, untouched=None, read=True):
     if args.mode in (0, 1):
         jpeg_files = find_jpegs_flat(args.input) if _walk_jpeg else []
         png_files = find_pngs_flat(args.input) if _walk_png else []
-        jxl_files = find_jxls_flat(args.input) if _walk_jxl else []
+        jxl_files = find_jxls_flat(args.input, copies=True) if _walk_jxl else []
     else:
         jpeg_files = find_jpegs_recursive(args.input, args) if _walk_jpeg else []
         png_files = find_pngs_recursive(args.input, args) if _walk_png else []
-        jxl_files = find_jxls_recursive(args.input) if _walk_jxl else []
+        jxl_files = find_jxls_recursive(args.input, copies=True) if _walk_jxl else []
 
     # --from-jxl: restrict auto mode to the JXL decode direction. JPEG/PNG
     # inputs are left untouched (used by the wrapper's "JXL -> JPEG auto"
@@ -12167,6 +13400,11 @@ def _auto_sources(args, announce=True, untouched=None, read=True):
         if untouched is not None:
             untouched.extend(jxl_files)
         jxl_files = []
+    jpeg_files, png_files, jxl_files = _without_links(
+        args, [jpeg_files, png_files, jxl_files],
+        (frozenset() if _from_jxl else JPEG_EXTS)
+        | (frozenset() if _from_jxl or _from_jpeg else PNG_EXTS)
+        | (JXL_EXTS if args.decode or _from_jxl or not DELETE_SOURCE else frozenset()), copies=True)
     # Round 127: the originals sent earlier (_drop_sent_originals).
     jpeg_files = _drop_sent_originals(
         jpeg_files, lambda f: _planned_output(f, args, lossless=True), read=read,
@@ -12208,6 +13446,7 @@ def cmd_auto(args):
         DELETE_SOURCE = True
 
     log_file = setup_logger()
+    _mend_cut_exports(args, not args.decode, args.dry_run)
     if not (args.decode or getattr(args, "from_jxl", False)):   # round 127, m6 a
         _common._log_sending(_G)
     _warn_if_temp_path_long()               # R8b: only a warning
@@ -13065,16 +14304,23 @@ Examples:
                              f"'{_common.ASIDE_FOLDER}' on the same drive and the new one "
                              "takes its place; anything not sure is refused as before. Never "
                              "with --delete-source. Same as NEW_EXPORT.")
+    parser.add_argument("--new-export-yes", metavar="N", type=int, default=None,
+                        help="Beside --new-export replace, typed by hand: ten or more JXLs, and "
+                             "over half of a run's, are never replaced at once by new exports "
+                             "(a program that writes into every JPEG would do that each night). "
+                             "They stay and the run names their number; N, that number, says yes "
+                             "to as many. Never keep it in a scheduled command.")
     parser.add_argument("--undated-other-scene", choices=["refuse", "replace"], default=None,
                         help="Only in a run that deletes its sources, or where an "
-                             "original was set aside since, and only where the "
-                             "file or the output it would write over names no capture "
-                             "time (scans): the two pictures are compared. When they show "
-                             "another scene (where an original was set aside: when "
-                             "they are not the same picture), refuse (default) keeps both files and the "
-                             "run ends with exit code 1; replace writes over the older "
-                             "one and names it in the log. Two different capture times "
-                             "are refused with either. Same as UNDATED_OTHER_SCENE.")
+                             "original was set aside since, and only "
+                             "where no camera wrote the capture time of both the file and "
+                             "the output it would write over (scans: no time, or one given "
+                             "to the roll). When it is not proven that the two hold the same photo "
+                             "(the same bytes, the same picture, or one made from the other), "
+                             "refuse (default) keeps both files and the run ends with exit "
+                             "code 1; replace writes over the older one and names it in the "
+                             "log. Two different capture times are never replaced so. "
+                             "Same as UNDATED_OTHER_SCENE.")
     parser.add_argument("--delete-skipped", action="store_true",
                         help="[with --delete-source] Also delete sources whose output "
                              "ALREADY EXISTS (reported as SKIP), so an archive interrupted "
@@ -13102,6 +14348,9 @@ Examples:
     # Convert specific
     parser.add_argument("--ram", action="store_true", default=True, help="Accepted for CLI compatibility; no effect. The transcoder picks the route itself: colour-converted and resized copies decode in memory where they can (since v2.30.2), otherwise through a temporary PNG")
     parser.add_argument("--no-ram", dest="ram", action="store_false", help="Accepted for CLI compatibility; no effect (see --ram)")
+    parser.add_argument("--links", metavar="FILE", default=None, help=_common.LINKS_HELP)
+    parser.add_argument("--link", nargs=3, action=_common._LinkAnswer, default=None,
+                        metavar=("leave", "LINK", "PLACE"), help=_common.LINK_HELP)
     parser.add_argument("--dry-run", action="store_true", help="Show what would happen")
     parser.add_argument("--summary-json", action="store_true",
                         help="Print one machine-readable line at the end, ##JXLSUM## {...}, "
@@ -13111,6 +14360,8 @@ Examples:
     # FOLDER and --set-aside-delete FOLDER, never reach the parser
     # (_common._aside_command).
     parser.add_argument("--set-aside-look", metavar="OUT", help=argparse.SUPPRESS)
+    # The wizard's word about the other folders of the same list (_too_many_at_once).
+    parser.add_argument("--new-export-step", metavar="N:OF", help=argparse.SUPPRESS)
     parser.add_argument("--serve", action="store_true",
                         help="Serve mode, for a program that converts many files one at "
                              "a time (photo-backup): read one job per line on stdin (JSON: "
@@ -13164,6 +14415,15 @@ Examples:
                              "stripping those markers and retested. --dry-run "
                              "reports without writing. Exit 1 if any file is "
                              "still broken.")
+    parser.add_argument("--answer", metavar="OUT", default=None,
+                        help="[--repair-jbrd --dry-run only] also write what is known of "
+                             "each file to OUT (.jsonl), one JSON line per file, as "
+                             "the audit goes: path, size, date, state, reason. A file "
+                             "whose JPEG does not come back is asked a second time. "
+                             "For programs.")
+    # For a program (AGENTS.md; the shapes stand above ORDER_LIST_KIND, common).
+    parser.add_argument("--only", metavar="LIST", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--quick", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--auto-repair-jbrd", action="store_true",
                         help="[JXL -> JPEG lossless, djxl >= 0.12] when "
                              "--reconstruct_jpeg fails (the v2.0.0-v2.0.3 jbrd "
@@ -13218,6 +14478,7 @@ Examples:
 # hardcoded literals — so a setting edited at the top of this file survives
 # while a previous in-process run's flags do not (round 43).
 _RUN_DEFAULTS = {
+    "_LINKS": None,
     "EXPORT_MARKER": EXPORT_MARKER,
     "EXPORT_JPEG_SUBFOLDER": EXPORT_JPEG_SUBFOLDER,
     "EXPORT_JPEG_FOLDER": EXPORT_JPEG_FOLDER,
@@ -13379,6 +14640,9 @@ def _configure_run(parser, args):
     if args.export_marker is not None:
         # `is not None` (#433): --export-marker "" means "export NOTHING".
         EXPORT_MARKER = args.export_marker
+    if args.answer is not None and args.only is None and not (args.repair_jbrd and args.dry_run):
+        parser.error("--answer only goes with --repair-jbrd --dry-run")
+    _common._order_words(parser, args, "repair_jbrd")
     if args.auto_repair_jbrd:
         AUTO_REPAIR_JBRD = True
     if args.compress_metadata:
@@ -13583,6 +14847,18 @@ def _configure_run(parser, args):
     # input's file type; it only needs djxl >= 0.12 and exiftool — requiring
     # cjxl too refused a repair on a machine that can perfectly well run one.
     if args.repair_jbrd:
+        if args.answer is not None:
+            args.answer = os.path.abspath(args.answer)
+            _kind = (_common.ORDER_QUICK_KIND if args.quick else
+                     None if args.only is None else _common.ORDER_ANSWER_KIND)
+            _why = (_common._answer_file_problem(args.answer, _kind) if _kind else
+                    _answer_out_problem(args.answer))
+            if _why:
+                parser.error(f"--answer: {_why}")
+        if args.quick:
+            setup_logger()
+            _mend_cut_exports(args, False, True)
+            sys.exit(_common._order_quick_look(_G, args))
         if not _tool_at_least("djxl", 0, 12):
             print("ERROR: --repair-jbrd requires djxl >= 0.12 "
                   "(djxl --reconstruct_jpeg)")
@@ -13590,7 +14866,9 @@ def _configure_run(parser, args):
         if shutil.which(_get_exiftool_cmd()) is None:
             print("ERROR: --repair-jbrd requires exiftool in PATH")
             sys.exit(1)
-        sys.exit(cmd_repair_jbrd(args))
+        code = cmd_repair_jbrd(args) if args.only is None else cmd_order(args)
+        _common._aside_mend_again(_G, _CUT_EXPORTS)
+        sys.exit(max(code, 1) if _CUT_EXPORTS.get("stays") and not args.dry_run else code)
 
     # Resize/sharpening write a DERIVATIVE: it never replaces or deletes its
     # source, and the lossless JPEG recovery cannot shape pixels (the original
@@ -13790,6 +15068,8 @@ def _aside_here(args, cmd, auto_decode) -> int:
     setup_logger()
     route, decode = _route(cmd, auto_decode, args)
     if route == "transcode" and not decode or route == "auto":
+        if "erase" not in _ASIDE:
+            _mend_cut_exports(args, True, "listed" not in _ASIDE)
         _source_identity.clear()
         entries = _aside_judge(args, route)
     else:
@@ -13807,6 +15087,9 @@ def _aside_here(args, cmd, auto_decode) -> int:
     _reset_abort()
     with _ctrl_c_finishes_the_run():
         code = _common._aside_finish(_G, args, entries, _aside_prove)
+    _common._aside_mend_again(_G, _CUT_EXPORTS)
+    if _CUT_EXPORTS.get("stays") and "listed" in _ASIDE:
+        code = max(code, 1)
     if "look" in _ASIDE:
         _ASIDE.clear()          # nothing of a look is left for another run here
     return code
@@ -13853,7 +15136,11 @@ def main():
     _reset_not_perfect()
     _PIXEL_VERDICTS.clear()
     _OTHER_PHOTOS.clear()               # per run (round 130)
+    _OVER_UNASKED.clear()
+    _SKIPS.clear()
     _NEW_EXPORTS.clear()                # per run
+    _NEW_EXPORT_STEP.update(others=(0, 0), yes=None)
+    _CUT_EXPORTS.clear()
     _UNFINISHED_EXPORTS.clear()
     _CHECKSUMS_STUCK.clear()
     _ASIDE_RUN.clear()
@@ -13920,12 +15207,18 @@ def main():
 
     _planned_outputs.clear()        # run-scoped (#615)
     _planned_source_ids.clear()     # run-scoped (A-017)
+    if not cancelled:
+        _common._aside_mend_again(_G, _CUT_EXPORTS)
 
     if _OTHER_PHOTOS:
         logger.warning(f"Refused, the output's name is another photo's: {len(_OTHER_PHOTOS)} "
                        f"file(s) (each one is listed; so at every run until one of the two is "
                        f"moved or renamed)")
         _run_summary["extras"][_common.SUMMARY_OTHER_PHOTO] = len(_OTHER_PHOTOS)
+    if _unproven := _common._over_unproven(_G, _OVER_UNASKED, args.dry_run):
+        _run_summary["extras"][_common.SUMMARY_UNPROVEN] = _unproven
+    _run_summary["extras"].update((k, n) for k, n in {**_common._skip_extras(_SKIPS),
+                                                      **_common._links_counts(_G)}.items() if n)
     _n_new = len(_NEW_EXPORTS) if args.dry_run else _ASIDE_RUN.get("count", 0)
     if _n_new:
         logger.info(f"Dry run: {_n_new} JXL(s) hold an older export and would be REPLACED: the "
@@ -13934,6 +15227,13 @@ def main():
                     f"'{_common.ASIDE_FOLDER}', each the only file that still gives an older "
                     f"JPEG back")
         _run_summary["extras"][_common.SUMMARY_NEW_EXPORT] = _n_new
+        _n_data = (sum(bool(e["only_data"]) for e in _NEW_EXPORTS.values()) if args.dry_run
+                   else _ASIDE_RUN.get("data", 0))
+        if _n_data:
+            _run_summary["extras"][_common.SUMMARY_NEW_DATA] = _n_data
+    for _k, _label in (("back", _common.SUMMARY_PUT_BACK), ("stays", _common.SUMMARY_WAITING)):
+        if _CUT_EXPORTS.get(_k):
+            _run_summary["extras"][_label] = _CUT_EXPORTS[_k]
 
     # Emitted BEFORE the exits below: a run with failures is exactly the run the
     # wrapper most needs the summary from. A cancelled run recorded nothing, so
@@ -13959,7 +15259,8 @@ def main():
         sys.exit(2)
 
     # A dry run ends 0, whatever it says the real run would refuse.
-    if (errors or _OTHER_PHOTOS) and not args.dry_run:
+    if (errors or _OTHER_PHOTOS or _CUT_EXPORTS.get("stays")
+            or _common._links_wait(_G)) and not args.dry_run:
         sys.exit(1)
 
 if __name__ == "__main__":

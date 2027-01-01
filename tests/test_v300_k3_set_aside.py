@@ -998,10 +998,10 @@ def test_no_other_walk_finds_photos():
     for script, n in known.items():
         text = (REPO / script).read_text("utf-8")
         walks = [x for x in text.splitlines()
-                 if re.search(r"\.r?glob\((\"|')\*(\.jxl)?(\"|')\)", x) and "#" not in x[:5]]
+                 if re.search(r"\.r?glob\((\"|')\*(\.jxl)?(\"|')\)|_walk_of\(", x) and "#" not in x[:5]]
         assert len([x for x in walks if "rglob" in x or "_iter" in x or "glob" in x]) >= n, script
         for x in walks:
-            assert re.search(r"_iter_(tiffs|jxls|by_ext)\(|_walk_photos|rglob\('\*'\):|"
+            assert re.search(r"_iter_(tiffs|jxls|by_ext)\(|_walk_photos|rglob\('\*'\) if links else _common\._walk_unlinked|"
                              r"passes_over|root\.glob\('\*'\)", x), (script, x)
 
 
@@ -1156,7 +1156,7 @@ def test_a_folder_reached_by_a_junction_into_a_cloud_folder(small):
     shutil.copytree(small.t.parent, real / "_EXPORT")
     subprocess.run(["cmd", "/c", "mklink", "/J", str(small.lib / "way"), str(real)], check=True,
                    capture_output=True)
-    out, d = _look(small.home, ENC, small.lib, *SYNC)
+    out, d = _look(small.home, ENC, small.lib, "--mode", "8", "--sync")      # (modes 6 and 7 go through no link)
     in_cloud = [p for p in d["runs"][0]["photos"] if "way" in p["source"]]
     assert len(in_cloud) == 4 and {p["why"] for p in in_cloud} == {"cloud"}
 

@@ -228,7 +228,8 @@ def test_failed_repair_leaves_the_file_untouched(tmp_path, monkeypatch):
         path.write_bytes(b"edited")
         return None
     monkeypatch.setattr(tr, "_strip_provenance_markers", _strip)
-    monkeypatch.setattr(tr, "_jxl_reconstruct_md5", lambda p: None)
+    monkeypatch.setattr(tr, "_until_two_agree", lambda p: None)
+    monkeypatch.setattr(tr._common, "_jxl_whole", lambda p: True)
     state, _ = tr._repair_one_jbrd(jxl, dry_run=False)
     assert state == "broken"
     assert jxl.read_bytes() == before
@@ -247,7 +248,9 @@ def test_successful_repair_refreshes_checksums(tmp_path, monkeypatch):
         path.write_bytes(path.read_bytes() + b"x")
         return None
     monkeypatch.setattr(tr, "_strip_provenance_markers", _strip)
-    monkeypatch.setattr(tr, "_jxl_reconstruct_md5", lambda p: "f" * 32)
+    monkeypatch.setattr(tr, "_until_two_agree", lambda p: "f" * 32)
+    monkeypatch.setattr(tr, "_not_the_same_photo", lambda old, new: None)
+    monkeypatch.setattr(tr._common, "_jxl_whole", lambda p: True)
     state, _ = tr._repair_one_jbrd(jxl, dry_run=False)
     assert state == "repaired"
     assert tr.read_md5_db(jxl) == "f" * 32
@@ -262,7 +265,9 @@ def test_dry_run_repair_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(tr, "_read_source_markers_batch",
                         lambda paths: {str(p): {"src": "a", "srcsum": "b"} for p in paths})
     monkeypatch.setattr(tr, "_strip_provenance_markers", lambda p, i: None)
-    monkeypatch.setattr(tr, "_jxl_reconstruct_md5", lambda p: "f" * 32)
+    monkeypatch.setattr(tr, "_until_two_agree", lambda p: "f" * 32)
+    monkeypatch.setattr(tr, "_not_the_same_photo", lambda old, new: None)
+    monkeypatch.setattr(tr._common, "_jxl_whole", lambda p: True)
     state, _ = tr._repair_one_jbrd(jxl, dry_run=True)
     assert state == "repairable"
     assert jxl.read_bytes() == before

@@ -23,12 +23,15 @@ Only the standard library is imported at the top: numpy, Pillow and tifffile
 are the scripts' (a function here reaches them as g.np, g.Image, ...).
 """
 
+import argparse
 import atexit
 import base64
 import collections
 import contextlib
+import errno
 import hashlib
 import io
+import itertools
 import json
 import logging
 import math
@@ -49,7 +52,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK
 
-TOOLKIT_VERSION = "3.0.0-beta1"
+TOOLKIT_VERSION = "3.0.0-beta2"
 
 
 class Script:
@@ -1021,6 +1024,35 @@ def _header_orientation(jxl_path):
         return take(3) + 1
     except ValueError:
         return None
+
+
+def _header_pixels(jxl_path):
+    """How many pixels a JXL's codestream says it has (its SizeHeader), or None."""
+    sides = _header_sides(jxl_path)
+    return sides and sides[0] * sides[1]
+
+
+def _header_sides(jxl_path):
+    """(height, width) by its SizeHeader, or None."""
+    data = _codestream_head(jxl_path, 16)
+    if not data or len(data) < 12 or data[:2] != b"\xff\x0a":
+        return None
+    bits, at = int.from_bytes(data, "little"), 16
+
+    def take(k):
+        nonlocal at
+        at += k
+        return (bits >> (at - k)) & ((1 << k) - 1)
+
+    small = take(1)
+
+    def side():
+        return (take(5) + 1) * 8 if small else take((9, 13, 18, 30)[take(2)]) + 1
+    height, ratio = side(), take(3)
+    if not ratio:
+        return height, side()
+    a, b = ((1, 1), (12, 10), (4, 3), (3, 2), (16, 9), (5, 4), (2, 1))[ratio - 1]
+    return height, height * a // b
 
 
 # jxlinfo's names of the extra channel types (tools/jxlinfo.cc, libjxl
@@ -2049,6 +2081,42 @@ def _path_excluded_below_root(file_path: Path, root, names) -> bool:
     return any(seg.lower() in names for seg in rel.parts)
 
 
+# What tiff-workflow (the owner of these names: its common.py, is_leftover_name) keeps or
+# left unfinished is no photo: the TIFF it replaced, in a folder of one of these names
+# beside the new one, and `<name>.<8 hex>_<12 hex>.tif` or `<8 hex>_<12 hex>_<name>.tif`
+# of a run that was ended. With digits only it is a photo with a date in its name. The
+# JXL an earlier run made of one keeps the name. gui/paths.py has the same.
+TIFF_WORKFLOW_KEEPS = frozenset({"old_tiffs", "old_tiff", "old_padded"})
+_UNFINISHED_RE = (re.compile(r"\.([0-9a-f]{8}_[0-9a-f]{12})\.(?:tiff?|jxl)$", re.I),
+                  re.compile(r"^([0-9a-f]{8}_[0-9a-f]{12})_.+\.(?:tiff?|jxl)$", re.I))
+
+
+def _unfinished_by_tiff_workflow(name) -> bool:
+    return any(m is not None and not m[1].replace("_", "").isdigit()
+               for m in (_UNFINISHED_RE[0].search(name), _UNFINISHED_RE[1].match(name)))
+
+
+def _of_tiff_workflow(g, path: Path, root) -> bool:
+    """Does the TIFF (or the JXL made of it) `path`, found below `root`, belong to
+    tiff-workflow? Not where its folder itself was given: as the input, or as the one
+    folder of modes 7. What gives TIFFs back asks nobody: it gives all."""
+    given = {str(_script_get(g, n) or "").lower()
+             for n in ("EXPORT_TIFF_SUBFOLDER", "EXPORT_JXL_SUBFOLDER")}
+    return _unfinished_by_tiff_workflow(path.name) or _path_excluded_below_root(
+        path, root, TIFF_WORKFLOW_KEEPS - given)
+
+
+def _tiff_workflow_words(count: int) -> str:
+    return (f"Passed over {count} file(s) of tiff-workflow, no photos of their own: "
+            f"originals it keeps in OLD_TIFFs, OLD_TIFF or OLD_PADDED, or files it did "
+            f"not finish. To convert such a folder, give the folder itself")
+
+
+def _say_tiff_workflow(g, count: int) -> None:
+    if count:
+        g.logger.info(_tiff_workflow_words(count))
+
+
 def _new_in(folder, prefix: str, suffix: str, make):
     """(what `make` returned, the path): a file or folder of this process's own
     in `folder`, under a name nothing had. Not tempfile's mkstemp and mkdtemp:
@@ -2414,6 +2482,587 @@ def _local_side_of_share(p: str):
         return (os.path.join(root, *rest) if there.st_ino and os.path.samestat(there, here)
                 else None)
     return None
+
+
+# === Links in the library: modes 6 and 7 ===
+#
+# Modes 6 and 7 go through no link by themselves (a junction, a symbolic link, a disk mounted in a
+# folder): a photo counts where it lies. Every link the search meets is named, with the place it
+# leads to. Where photos of this run may lie behind one, or their results would, and nobody said
+# "leave out", the run ends with exit code 1. Three parts, and none trusts another:
+#   the search (_walk_of) enters no link, so its list is that of the library without its links;
+#   the look (_RunLinks.settle) says of each link what lies behind it, by names alone, and takes
+#     out the photos whose result would lie behind one;
+#   the locks (_source_held, _landing_problem, _through_link) ask Windows once more, right before
+#     a source goes or a result takes its name, whatever the search gave.
+# The links of a run are its script's _LINKS. In every other mode that is None and all of this sleeps.
+
+_LINK_TAG = 0x20000000          # the bit of a reparse tag that says: this name stands for another place
+_LINK_LEAVE = "leave"           # the one answer there is
+LINKS_HELP = ("Modes 6 and 7: a file with the answers for links (junctions, symbolic links) found in "
+              "the input, as JSON: {\"answers\": [{\"what\": \"leave\", \"at\": \"<link>\", \"to\": "
+              "\"<where it leads>\"}]}. These modes go through no link; a link left out no longer ends "
+              "the run with exit code 1")
+LINK_HELP = ("The same for one link, typed: --link leave \"<link>\" \"<where it leads>\". May be given "
+             "several times")
+
+
+class _LinkAnswer(argparse.Action):
+    """--link WHAT AT TO."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if values[0] != _LINK_LEAVE:
+            raise argparse.ArgumentError(self, f"{values[0]!r}: the only answer is {_LINK_LEAVE!r}")
+        at, to = map(_typed_place, values[1:])
+        bad = next((p for p in (at, to) if '"' in p), None)
+        if bad is not None:                 # `"Q:\" --mode 6`: the words behind it became a part of it
+            raise argparse.ArgumentError(self, f"a quote stands within {bad!r}: Windows takes a "
+                                               "backslash and a quote behind it for a quote. Type "
+                                               "such a backslash twice")
+        at = os.path.abspath(at) if at else at      # (the line may be handed on: _aside_argv)
+        setattr(namespace, self.dest, [*(getattr(namespace, self.dest, None) or ()), (values[0], at, to)])
+
+
+def _typed_place(p) -> str:
+    """A path as somebody typed it, with a quote behind its last backslash or with two of these."""
+    p = p.removesuffix('"')
+    bare = p.rstrip("\\/")
+    return bare + "\\" if bare.endswith(":") or bare and p != bare else p
+
+
+def _bare_key(p) -> str:
+    """What a link says of its place, for a comparison: no matter the capitals and a last backslash."""
+    return os.path.normcase(_without_prefix(p)).rstrip("\\")
+
+
+def _inner_name(folder) -> str:
+    """A folder's own name for Windows, as a path that goes on below it means it, in the long form:
+    there "Trip " stays what it is, and only at the end of a path it means "Trip". One dot at its
+    end goes in both."""
+    name = _long_path(os.path.join(str(folder), "x"))[:-2]
+    return name + "\\" if name[-1:] in (":", "}") else name     # (the top of a disk)
+
+
+def _is_a_link(path):
+    """Is this very name a link? By its tag, never by where it seems to lie: on a share of another
+    computer a link to its other disk looks like a folder of its own. None: nobody can say."""
+    try:
+        st = os.lstat(_inner_name(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return None
+    return S_ISLNK(st.st_mode) or bool(getattr(st, "st_reparse_tag", 0) & _LINK_TAG)
+
+
+def _links_between(top, path) -> list:
+    """The links from below `top` to `path`, itself included, both absolute. A name that nobody can
+    say anything of counts as one, and so does a path that is not below `top`."""
+    top, path = str(top), str(path)
+    if not _in_folder(os.path.normcase(path), os.path.normcase(top)):
+        return [path]
+    out, at = [], top
+    for name in Path(path[len(top):].strip("\\/")).parts:
+        at = os.path.join(at, name)
+        if _is_a_link(at) is not False:
+            out.append(at)
+    return out
+
+
+def _listed_below(folder):
+    """(folders, files, links) right below `folder`. A path that answers from a listing (the
+    window's: gui/quick.py) is asked itself."""
+    own = getattr(folder, "listed_below", None)
+    if own is not None:
+        return own()
+    dirs, files, links = [], [], []
+    with os.scandir(os.path.join(folder, "")) as it:      # (so "Trip " is read, and not "Trip")
+        for e in it:
+            if e.is_symlink() or (getattr(e.stat(follow_symlinks=False), "st_reparse_tag", 0)
+                                  & _LINK_TAG):
+                links.append(e.path)
+            else:
+                (dirs if e.is_dir(follow_symlinks=False) else files).append(e.path)
+    return dirs, files, links
+
+
+def _walk_unlinked(top, met=None, lost=None, shut=None):
+    """What `top`.rglob("*") gives, but through no link; `met` gets those. A folder that refuses to
+    be listed is passed over, as there (`shut` gets it); `lost` gets one that could not be read for
+    another reason. Where Windows opens another folder for a name, "Trip" for "Trip.", that is what
+    is read, as there; but not when that one is a link."""
+    kind, todo = type(top), [str(top)]
+    while todo:
+        folder = todo.pop()
+        try:
+            dirs, files, links = _listed_below(kind(folder))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except PermissionError as e:
+            if shut is not None:
+                shut.append((folder, e))
+            continue
+        except OSError as e:
+            if lost is None:
+                raise
+            lost.append((folder, e))
+            continue
+        if met is not None:
+            met += links
+        yield from map(kind, dirs)
+        yield from map(kind, files)
+        todo += [d for d in reversed(dirs) if d[-1:] != "." or _is_a_link(d) is False]
+
+
+def _walk_of(g, top):
+    """Everything below the input, for the scripts' searches in subfolders: through no link in
+    modes 6 and 7."""
+    run = _links_of(g)
+    return top.rglob("*") if run is None else _walk_unlinked(top, run.met, run.lost)
+
+
+def _link_key(at) -> str:
+    """A link by the real place of its folder and its own name: one spelling for all of them."""
+    return os.path.join(_real_key(os.path.dirname(str(at))),
+                        os.path.normcase(os.path.basename(str(at))))
+
+
+def _link_says(at) -> str:
+    """Where a link says it leads, "" when it can't be read."""
+    try:
+        return _without_prefix(os.readlink(at))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _hidden_by_windows(at) -> bool:
+    """Hidden and system: "Documents\\My Pictures", or "System Volume Information" of a disk."""
+    return getattr(os.lstat(at), "st_file_attributes", 0) & 6 == 6
+
+
+def _link_leads(at) -> tuple:
+    """(the real place a link leads to, or None; "" or why it can't be gone into): "windows", one of
+    Windows' own (hidden and system, such as "Documents\\My Pictures"); "circle"; "file"; and those
+    nobody can tell of: "gone", "shut", "mute" (on a share, to another disk of that computer: its
+    own path is all the answer there is)."""
+    if str(at)[-1:] in (" ", "."):          # Windows would answer for the name without it
+        return None, "gone"
+    try:
+        if _hidden_by_windows(at):
+            return None, "windows"
+        Path(str(at)).resolve(strict=True)
+    except RuntimeError:                    # up to Python 3.12
+        return None, "circle"
+    except (OSError, ValueError) as e:
+        return None, ("circle" if getattr(e, "winerror", None) == 1921 or getattr(e, "errno", 0) == errno.ELOOP
+                      else "shut" if isinstance(e, PermissionError) else "gone")
+    to = _real_key(at)
+    if to == _link_key(at):
+        return None, "mute"
+    if not os.path.isdir(at):
+        return to, "file"
+    try:
+        os.scandir(at).close()
+    except OSError:
+        return to, "shut"
+    return to, ""
+
+
+def _link_answers(g, args) -> set:
+    """{(a link's _link_key, where it led then)}: the links to be left out, by --links and --link.
+    A file that can't be read answers nothing, and that is said."""
+    given, name = [], getattr(args, "links", None)
+    if name:
+        try:
+            for a in json.loads(Path(name).read_text(encoding="utf-8-sig"))["answers"]:
+                if a["what"] == _LINK_LEAVE:
+                    given.append((str(a["at"]), str(a["to"])))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            g.logger.warning(f"--links: {name} can't be read as answers for links ({e}): no link "
+                             f"counts as answered by it")
+    given += [(at, to) for _what, at, to in getattr(args, "link", None) or ()]
+    return {(_link_key(os.path.abspath(at)), key) for at, to in given if at
+            for key in ({_real_key(to), _bare_key(to)} if to else {""})}
+
+
+class _RunLinks:
+    """The links of one run in modes 6 and 7."""
+    QUIET = {"inside": "leads into this folder: a photo counts where it lies",
+             "around": "leads to a folder around it",
+             "circle": "leads to itself",
+             "windows": "is one of Windows' own",
+             "left": "was left out, as answered",
+             "place": "is not looked into by this job"}
+    UNTOLD = ("gone", "shut", "mute")
+
+    def __init__(self, g, args, said=()):
+        self.g, self.args, self.said = g, args, set(said)
+        self.root = os.path.abspath(str(args.input))
+        self.real = _real_key(self.root)
+        self.answers = _link_answers(g, args)
+        self.met = []               # each link the search met
+        self.links = {}             # link -> (state, where it leads, photos, links behind it)
+        self.results = {}           # link that results would go over -> [state, where, photos]
+        self.out = set()            # these photos, in normcase (the window names them: gui/where.py)
+        self.lost = []              # (a folder that could not be read, the error)
+        self.in_place = False
+        # The window makes a copy with two scripts: this one takes the photos, and where the copies
+        # go is asked of the other one (gui/where.py).
+        self.elsewhere = getattr(args, "results_elsewhere", False)
+        self.asked = {}             # folder -> behind()
+
+    # -- the look
+
+    def settle(self, groups, takes, in_place=False) -> list:
+        """`groups`: [(photos, their results' place by photo)] as the search gave them; the same
+        lists without the photos whose result would lie behind a link (results_behind). `takes`: would this run take a photo of that name, were it there? `in_place`:
+        a job that writes no results takes the library's own files, and nothing is asked."""
+        self.in_place = in_place
+        whole = in_place or self.elsewhere
+        for at in dict.fromkeys(self.met):
+            self.links[at] = self._look(at, takes, [p for _f, p in groups])
+        out = []
+        for photos, place in groups:
+            behind = {} if whole else self.results_behind(photos, place)
+            for f, link in behind.items():
+                self.results.setdefault(link, []).append(f)
+                self.out.add(os.path.normcase(str(f)))
+            out.append([f for f in photos if f not in behind] if behind else photos)
+        for at, photos in self.results.items():
+            to, _why = _link_leads(at)
+            self.results[at] = ["left" if self._left(at, to) else "open", to, len(photos)]
+        self._say()
+        return out
+
+    def results_behind(self, photos, place) -> dict:
+        """{photo: the link its result would go over}, of those that have one. The photos of one
+        folder share theirs."""
+        out, link = {}, {}
+        for f in photos:
+            folder = os.path.dirname(f)
+            if folder not in link:
+                result = place(f) if self.export_folder(folder) else None
+                link[folder] = None if result is None else next(iter(self.on_the_way(result)), None)
+            if link[folder] is not None:
+                out[f] = link[folder]
+        return out
+
+    def _look(self, at, takes, places) -> tuple:
+        to, why = _link_leads(at)
+        if why in ("windows", "circle"):
+            state = why
+        elif to is not None and _in_folder(to, self.real):
+            state = "inside"
+        elif to is not None and _in_folder(self.real, to):
+            state = "around"
+        elif self.in_place:
+            state = "place"
+        elif self._left(at, to):
+            state = "left"
+        elif not (takes(at) if why == "file" else self._could(at, takes)):
+            state = "other"
+        else:
+            state = why or "open"
+        if state != "open":
+            return state, to, 0, 0
+        # What lies behind it: by names, through no further link. (What a listing does not hold is
+        # asked of the disk.)
+        kind, more, lost, photos = type(self.args.input), [], [], 0
+        if not kind(at).is_dir():
+            kind = Path
+        scan, sieve = self.g._scan_state(at), _AsideSieve()
+        for p in _walk_unlinked(kind(at), more, lost, lost):
+            self.g._scan_tick(scan, photos, p)
+            photos += bool(takes(p)) and not sieve.passes_over(os.path.dirname(p)) and p.is_file()
+        if self._holds_results(at, takes, places):
+            more = []
+        return state, to, photos, (sum(self._may_hold(x, takes) and not sieve.passes_over(x)
+                                       for x, _e in lost)
+                                   + sum(self._leads_on(x, to, takes) for x in more))
+
+    def _may_hold(self, folder, takes) -> bool:
+        """Could a photo of this run lie in a folder behind a link that could not be listed? Not in
+        what Windows keeps for itself on every disk."""
+        try:
+            if _hidden_by_windows(folder):
+                return False
+        except OSError:
+            pass
+        return self._could(folder, takes)
+
+    def _left(self, at, to) -> bool:
+        key = _link_key(at)
+        return ((key, to or "") in self.answers
+                or (key, _bare_key(_link_says(at))) in self.answers)
+
+    def _names(self, at, below) -> list:
+        """Names a photo could have behind this link."""
+        sub = next(filter(None, (_script_get(self.g, f"EXPORT_{x}_SUBFOLDER")
+                                 for x in ("TIFF", "JXL", "JPEG"))), "x")
+        return [os.path.join(at, *(sub if n == "SUB" else self.g.EXPORT_MARKER for n in way), "x" + e)
+                for way in below for e in (".tif", ".jxl", ".jpg", ".png")]
+
+    def _could(self, at, takes) -> bool:
+        """Could a photo of this run lie behind it? Not beside the folder of mode 7, for one."""
+        kind = type(self.args.input)
+        return any(takes(kind(n)) for n in self._names(at, ((), ("SUB",), ("MARK", "SUB"))))
+
+    def _leads_on(self, at, place, takes) -> bool:
+        """Does a link behind a link lead to a place that is not known yet?"""
+        to, why = _link_leads(at)
+        return (why not in ("windows", "circle") and self._could(at, takes)
+                and not (to is not None and any(_in_folder(to, x) for x in (place, self.real))))
+
+    def _holds_results(self, at, takes, places) -> bool:
+        """Is it the folder this run's results go into, or does it stand in there?"""
+        kind = type(self.args.input)
+        for name in (kind(n) for n in self._names(at, ((),))):
+            for result in filter(None, (place(name) for place in places if takes(name))):
+                top = self.export_folder(os.path.dirname(str(result)))
+                if top and _in_folder(os.path.normcase(at), os.path.normcase(top)):
+                    first = lambda p: p[len(top):].strip("\\/").split(os.sep)[0].lower()
+                    return first(at) == first(str(result))
+        return False
+
+    # -- what the locks ask
+
+    def export_folder(self, folder):
+        """The export folder that a folder lies in, or is, by the rule of these modes; else None."""
+        parts = Path(os.path.abspath(str(folder))).parts
+        i = _marker_anchor_index(parts, self.root, self.g.EXPORT_MARKER.lower())
+        return None if i is None else str(Path(*parts[:i + 1]))
+
+    def on_the_way(self, result) -> list:
+        """The links that a result's folder lies behind. Beside an input that lies in an export
+        folder: from that folder on; what stands above it, the input stands behind as well."""
+        folder = os.path.dirname(os.path.abspath(str(result)))
+        inside = _in_folder(os.path.normcase(folder), os.path.normcase(self.root))
+        return _links_between(self.root if inside else self.export_folder(self.root) or self.root, folder)
+
+    def behind(self, source) -> bool:
+        """not_the_librarys for a plan of many: each folder is asked once."""
+        source = os.path.abspath(str(source))
+        folder = os.path.dirname(source)
+        if folder not in self.asked:
+            self.asked[folder] = bool(_links_between(self.root, folder))
+        return self.asked[folder] or _is_a_link(source) is not False
+
+    def moved(self) -> bool:
+        return _real_key(self.root) != self.real
+
+    def not_the_librarys(self, source):
+        """Why this source may not go: it lies in the library by a way without a link, or it stays."""
+        links = _links_between(self.root, os.path.abspath(str(source)))
+        return (f"it lies behind a link ({links[0]}): modes 6 and 7 take nothing away there" if links else
+                "the input folder leads elsewhere than when this run began" if self.moved() else None)
+
+    # -- what is said
+
+    def _say(self):
+        for folder, e in self.lost:
+            self._once(folder, "warning", f"This folder could not be read, its photos are not in "
+                                          f"this run: {folder} ({e})")
+        for at, (state, to, photos, more) in sorted(self.links.items()):
+            where = f"{at} -> {_link_says(at) or to or '?'}"
+            if state in self.QUIET:
+                self._once(where, "info", f"Link, not gone through: {where} ({self.QUIET[state]})")
+            elif state == "other" or state == "open" and not photos and not more:
+                self._once(where, "info", f"Link, not gone through: {where} (no photo of this run "
+                                          f"lies behind it)")
+            elif state == "open":
+                self._once(where, "warning", f"Link, not gone through: {where} (behind it: {photos} "
+                                             f"photo(s) of this run"
+                                             f"{f', {more} more link(s) or unread folder(s)' if more else ''})")
+            else:
+                self._once(where, "warning", f"Link, not gone through: {where} ("
+                           + ("one photo" if state == "file" else "its place can't be read now"
+                              if state != "mute" else "its place can't be told from here")
+                           + ")")
+        for at, (state, to, photos) in sorted(self.results.items()):
+            where = f"{at} -> {_link_says(at) or to or '?'}"
+            self._once(("results", where), "info" if state == "left" else "warning",
+                       f"{photos} photo(s) not converted: their results would lie behind the link "
+                       f"{where}" + (" (left out, as answered)" if state == "left" else ""))
+
+    def _once(self, key, level, words):
+        if key not in self.said:            # (a run plans more than once)
+            self.said.add(key)
+            getattr(self.g.logger, level)(words)
+
+    def waiting(self) -> dict:
+        """What nobody has answered: {"photos": how many are known, "links": [[link, where it says
+        it leads, state, photos]]}; {} when nothing waits."""
+        rows = [(at, to, state, n) for at, (state, to, n, more) in sorted(self.links.items())
+                if state == "open" and (n or more) or state == "file" or state in self.UNTOLD]
+        rows += [(at, to, "results", n) for at, (state, to, n) in sorted(self.results.items())
+                 if state == "open"]
+        places = {}
+        for at, to, state, n in rows:       # (two links to one place: its photos once)
+            places[state == "results", to or at] = n + (state == "file")
+        return rows and {"photos": sum(places.values()),
+                         "links": [[at, _link_says(at) or to or "", state, n]
+                                   for at, to, state, n in rows]} or {}
+
+    def last_words(self) -> list:
+        """The last lines of a run where something waits."""
+        if self.in_place:
+            return []
+        out, links = [], self.waiting().get("links", ())
+        names = lambda rows: ", ".join(f'"{r[0]}"' for r in rows[:_RECAP_MAX]) + (
+            f" and {len(rows) - _RECAP_MAX} more" if len(rows) > _RECAP_MAX else "")
+        end = lambda p: p + "\\" * p.endswith("\\")     # (_typed_place)
+        how = lambda r: f'--link leave "{end(r[0])}" "{end(r[1])}"'
+        rows = [r for r in links if r[2] == "open"]
+        if rows:
+            n = sum(r[3] for r in rows)
+            what = f"{n} photo(s) behind " if n else "what lies behind "
+            out.append(f"NOT CONVERTED: {what}{len(rows)} link(s), {names(rows)}. Modes 6 and 7 go "
+                       f"through no link: run the link itself as a folder of its own, or leave it "
+                       f"out: {how(rows[0])}")
+        rows = [r for r in links if r[2] == "file"]
+        if rows:
+            out.append(f"NOT CONVERTED: {len(rows)} link(s) to a single photo, {names(rows)}. Put the "
+                       f"photo itself there, or leave the link out: {how(rows[0])}")
+        rows = [r for r in links if r[2] in self.UNTOLD]
+        if rows:
+            out.append(f"NOT CONVERTED: what may lie behind {len(rows)} link(s) whose place can't be "
+                       f"told, {names(rows)}. Connect the disk, run the link itself as a folder of its "
+                       f"own, or leave it out: {how(rows[0])}")
+        rows = [r for r in links if r[2] == "results"]
+        if rows:
+            out.append(f"NOT CONVERTED: {sum(r[3] for r in rows)} photo(s) whose results would lie "
+                       f"behind {len(rows)} link(s), {names(rows)}. Modes 6 and 7 write nothing "
+                       f"behind a link: put an ordinary folder there, or leave the link out: "
+                       f"{how(rows[0])}")
+        if self.lost:
+            out.append(f"NOT CONVERTED: what lies in {len(self.lost)} folder(s) that could not be "
+                       f"read, {names(self.lost)}")
+        return out
+
+
+def _links_of(g):
+    """The links of the run that goes on, or None. (The window hands a script's module over as `g`.)"""
+    return g._LINKS if hasattr(g, "_LINKS") else None
+
+
+def _links_begin(g, args) -> None:
+    """Set for this run, before its search: the script's _LINKS in modes 6 and 7, None in any other."""
+    was = _links_of(g)
+    g._g["_LINKS"] = None
+    if getattr(args, "mode", None) in (6, 7) and args.input.is_dir():
+        g._g["_LINKS"] = _RunLinks(g, args, was.said if was is not None and was.args is args else ())
+
+
+def _links_settle(g, groups, takes, in_place=False) -> list:
+    """_RunLinks.settle, after the search; in every other mode the photos as they came."""
+    run = _links_of(g)
+    return ([photos for photos, _place in groups] if run is None else
+            run.settle(groups, takes, in_place))
+
+
+def _links_wait(g) -> bool:
+    """Does the run end with exit code 1 for its links?"""
+    run = _links_of(g)
+    return run is not None and bool(run.waiting() or run.lost)
+
+
+def _links_counts(g) -> dict:
+    """Of what nobody has answered, for the counts of the summary (its `extras`)."""
+    run = _links_of(g)
+    waiting = {} if run is None or run.in_place else run.waiting()
+    return waiting and {SUMMARY_BEHIND_LINKS: waiting["photos"],
+                        SUMMARY_LINKS_UNTOLD: sum(not r[3] and r[2] != "file" for r in waiting["links"])}
+
+
+def _links_end(g) -> dict:
+    """At the end of a run or a dry run: the last lines, and what the summary says of links."""
+    run = _links_of(g)
+    if run is None:
+        return {}
+    for line in run.last_words():
+        g.logger.warning(line)
+    waiting = run.waiting()
+    return {"links": waiting} if waiting else {}
+
+
+class _HeldFolder:
+    """A folder that nobody can rename, delete or replace by a link while this is open (Windows).
+    Files in it come and go as ever. A volume that can't hold one: the question alone stands."""
+
+    def __init__(self, folder):
+        self._handle = None
+        if os.name != "nt":
+            return
+        import ctypes
+        from ctypes import wintypes
+        self._k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._k32.CreateFileW.restype = wintypes.HANDLE
+        self._k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                          ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                          wintypes.HANDLE]
+        self._k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        for left in (2, 1, 0):
+            # Read its list; share reading and writing, not deleting; the link itself, not its place.
+            h = self._k32.CreateFileW(_inner_name(folder), 0x1, 0x1 | 0x2, None, 3,
+                                      0x02000000 | 0x00200000, None)
+            if h is not None and h != ctypes.c_void_p(-1).value:
+                self._handle = h
+                return
+            if ctypes.get_last_error() != 32:
+                return
+            if not left:                    # somebody is renaming or deleting it
+                raise ctypes.WinError(32)
+            time.sleep(0.25)
+
+    def close(self):
+        if self._handle is not None:
+            self._k32.CloseHandle(self._handle)
+            self._handle = None
+
+
+class _BehindLink(OSError):
+    """A source that _source_held lets nobody take away."""
+
+
+@contextlib.contextmanager
+def _source_held(g, source):
+    """Around the step that takes a source away, in modes 6 and 7: its folder is held, and only then
+    asked whether it lies in the library, without a link on the way. _BehindLink: it stays."""
+    run = _links_of(g)
+    if run is None:
+        yield
+        return
+    held = _HeldFolder(os.path.dirname(os.path.abspath(str(source))))
+    try:
+        why = run.not_the_librarys(source)
+        if why:
+            raise _BehindLink(why)
+        yield
+    finally:
+        held.close()
+
+
+def _landing_problem(g, result):
+    """Why nothing may be written at `result` now, in modes 6 and 7, or None."""
+    run = _links_of(g)
+    if run is None:
+        return None
+    links = run.on_the_way(result)
+    return (f"its folder lies behind a link ({links[0]})" if links else
+            "the input folder leads elsewhere than when this run began" if run.moved() else None)
+
+
+def _from_behind_link(g, source) -> bool:
+    """Was this source found behind a link? No search of these modes gives one: this is for one that
+    fails."""
+    run = _links_of(g)
+    return run is not None and run.behind(source)
+
+
+def _through_link(g, result) -> bool:
+    """Does this result's folder lie behind a link? Then no clean-up goes there."""
+    run = _links_of(g)
+    return run is not None and bool(run.on_the_way(result))
 
 
 def _kept_root(src: Path, args, single_file: bool = False) -> Path:
@@ -3073,7 +3722,7 @@ def _changed_since(path, st) -> bool:
 
 # The words a refusal's reason uses when the output NAMES ANOTHER source (the
 # only refusal the "renamed folder / different photo" hint explains).
-_NAMES_ANOTHER_WORDS = ("different source", "names another", "names other",
+_NAMES_ANOTHER_WORDS = ("different source", "different origin", "names another", "names other",
                         "naming the same source")
 
 
@@ -3084,7 +3733,8 @@ def _guard_refusal_hint(g, restamp: bool, reasons=None) -> list:
     the refusals' own reason texts; when none of them says the output names
     another source (marks that could not be read, a JPEG archive, no marks), the
     "renamed folder / turn the guard off" advice would explain the wrong cause
-    and only the pointer to the details is given."""
+    and only the pointer to the details is given. A run under --provenance
+    content is not told to use it."""
     if reasons is not None and not any(
             w in str(r).lower() for r in reasons for w in _NAMES_ANOTHER_WORDS):
         return ["  This refusal is not about a renamed or moved folder: see the reason "
@@ -3097,10 +3747,15 @@ def _guard_refusal_hint(g, restamp: bool, reasons=None) -> list:
         "its folder was renamed or moved, or (b) a different photo with the same "
         "name.",
         "  (a) Renamed/moved folder:"
-        + (" if the source was not edited since, run once with --restamp-moved "
-           "(rewrites the record, no re-encode), or" if restamp else "")
-        + " re-run with --overwrite --provenance content (accepts an unchanged "
-        "source). If you never delete sources and rename folders often, turn the "
+        + (" --provenance content was used, and the bytes noted in the output are not "
+           "this source's, or none are noted: the photo was probably edited since. Move "
+           "the existing output to another folder and run again."
+           if g.PROVENANCE_CHECK == "content" else
+           (" if the source was not edited since, run once with --restamp-moved "
+            "(rewrites the record, no re-encode), or" if restamp else "")
+           + " re-run with --overwrite --provenance content (accepts an unchanged "
+           "source).")
+        + " If you never delete sources and rename folders often, turn the "
         "guard off: --no-overwrite-guard, or OVERWRITE_GUARD = False at the top "
         "of the script, or 'Overwrite guard: off' in the wizard.",
         "  (b) Different photo: rename one of them, or write into another folder.",
@@ -4042,13 +4697,16 @@ def _sweep_orphan_temps(g, finals):
     NEWEST date (_newest_file_time; A-097, 2.31.1-dev11): the name alone took
     the live temp of another tool's run (the decoder swept the recompressor's
     in-place re-encode, 2 s old). A younger one stays, with one INFO line per
-    folder; a later run removes it."""
+    folder; a later run removes it. **One that begins as a JXL and whose JXL is
+    not there, or is another kind of file, stays** (_jxl_of_leftover_gone): it may be the photo. It is asked
+    about once more at the end of the run (_sweep_leftovers_again)."""
     names = {}
     for f in finals:
         if f is None:
             continue
         f = Path(f)
-        names.setdefault(f.parent, set()).update((f.name, f.stem))
+        if not _through_link(g, f):
+            names.setdefault(f.parent, set()).update((f.name, f.stem))
     removed = 0
     cutoff = time.time() - g._STAGING_MIN_AGE_SECONDS
     for folder, wanted in names.items():
@@ -4057,6 +4715,7 @@ def _sweep_orphan_temps(g, finals):
         except OSError:
             continue
         young = 0
+        there = {e.name.lower(): e.name for e in entries}
         for e in entries:
             m = g._ORPHAN_TEMP_RE.match(e.name)
             if not m or m.group(1) not in wanted:
@@ -4067,6 +4726,11 @@ def _sweep_orphan_temps(g, finals):
                 if _newest_file_time(os.stat(e.path)) > cutoff:
                     young += 1
                     continue
+                if _jxl_of_leftover_gone(e.path, there):
+                    _LONE_LEFTOVERS.append(e.path)
+                    continue
+                if not os.access(e.path, os.W_OK):      # a read-only file's copy is one too
+                    os.chmod(e.path, 0o600)
                 os.unlink(e.path)
             except OSError as exc:
                 g.logger.warning(f"Could not remove a leftover temp: {e.path} ({exc})")
@@ -4078,6 +4742,41 @@ def _sweep_orphan_temps(g, finals):
                           f"{g._STAGING_MIN_AGE_SECONDS} s, they may belong to a run in "
                           f"progress; a later run removes them")
     return removed
+
+
+# The leftovers of this run's outputs that its sweep left, their JXL being gone.
+_LONE_LEFTOVERS = []
+
+
+def _sweep_leftovers_again(g) -> None:
+    """At the end of a run (_finish_not_perfect, _order_run): a leftover whose JXL
+    this run has made goes now, for where the source was deleted no later run
+    plans that photo. One whose JXL is still not there stays, and is named; so does
+    a whole one beside a JXL of the other kind."""
+    paths, _LONE_LEFTOVERS[:] = list(dict.fromkeys(_LONE_LEFTOVERS)), []   # (a run may sweep twice)
+    for path in paths:
+        try:
+            gone = _jxl_of_leftover_gone(
+                path, {n.lower(): n for n in os.listdir(os.path.dirname(path))})
+            if gone:
+                if _lone_leftover(path)["whole"] is False:
+                    g.logger.warning(_UNFINISHED_LEFTOVER.format(path))
+                elif gone == "other":
+                    g.logger.warning(f"A leftover stays where it is: {path}. {_OTHER_KIND}, so "
+                                     "this may be the photo itself, and not that one")
+                else:
+                    g.logger.warning(f"A leftover stays where it is: {path}. Its JXL is not "
+                                     f"there, so this may be the photo itself")
+                continue
+            if not os.access(path, os.W_OK):
+                os.chmod(path, 0o600)
+            os.unlink(path)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            g.logger.warning(f"Could not remove a leftover temp: {path} ({e})")
+            continue
+        g.logger.info(f"Removed a leftover temp from an interrupted run: {path}")
 
 
 def _recorded_originals_of(folders) -> list:
@@ -4387,15 +5086,21 @@ def _reset_not_perfect(g) -> None:
         g._NOT_PERFECT.clear()
         g._NOT_PERFECT_HANDLED.clear()
         g._NOT_PERFECT_LAST.clear()
+    _LONE_LEFTOVERS.clear()
 
 
-def _note_not_perfect(g, source, cls, reason, output=None, action=None) -> None:
+def _note_not_perfect(g, source, cls, reason, output=None, action=None,
+                      quiet=False) -> None:
     """Record that `source` did not become a perfect output: its class
     (NP_*), the reason (the text the log already says), its output (written
     or planned; None when there is none) and what was done ("JXL written,
     source kept", "not converted", ...). One entry per (source, class): the
     first reason stays, a later call fills in the output and the action.
-    Thread-safe; never raises (a list must never stop a run)."""
+    `quiet`: nothing is really lost (_png_turn_known), so the entry is not
+    shown at the end of the run (_finish_not_perfect); everything that keeps
+    or sends a photo reads it as any other. A finding that is not quiet
+    takes its place. Thread-safe; never raises (a list must never stop a
+    run)."""
     try:
         if cls not in _NP_CLASSES or source is None:
             return
@@ -4408,7 +5113,11 @@ def _note_not_perfect(g, source, cls, reason, output=None, action=None) -> None:
                                        "reason": reason,
                                        "output": "" if output is None else str(output),
                                        "action": action or ""}
+                if quiet:
+                    g._NOT_PERFECT[key]["quiet"] = True
                 return
+            if not quiet and e.pop("quiet", None):
+                e["reason"] = reason
             if output is not None and (not e["output"] or _np_is_temp(g, e["output"])):
                 e["output"] = str(output)
             if action:
@@ -4447,6 +5156,8 @@ def _note_kept(g, source, cls, reason, output=None) -> None:
             found = [e for (k, _c), e in g._NOT_PERFECT.items() if k == key]
             for e in found:
                 e["action"] = "source kept"
+                if e.pop("quiet", None):        # a photo a gate kept is always named
+                    e["reason"] = " ".join(str(reason or "").split())
         if not found:
             _note_not_perfect(g, source, NP_METADATA, reason, output=output,
                               action="source kept")
@@ -4903,6 +5614,7 @@ def _finish_not_perfect(g, failures=(), unreadable=(), dry_run=False, summary=Fa
     files (not in a dry run, not in a serve job), and the two keys for
     --summary-json: `not_perfect` (at most _NP_JSON_MAX entries) and
     `not_perfect_truncated`."""
+    _sweep_leftovers_again(g)
     try:
         entries = _np_entries(g, failures, unreadable)
     except Exception as e:
@@ -4911,11 +5623,17 @@ def _finish_not_perfect(g, failures=(), unreadable=(), dry_run=False, summary=Fa
     # Round 127: the originals this run sends to their destination folder
     # (--on-imperfect), before the list is said and written: each entry's
     # action says what was done.
+    before = [e["action"] for e in entries]
     try:
         sent = _send_originals(g, entries, dry_run)
     except Exception as e:      # never stop the end of a run
         g.logger.warning(f"The originals could not be sent ({e})")
         sent = {}
+    # What loses nothing is not shown (the log has its line), unless the
+    # original was sent or moved for it. Only here, after the sends: they,
+    # and the copies _drop_redundant_copies deletes, go by the whole list.
+    entries = [e for e, a in zip(entries, before)
+               if not e.pop("quiet", False) or e["action"] != a]
     with _NOT_PERFECT_LOCK:
         g._NOT_PERFECT_LAST.clear()
         g._NOT_PERFECT_LAST.extend(entries)
@@ -5003,15 +5721,16 @@ def _jxl_plain_xmp(path):
     return xmp
 
 
-def _jxl_plain_boxes(path, exif=True):
+def _jxl_plain_boxes(path, exif=True, found=None):
     """(the first Exif box's payload, the first XMP box's bytes, why) of a
     JXL, read in Python in one open. The payload is None without `exif`, when
     there is no such box and when it is compressed or over 16 MB; the XMP is
     _jxl_plain_xmp's answer. `why`: plain words when the boxes cannot be read
     up to the XMP (it is None then); damage behind it only ends the look for
-    the EXIF."""
+    the EXIF. `found`: a dict that gets what was found of each (None: a box that
+    is compressed or too large)."""
     want = (b"xml ", b"Exif") if exif else (b"xml ",)
-    found = {}
+    found = {} if found is None else found
     try:
         _jxl_plain_boxes_walk(path, want, found)
     except _MarksUnreadable as e:
@@ -5095,13 +5814,32 @@ def _jxl_plain_boxes_walk(path, want, found):
 _MOMENT_RE = re.compile(r"(?!0000)\d{4}:\d\d:\d\d \d\d:\d\d:\d\d")
 # What an output says of itself (_jxl_says): its moment, the ids of its
 # jxlphoto-src, its jxlphoto-leftout marks and why they could not be read
-# (_read_leftout_marks' two answers), and the ids of its jxlphoto-srcsum.
-_JxlSays = collections.namedtuple("_JxlSays", "moment srcs marks why sums", defaults=((),))
+# (_read_leftout_marks' two answers), the ids of its jxlphoto-srcsum, whether it
+# is marked as its photo's only copy (ONLY_MARK), and the metadata boxes that
+# Python cannot read, being compressed (_open_packed).
+_JxlSays = collections.namedtuple("_JxlSays", "moment srcs marks why sums only packed",
+                                  defaults=((), False, ()))
+
+
+class _Moment(tuple):
+    """(DateTimeOriginal, SubSecTimeOriginal or None), and `camera`: did a camera
+    write it? A roll's time is one that somebody or a program gave the frames
+    (film-metadata-injector: midnight plus a second a frame): two rolls of one
+    day have the same ones, so two equal ones say nothing of the photo."""
+    camera = False
+
+
+# ExposureTime and FNumber: a scanner writes neither, nor does
+# film-metadata-injector, which tells a camera's file by the same two.
+_SHOT_TAGS = (33434, 33437)
+# A time before this one, without a fraction of a second, is a frame's place in
+# its roll, also where the film was copied with a camera and carries its exposure.
+_ROLL_TIMES_END = "00:10:00"
 
 
 def _moment_in(exif_ifd):
-    """(DateTimeOriginal, SubSecTimeOriginal or None) of an ExifIFD
-    {code: _RawTag}, or None: none, blank, or not a date."""
+    """The _Moment of an ExifIFD {code: _RawTag}, or None: none, blank, or not a
+    date."""
     def text(code):
         t = exif_ifd.get(code)
         if t is None or t.value is None:
@@ -5110,7 +5848,17 @@ def _moment_in(exif_ifd):
     when, sub = text(36867), text(37521)
     if not _MOMENT_RE.fullmatch(when):
         return None
-    return when, (sub if re.fullmatch(r"[0-9]+", sub) else None)
+    m = _Moment((when, sub if re.fullmatch(r"[0-9]+", sub) else None))
+    m.camera = any(code in exif_ifd and any(bytes(exif_ifd[code].value or b"")[:4])
+                   for code in _SHOT_TAGS) and bool(m[1] or when[11:] >= _ROLL_TIMES_END)
+    return m
+
+
+def _by_camera(mine, theirs) -> bool:
+    """Do both sides (a list of moments, and one or None) name a time, and did a
+    camera write every one of them?"""
+    return bool(mine) and theirs is not None and all(
+        getattr(m, "camera", False) for m in (*mine, theirs))
 
 
 def _picture_moments(path) -> list:
@@ -5164,6 +5912,11 @@ def _image_says(path):
     return _JxlSays(m[0] if m else None, srcs, None, None)
 
 
+# A mark this toolkit gives what it makes. Not jxlphoto-origin alone: photo-origin-tag
+# writes that one into the user's own exports.
+_MADE_HERE_RE = re.compile(rb"jxlphoto-(?!origin:)")
+
+
 def _made_by_this_decoder(path) -> bool:
     """Does the TIFF's XMP carry a mark of this toolkit (every decode does, a
     --none one too)? True as well when it cannot be read: no verdict."""
@@ -5172,7 +5925,7 @@ def _made_by_this_decoder(path) -> bool:
         xmp = bytes(t.value) if t is not None else b""
     except Exception:
         return True
-    return b"jxlphoto-" in xmp
+    return _MADE_HERE_RE.search(xmp) is not None
 
 
 def _moment_words(m) -> str:
@@ -5181,11 +5934,21 @@ def _moment_words(m) -> str:
 
 def _jxl_says(path):
     """The _JxlSays of a JXL, from its plain Exif and XMP boxes in one open;
-    nothing for a box that is not there or is compressed."""
+    nothing for a box that is not there or is compressed, but what _open_packed
+    has read of that one."""
+    found = {}
     try:
-        exif, xmp, why = _jxl_plain_boxes(path)
+        exif, xmp, why = _jxl_plain_boxes(path, found=found)
     except Exception:           # as _read_leftout_marks: never stop a run
         exif, xmp, why = None, None, "a box of the file is damaged"
+    packed = tuple(sorted(k.decode("ascii") for k, v in found.items() if v is None))
+    if packed and (known := _PACKED_SAY.get(_packed_key(path))) is not None:
+        return known
+    return _boxes_say(exif, xmp, why, packed)
+
+
+def _boxes_say(exif, xmp, why, packed=()):
+    """The _JxlSays of an Exif box's payload and an XMP box's bytes (or None)."""
     moment = None
     if exif is not None and len(exif) >= 4:
         try:
@@ -5197,7 +5960,48 @@ def _jxl_says(path):
                  for m in re.findall(rb"jxlphoto-src:([0-9a-f]{16})", xmp or b""))
     sums = tuple(m.decode("ascii")
                  for m in re.findall(rb"jxlphoto-srcsum:([0-9a-f]{16})", xmp or b""))
-    return _JxlSays(moment, srcs, _leftout_marks_in(xmp), why, sums)
+    return _JxlSays(moment, srcs, _leftout_marks_in(xmp), why, sums,
+                    # (An older version carries the word into its copies too.)
+                    ONLY_MARK.encode("ascii") in (xmp or b"")
+                    and DERIVED_MARK_PREFIX.encode("ascii") not in xmp, packed)
+
+
+# What _open_packed read: {(path, size, date): _JxlSays}.
+_PACKED_SAY = {}
+
+
+def _packed_key(path):
+    try:
+        st = os.stat(_long_path(path))
+    except OSError:
+        return None
+    return os.path.normcase(str(path)), st.st_size, st.st_mtime_ns
+
+
+def _open_packed(g, paths) -> bool:
+    """Read through ExifTool what these JXLs say whose Exif or XMP box is compressed
+    (a JPEG or PNG converted before v2.19.2, or with COMPRESS_METADATA_BOXES), for
+    _jxl_says from now on. Many in one call, and only asked for a JXL that is about to
+    be written over. What cannot be read stays as it was: nothing known. Was any read?"""
+    keys = {os.path.normcase(str(p)): _packed_key(p) for p in paths}
+    before = len(_PACKED_SAY)
+
+    def on_data(_chunk, _r, data):
+        for e in data:
+            key = keys.get(os.path.normcase(str(Path(str(e.get("SourceFile"))))))
+            if key is None or e.get("Error"):
+                continue
+            exif, xmp = (base64.b64decode(v[7:]) if isinstance(v, str) and v.startswith("base64:")
+                         else v.encode("utf-8", "replace") if isinstance(v, str) else None
+                         for v in (e.get("EXIF"), e.get("XMP")))
+            _PACKED_SAY[key] = _boxes_say(exif and bytes(4) + exif, xmp or b"", None)
+    if keys:
+        _exiftool_batch(g, sorted(keys), _PACKED_BATCH_HEAD, "Compressed metadata", on_data)
+    return len(_PACKED_SAY) > before
+
+
+_PACKED_BATCH_HEAD = ("-j", "-s", "-s", "-b", "-Exif", "-XMP",
+                      "-charset", "FileName=UTF8", "-charset", "UTF8")
 
 
 def _record_names_path(ids, path) -> bool:
@@ -5208,6 +6012,16 @@ def _record_names_path(ids, path) -> bool:
         return True
     return (len(norm) > 2 and norm[1] == ":"
             and any(_norm_path_id(c + norm[1:]) in ids for c in "abcdefghijklmnopqrstuvwxyz"))
+
+
+def _whose_output(source, says) -> str:
+    """What an output that is there says, by its record alone, of the file it was made
+    from: "own" (this path, on any drive letter), "elsewhere" (another path: a renamed
+    folder, or another photo), "nothing" (it has no record) or "unread" (its record
+    cannot be read, which is never "nothing")."""
+    if says.srcs:
+        return "own" if _record_names_path(says.srcs, source) else "elsewhere"
+    return "unread" if says.why or "xml " in says.packed else "nothing"
 
 
 def _record_names_twin(ids, path, endings):
@@ -5229,6 +6043,10 @@ _SAME_SCENE_MIN = 0.30
 # neighbourhood, at 16 bits): of 114 real TIFFs one holds 381, all others
 # 1,408 and more; an empty frame with grain, or a flat one, stays below.
 _SCENE_MIN_DETAIL = 300.0
+# What is cut off each side for "the middle": a film's edge, a holder, a white
+# border make any two pictures alike there. 53 real camera photos in 11 edits:
+# the middle of the same one is alike by 0.69 and more.
+_SCENE_MIDDLE = 0.15
 
 
 def _scene_copy(x):
@@ -5263,11 +6081,12 @@ def _holds_a_scene(x) -> bool:
     return bool(x.size) and float(((x - _near_mean(x)) ** 2).mean()) ** 0.5 >= _SCENE_MIN_DETAIL
 
 
-def _scene_correlation(a, b):
+def _scene_correlation(a, b, cut=0.0):
     """Do two pictures (their _scene_copy) show the same scene in the same
     place, whatever was done to their tones and colours? Each point against
     its neighbourhood, then the correlation: -1 to 1, or None when their
-    shapes differ (cropped or turned, or another photo)."""
+    shapes differ (cropped or turned, or another photo). `cut`: the share of
+    each side that is left out all around."""
     import numpy as np
     box = _near_mean
 
@@ -5286,6 +6105,8 @@ def _scene_correlation(a, b):
         xi = np.minimum((np.arange(a.shape[1]) + .5) * b.shape[1] / a.shape[1],
                         b.shape[1] - 1).astype(int)
         b = b[yi][:, xi]
+    h, w = (int(n * cut) for n in a.shape)
+    a, b = (x[h:x.shape[0] - h, w:x.shape[1] - w] for x in (a, b))
     x, y = detail(a), detail(b)
     return float((x * y).sum() / max(1e-9, np.sqrt((x * x).sum() * (y * y).sum())))
 
@@ -5297,15 +6118,18 @@ def _jxl_picture(g, path):
         return g._decode_jxl_for_verify(path, Path(tmp))
 
 
-def _other_scene_why(read_mine, read_theirs):
+def _other_scene_why(read_mine, read_theirs, middle=False):
     """(why the pictures two functions read are not the same scene, or None;
     whether that is certain). Pictures that cannot be read, or that both hold
     nothing to tell them by, are a reason too, not a certain one: nothing then
-    shows that the file about to be written over is this photo's."""
+    shows that the file about to be written over is this photo's. `middle`: their
+    middles must be alike too, not only their frames."""
     try:
         mine = _scene_copy(read_mine())         # one whole picture in memory at a time
         theirs = _scene_copy(read_theirs())
         like = _scene_correlation(mine, theirs)
+        if middle and like is not None:
+            like = min(like, _scene_correlation(mine, theirs, _SCENE_MIDDLE))
         something = _holds_a_scene(mine) or _holds_a_scene(theirs)
     except Exception as e:
         return f"their pictures could not be compared ({e})", False
@@ -5320,11 +6144,228 @@ def _other_scene_why(read_mine, read_theirs):
 _NOT_PROVEN = "neither its bytes nor its picture are what that file was made from"
 
 
+def _decoded_pages(g, jxls):
+    """The pages of these JXLs, one by one, as our decoder writes them into a TIFF: a
+    master holds an 8-bit scan at 16 bits, and says so."""
+    import numpy as np
+    for j in jxls:
+        with tempfile.TemporaryDirectory(prefix="jxl_verify_", dir=g.TEMP_DIR) as tmp:
+            a = g._decode_jxl_for_verify(j, Path(tmp), require_original_space=True)
+        eight = re.search(rb"jxlphoto-depth:8(?!\d)", _jxl_plain_boxes(j)[1] or b"")
+        if eight and a.dtype == np.uint16:
+            a = np.rint(a / 257).astype(np.uint8)
+        elif not eight and a.dtype == np.uint8:
+            a = a.astype(np.uint16) * 257
+        yield a[:, :, 0] if a.ndim == 3 and a.shape[2] == 1 else a
+
+
+# How far apart two versions of djxl put a pixel of one lossy JXL (0.11.2 against 0.13.0,
+# of 65535; what a new encode does is thousands of pixels, 1,800 and more somewhere):
+_ONE_DECODE_FAR = 64            # 1, with a table curve 16;
+_ONE_DECODE_STEP = 257          # of 8 bits one step in a third of them (dithered since 0.12);
+_ONE_DECODE_DARK = 1024         # and near black a few are 0 in one and 349 in the other (a
+_ONE_DECODE_DARK_FEW = 16       # steep curve): 9 in 136 million values. At most so many, or
+                                # one in a million.
+
+
+def _one_decode(mine, theirs, exact=False) -> bool:
+    """Are two arrays the same picture decoded twice, perhaps by two versions of djxl? By the
+    farthest pixel, not by the mean: in 45 megapixels a healed spot is nothing in a mean.
+    `exact`: a JXL without loss, of 16 bits: every version gives the same numbers."""
+    import numpy as np
+    if mine.shape != theirs.shape or mine.dtype != theirs.dtype:
+        return False
+    if exact:
+        return bool(np.array_equal(mine, theirs))
+    scale = 65535 // np.iinfo(mine.dtype).max
+    rows = [(mine[y:y + 512], theirs[y:y + 512]) for y in range(0, len(mine), 512)]
+    eight = scale == 257 or not any((x % 257).any() for pair in rows for x in pair)
+    far, dark = _ONE_DECODE_STEP if eight else _ONE_DECODE_FAR, 0
+    for a, b in rows:                           # (in strips: a scan of 200 MP)
+        off = np.abs(a.astype(np.int32) - b) * scale > far
+        if off.any():
+            if max(int(a[off].max()), int(b[off].max())) * scale > _ONE_DECODE_DARK:
+                return False
+            dark += int(off.sum())
+    return dark <= max(_ONE_DECODE_DARK_FEW, mine.size // 1_000_000)
+
+
+def _is_their_decode(g, jxls, read):
+    """Are the pages of a TIFF (`read(i)`) what these JXLs decode to, page 0's first?
+    True, False, or None: a lossy one in a colour space that only the decoder's own
+    conversion reaches. Raises when a JXL could not be decoded, for whatever reason: that
+    is no answer. The picture data decides, not the file's bytes: menu 6, a rating, a tag
+    change those. Two versions of djxl round a lossy JXL differently, so not by a sum."""
+    try:
+        for i, theirs in enumerate(_decoded_pages(g, jxls)):
+            head = _header_fields(jxls[i]) or {}
+            if not _one_decode(read(i), theirs, exact=head.get("xyb") is False
+                               and head.get("bits") == 16 and not head.get("float")):
+                return False
+        return True
+    except RuntimeError as e:
+        if str(e).startswith("lossy ICC blob"):
+            return None
+        raise
+
+
+def _may_show_the_same(mine, theirs) -> bool:
+    """Can two pictures (arrays, in whatever colours) be one? False only where they
+    certainly show another scene, or have another shape."""
+    a, b = _scene_copy(mine), _scene_copy(theirs)
+    like = _scene_correlation(a, b)
+    if like is None:
+        return False
+    return (min(like, _scene_correlation(a, b, _SCENE_MIDDLE)) >= _SAME_SCENE_MIN
+            or not (_holds_a_scene(a) or _holds_a_scene(b)))
+
+
+def _decoded_from(g, tiff_path, jxls) -> bool:
+    """Was this TIFF decoded from these JXLs (page 0's first), whatever was done to
+    it since? By our decoder's record in it: the bytes of the JXLs
+    (jxlphoto-srcsum; a --none TIFF has them in its one mark) or, where a JXL was
+    rated or tagged since, the sum of the pixels that came out of them
+    (jxlphoto-pixsum). Never by a path: another roll's JXL can lie there now.
+    What cannot be read is a no: the caller asks the picture. Not told apart: another
+    scan of that name into which somebody copied the whole XMP of the decode."""
+    def said(what):
+        return {m.decode("ascii") for m in re.findall(what, packet)}
+    try:
+        tag = _tiff_page_tags(tiff_path, 0)[0].get(700)
+        packet = bytes(tag.value) if tag is not None and tag.value else b""
+        named = said(rb"jxlphoto-(?:srcsum|reduced:none:[0-9a-f]{16}):([0-9a-f]{16})(?![0-9a-f])")
+        # (An export of the transcoder names its JXL too: a TIFF with that mark got it copied.)
+        if not named or not jxls or b"jxlphoto-pixsum:c1:" in packet:
+            return False
+        # The bytes of now alone, never WAS_PREFIX: this yes lets the run write over the JXL.
+        if g._file_content_id(jxls) in named:
+            return True
+        recorded = said(rb"jxlphoto-pixsum:(\d+:[0-9a-f]{32})")
+        return (any(int(r.split(":")[0]) == len(jxls) for r in recorded)
+                and _pixel_sum(_decoded_pages(g, jxls)) in recorded)
+    except (OSError, ValueError, TypeError, RuntimeError, MemoryError,
+            subprocess.SubprocessError, _RawTiffError) as e:
+        g.logger.debug(f"  >decoded from its JXL? cannot tell ({type(e).__name__}: {e}) | "
+                       f"{Path(tiff_path).name}")
+        return False
+
+
+# _parts_differ: the proof that a lossy JXL holds this very picture. The numbers
+# are set on real scans and photos, as they are and as dark negatives (15 % of the
+# range to 0.5 %), in holders, masks, borders, over sprocket holes, blank frames,
+# infrared, grey, 8 and 16 bits, small and long ones, distances 0.05 to 5: none of
+# 23,410 pairs of two photos passes (35 dB let 6,958 of them through). The same photo
+# passes at 0.05 to 0.5 always, dark negatives of 4 % and more at 0.05 and 0.1 in
+# 148 of 156.
+_PROOF_PARTS = 8                # parts a side; the middle 4 x 4 of them are "the middle"
+_PROOF_PART_TILES = 3           # tiles a side, at least: a small picture has fewer parts
+_PROOF_TILE = 8                 # pixels a side
+_PROOF_SHOWS = 6.0              # rms at 16 bits: less fine detail in a tile is none;
+_PROOF_TILES = 0.25             # a part shows some where this share of its tiles does,
+_PROOF_TILES_SURE = 0.5         # and a no is a no from this share on
+_PROOF_FOLLOWS = 0.45           # how much of the JXL's fine detail must be this file's
+_PROOF_KEPT = 0.85              # a JXL that kept this much of it (and made none up) is
+_PROOF_FOLLOWS_FLAT = 0.50      # asked again where the picture is flattest
+_PROOF_APART = 0.5              # of a part's own contrast, tile means against tile means
+_PROOF_LEAST_CONTRAST = 65.0    # 0.1 % of the range: a flat part's contrast counts as this
+_PROOF_PARTS_SHOWN = 16 / 64    # of all parts, and
+_PROOF_MIDDLE_SHOWN = 14 / 16   # of those in the middle: a holder alone proves nothing
+
+
+def _parts_differ(mine, theirs):
+    """Why the pixels of a lossy JXL (`theirs`) are not proven to be this very
+    picture (`mine`), or None: they are. Both read alike, at 16 bits.
+
+    Not by one number for the whole: two dark frames are near each other whatever
+    they show, and a bright holder around them is contrast enough for any limit
+    set against it. So, in each of 8 x 8 parts (fewer where a side has under 192
+    pixels):
+    1. the means of its tiles of 8 x 8 pixels are no further apart than half the
+       part's own contrast;
+    2. where the JXL shows fine detail (a tile without its mean and its slow
+       changes: the grain) in at least a quarter of the tiles, that detail is this
+       file's: covariance / variance of the JXL, near 1 for the file it was made
+       from, near 0 for any other, also for a second shot of the same scene,
+       whose grain is its own. By the median tile, so that a hard edge both share
+       (the holder's) is one tile of many. Where the JXL kept nearly all of it,
+       the flattest quarter of these tiles must agree too: there two shots of one
+       scene show nothing but their grain.
+    One part that fails is enough; one with detail in fewer than half of its tiles
+    can only speak for the picture (a border's part, a JXL that kept little). Where
+    too few parts show any that agrees, in the middle above all (blank frames, a
+    JXL that lost its grain), nothing can be told: no proof. What it cannot see: a
+    small retouch, and that two digital shots of one still scene are two, where
+    the scene is sharp everywhere and their noise is low, or the JXL lost it."""
+    import numpy as np
+    if mine.shape != theirs.shape or mine.ndim not in (2, 3):
+        return "the two pictures have another shape"
+    k = _PROOF_TILE
+    rows, cols = mine.shape[0] // k, mine.shape[1] // k
+    if min(rows, cols) < 8:
+        return "the picture is too small to tell"
+    wave = np.cos((2 * np.arange(k) + 1) * np.pi / (2 * k) * np.arange(3)[:, None])
+    wave[0] /= 2 ** 0.5
+    slow = np.stack([np.outer(wave[u], wave[v]).ravel() * 2 / k for u, v in
+                     ((0, 1), (1, 0), (1, 1), (0, 2), (2, 0))], 1).astype(np.float32)
+
+    def tiles(x):
+        """Each tile's mean, its pixels beside that, and their slow changes."""
+        x = x[:, :cols * k]
+        if x.ndim == 3:
+            x = (x[..., 0].astype(np.float32) if x.shape[2] < 3 else
+                 (x[..., 0].astype(np.float32) + x[..., 1] * np.float32(2) + x[..., 2])
+                 / np.float32(4))
+        x = (x.astype(np.float32).reshape(-1, k, cols, k).transpose(0, 2, 1, 3)
+             .reshape(-1, k * k))
+        mean = x.mean(axis=1, keepdims=True)
+        x = x - mean
+        return mean[:, 0].astype(np.float64), x, x @ slow
+
+    def fine(x, xs, y, ys):
+        return (np.einsum("ij,ij->i", x, y) - np.einsum("ij,ij->i", xs, ys)) / k ** 2
+
+    found = []
+    for i in range(0, rows, 32):            # a few rows at a time: a scan is large
+        at = slice(i * k, min(rows, i + 32) * k)
+        (ma, *a), (mb, *b) = tiles(mine[at]), tiles(theirs[at])
+        found.append((ma, mb, fine(*a, *a), fine(*b, *b), fine(*a, *b)))
+    ma, mb, fa, fb, both = (np.concatenate(f).reshape(rows, cols) for f in zip(*found))
+    n, m = (min(_PROOF_PARTS, x // _PROOF_PART_TILES) for x in (rows, cols))
+    shown = np.zeros((n, m), bool)
+    for i in range(n):
+        for j in range(m):
+            at = (slice(i * rows // n, (i + 1) * rows // n),
+                  slice(j * cols // m, (j + 1) * cols // m))
+            contrast = max(float(ma[at].var()), _PROOF_LEAST_CONTRAST ** 2)
+            if not float(((ma[at] - mb[at]) ** 2).mean()) <= _PROOF_APART * contrast:
+                return "a part of the picture is not the same"
+            there = fb[at] >= _PROOF_SHOWS ** 2
+            if not there.mean() >= _PROOF_TILES:
+                continue
+            a, b, c = (f[at][there] for f in (fa, fb, both))
+            flat = b <= np.quantile(b, 0.25)
+            shown[i, j] = float(np.median(c / b)) >= _PROOF_FOLLOWS and (
+                not _PROOF_KEPT <= float(np.median(b / np.maximum(a, 1e-9))) <= 1 / _PROOF_KEPT
+                or float(c[flat].sum() / b[flat].sum()) >= _PROOF_FOLLOWS_FLAT)
+            if not shown[i, j] and there.mean() >= _PROOF_TILES_SURE:
+                return "the fine detail of a part is not this picture's"
+    middle = shown[n // 4:n - n // 4, m // 4:m - m // 4]
+    if shown.mean() < _PROOF_PARTS_SHOWN or middle.mean() < _PROOF_MIDDLE_SHOWN:
+        return "too little of it shows in the JXL to tell"
+    return None
+
+
+def _says_lossy(g, jxl_path) -> bool:
+    """Is this JXL lossy, by jxlinfo's word? Where it cannot tell: no, and then
+    only equal pixels are the same picture (_same_picture)."""
+    return re.search(r"^JPEG XL (?:image|animation),[^\n]*\blossy\b",
+                     g._jxlinfo_text(jxl_path) or "", re.MULTILINE) is not None
+
+
 def _same_picture(a, b, lossless) -> bool:
-    """Are these pixels, read alike, one picture? Equal; or, against a lossy
-    one, apart by no more than a thousandth of the picture's own contrast (30 dB
-    below it: more than a master at 0.05 to 0.2 loses). By its contrast, not by
-    a fixed floor: two blank or two dark frames are always near each other."""
+    """Are these pixels, read alike, one picture (`b`: the JXL's)? Equal; or,
+    against a lossy one, proven part by part (_parts_differ) and apart by no more
+    than a thousandth of the picture's own contrast (30 dB below it)."""
     import numpy as np
     if a.shape != b.shape or not a.size:
         return False
@@ -5338,29 +6379,74 @@ def _same_picture(a, b, lossless) -> bool:
         x, y = a[i:i + 256].astype(np.float64), b[i:i + 256].astype(np.float64)
         apart += float(((x - y) ** 2).sum())
         own += float(((x - mean) ** 2).sum())
-    return apart * 1000 <= own
+    return apart * 1000 <= own and _parts_differ(a, b) is None
+
+
+def _another_picture(mine, theirs, derived=False) -> bool:
+    """For a file that is only skipped, which loses nothing (_settle_skips): do a source
+    and its lossy JXL (`theirs`) CERTAINLY hold two pictures? Not _parts_differ turned
+    round: that is a proof for writing over, and a picture it cannot prove (small, soft,
+    dark, with 4:2:0 colour, at distance 1) is no other photo for that. Two pictures are:
+    another size, unless the JXL is a smaller copy (`derived`); tile means (8 x 8, where a
+    codec's loss evens out, each channel) further apart than a 30th of their own
+    contrast and 0.3 % of the range: another photo, black and white, other tones; or, in
+    one bright holder, another scene in the middle. Not seen: a small retouch."""
+    import numpy as np
+
+    def means(x):
+        x = x.reshape(*x.shape[:2], -1)
+        x = x[..., :3 if x.shape[2] > 2 else 1]     # (alpha and infrared can be left out)
+        h, w = (max(1, n // 8) for n in x.shape[:2])
+        x = x[:h * 8, :w * 8]
+        rows = [x[i:i + 8].astype(np.float32).mean(axis=0) for i in range(0, h * 8, 8)]
+        x = np.stack(rows)
+        return x[:, :w * 8].reshape(h, w, -1, x.shape[2]).mean(axis=2).astype(np.float64)
+
+    if not derived:
+        if mine.shape[:2] != theirs.shape[:2]:
+            return True
+        a, b = means(mine), means(theirs)
+        if float(((a - b) ** 2).mean()) > max(200.0 ** 2, float(a.var()) / 1000):
+            return True
+    why, sure = _other_scene_why(lambda: mine, lambda: theirs, middle=True)
+    return bool(why and sure)
 
 
 # One output that is there: `key` its source as the caller counts it (a TIFF
 # of three pages gives three cases of one key), `src`, `out`, `skip` whether
 # the run would call it up to date, `data` the caller's own.
 _OutputCase = collections.namedtuple("_OutputCase", "key src out skip data")
-# An output that holds another photo: `undated` = told by the pictures alone,
-# one of the two files names no capture time (UNDATED_OTHER_SCENE decides).
+# An output that holds another photo, or is not proven to hold this one: `undated`
+# = no two capture times say so (UNDATED_OTHER_SCENE decides).
 # `more`: the other outputs of the same source, all undated too (the pages of
 # a TIFF): "replace" writes over every one of them.
 _OtherPhoto = collections.namedtuple("_OtherPhoto", "out why undated more", defaults=((),))
 _SCENE_THREADS = 4
 _CLOCK_WORDS = "the time of one of the two was changed since"
+# What every refusal for want of a proof says (gui/routine.py knows it: _ONLY_COPY).
+_ONLY_WORDS = "the file that is there can be the only copy of its photo"
 # Why the output of a source may be the only copy of an older photo, though this
-# run deletes nothing (_aside_left): code -> words for the log.
-_LEFT_WORDS = {"left": "the original that lay here was set aside or deleted since, and the file "
-                       "that is there can be the only copy of its photo",
+# run deletes nothing (_aside_left; "only": it is marked so, ONLY_MARK): code ->
+# words for the log.
+_LEFT_WORDS = {"left": f"the original that lay here was set aside or deleted since, and {_ONLY_WORDS}",
+               "bytes": f"the original of the photo in it was set aside or deleted since, and "
+                        f"{_ONLY_WORDS}",
+               "only": f"the JXL there was made by a run that deletes its originals, and {_ONLY_WORDS}",
                "unread": "whether an original that lay here was set aside or deleted cannot be read"}
 
 
+def _asked(question, case) -> tuple:
+    """(what `question` says of the case, None), or (None, why it cannot be told): a file
+    that cannot be read or decoded proves nothing, and is no other photo either."""
+    try:
+        return question(case), None
+    except Exception as e:
+        return None, e
+
+
 def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped=(),
-                       workers=1, deleting=False, names=None, left=None, proof=None):
+                       workers=1, deleting=False, names=None, left=None, proof=None,
+                       unasked=None, whose=None, skips=None):
     """Which existing outputs hold ANOTHER photo than the source the run
     pairs them with (round 130). Returns ({key: _OtherPhoto}, how many sources
     have an up-to-date output that records another path).
@@ -5369,37 +6455,68 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
        `says(case).moment`) and the run would skip it: another photo of the
        same name, or a time that was changed since, in one of the two: which
        one, nothing here can tell.
-    2. Two different moments and the run would write over it: refused only
-       when the pictures show another scene (`scene(case)`, an
-       _other_scene_why); a corrected clock is no other photo. No `scene`: not
-       asked. In a run that deletes its sources (`deleting`) the same where
-       one of the two names no time, or both (scans): the output can be the
-       only copy of the older one. There only a certain answer counts
-       (`undated`: UNDATED_OTHER_SCENE says what comes of it,
-       _say_other_photos), and only an output whose record names this very
-       source, or none, is asked (`names(case, says)`): the overwrite guard
-       refuses the others.
-       The same in EVERY run where an original left this place (`left(case,
-       says)`, _aside_left: "left", "unread" or ""): set aside, or deleted for
-       good since, it freed its name, and a scanner counts from 0001 again.
-       There a skip is asked too, for a scan with an older date is no photo of
-       that output either, and one of another moment as well. And there no
-       likeness counts, for the loss is on one side: scans that show the same
-       film edge or white border are alike whatever they show (0.3 to 0.9 on
+    2. The run would write over it: PROOF, not likeness, for the output can be
+       the only copy of its photo, and scans that show the same film edge or
+       white border are alike whatever they show (0.3 to 0.9 on
        _scene_correlation). `proof(case)`: None where the file is PROVEN to be
-       what the output was made from, by its bytes or its picture, else why
-       not. What is not proven is refused.
+       what the output was made from (its bytes, its picture) or was made from
+       that output, else why not. What is not proven, or cannot be told (it may
+       raise), is refused. Asked where:
+       - the two moments differ, in every run. Only where a camera wrote both
+         (_by_camera) is likeness enough, for a corrected clock is no other
+         photo: `scene(case)`, an _other_scene_why of the whole picture and of
+         its middle, and a proof where that says no;
+       - no camera wrote the time of both (one names none, or it is a roll's,
+         which the next roll can have too), in a run that deletes its sources
+         (`deleting`): `undated`, UNDATED_OTHER_SCENE says what comes of it
+         (_say_other_photos). Only an output whose record names this very
+         source, or none (`names(case, says)`): the overwrite guard refuses
+         the others;
+       - an original left this place, or the one this output was made from left another
+         (its event was renamed since: "bytes"; `left(case, says)`, _aside_left: "left",
+         "bytes", "unread" or ""), in EVERY run and of a skip too: set aside, or deleted
+         for good since, it freed its name, and a scanner counts from 0001
+         again. A scan with an older date is no photo of that output either;
+       - the output itself says that its original was deleted (`says(case).only`,
+         ONLY_MARK), in EVERY run that would write over it: a plain sync asks what
+         one that deletes asks, and as there two times by a camera go by likeness.
+         A skip is not asked: its file is in no JXL, but nothing is lost.
+       The same moment, written by a camera, is the one sure sign: never asked.
+       No `scene`: a copy, which follows its master.
     3. A skip that is certainly made from another file (`twin(case, says)` ->
        why or None). Never where the source is this toolkit's own product (its
        mark names a JXL): foto.jpg exported from the foto.jxl of foto.tif lies
        beside its master (#1138).
-    Everything else stays as it was: what cannot be told is no verdict. A skip
-    whose record names another path (a renamed folder, or another photo) is
-    only counted; `restamped`: outputs whose record this run has mended."""
+    Everything else stays as it was: what cannot be told is no verdict. `skips`: a list
+    that gets each skip whose output does not say that it is this source's (`whose(case,
+    says)`, else _whose_output), for _settle_skips. `restamped`: outputs whose record this
+    run has mended.
+
+    `unasked`: a dict that gets {normcase(output): (its source, output, its
+    jxlphoto-srcsum ids, its _packed_key)} of what goes on to be written over although no camera
+    wrote the time of both and nothing was asked: _over_unproven counts them."""
     names = names or (lambda c, s: not s.srcs or _record_names_path(s.srcs, c.src))
-    left = left if left and proof else (lambda c, s: "")
-    ours = lambda c, s: names(c, s) or _record_names_kind(s.srcs, c.src)
-    proven = lambda c: (proof(c), True)
+    away = left if left and proof else (lambda c, s: "")
+    left = lambda c, s: away(c, s) or ("only" if s.only and proof and not c.skip else "")
+    # (With the overwrite guard switched off nobody else refuses a record of another path.)
+    # Where it is on, the guard refuses what does not name this path: also after a rename.
+    ours = lambda c, s, gone: (names(c, s) or _record_names_kind(s.srcs, c.src)
+                               or (s.only or gone in ("bytes", "unread"))
+                               and not _script_get(g, "OVERWRITE_GUARD", True))
+    packed = {str(p) for c in cases if not c.skip for p in (c.out, c.src)
+              if str(p).lower().endswith(".jxl") and _jxl_says(p).packed}
+    if packed:
+        _open_packed(g, packed)
+
+    def proven(c):
+        why, e = _asked(proof, c)
+        return f"nothing proves that the two hold one photo ({e})" if e else why
+
+    def alike(c):
+        # What is proven goes on too: a TIFF that came back from its JXL, cropped since.
+        why = scene(c)[0]
+        return why if why and proven(c) else None
+
     other, todo, elsewhere, mine = {}, [], set(), {}
     for c in cases:
         if c.key in other:
@@ -5407,64 +6524,71 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
         s = says(c)
         if c.key not in mine:
             mine[c.key] = moments(c)
+        by_camera = _by_camera(mine[c.key], s.moment)
         if _other_moment(mine[c.key], s.moment):
             when = (f"it was taken {_moment_words(mine[c.key][0])}, the photo in "
                     f"{Path(c.out).name} {_moment_words(s.moment)}")
             if c.skip:
                 other[c.key] = _OtherPhoto(
                     c.out, f"{when}: another photo of the same name, or {_CLOCK_WORDS}", False)
-            elif (gone := left(c, s)) and ours(c, s):
-                todo.append((c, f"{when}; {_LEFT_WORDS[gone]}", False, False, proven))
+            elif (gone := away(c, s) if by_camera else left(c, s)) and ours(c, s, gone):
+                todo.append((c, f"{when}; {_LEFT_WORDS[gone]}", False, proven))
+            elif scene is not None and by_camera:
+                todo.append((c, when, False, alike))
             elif scene is not None:
-                todo.append((c, when, False, False, scene))
+                todo.append((c, f"{when}, and no camera wrote both times; {_ONLY_WORDS}", False,
+                             proven))
             continue
         why = twin(c, s) if c.skip and c.out not in restamped and twin is not None else None
         if why:
             other[c.key] = _OtherPhoto(c.out, why, False)
             continue
-        undated = not mine[c.key] or s.moment is None
-        gone = left(c, s) if undated and not (c.skip and c.out in restamped) else ""
-        if undated and (deleting and scene and not c.skip or gone) and (
-                ours(c, s) if gone else names(c, s)):
+        gone = left(c, s) if not by_camera and not (c.skip and c.out in restamped) else ""
+        if not by_camera and (deleting and scene and not c.skip or gone) and (
+                ours(c, s, gone) if gone else names(c, s)):
             theirs = f"the photo in {Path(c.out).name}"
             # A skip is never "replace"'s: this run would not write over it.
             todo.append((c, (
+                f"both name the capture time {_moment_words(s.moment)}, but no camera wrote it in "
+                f"both: the frames of another roll can have the same one"
+                if mine[c.key] and s.moment is not None else
                 f"it was taken {_moment_words(mine[c.key][0])}, {theirs} names no capture time"
                 if mine[c.key] else
                 f"it names no capture time, {theirs} was taken {_moment_words(s.moment)}"
                 if s.moment is not None else "neither names a capture time")
-                + (f"; {_LEFT_WORDS[gone]}" if gone else ""),
-                not c.skip, not gone, proven if gone else scene))
+                + f"; {_LEFT_WORDS[gone] if gone else _ONLY_WORDS}", not c.skip, proven))
             continue
+        if not c.skip and not by_camera and unasked is not None:
+            unasked[os.path.normcase(str(c.out))] = c.src, c.out, s.sums, _packed_key(c.out)
         if not c.skip or c.out in restamped:
             continue
-        if s.srcs and not _record_names_path(s.srcs, c.src):
+        said = whose(c, s) if whose else _whose_output(c.src, s)
+        if said == "elsewhere":
             elsewhere.add(c.key)
+        if said != "own" and skips is not None:
+            skips.append(_Skip(c, said, bool(mine[c.key]) and s.moment is not None, by_camera))
 
     todo = [t for t in todo if t[0].key not in other]
     if todo:
-        g.logger.info(f"{len(todo)} file(s) name another capture time than the output they would "
-                      f"replace{', or one of the two names none' if any(t[2] or t[0].skip for t in todo) else ''}"
-                      f": comparing the pictures...")
+        g.logger.info(f"{len(todo)} file(s) whose capture time does not say that the output of their "
+                      f"name is of the same photo: comparing the pictures...")
         prog = g._batch_read_state("Same picture?", len(todo))
         with g.ThreadPoolExecutor(max(1, min(_SCENE_THREADS, workers, len(todo)))) as pool:
-            futures = {pool.submit(t[4], t[0]): t for t in todo}
+            futures = {pool.submit(t[3], t[0]): t for t in todo}
             try:
                 for done, fut in enumerate(_as_completed(futures), 1):
-                    c, when, undated, only_certain, _ask = futures[fut]
-                    why, certain = fut.result()
-                    certain = certain or not only_certain
+                    c, when, undated, asked = futures[fut]
+                    why = fut.result()
                     # Pages of one TIFF: two different times come first, no
                     # choice of the user's writes over that one.
                     had = other.get(c.key)
-                    if why and certain and undated and had and had.undated:
+                    if why and undated and had and had.undated:
                         first, *more = sorted((had.out, *had.more, c.out), key=str)
                         other[c.key] = had._replace(out=first, more=tuple(more))
-                    elif why and certain and (
-                            had is None or had.undated and not undated):
+                    elif why and (had is None or had.undated and not undated):
                         other[c.key] = _OtherPhoto(
                             c.out, f"{when}, and {why}: another photo of the same name, or this "
-                                   f"one {'edited, ' if _ask is proven else ''}cropped, turned, "
+                                   f"one {'edited, ' if asked is proven else ''}cropped, turned, "
                                    f"corrected for the lens or scanned again since",
                             undated)
                     g._batch_read_tick(prog, done)
@@ -5472,6 +6596,190 @@ def _find_other_photos(g, cases, moments, says, scene=None, twin=None, restamped
                 pool.shutdown(wait=False, cancel_futures=True)
                 raise
     return other, len(elsewhere - set(other))
+
+
+# A skip whose output does not say that it is this source's: the case, what it says
+# (_whose_output), whether both name a capture time (the same one, then), and whether a
+# camera wrote both.
+_Skip = collections.namedtuple("_Skip", "case said timed by_camera")
+_PROBE_FOLDERS = 12             # folders a run compares, one file of each;
+_PROBE_WHOLE = 3                # all files where there are no more than these
+_PROBE_TRIES = 3                # files of a folder that are asked until one can tell
+
+
+def _settle_skips(g, skips, other, same, copy, state, packed=None, new_in=(), workers=1,
+                  whole=True) -> dict:
+    """Whose are the outputs of these skips (3.0.0-beta2)? A renamed folder and another
+    photo of the same name look alike by their records, and a skip says nothing: so a
+    photo without a capture time was never archived, exit 0. One file of each (folder of
+    the sources, folder of the outputs) is compared, the smallest one: where it is the
+    same, the folder was renamed, and all of it stays skipped. Where it is not, every file
+    of that folder is compared, and each one that is not the photo of its output goes
+    into `other` ({key: _OtherPhoto}, changed here): refused, as two different times are.
+
+    `same(case)`: True, False, or None (or it raises): nobody can tell, no verdict. It
+    asks the bytes first and then the script's own proof, for a rewrite that kept the
+    file's date (ExifTool -P, another compression) is no other photo. `copy(case, said)`: a
+    file this toolkit made from a master beside it, by its marks: never asked, and no
+    witness for its folder. `packed(case)`: a packed JPEG has no record by design: "line"
+    (checksums.md5 has one for it), "none", or "": it is none.
+    `new_in`: folders that hold photos without an output. They are asked first: a second
+    roll that took over the names of a first one has them, a renamed folder does not. Then
+    those whose outputs name another folder, then the larger ones.
+    `whole`: compare all of a folder whose first file is another photo. False for the decoder,
+    which refuses nothing for it and names each such output elsewhere: they are not counted here.
+
+    A probe proves a folder, not each file, and it never admits a delete: the gates ask
+    their own proof. Nothing is remembered: every run pays for its probes, _PROBE_FOLDERS
+    at most. Returns this call's counts; `state` (the run's) adds them up."""
+    folder = lambda path: os.path.dirname(os.path.normcase(os.path.abspath(str(path))))
+    new_in = {os.path.normcase(os.path.abspath(str(d))) for d in new_in}
+    groups, elsewhere, by_name, unread = {}, set(), {}, set()
+    for skip in skips:
+        c = skip.case
+        if c.key in other:
+            continue
+        if skip.said == "elsewhere":
+            elsewhere.add(c.key)
+        elif skip.said == "nothing" and skip.by_camera:
+            continue                                    # the same shot: a witness
+        else:
+            line = packed(c) if packed else ""
+            if line and skip.timed:
+                continue
+            if line != "line":
+                if skip.said == "unread" and not line:
+                    unread.add(c.key)
+                elif not copy(c, skip.said):
+                    by_name[c.key] = folder(c.src)
+                continue
+        groups.setdefault((folder(c.src), folder(c.out)), {}).setdefault(c.key, []).append(skip)
+
+    def size(cases):
+        try:
+            return os.stat(_long_path(cases[0].case.src)).st_size
+        except OSError:
+            return float("inf")
+
+    def ask(cases):
+        """None: all of its outputs are its own; the case that is another's; or False."""
+        told = True
+        for skip in cases:
+            said, e = _asked(same, skip.case)
+            if e:
+                g.logger.debug(f"  >whose output? cannot tell ({e}) | {skip.case.src}")
+            if said is False:
+                return skip.case
+            told = told and said is True
+        return None if told else False
+
+    def ask_all(todo):
+        prog, out = g._batch_read_state("Same photo?", len(todo)), {}
+        with g.ThreadPoolExecutor(max(1, min(_SCENE_THREADS, workers, len(todo) or 1))) as pool:
+            futures = {pool.submit(ask, cases): key for key, cases in todo.items()}
+            try:
+                for done, fut in enumerate(_as_completed(futures), 1):
+                    out[futures[fut]] = fut.result()
+                    g._batch_read_tick(prog, done)
+            except BaseException:       # a Ctrl+C in the planning stops at once
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+        return out
+
+    room = max(0, _PROBE_FOLDERS - state.get("folders", 0))
+    # A record of another folder is a sign, a packed JPEG without a time is none.
+    order = sorted(groups, key=lambda k: (k[0] not in new_in, elsewhere.isdisjoint(groups[k]),
+                                          -len(groups[k]), k))
+    waiting = {k: iter(sorted(groups[k].items(), key=lambda i: (size(i[1]), i[0])))
+               for k in order[:room]}
+    left = lambda k: ((key, cases) for key, cases in waiting[k]
+                      if not copy(cases[0].case, cases[0].said))
+    answers, of = {}, {}
+    open_ = list(waiting)
+    for _ in range(_PROBE_TRIES):
+        todo = {}
+        for k in open_:
+            for key, cases in left(k):
+                todo[key], of[key] = cases, k
+                if len(groups[k]) > _PROBE_WHOLE:
+                    break
+        if not todo:
+            break
+        answers.update(ask_all(todo))
+        open_ = list(dict.fromkeys(of[key] for key in todo if answers[key] is False))
+    bad = {of[key] for key, a in answers.items() if a}
+    todo = {key: cases for k in sorted(bad) for key, cases in left(k)}
+    if not whole:
+        elsewhere -= {key for k in bad for key in groups[k] if answers.get(key, "") is not None}
+    elif todo:
+        g.logger.info(f"{len(todo)} more file(s) are compared: one of their folder is not the photo "
+                      f"of the output that has its name")
+        answers.update(ask_all(todo))
+        of.update((key, k) for k in bad for key in groups[k])
+    for key, c in answers.items():
+        if c:
+            other[key] = _OtherPhoto(
+                c.out, f"it is not what {Path(c.out).name} was made from, nor the same picture: "
+                       f"another photo of the same name, or this one edited since", False)
+    proven = {key for key, a in answers.items() if a is None}
+    # Of the folders that were asked, those where nobody could tell. With no answer at all
+    # the folders that were not asked are no better known.
+    sure = {of[key] for key in proven & elsewhere}
+    dim = {key for k in (waiting if sure else groups) if k not in sure for key in groups[k]}
+    counts = {SUMMARY_ELSEWHERE: len(elsewhere - set(other)),
+              SUMMARY_COMPARED: len(proven & elsewhere),
+              SUMMARY_UNTOLD: len(dim & elsewhere - set(other)),
+              SUMMARY_BY_NAME: len(by_name.keys() - set(other)),
+              SUMMARY_NOT_READ: len(unread - set(other) - by_name.keys()),
+              "folders": len(waiting), "packed": len(proven - elsewhere),
+              "in": len({of[key] for key in proven & elsewhere}),
+              "left": len(order) - len(waiting),
+              "beside new": sum(f in new_in for k, f in by_name.items() if k not in other)}
+    for k, n in counts.items():
+        state[k] = state.get(k, 0) + n
+    return counts
+
+
+def _say_skips(g, counts, what, made, mend) -> None:
+    """What _settle_skips counted, a line for each. `what`: "TIFF(s)", `made`: "JXL",
+    `mend`: what settles a renamed folder for good, a sentence or ""."""
+    left = (f". {counts['left']} more folder(s) were not compared (a run compares "
+            f"{_PROBE_FOLDERS})" if counts["left"] else "")
+    if n := counts[SUMMARY_ELSEWHERE]:
+        g.logger.info(
+            f"{n} {what} have an up-to-date {made} that records another folder: "
+            + (f"a renamed or moved folder ({counts[SUMMARY_COMPARED]} of them, in {counts['in']} "
+               f"folder(s), compared: the same photo"
+               + (f"; {counts[SUMMARY_UNTOLD]} lie in folder(s) where none could be compared"
+                  if counts[SUMMARY_UNTOLD] else "") + ")" if counts[SUMMARY_COMPARED] else
+               "a renamed or moved folder, or another photo of the same name (none could be "
+               "compared)") + left + mend)
+    if n := counts["packed"]:
+        g.logger.info(f"{n} {what} without a capture time compared with the packed JPEG of their "
+                      f"name: the same{'' if counts[SUMMARY_ELSEWHERE] else left}")
+    if n := counts[SUMMARY_BY_NAME]:
+        near = counts["beside new"]
+        (g.logger.warning if near else g.logger.info)(
+            f"{SUMMARY_BY_NAME}: {n} {what}. The {made} there does not say what it was made from"
+            + (f". {near} of them lie in a folder that has new photos too: look whether these are "
+               f"the same photos, and give them other names if not" if near else ""))
+    if n := counts[SUMMARY_NOT_READ]:
+        g.logger.info(f"{SUMMARY_NOT_READ}: {n} {what}. What the {made} says of itself is damaged, "
+                      f"or compressed by an older version")
+
+
+def _skip_extras(state) -> dict:
+    """The run's counts of _settle_skips for its summary."""
+    return {k: state.get(k, 0) for k in SUMMARY_SKIPS}
+
+
+def _alone(what) -> str:
+    """How one output is made again: never "this folder with --overwrite", which writes
+    over every other output there too. Tried in every script and mode; 6 and 7 refuse a
+    file."""
+    return (f"run that {what} alone with --overwrite in place of --sync (its path in place of "
+            f"the folder's, the rest as it is; modes 6 and 7 take no file: move the output "
+            f"instead). Not the whole folder: --overwrite would make every output there again")
 
 
 def _say_other_photos(g, other, head, advice, clock_advice) -> dict:
@@ -5490,8 +6798,8 @@ def _say_other_photos(g, other, head, advice, clock_advice) -> dict:
         if gone:
             g.logger.warning(f"TO BE WRITTEN OVER (--undated-other-scene replace): "
                              f"{sum(1 + len(o.more) for o in gone.values())} "
-                             f"existing output(s) that hold another scene. One whose file is "
-                             f"refused or fails below stays as it is.")
+                             f"existing output(s) that are not proven to hold the photo that takes "
+                             f"their place. One whose file is refused or fails below stays as it is.")
         for key in sorted(gone):
             for out in (gone[key].out, *gone[key].more):
                 g.logger.warning(f"    written over: {out}")
@@ -5509,12 +6817,47 @@ def _say_other_photos(g, other, head, advice, clock_advice) -> dict:
         g.logger.error(f"  {clock_advice}")
     if any(o.undated for o in other.values()):
         g.logger.error("  Only if the photo that is there may go: --undated-other-scene replace "
-                       "writes over it (where one of the two files names no capture time).")
+                       "writes over it (never where the two files name two different capture times).")
     for key in sorted(other):
         _note_not_perfect(g, key, NP_SAFETY,
                           f"refused: {other[key].out} is there, and {other[key].why}. {advice}",
                           action="not converted")
     return other
+
+
+def _only_planned(unasked, outs) -> None:
+    """Take out of `unasked` (_find_other_photos) what a later guard refused."""
+    keep = {os.path.normcase(str(o)) for o in outs}
+    for key in [k for k in unasked if k not in keep]:
+        del unasked[key]
+
+
+def _over_unproven(g, unasked, dry=False) -> int:
+    """How many JXLs were written over by files without a camera's time and without a
+    proof (`unasked`, _find_other_photos), said in one line; 0 says nothing. Not
+    counted: one whose file has the very bytes it was made from (--overwrite).
+    `dry`: a dry run, all of them would be; else those that are another file now.
+
+    A plain sync asks for no proof: an edited scan is everyday there, and only a JXL
+    that is marked (ONLY_MARK) tells that its original is gone. Older ones do not."""
+    n = 0
+    for src, out, sums, was in unasked.values():
+        if not dry and _packed_key(out) in (was, None):
+            continue                                # refused later, failed, or not reached
+        if sums:
+            with contextlib.suppress(OSError):
+                # (In a dry run what the new one would say: a JXL's own word is taken over.)
+                new = (_jxl_says(out).sums if not dry else _jxl_says(src).sums
+                       if str(src).lower().endswith(".jxl") else (g._file_content_id(src),))
+                if set(new) & set(sums):
+                    continue
+        n += 1
+    if n:
+        g.logger.info(f"{SUMMARY_UNPROVEN}: {n} JXL(s){' in the real run' if dry else ''}. "
+                      f"Nothing to do if you had edited those photos (scans, mostly) or their "
+                      f"tags. If other photos have taken over the names of older ones, look for "
+                      f"the older ones in your backup")
+    return n
 
 
 UNDATED_CHOICES = ("refuse", "replace")
@@ -5533,9 +6876,9 @@ def _set_undated(g, parser, args) -> None:
 def _log_undated(g) -> None:
     """One line at the start of a run where "replace" can write over a photo."""
     if g.UNDATED_OTHER_SCENE == "replace" and g.DELETE_SOURCE:
-        g.logger.warning("Undated photos: an existing output that shows another scene is written "
-                         "over (and named), not refused, where it or its source names no "
-                         "capture time.")
+        g.logger.warning("Undated photos: an existing output that is not proven to hold its file's "
+                         "photo is written over (and named), not refused, where no camera wrote the "
+                         "capture time of both.")
 
 
 # === Sending the original to the destination (round 127) ===
@@ -6110,6 +7453,9 @@ def _send_original(g, source, dest):
         st0 = os.stat(source)
     except OSError as e:
         return "not_sent", f"the source cannot be read ({e})"
+    why = _landing_problem(g, dest)
+    if why:
+        return "not_sent", f"{why}: nothing is written there"
     state = _path_state(dest)
     if state == PATH_UNREADABLE:
         return "not_sent", f"{dest} cannot be looked at (access denied?)"
@@ -6572,7 +7918,8 @@ def _release_locked(g, source, dest, mark):
             if _same_file(source, dest) is not False:
                 return "whether the copy is the source itself cannot be told"
             try:
-                held_s.delete()
+                with _source_held(g, source):
+                    held_s.delete()
             except OSError as e:
                 return f"the source could not be deleted ({e})"
             return None
@@ -6609,7 +7956,7 @@ def _drop_redundant_copies(g, sources=None, dry_run=False, entries=None) -> int:
         if not _sends_this_kind(source, output):
             continue
         dest = _sent_place(source, output)
-        if _np_key(dest) == key:
+        if _np_key(dest) == key or _through_link(g, dest):
             continue
         if (_path_state(dest) != PATH_PRESENT or _path_state(output) != PATH_PRESENT
                 or _path_state(source) != PATH_PRESENT):
@@ -7043,16 +8390,17 @@ def _set_failed_output_aside(g, bad, final=None) -> str:
                 f"{bad.name} by hand, or the next run takes it as up to date")
 
 
-def _iter_jxls(g, paths, root=None):
+def _iter_jxls(g, paths, root=None, copies=False):
     """The .jxl files among `paths` (each real file once, sorted), with the scan
     progress. A script that has EXCLUDE_FOLDERS (the decoder) leaves out the
     files below those folders and says how many; one without it (the
     recompressor) filters nothing. A JXL named *_jxlphoto-error (#701) is
-    never a source, and the count of those is said."""
+    never a source, and the count of those is said. `copies`: the JXLs are wanted to
+    make copies of, not to get TIFFs back (_of_tiff_workflow)."""
     exclude = _script_get(g, "EXCLUDE_FOLDERS", None)
     seen = set()
     files = []
-    excluded = 0
+    excluded = kept = 0
     error_named = 0
     sieve = _AsideSieve()
     _scan = g._scan_state(root)
@@ -7074,17 +8422,32 @@ def _iter_jxls(g, paths, root=None):
         if exclude is not None and _path_excluded_below_root(f, root, exclude):
             excluded += 1
             continue
+        if copies and _of_tiff_workflow(g, f, root):
+            kept += 1
+            continue
         if key not in seen:
             seen.add(key)
             files.append(f)
     g._scan_done(_scan, len(files))
     sieve.say(g)
+    _say_tiff_workflow(g, kept)
     if excluded > 0:
         g.logger.info(f"Excluded {excluded} file(s) under: {', '.join(exclude)}")
     if error_named:
         g.logger.info(f"Left out {error_named} JXL(s) named *{ERROR_SUFFIX}: an encode "
                       f"whose round-trip check failed, kept for a look, never a source")
     return sorted(files)
+
+
+def _takes_jxl_name(g, f, args) -> bool:
+    """Would the searches of modes 6 and 7 below leave a JXL of this name in, by the folders it lies
+    in below the export folder? For what lies behind a link: nothing is opened."""
+    if f.suffix.lower() not in g.JXL_EXTS or _is_error_output(f):
+        return False
+    parts = Path(os.path.abspath(f)).parts[:-1]
+    i = _marker_anchor_index(parts, args.input, g.EXPORT_MARKER.lower())
+    return i is not None and not g._skip_other_tool_output(
+        [p.lower() for p in parts[i + 1:]], honor_requested_subfolder=args.mode == 7)
 
 
 def find_jxls_mode6(g, input_path):
@@ -7176,8 +8539,10 @@ _ASIDE_PATH_MAX = 259
 ASIDE_WHY = {
     "not_converted": "it has no JXL yet, or not for every page",
     "changed_since": "it changed after its JXL was made: convert (sync) first",
-    "exported_again": "its JXL holds an earlier JPEG of this name, which a sync never replaces: "
-                      "give it another name, or move that JXL to another folder, then convert (sync)",
+    "exported_again": "its JXL holds an earlier JPEG of this name, which a sync never replaces "
+                      "by itself: with --new-export replace (in the window: \"Make these again\") a new "
+                      "one is made and the older one kept. Another photo: give it another name, then "
+                      "convert (sync)",
     "above_limit": "its JXL is a smaller copy, not an archive of it",
     "distance_unknown": "its JXL does not say how it was encoded",
     "no_marks": "its JXL does not say which photo it came from",
@@ -7418,6 +8783,13 @@ def _in_cloud(folder, roots=None) -> bool:
     return False
 
 
+def _waits_in_cloud(st) -> bool:
+    """Does the file `st` (its os.stat) describes wait in the cloud, only its
+    name on this disk? (RECALL_ON_DATA_ACCESS, RECALL_ON_OPEN: to open it is
+    to download it.)"""
+    return bool(getattr(st, "st_file_attributes", 0) & 0x440000)
+
+
 # --- the place -----------------------------------------------------------------
 
 def _aside_base(folder) -> str:
@@ -7512,7 +8884,7 @@ def _aside_outer_why(src, folder, cloud, devs):
     # file (deduplication, compression).
     if S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) & 0x20000000:
         return "link", rel
-    if getattr(st, "st_file_attributes", 0) & 0x440000:
+    if _waits_in_cloud(st):
         return "cloud", rel
     if st.st_nlink > 1:
         return "second_name", rel
@@ -7562,7 +8934,8 @@ _ASIDE_LEFT_OUT = ("no_overwrite_guard", "strip", "clean_staging", "auto_repair_
 # Said by a preset for its conversions: they change nothing here.
 _ASIDE_IDLE = {"restamp_then_sync": False, "on_imperfect": None, "on_left_out": None,
                "on_content_out": None, "on_failed": None, "staging": None,
-               "summary_json": False, "new_export": None}
+               "summary_json": False, "new_export": None, "new_export_yes": None,
+               "new_export_step": None}
 
 
 def _aside_line_problem(args):
@@ -7619,7 +8992,12 @@ def _aside_argv(parser, args) -> list:
         elif a.nargs == 0:                  # a flag; two may share one name (--ram, --no-ram)
             if a.const is not None and value == a.const and a.default != a.const:
                 out.append(a.option_strings[0])
+        elif isinstance(a, _LinkAnswer):    # three words, as often as there are answers
+            for answer in value or ():
+                out += [a.option_strings[0], *answer]
         elif value is not None and value != a.default and a.dest not in seen:
+            if a.dest == "links":
+                value = os.path.abspath(value)      # (the press may start in another folder)
             out.append(f"{a.option_strings[0]}={value}")
             seen.add(a.dest)
     return out
@@ -7689,6 +9067,733 @@ def _aside_out_problem(out, kind=ASIDE_LIST_KIND):
     except OSError as e:
         return f"the earlier look cannot be replaced ({e})"
     return None
+
+
+class _AnswerLost(Exception):
+    """The file of --answer cannot be written: the run ends."""
+
+
+class _AnswerFile:
+    """The file of --answer: JSON lines, each one out as soon as it is known."""
+
+    def __init__(self, out, root):
+        self.root = os.path.abspath(root)
+        try:
+            self.f = open(out, "w", encoding="utf-8", newline="\n")    # noqa: SIM115
+        except OSError as e:
+            raise _AnswerLost(str(e)) from None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        with contextlib.suppress(OSError):
+            self.f.close()
+
+    def line(self, **d) -> None:
+        """Raises _AnswerLost."""
+        try:
+            self.f.write(json.dumps(d) + "\n")
+            self.f.flush()
+        except (OSError, ValueError) as e:
+            raise _AnswerLost(str(e)) from None
+
+
+def _answer_file_problem(out, kind):
+    """Why a run may not write its --answer to `out`, or None. An earlier answer
+    of this kind goes at once: a run that fails must not leave it to be read as
+    its own. Any other file there stays."""
+    if not out.lower().endswith(".jsonl"):
+        return f"its file must end in .jsonl: {out}"
+    state = _path_state(out)
+    if state == PATH_ABSENT:
+        return None if os.path.isdir(os.path.dirname(out)) else f"no such folder: {out}"
+    try:
+        # (An empty one: a run that was killed before its first line.)
+        with open(out, encoding="utf-8") as f:
+            line = f.readline()
+            ours = not line or json.loads(line).get("kind") == kind
+    except (OSError, ValueError, AttributeError, RecursionError):
+        ours = False
+    if not ours:
+        return f"a file that is no earlier answer is there: {out}"
+    try:
+        os.unlink(out)
+    except OSError as e:
+        return f"the earlier answer cannot be replaced ({e})"
+    return None
+
+
+def _only_in_cloud(path):
+    """Is only its name here, and its bytes in the cloud? Its stat then, else None. Asked
+    of its attributes, so nothing is downloaded: OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st if getattr(st, "st_file_attributes", 0) & 0x441000 else None
+
+
+def _only_these(file) -> set:
+    """The photos of --only LIST, a JSON list of absolute paths, as _np_key names
+    them. Raises ValueError with the words, OSError."""
+    with open(file, encoding="utf-8") as f:
+        try:
+            d = json.load(f)
+        except (ValueError, RecursionError) as e:
+            raise ValueError(f"it is not JSON ({e})") from None
+    if not isinstance(d, list) or not d or not all(
+            isinstance(p, str) and os.path.isabs(p) for p in d):
+        raise ValueError(f"it is no list of photos: {file}")
+    return {_np_key(p) for p in d}
+
+
+# === Finished JXLs put in order, for a program (T-a) ===
+#
+# Two scripts share the work: a JXL that holds a JPEG (`jbrd`) is the
+# transcoder's (--repair-jbrd), any other the recompressor's
+# (--refresh-explorer-thumbnails). For a program both take, hidden from --help:
+#
+#   --dry-run --answer OUT           the look: what a real run would do
+#   --dry-run --quick --answer OUT   the quick look: the boxes only (_order_quick);
+#                                    either script, one answer for every JXL
+#   --only LIST --answer OUT         the work: these files, these mends, no others
+#
+# Every one of the looks walks the folder by _every_jxl, smaller copies and all, so
+# that both scripts name the same files. (Without --answer each keeps its own walk.)
+#
+# LIST, one JSON object with exactly these keys; one that cannot be read whole, or
+# where anything is odd, is refused before anything is done (exit 2):
+#   {"kind": ORDER_LIST_KIND, "format": 1, "files": [
+#       {"path": as the look names it, "size": bytes, "date": st_mtime_ns,
+#        "may": ["jpeg", "camera", "picture"]}, ...]}
+#   jpeg     take jxl-photo's old marks out, so that the packed JPEG comes back
+#            (the same picture, other bytes: there is no way back)
+#   camera   put the EXIF where IrfanView reads it
+#   picture  write or renew the small picture for Explorer
+#
+# OUT (.jsonl), each line out as soon as it is known:
+#   {"kind": ORDER_ANSWER_KIND, "format": 1, "version", "script", "dry", "root",
+#    "files": how many; a look also: "folders_unread", "leftovers" (_lone_leftover;
+#    "beside_other": a JXL of its name is there, but not of its kind)}
+#   {"path", "size", "date" (as they are now, null when gone), "state", "reason",
+#    "did": [mends], "why": words for a log; and of a packed JPEG, else null:
+#    "jpeg"         the MD5 of the JPEG that comes back now, when that was asked
+#    "original"     after the marks went out: is that the JPEG its line in checksums.md5
+#                   named before? null: no line said which one it was
+#    "marks"        does it (still) hold jxl-photo's old marks? null: cannot tell
+#    "jpeg_beside"  does that JPEG, or the one its line names, lie beside it? By its name
+#                   and its MD5. false says only that it is not in this folder; null: one of
+#                   its name is there and could not be read, or nothing says which one it was}
+#   {"over": true, "exit": the exit code}           (missing: it did not end)
+# **A file of the list without a line: look at it again.** It was in hand when the
+# run was ended, and is whole, the old one or the new one.
+#
+# state      means
+# done       written, "did" says what (a look: "would"). With a reason: something
+#            else that was allowed stayed as it was, and that is why
+# right      nothing of what was allowed is needed
+# left       left as it is, and "reason" says why
+# unknown    nobody could tell (no answer from a program): nothing was written, and
+#            that says nothing against the file
+# elsewhere  the other script's: its answer counts. (packed, not_packed)
+#
+# reason       left because
+# changed      its size or date is not the list's, or it changed meanwhile
+# gone         it is not there any more
+# open         another program has it, or nobody may write there
+# read_only    it is read-only
+# cloud        only its name is on this disk
+# aside        it lies in a folder of originals set aside
+# marks        its JPEG does not come back, it has jxl-photo's old marks, and only the
+#              camera data was allowed. (One that comes back with its marks gets its
+#              camera data, and the marks stay.)
+# broken       its JPEG does not come back, and nothing here can mend that
+# another      it gives another JPEG back than its line in checksums.md5 names
+# lines        its checksums.md5 cannot be read or written
+# no_exif, several, exif   no EXIF in it; more than one; damaged, or two readers differ
+# signed       it may hold a signature, which any change would break (jpeg too)
+# hides        a small picture would hide the EXIF, and moving that was not allowed
+# lossy, small no small picture is wanted for it
+# damaged      no whole JXL, or not the picture its integrity record names
+# setting      COMPRESS_METADATA_BOXES asks for it to be so
+# no_tool      a program that this needs is not here
+# full         no room on the disk, or the copy could not be flushed
+# proof        the new copy was not proven to be the same photo
+# packed, not_packed   what was allowed is not for a file of this kind
+#              unknown because
+# tool, memory djxl, ExifTool or another program gave no answer; too little memory
+# differs      asked twice, two answers: the computer's memory may be at fault
+# changed      it changed while it was being asked about
+# open         it could not be read for a moment
+# old_djxl     a djxl before 0.13 says no: it cannot read all of them
+ORDER_LIST_KIND = "jxl-photo order list"
+ORDER_ANSWER_KIND = "jxl-photo order answer"
+ORDER_QUICK_KIND = "jxl-photo order quick look"
+ORDER_MENDS = ("jpeg", "camera", "picture")
+
+_OrderRow = collections.namedtuple("_OrderRow", "path size date may")
+
+
+class _NotKnown(Exception):
+    """A question nobody answered: `reason` as above, never a no."""
+
+    def __init__(self, reason, words=""):
+        super().__init__(words or _NOT_KNOWN_WORDS.get(reason, reason))
+        self.reason = reason
+
+
+class _LeftAlone(Exception):
+    """This file stays as it is: `reason` as above."""
+
+    def __init__(self, reason, words):
+        super().__init__(words)
+        self.reason = reason
+
+
+_NOT_KNOWN_WORDS = {
+    "tool": "a program gave no answer",
+    "memory": "there was too little memory to ask",
+    "differs": "asked twice, it gave two different answers: this computer's memory may be at "
+               "fault, not the file",
+    "changed": "the file changed meanwhile",
+    "open": "it could not be read just now",
+    "old_djxl": "this djxl is older than 0.13 and cannot read every archive: ask again with "
+                "a newer one",
+}
+
+
+def _refusal_of(e):
+    """(reason, words) of an error of Windows while a file was being mended, or None."""
+    if isinstance(e, PermissionError):
+        return "open", (f"open in another program, or no permission to write there "
+                        f"({e.strerror or e}) — left untouched")
+    if isinstance(e, OSError) and (e.errno == 28 or getattr(e, "winerror", None) in (39, 112)):
+        return "full", f"no room on the disk ({e.strerror or e}) — left untouched"
+    return None
+
+
+def _order_list(file, root) -> list:
+    """The rows of --only LIST. ValueError with the words, OSError: then nothing is
+    done. `root`: the folder of the run, and every file lies in it."""
+    def whole(pairs):
+        d = dict(pairs)
+        if len(d) != len(pairs):
+            raise ValueError("a name stands twice in one object")
+        return d
+    with open(file, encoding="utf-8") as f:
+        try:
+            d = json.load(f, object_pairs_hook=whole)
+        except (ValueError, RecursionError) as e:
+            raise ValueError(f"it is not whole JSON ({e})") from None
+    if (not isinstance(d, dict) or set(d) != {"kind", "format", "files"}
+            or d["kind"] != ORDER_LIST_KIND or type(d["format"]) is not int
+            or d["format"] != 1):
+        raise ValueError("it is no list of this kind and format")
+    if not isinstance(d["files"], list) or not d["files"]:
+        raise ValueError("it names no file")
+    root = os.path.abspath(str(root))
+    rows, seen = [], set()
+    for n, r in enumerate(d["files"], 1):
+        def bad(why, n=n):
+            raise ValueError(f"file {n}: {why}")
+        if not isinstance(r, dict) or set(r) != {"path", "size", "date", "may"}:
+            bad("path, size, date and may, and nothing else, are wanted")
+        path, may = r["path"], r["may"]
+        # Names Windows does not allow: to its search, and to ExifTool, they mean other
+        # files. (A colon behind the drive's: a stream of a file.)
+        if isinstance(path, str) and re.search(r'[*?"<>|]|(?<!^[A-Za-z]):', re.sub(
+                r"^\\\\\?\\", "", path)):
+            bad(f"no name of a file: {path!r}")
+        if (not isinstance(path, str) or "\0" in path or not os.path.isabs(path)
+                or os.path.abspath(path) != path):
+            bad(f"no whole path: {path!r}")
+        if not path.lower().endswith(".jxl") or not _under(path, root) \
+                or _np_key(path) == _np_key(root):
+            bad(f"no JXL of this folder: {path}")
+        # (bool is an int, and a float has lost the last digits of the date.)
+        if type(r["size"]) is not int or type(r["date"]) is not int or r["size"] < 0:
+            bad("size and date are whole numbers")
+        if (not isinstance(may, list) or not may or not all(isinstance(m, str) for m in may)
+                or len(set(may)) != len(may) or not set(may) <= set(ORDER_MENDS)):
+            bad(f"unknown mends: {may!r}")
+        key = _np_key(path)
+        if key in seen:
+            bad(f"it stands twice: {path}")
+        seen.add(key)
+        rows.append(_OrderRow(Path(path), r["size"], r["date"], frozenset(may)))
+    return rows
+
+
+def _every_jxl(root, below=True):
+    """(files, folders that could not be listed, leftovers) below `root`, a folder
+    or one JXL: the one walk of both scripts' looks. Every JXL once, smaller
+    copies and failed encodes too, also through a junction, whose loops end; none
+    of a folder of originals set aside. `below` False: `root` alone, without its
+    folders. `leftovers`: _lone_leftover's."""
+    root = Path(root)
+    if root.is_file():
+        return [root], [], []
+    sieve = _AsideSieve()
+    files, unread, leftovers = [], [], []
+    folders, seen = set(), set()
+    now, later, links = [str(root)], [], []       # a real folder names a photo before a junction does
+
+    def take(path, real, folder):
+        key = os.path.normcase(real)
+        if key not in seen and not sieve.passes_over(folder, real=os.path.dirname(real)):
+            seen.add(key)
+            files.append(Path(path))
+
+    while now or later:
+        folder = now.pop() if now else later.pop(0)
+        real = os.path.realpath(folder)
+        if os.path.normcase(real) in folders:
+            continue
+        folders.add(os.path.normcase(real))
+        try:
+            entries = sorted(os.scandir(folder), key=lambda e: e.name)
+        except OSError:
+            unread.append(folder)
+            continue
+        there = {e.name.lower(): e.name for e in entries}
+        for e in entries:
+            path = os.path.join(folder, e.name)
+            try:
+                if e.is_dir():
+                    as_is = os.path.normcase(os.path.realpath(path)) == os.path.normcase(
+                        os.path.join(real, e.name))
+                    if below:
+                        (now if as_is else later).append(path)
+                    continue
+                link = e.is_symlink()
+            except OSError:
+                link = False
+            if e.name.lower().endswith(".jxl"):
+                if link:
+                    links.append((path, folder))
+                else:
+                    take(path, os.path.join(real, e.name), folder)
+            else:
+                gone = _jxl_of_leftover_gone(path, there)
+                if gone and not sieve.passes_over(folder, real=real):
+                    leftovers.append({**_lone_leftover(path), "beside_other": gone == "other"})
+    for path, folder in links:
+        take(path, os.path.realpath(path), folder)
+    return sorted(files), unread, leftovers
+
+
+# A temp of a run that was ended, with the name it was for: a script's own
+# _ORPHAN_TEMP_RE, but for "repair_", which may be the photo's own.
+_LEFTOVER_RE = re.compile(r"^(?:[0-9a-f]{32}_)+(.+?)(?:\.tmp)+(?:_exiftool_tmp)?$")
+
+
+def _jxl_of_leftover_gone(path, there) -> str:
+    """Is `path` a temp of ours that begins as a JXL (or cannot be read), while no
+    JXL it can belong to is in its folder (`there`: the names in it, by the same in
+    small letters)? Where a replace is no single step (exFAT, a NAS), a cable pulled
+    at that moment may leave the photo under this name alone. "gone"; "other" for a
+    whole one beside a JXL of its name that is not of its kind (one of them holds a
+    packed JPEG, the other does not), or where that cannot be told; "" for no."""
+    m = _LEFTOVER_RE.match(os.path.basename(str(path)))
+    if not m:
+        return ""
+    name = m.group(1).lower()
+    if name.endswith(".jxl"):
+        owners = {name}
+    else:                                               # <id>_<stem>.tmp; the transcoder's <id>_repair_<stem>.tmp
+        owners = {name + ".jxl"} | ({name[7:] + ".jxl"} if name.startswith("repair_") else set())
+    beside = [os.path.join(os.path.dirname(str(path)), there[n]) for n in owners if n in there]
+    no = "other" if beside else "gone"
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return no
+    if head[:2] != b"\xff\x0a" and head != b"\x00\x00\x00\x0cJXL \r\n\x87\n":
+        return ""
+    if beside:
+        if _jxl_whole(path) is False:
+            return ""
+        packed = _jbrd_box_state(path)
+        if packed is not None and any(
+                _jxl_whole(j) and _jbrd_box_state(j) is packed for j in beside):
+            return ""
+    return no
+
+
+def _lone_leftover(path) -> dict:
+    """What the look says of a leftover whose JXL is gone. `whole`: do its boxes
+    reach its end (None: cannot tell)? `young`: under an hour old, so it may belong
+    to a run that is working now."""
+    d = {"path": os.path.abspath(path), "size": None, "date": None, "whole": None, "young": None}
+    try:
+        st = os.stat(path)
+        d.update(size=st.st_size, date=st.st_mtime_ns,
+                 young=time.time() - _newest_file_time(st) < 3600)
+        with open(path, "rb") as f:
+            if f.read(2) != b"\xff\x0a":                # (a bare one has no boxes to ask)
+                boxes = _jxl_boxes(f, st.st_size)
+                d["whole"] = bool(boxes) and boxes[-1][1] + boxes[-1][3] == st.st_size and any(
+                    b[0] in (b"jxlc", b"jxlp") for b in boxes)
+    except (OSError, struct.error):
+        pass
+    return d
+
+
+# One that does not reach its own end is no photo: a run was ended while it wrote.
+_UNFINISHED_LEFTOVER = ("An unfinished file of a run that was ended stays there: {}. The run that "
+                        "makes this photo removes it")
+
+
+_OTHER_KIND = ("The JXL of its name there is another kind of file (one is a packed JPEG, the other "
+               "is not), or could not be read")
+
+
+def _say_leftovers(g, leftovers) -> None:
+    for d in leftovers:
+        if d["whole"] is False:
+            g.logger.warning(_UNFINISHED_LEFTOVER.format(d["path"]))
+            continue
+        g.logger.warning("A leftover of a run that was ended"
+                         + (f": {d['path']}. {_OTHER_KIND}" if d.get("beside_other") else
+                            f", and its JXL is not there: {d['path']}")
+                         + ". It may be the photo itself: no run removes it. Look at a "
+                         "copy of it with the ending .jxl"
+                         + (" (it is less than an hour old: a run may be working on it)"
+                            if d["young"] else ""))
+
+
+def _jxl_whole(path):
+    """Is this a JXL whose boxes, a picture among them, reach its end (or a bare one)?
+    None when it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            end = f.seek(0, 2)
+            f.seek(0)
+            head = f.read(12)
+            if head[:2] == b"\xff\x0a":
+                return True
+            boxes = _jxl_boxes(f, end) if head == b"\x00\x00\x00\x0cJXL \r\n\x87\n" else None
+            return bool(boxes) and boxes[-1][1] + boxes[-1][3] == end and any(
+                b[0] in (b"jxlc", b"jxlp") for b in boxes)
+    except OSError:
+        return None
+    except struct.error:
+        return False
+
+
+def _jbrd_xmp_lengths(data):
+    """How long each XMP packet of the packed JPEG was, from the head of its jbrd box
+    (JPEGData::VisitFields, lib/jxl/jpeg/jpeg_data.cc), or None."""
+    bits, total, at = int.from_bytes(data, "little"), len(data) * 8, 1     # (is_gray)
+
+    def take(k):
+        nonlocal at
+        if at + k > total:
+            raise ValueError("cut short")
+        at += k
+        return (bits >> (at - k)) & ((1 << k) - 1)
+    try:
+        markers = []
+        while not markers or markers[-1] != 0xD9:
+            markers.append(0xC0 + take(6))
+        out = []
+        for _ in range(sum(0xE0 <= m <= 0xEF for m in markers)):
+            sel = take(2)
+            kind = sel if sel < 2 else 2 + take(1) if sel == 2 else 4 + take(2)
+            size = take(16) + 1                         # the marker's last byte, its length, its content
+            if kind == 3:
+                out.append(size - 3 - 29)               # "http://ns.adobe.com/xap/1.0/" and a zero
+        return out
+    except ValueError:
+        return None
+
+
+def _own_marks_in_boxes(path):
+    """Do the XMP boxes of a packed JPEG hold marks (src, srcsum) that jxl-photo put
+    into the JXL? From the boxes alone; None when that cannot be told. Marks that
+    came with the JPEG (one we exported names its JXL there) are its own: the
+    packet is as long then as the one the jbrd box asks for."""
+    try:
+        with open(path, "rb") as f:
+            end = f.seek(0, 2)
+            f.seek(0)
+            if f.read(2) == b"\xff\x0a":
+                return False
+            boxes = _jxl_boxes(f, end)
+            if not boxes or boxes[-1][1] + boxes[-1][3] != end:
+                return None
+            lengths = []
+            for typ, pos, hdr, size in boxes:
+                if typ == b"jbrd":
+                    f.seek(pos + hdr)
+                    lengths = _jbrd_xmp_lengths(f.read(min(size - hdr, 65536)))
+            for typ, pos, hdr, size in boxes:
+                if typ not in (b"xml ", b"brob"):
+                    continue
+                f.seek(pos + hdr)
+                data = f.read(4) if typ == b"brob" else b""
+                if typ == b"brob" and data != b"xml ":
+                    continue
+                data = f.read(size - hdr - len(data))
+                if typ == b"brob":
+                    import imagecodecs
+                    data = bytes(imagecodecs.brotli_decode(data))
+                # (An XMP packet may be UTF-16 as well.)
+                if b"jxlphoto-src" in data.replace(b"\0", b""):
+                    if lengths is None:
+                        return None
+                    if len(data) not in lengths:
+                        return True
+    except Exception:                                       # noqa: BLE001 (cannot tell)
+        return None
+    return False
+
+
+_SMALLEST_WITH_PICTURE = 768        # EXPLORER_THUMBNAIL_SIZE as shipped, for the quick look
+
+
+def _jpegs_beside(path) -> list:
+    """The JPEGs of this JXL's name in its folder, or that may be there: None in it
+    for one that cannot be looked at."""
+    out = []
+    for ending in (".jpg", ".jpeg", ".jpe", ".jfif"):
+        p = Path(path).with_suffix(ending)
+        state = _path_state(p)
+        if state != PATH_ABSENT:
+            out.append(p if state == PATH_PRESENT and not _only_in_cloud(p) else None)
+    return out
+
+
+def _true_name(path) -> Path:
+    """`path` with its last part as the disk spells it: a replace under another
+    spelling renames the photo, and checksums.md5 goes by the letters."""
+    if os.name != "nt":
+        return Path(path)
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k, found = ctypes.WinDLL("kernel32"), wintypes.WIN32_FIND_DATAW()
+        k.FindFirstFileW.restype = wintypes.HANDLE
+        h = k.FindFirstFileW(ctypes.c_wchar_p(_long_path(path)), ctypes.byref(found))
+        if h in (None, wintypes.HANDLE(-1).value):
+            return Path(path)
+        k.FindClose(wintypes.HANDLE(h))
+        return Path(path).with_name(found.cFileName)
+    except (OSError, AttributeError, ValueError):
+        return Path(path)
+
+
+def _order_quick(path) -> dict:
+    """The quick look at one JXL: its boxes and the first bytes of its picture, no
+    program asked. `state`: known, unknown (reason: open, damaged) or cloud.
+      packed     holds a JPEG. Whether that comes back only the slow look can say:
+                 `jpeg` is "not asked" then, else null
+      marks      a packed one with jxl-photo's old marks in it (null: not packed)
+      camera     _exif_place's state
+      picture    the small picture: there, old (of another version of the photo), none,
+                 small (none, and the photo is too small to get one)
+      lossless   its picture is stored without loss
+      signed, read_only
+      jpeg_beside  false: no JPEG of its name lies beside a packed one; else null (not read)
+      untold     which of these could not be told. They are null."""
+    d = {"path": os.path.abspath(path), "size": None, "date": None, "state": "known",
+         "reason": "", "packed": None, "jpeg": None, "marks": None, "camera": None,
+         "picture": None, "lossless": None, "signed": None, "read_only": None,
+         "jpeg_beside": None, "untold": []}
+
+    def says(state, reason=""):
+        d.update(state=state, reason=reason)
+        return d
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return says("unknown", "gone")
+    except OSError:
+        return says("unknown", "open")
+    d.update(size=st.st_size, date=st.st_mtime_ns, read_only=not os.access(path, os.W_OK))
+    if _only_in_cloud(path):
+        return says("cloud")
+    try:
+        whole = _jxl_whole(path)
+        if not whole:
+            return says("unknown", "open" if whole is None else "damaged")
+        d["packed"] = _jbrd_box_state(path)
+        place, why = _exif_place(path)
+        if d["packed"] is None or place == "unread" and why != _EXIF_PLACE_WORDS["unread"]:
+            return says("unknown", "open")
+        d["camera"] = place
+        d["signed"] = _holds_signature_box(path)
+    except (OSError, struct.error):
+        return says("unknown", "open")
+    if d["packed"]:
+        d["jpeg"] = "not asked"
+        d["marks"] = _own_marks_in_boxes(path)
+        d["jpeg_beside"] = None if _jpegs_beside(path) else False
+    of = _thumbnail_box_fingerprint(path)
+    if of is not None:
+        now = _codestream_fingerprint(path) if of else ""
+        small = not of and max(_header_sides(path) or (1 << 30,)) < _SMALLEST_WITH_PICTURE
+        d["picture"] = (None if now is None else "small" if small else "none" if not of else
+                        "there" if of == now else "old")
+    xyb = (_header_fields(path) or {}).get("xyb")
+    d["lossless"] = None if xyb is None else not xyb
+    d["untold"] = [k for k in ("camera", "picture", "lossless", "signed") if d[k] is None] + (
+        ["marks"] if d["packed"] and d["marks"] is None else [])
+    if _stat_identity(path) != (d["size"], d["date"]):
+        return says("unknown", "changed")
+    return d
+
+
+def _order_quick_look(g, args) -> int:
+    """--dry-run --quick --answer OUT, of either script. The exit code."""
+    files, unread, leftovers = _every_jxl(args.input)
+    g.logger.info(f"Quick look at {len(files)} JXL file(s) under {args.input} (boxes only, "
+                  f"nothing is written)")
+    _say_leftovers(g, leftovers)
+    untold = 0
+    try:
+        with _AnswerFile(args.answer, args.input) as answer:
+            answer.line(kind=ORDER_QUICK_KIND, format=1, version=TOOLKIT_VERSION,
+                        root=answer.root, files=len(files), folders_unread=unread,
+                        leftovers=leftovers)
+            for f in files:
+                d = _order_quick(f)
+                untold += d["state"] == "unknown" or bool(d["untold"])
+                answer.line(**d)
+            code = 1 if untold or unread else 0
+            answer.line(over=True, exit=code)
+    except _AnswerLost as e:
+        g.logger.error(f"--answer: the file cannot be written ({e}) - stopped")
+        return 2
+    g.logger.info(f"Quick look: {len(files)} JXL(s)"
+                  + (f", {untold} of them could not be told, or not in full" if untold else "")
+                  + (f"; {len(unread)} folder(s) could not be listed" if unread else ""))
+    return code
+
+
+def _order_run(g, args, rows, one, workers, look=None, tell=None) -> int:
+    """Every row once, by `one(row, did)` of the script: (state, reason, words), and
+    `did` gets each mend when it is in place. A fourth part, and `tell(path, that)`
+    when the work is done, give what else the answer says of the file. _NotKnown, _LeftAlone and Windows'
+    errors are answers too. `look`: None for the work, (folders_unread, leftovers)
+    for a dry run. Returns the exit code: 0 when every file is done or right."""
+    dry, sieve = look is not None, _AsideSieve()
+    counts = collections.Counter()
+    lock, t0 = threading.Lock(), time.time()
+    script = Path(g.__file__).stem
+    g.logger.info(f"In order: {len(rows)} JXL file(s) under {args.input}"
+                  + (" (dry run: nothing is written)" if dry else " of the list"))
+    if dry:
+        _say_leftovers(g, look[1])
+    else:
+        g._sweep_orphan_temps([r.path for r in rows])
+
+    def before(row):
+        """What is asked before the file is opened."""
+        try:
+            st = os.stat(row.path)
+        except (FileNotFoundError, NotADirectoryError):
+            return "left", "gone", "it is not there any more"
+        except OSError as e:
+            return "left", "open", f"it cannot be looked at ({e.strerror or e})"
+        if getattr(st, "st_file_attributes", 0) & 0x441000:
+            return "left", "cloud", "it waits in the cloud, not on this disk"
+        with lock:
+            if sieve.passes_over(os.path.dirname(row.path)):
+                return "left", "aside", "it is an original set aside by jxl-photo"
+        return None
+
+    def ask(row, did):
+        try:
+            return before(row) or one(row, did)
+        except _NotKnown as e:
+            return "unknown", e.reason, str(e)
+        except _LeftAlone as e:
+            return "left", e.reason, str(e)
+        except Exception as e:                              # noqa: BLE001
+            known = _refusal_of(e)
+            return ("left", *known) if known else ("unknown", "tool", f"{type(e).__name__}: {e}")
+
+    def work(row):
+        did, listed = [], str(row.path)
+        row = row._replace(path=_true_name(row.path))
+        state, reason, why, *more = ask(row, did)
+        more = dict(more[0]) if more else {}
+        if tell and state != "elsewhere" and reason not in ("gone", "cloud", "aside", "open"):
+            more.update(tell(row.path, more))
+        if did:
+            state = "would" if dry else "done"
+        if _script_get(g, "_STOP_TOOLS") and not did:
+            return              # a program ended by Ctrl+C says nothing about its file
+        now = _stat_identity(row.path) or (None, None)
+        with lock:
+            counts[state] += 1
+            n = sum(counts.values())
+            left = (time.time() - t0) / n * (len(rows) - n)
+            if state != "elsewhere":
+                say = {"left": g.logger.warning, "unknown": g.logger.error}.get(state, g.logger.info)
+                say(f" [{n}/{len(rows)}] {'NOT KNOWN' if state == 'unknown' else state.upper()}"
+                    + (f" ({', '.join(did)})" if did else "") + (f" ({why})" if why else "")
+                    + f" | {row.path.name}"
+                    + (f"  ~{left / 60:.0f} min left" if n % 25 == 0 and left > 60 else ""))
+            answer.line(path=listed, size=now[0], date=now[1], state=state,
+                        reason=reason, did=did, why=why[:300],
+                        **{k: more.get(k) for k in ("jpeg", "original", "marks", "jpeg_beside")})
+
+    try:
+        with _AnswerFile(args.answer, args.input) as answer:
+            head = {"folders_unread": look[0], "leftovers": look[1]} if dry else {}
+            answer.line(kind=ORDER_ANSWER_KIND, format=1, version=TOOLKIT_VERSION, script=script,
+                        dry=dry, root=answer.root, files=len(rows), **head)
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                futs = [pool.submit(work, r) for r in rows]
+                try:
+                    for f in _as_completed(futs):
+                        f.result()
+                except BaseException:       # Ctrl+C, or no answer can be written: the files in hand end
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+            code = 1 if counts["left"] or counts["unknown"] or dry and look[0] else 0
+            answer.line(over=True, exit=code)
+        _sweep_leftovers_again(g)
+    except _AnswerLost as e:
+        g.logger.error(f"--answer: the file cannot be written ({e}) - stopped")
+        return 2
+    g.logger.info(f"In order: {counts['would' if dry else 'done']} "
+                  + ("would be done" if dry else "done") + f", {counts['right']} already right, "
+                  f"{counts['left']} left as they are, {counts['unknown']} not known"
+                  + (f", {counts['elsewhere']} for the other script" if counts["elsewhere"] else ""))
+    return code
+
+
+def _order_words(parser, args, work_word) -> None:
+    """The words of the order (--answer, --only, --quick) checked, for the script
+    whose own word is `work_word` (its attribute in args); args.only becomes the
+    rows. parser.error, exit 2, before anything is touched."""
+    on = bool(getattr(args, work_word))
+    flag = "--" + work_word.replace("_", "-")
+    if (args.answer is not None or args.only is not None or args.quick) and not on:
+        parser.error(f"--answer, --only and --quick only go with {flag}")
+    if args.only is not None and args.dry_run:
+        parser.error("--only is for the real run: a dry run looks at the whole folder")
+    if args.quick and not args.dry_run:
+        parser.error("--quick only goes with --dry-run")
+    if (args.only is not None or args.quick) and args.answer is None:
+        parser.error("--only and --quick need --answer OUT")
+    if args.answer is not None and args.only is None and not args.dry_run:
+        parser.error("--answer needs --dry-run, or --only LIST")
+    if args.only is not None:
+        if not Path(args.input).is_dir():
+            parser.error(f"--only: the input is no folder: {args.input}")
+        try:
+            args.only = _order_list(args.only, args.input)
+        except (OSError, ValueError) as e:
+            parser.error(f"--only: nothing was done, the list cannot be used: {e}")
 
 
 def _aside_write_list(out, runs) -> None:
@@ -7879,8 +9984,12 @@ def _aside_ledger(folder) -> tuple:
 
 # The folder where a program that starts the scripts keeps a copy of each
 # journal, receipt-*.jsonl (jxl-photo's window, gui/paths.py): people delete the
-# dated folder by hand, and its journal goes with it.
+# dated folder by hand, and its journal goes with it. Not set: the window's own.
 ASIDE_RECEIPTS_ENV = "JXLPHOTO_ASIDE_RECEIPTS"
+# The places these copies name, on network drives that did not answer the wizard at the
+# start of this run (_aside_off), one a line: its scripts do not ask them again.
+ASIDE_OFF_ENV = "JXLPHOTO_ASIDE_OFF"
+_ASIDE_NET_WAIT = 3.0           # seconds; Windows itself takes 21 to say that a server is off
 _ASIDE_DATED = re.compile(r"\d{4}-\d\d-\d\d \d\d-\d\d")
 # foto.tif and foto.tiff are one name for the JXL made from them.
 _ASIDE_SAME_KIND = {".tiff": ".tif", ".jpeg": ".jpg", ".jpe": ".jpg", ".jfif": ".jpg"}
@@ -7901,7 +10010,7 @@ def _record_names_kind(ids, path) -> bool:
 
 def _aside_went(path) -> tuple:
     """({path below the base: {(size, date, the jxlphoto-srcsum of a JXL made
-    from it, the sizes and dates of its JXLs that day)}}, why the journal `path` does not tell everything, or "", its last
+    from it)}}, why the journal `path` does not tell everything, or "", its last
     "start" line) of what left by its lines, set aside or deleted since, and was
     not put back. Raises OSError."""
     lines, bad = _aside_journal_read(path)
@@ -7925,11 +10034,8 @@ def _aside_went(path) -> tuple:
                 try:
                     of = hashlib.sha256(bytes.fromhex(e["sha256"])).hexdigest()[:16]
                 except (KeyError, TypeError, ValueError):
-                    of = None
-                outs = e.get("outputs")
-                was.add((e.get("size"), e.get("mtime_ns"), of, frozenset(
-                    (str(o.get("size")), str(o.get("mtime_ns")))
-                    for o in (outs if isinstance(outs, list) else ()) if isinstance(o, dict))))
+                    of, bad = None, bad + 1     # by its place alone nobody finds it after a rename
+                was.add((e.get("size"), e.get("mtime_ns"), of))
     starts = [e for e in lines if e["at"] == "start"]
     why = (f"{bad} line(s) of it cannot be read" if bad else
            "it has no first line" if not starts else
@@ -7940,8 +10046,12 @@ def _aside_went(path) -> tuple:
 
 def _aside_receipts() -> list:
     """[(what left, why it does not tell everything, its "start" line, path)] of
-    the copies in ASIDE_RECEIPTS_ENV."""
+    the copies in ASIDE_RECEIPTS_ENV. A run at a prompt or by a .bat has no such word: the
+    window's own folder is looked into (gui/paths.py: aside_dir), for an event that went
+    to another disk has no journal above it there. An empty word: none."""
     top, out = os.environ.get(ASIDE_RECEIPTS_ENV), []
+    if top is None and os.environ.get("LOCALAPPDATA"):
+        top = os.path.join(os.environ["LOCALAPPDATA"], "jxl-photo-gui", "aside")
     if not top:
         return out
     try:
@@ -7960,6 +10070,49 @@ def _aside_receipts() -> list:
         except OSError as x:
             out.append(({}, str(x), {}, f))
     return out
+
+
+def _aside_on_network(folder) -> bool:
+    """Is it on a network drive, or on a letter that Windows does not know now (one of
+    a share that is off)? Costs no question to the network."""
+    if os.name != "nt":
+        return False
+    drive = os.path.splitdrive(str(folder))[0]
+    if drive[:4] in ("\\\\?\\", "\\\\.\\"):
+        drive = drive[4:]
+        if drive[:4].upper() == "UNC\\":
+            return True
+    if drive[:2] == "\\\\":
+        return True
+    import ctypes
+    return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") not in (2, 3, 5, 6)
+
+
+def _aside_off(folders) -> set:
+    """Those of these folders that lie on a network drive and are not there now, or did not
+    answer within _ASIDE_NET_WAIT, all of them asked at once. Only for places that no
+    photo of the run lies in: what is asked there is the journal, and the copy that named the
+    place tells it as well."""
+    said = {os.path.normcase(x) for x in os.environ.get(ASIDE_OFF_ENV, "").split("\n") if x}
+    off = {f for f in folders if os.path.normcase(f) in said}
+    there = {}
+
+    def ask(f):
+        there[f] = _path_state(_long_path(f))
+    asked = {f: threading.Thread(target=ask, args=(f,), daemon=True)
+             for f in folders if f not in off and _aside_on_network(f)}
+    for t in asked.values():
+        t.start()
+    end = time.monotonic() + _ASIDE_NET_WAIT
+    for t in asked.values():
+        t.join(max(0.0, end - time.monotonic()))
+    return off | {f for f in asked if there.get(f) != PATH_PRESENT}
+
+
+def _aside_off_words() -> str:
+    """ASIDE_OFF_ENV of a run of several scripts (the wizard, a list of folders)."""
+    return "\n".join(sorted(_aside_off({s["base"] for _w, _y, s, _p in _aside_receipts()
+                                        if isinstance(s.get("base"), str)})))
 
 
 def _aside_receipt_of(start, top, st) -> bool:
@@ -8038,12 +10191,16 @@ def _aside_went_below(top, receipts) -> tuple:
     return went, unread
 
 
-def _aside_left(g, paths):
+def _aside_left(g, paths, outputs=()):
     """Which of these files stand where an original lay that was set aside, or
     deleted for good, and did not come back? The output of that name can be the
-    only copy of it. Returns the question `ask(path, skip, says)`: "left", ""
-    or "unread": nobody can say it, for a journal below that folder cannot be
-    read ("could not read" is not "nothing left"); that is said in the log.
+    only copy of it. Returns the question `ask(path, skip, says)`: "left", "",
+    "bytes": the output there was made from an original that left ANOTHER place (its
+    event was renamed since, or a copy of it feeds the same JXLs), by its
+    jxlphoto-srcsum: the place alone lost it as soon as --restamp-moved had written the
+    new name; or "unread": nobody can say it, for a journal below that folder, above the
+    outputs or named by a copy cannot be read ("could not read" is not "nothing left"); that is
+    said in the log.
     Where the run would only skip (`skip`) it saves the reading of pictures: the
     very file that left (its size and date, moved back by hand), or an output
     whose record (`says`) names other bytes than those that left, so that it was
@@ -8052,26 +10209,38 @@ def _aside_left(g, paths):
     The journals lie at the top of the volume, or of the user's folder, or of a
     `subst` letter or share the photos were reached by that day: every folder
     above a photo is asked, by the path as it is and as it really is. A library
-    without such a folder costs one question a folder."""
+    without such a folder costs one question a folder. By the bytes also those above the
+    `outputs` are asked, and every one that a copy of a journal names: an event can have
+    gone to another disk."""
     if not paths or "erase" in (_script_get(g, "_ASIDE") or {}):
         return lambda *_: ""            # planned from the journal itself, and proven anew
-    of, lost = _aside_places(paths)
+    of, lost, by_sum = _aside_places(paths, outputs)
 
     def answer(path, skip, says):
         was, unread = of(path)
-        if was is None:
+        same = set().union(*(by_sum.get(s, ()) for s in says.sums))
+        if was is None and not same:
             return "unread" if unread else ""
         if skip:
-            if _aside_came_home(path, was):
+            if _aside_came_home(path, (was or set()) | same):
                 return ""
-            made = {w[2] for w in was}
-            if says.sums and made and None not in made and not made & set(says.sums):
+            made = {w[2] for w in was or ()}
+            if not same and says.sums and made and None not in made:
                 return ""
-        return "left"
+        return "bytes" if was is None else "left"
     for path, why in lost:
+        # A journal with a line that is cut stays so: nothing mends it, and the window's copy
+        # speaks up when the folder is gone.
+        cut = why.endswith("line(s) of it cannot be read") or why == "it has no first line"
+        what = (path if os.path.basename(path).lower().startswith("receipt-")
+                else os.path.dirname(path))
         g.logger.warning(f"Which originals were set aside cannot be told whole: {path} ({why}). "
-                         f"So every file there that names no capture time is compared with what its "
-                         f"JXL was made from, in every run: that takes time")
+                         f"So every file that names no capture time is compared with what its "
+                         f"JXL was made from, in every run: that takes time"
+                         + (f". It ends when you need nothing of it any more and move {what} to "
+                            f"another place or delete it; if a copy of that list is named then, "
+                            f"the same goes for the copy. After that no run knows which originals "
+                            f"left there: give new scans names of their own" if cut else ""))
     return answer
 
 
@@ -8086,24 +10255,22 @@ def _aside_came_home(path, was) -> bool:
 
 def _aside_not_by_date(pairs) -> set:
     """For a look by names and dates alone: the sources of these (source, its
-    JXL) that stand where an original left, are not that one, and have still the
-    JXL of that day. Its date says nothing of them."""
+    JXL) that stand where an original left and are not that one. The JXL's date says
+    nothing of them, nor does its size: it can be the JXL of that day, rated since, or
+    one made since, and only a look into it tells which."""
     of, out = _aside_places([s for s, _j in pairs])[0], set()
-    for source, jxl in pairs:
+    for source, _jxl in pairs:
         was = of(source)[0]
-        if was is None or _aside_came_home(source, was):
-            continue
-        with contextlib.suppress(OSError):
-            st = os.stat(_long_path(jxl))
-            if any((str(st.st_size), str(st.st_mtime_ns)) in w[3] for w in was):
-                out.add(source)
+        if was is not None and not _aside_came_home(source, was):
+            out.add(source)
     return out
 
 
-def _aside_places(paths) -> tuple:
+def _aside_places(paths, outputs=()) -> tuple:
     """(a function of one of `paths`: (what left at its place, as _aside_went
     has it, or None; could something above it not be read), [(what could not be
-    read, why)])."""
+    read, why)], {the jxlphoto-srcsum of what left anywhere: what left}). `outputs`:
+    asked for the last one only."""
     folders, tops, left, lost, receipts = {}, {}, {}, {}, _aside_receipts()
 
     def real(folder):
@@ -8147,8 +10314,40 @@ def _aside_places(paths) -> tuple:
         names, unread = folders[os.path.dirname(p)]
         was = [left[k] for n in names
                if (k := _aside_kind_key(os.path.join(n, os.path.basename(p)))) in left]
-        return (set().union(*was) if was else None), unread
-    return of, list(lost.values())
+        return (set().union(*was) if was else None), unread or bool(dark)
+
+    # By the bytes: from everywhere that is known of. What cannot be read there (`dark`) can
+    # name any photo of this run: its place says nothing of the bytes.
+    all_, seen, dark = list(left.values()), set(tops), []
+    far = {start["base"] for _w, _y, start, _p in receipts if isinstance(start.get("base"), str)}
+    above = set()
+    for folder in {os.path.dirname(_plain_path(o) or str(o)) for o in outputs}:
+        for up in {folder, real(folder)}:
+            while up not in above:
+                above.add(up)
+                up = os.path.dirname(up)
+    ups = far | above
+    # (Above an output everything is asked, however long it takes: the run goes there too.)
+    off = _aside_off({up for up in far - above if os.path.normcase(up) not in seen})
+    for up in ups:
+        if up and os.path.normcase(up) not in seen:
+            seen.add(os.path.normcase(up))
+            went, unread = ({}, []) if up in off else _aside_went_below(up, receipts)
+            all_ += went.values()
+            if unread or up in off:         # its copy says what it cannot say itself
+                copies = [(w, why, p) for w, why, start, p in receipts if start.get("base") == up]
+                all_ += (was for w, _y, _p in copies for was in w.values())
+                if up in off or up not in above and _path_state(_long_path(up)) != PATH_PRESENT:
+                    # Its disk is away ("not ready"): as where it is not there, the copies tell.
+                    unread = [(p, why) for _w, why, p in copies if why]
+            for path, why in unread:
+                dark.append(lost.setdefault(os.path.normcase(real(path)), (path, why)))
+    by_sum = {}
+    for was in all_:
+        for w in was:
+            if w[2]:
+                by_sum.setdefault(w[2], set()).add(w)
+    return of, list(lost.values()), by_sum
 
 
 # What lies in a dated folder and is no photo: ours, and Windows' own.
@@ -8247,7 +10446,8 @@ def _let_source_go(g, source, finals) -> str:
     Returns the word for the log; raises OSError when the source stays."""
     how = g._LET_GO.get("how")
     if how == "delete":
-        Path(source).unlink()
+        with _source_held(g, source):
+            Path(source).unlink()
         return "DELETED"
     if how == "aside":
         _run_with_ctrl_c_held(lambda: _aside_move(g, source, finals))
@@ -8335,10 +10535,14 @@ def _aside_step(g, source, finals, go) -> None:
         if not a["bytes_proven"](e, digest):
             raise _AsideStays("changed_since_look",
                               "it does not hold the bytes its JXL was made from")
-        go(a, e, src, st, digest, jxls)
+        with _source_held(g, source):
+            go(a, e, src, st, digest, jxls)
         a["away"][_np_key(source)] = st.st_size
     except _AsideStays as x:
         a["stay"][_np_key(source)] = (x.why, x.words)
+        raise
+    except _BehindLink as x:
+        a["stay"][_np_key(source)] = ("cannot_tell", str(x))
         raise
     except OSError as x:
         a["stay"][_np_key(source)] = (
@@ -8753,6 +10957,497 @@ def _aside_waiting(base) -> tuple:
         out.update({os.path.normcase(f): (folder, f) for f in files
                     if f.lower().endswith(".jxl") and os.path.normcase(f) not in done})
     return out, shut
+
+
+# A run that was cut between the two steps, whose JPEG went before the next one: the
+# older JXL is the only file of that photo, and it lies outside the library. A packing run
+# asks only where a JPEG is (_say_unfinished_new_exports), so every run of the transcoder
+# that reads the folder asks the journals here, and undoes the half step (_aside_mend_cut).
+ASIDE_NEW_EXPORT = "replaced by a new export"       # the "reason" of such a line, and of no other
+# Why such a JXL stays where it is: code -> words. The window has its own for each code.
+ASIDE_CUT_WHY = {
+    "journal": "the journal of that folder does not tell for certain whether it was replaced",
+    "jpeg_unread": "whether its JPEG is still there cannot be told now",
+    "folder_gone": "the folder it lay in is no longer there: renamed, or deleted on purpose",
+    "another_file": "it is not, byte for byte, the file that was set aside",
+    "busy": "another run is at work in that folder: the next run does it",
+    "refused": "it could not be put back",
+    "landing": "a run was stopped in the moment its new JXL took its place; whether that one came, "
+               "and was deleted since, nothing tells",
+    "shut": "it cannot be looked into, so whether an older JXL waits there is not known",
+}
+SUMMARY_PUT_BACK = "Older JXLs put back (a run had been stopped)"
+SUMMARY_WAITING = "Older JXLs that wait in the set-aside folder"
+
+
+def _aside_may_say(raw, word) -> bool:
+    """Can this line of a journal, which cannot be read, have been one that says
+    `word`? A line that was cut keeps its beginning."""
+    raw, start = raw.strip(), b'{"at": "' + word.encode("ascii") + b'"'
+    return raw.startswith(start) or start.startswith(raw) or not raw.startswith(b'{"at": "')
+
+
+def _aside_cut_of(folder, base, seen=None, shut=None) -> list:
+    """The JXLs in this dated folder that left for a new export, by its journal, and
+    have no line that says it came: [{"folder", "rel", "line", "when", "why", "words"}],
+    `why` "" or a code of ASIDE_CUT_WHY. Only what lies there. A folder of originals and
+    what was set aside for another reason: nothing of it.
+    `seen`, for all folders of a run: "older", in how many a new export left its journal; "back",
+    {place of a JXL that a run put back by itself: (when, the JXL's SHA-256, the MD5 of the JPEG
+    whose JXL never came, (this folder, its path below it))}, and (when, None, None, None) of any other. `shut` gets
+    (folder, error) of one that cannot be listed."""
+    journal, name = os.path.join(folder, ASIDE_JOURNAL), os.path.basename(folder)
+    when = name[:16], len(name), name           # which one was made last
+
+    def doubt(words, rels=None):
+        if rels is None:
+            rels, closed = _aside_lying(folder)
+            if shut is not None:
+                shut.extend((os.path.join(folder, d).rstrip("\\/"), x) for d, x in closed)
+        return [{"folder": folder, "rel": r, "line": None, "when": when, "why": "journal",
+                 "words": words} for r in rels if r.lower().endswith(".jxl")]
+    try:
+        with open(_long_path(journal), "rb") as f:
+            first = f.readline()
+            with contextlib.suppress(ValueError, RecursionError, AttributeError):
+                e = json.loads(first)
+                if e.get("at") == "start" and e.get("holds") == ASIDE_ORIGINALS:
+                    return []           # never mixed (_aside_only), so not read to its end
+            raw = [x for x in (first, *f) if x.strip()]
+    except (FileNotFoundError, NotADirectoryError):
+        # Somebody's own folder, but for one with a name of ours.
+        ours = _ASIDE_DATED.match(name) and name[16:].startswith(ASIDE_OLDER_NAME)
+        return doubt(f"it holds no {ASIDE_JOURNAL}") if ours else []
+    except OSError as x:
+        return doubt(f"its journal cannot be read ({x})")
+    lines, bad = [], []
+    for x in raw:
+        try:
+            e = json.loads(x.removeprefix(b"\xef\xbb\xbf").decode("utf-8", "surrogatepass"))
+        except (ValueError, RecursionError):
+            e = None
+        if isinstance(e, dict) and isinstance(e.get("at"), str):
+            lines.append(e)
+        else:
+            bad.append(x)
+    starts = [e for e in lines if e["at"] == "start"]
+    if starts and all(e.get("holds") == ASIDE_ORIGINALS for e in starts):
+        return []
+    if not starts:
+        return doubt("its journal has no first line")
+    if any(e.get("format") != ASIDE_FORMAT for e in starts):
+        return doubt("a later version of jxl-photo wrote its journal")
+    going, over, landing, back, named = {}, set(), set(), set(), set()
+    for e in lines:
+        if not _aside_plain_rel(e.get("source")):
+            continue
+        key = os.path.normcase(e["source"])
+        if e["at"] == "replaced":
+            over.add(key)
+        elif e["at"] == "going":
+            going[key] = e
+        elif e["at"] == "landing":
+            landing.add(key)
+        elif e["at"] == "not_landed":
+            landing.discard(key)
+        elif e["at"] == "mended":
+            back.add(key)
+        elif e["at"] == "mended_done":      # its new export came after all: that was that
+            back.discard(key)
+        elif e["at"] == "named":
+            named.add(key)
+    if isinstance(starts[-1].get("when"), str):
+        when = starts[-1]["when"].replace("T", " ").replace(":", "-"), len(name), name
+    known = set(going)
+    going = {k: e for k, e in going.items() if k not in over and e.get("kind") == "jxl"
+             and e.get("reason") == ASIDE_NEW_EXPORT}
+    if seen is not None:
+        seen["older"] += any(e.get("holds") == ASIDE_OLDER for e in starts)
+        for k in known:                 # (set aside once more since: that folder has the word)
+            place = os.path.normcase(os.path.join(base, k))
+            if place not in seen["back"] or seen["back"][place][0] <= when:
+                e = going.get(k) if k in back else None
+                seen["back"][place] = when, *(
+                    (e.get("sha256"), e.get("new_md5"), (folder, e["source"])) if e else
+                    (None, None, None))
+    out = []
+    try:
+        why = _aside_not_from_here(lines, base, os.path.dirname(folder))[1] if going else ""
+    except OSError as x:
+        why = str(x)
+    if not why and any(_aside_may_say(x, "replaced") for x in bad):
+        why = f"{len(bad)} line(s) of its journal cannot be read"
+    for e in going.values():
+        state = _path_state(_long_path(os.path.join(folder, e["source"])))
+        if state != PATH_ABSENT:
+            out.append({"folder": folder, "rel": e["source"], "line": e, "when": when,
+                        "why": "journal" if why else
+                        "landing" if os.path.normcase(e["source"]) in landing else "", "words": why,
+                        "named": os.path.normcase(e["source"]) in named})
+    if any(_aside_may_say(x, "going") for x in bad):
+        out += doubt("the line of its journal that names it cannot be read",
+                     [r for r in _aside_lying(folder)[0] if os.path.normcase(r) not in known])
+    return out
+
+
+def _aside_cut_folders(tops) -> tuple:
+    """([(base, what _aside_cut_of finds)], [(a folder that cannot be looked into, the
+    error)], `seen`, _aside_cut_of's) of the set-aside folders in `tops`. One question for each
+    where there are none."""
+    out, shut, seen = [], [], {"older": 0, "back": {}}
+    for base in tops:
+        top = os.path.join(base, ASIDE_FOLDER)
+        try:
+            with os.scandir(_long_path(top)) as it:
+                folders = sorted(os.path.join(top, e.name) for e in it if e.is_dir())
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as x:
+            shut.append((top, x))
+            continue
+        for folder in folders:
+            out += [(base, c) for c in _aside_cut_of(folder, base, seen, shut)]
+    seen["back"] = {_aside_place_key(k): v[1:] for k, v in seen["back"].items() if v[1]}
+    return out, shut, seen
+
+
+def _aside_place_key(path) -> str:
+    """One name for a place, by whichever letter, share or junction it was reached."""
+    try:
+        return os.path.normcase(os.path.realpath(path))
+    except (OSError, ValueError):
+        return os.path.normcase(str(path))
+
+
+# The older JXLs that another line of the same folder list names (_aside_cut_split), one short
+# sum a line: the wizard's word to the script of each line.
+ASIDE_ELSEWHERE_ENV = "JXLPHOTO_CUT_ELSEWHERE"
+
+
+def _aside_short(text) -> str:
+    return hashlib.sha256(str(text).encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def _aside_cut_split(rows) -> list:
+    """For a folder list, [(the folders it reads, those it fills) or None] a line: what the
+    script of each line leaves to another one (ASIDE_ELSEWHERE_ENV), so that a JXL that waits is
+    named once, by the line it belongs to: the first that reads the folder of its JPEG, else
+    the first that reads that of the JXL, else the first that fills it."""
+    out = ["" for _ in rows]
+    there = [(i, *r) for i, r in enumerate(rows) if r]
+    if len(there) < 2:
+        return out
+    found, shut, _seen = _aside_cut_folders(_aside_tops_above(
+        [f for _i, reads, writes in there for f in (*reads, *writes)]))
+    owner = {}
+
+    def holds(path, folders):
+        return bool(path) and any(_under(path, w) for f in folders for w in {
+            os.path.normcase(_plain_path(f) or str(f)), _aside_place_key(f)})
+    for base, c in found:
+        home = os.path.join(base, c["rel"])
+        jpeg = _aside_jpeg_of(c["line"], base) if c["line"] else ""
+        whose = next((i for path, which in ((jpeg, 1), (home, 1), (home, 2)) for r in there
+                      for i in (r[0],) if holds(path, r[which])), None)
+        if whose is not None:
+            owner.setdefault(_aside_short(_aside_place_key(home)), whose)
+    for top, _x in shut:
+        whose = next((i for i, r, w in there if any(
+            _under(top, os.path.join(t, ASIDE_FOLDER)) for t in _aside_tops_above([*r, *w]))), None)
+        owner.setdefault(_aside_short(_aside_place_key(top)), whose)
+    if len(owner) > 2000:               # (Windows: 32,767 letters)
+        return out
+    return ["\n".join(k for k, whose in owner.items() if whose != i) if r else ""
+            for i, r in enumerate(rows)]
+
+
+def _aside_tops_above(folders) -> list:
+    """Every folder a set-aside folder of these can lie in: each one above them, by the path as
+    it is and as it really is (a `subst` letter or a share by which they were reached
+    that day); the user's own folder where it lies below one."""
+    out = {}
+    for folder in folders:
+        ways = [_plain_path(folder) or str(folder)]
+        with contextlib.suppress(OSError, ValueError):
+            ways.append(os.path.realpath(ways[0]))
+        with contextlib.suppress(OSError, RuntimeError):
+            home = _plain_path(Path.home())
+            ways += [home] if home and any(_under(home, w) for w in ways) else []
+        for up in ways:
+            while os.path.normcase(up) not in out:
+                out[os.path.normcase(up)] = up
+                up = os.path.dirname(up)
+    return list(out.values())
+
+
+def _aside_jpeg_of(line, base) -> str:
+    """Where the JPEG lay whose new export pushed that JXL out: below `base` as that is
+    called now, when it lay on the same disk."""
+    new, was = str(line.get("new") or ""), line.get("full")
+    rel = line.get("source")
+    if isinstance(was, str) and os.path.normcase(was).endswith(os.sep + os.path.normcase(rel)):
+        old = was[:-len(rel)]                       # the base as it was called that day
+        if _under(new, old):
+            return os.path.join(base, os.path.relpath(new, old))
+    return new
+
+
+def _aside_jpeg_state(path, volume=None) -> str:
+    """Is that JPEG there ("present"), under whichever ending of a JPEG; is it gone
+    ("absent"); or can nobody say it now ("unreadable"): no access, its drive, share or
+    the target of a junction above it away, another disk (`volume`) under its letter."""
+    if not path or not os.path.isabs(path):
+        return PATH_UNREADABLE
+    stem, end = os.path.splitext(path)
+    states = {_path_state(_long_path(stem + e)) for e in {end.lower(), ".jpg", ".jpeg", ".jpe", ".jfif"}}
+    if PATH_PRESENT in states or PATH_UNREADABLE in states:
+        return PATH_PRESENT if PATH_PRESENT in states else PATH_UNREADABLE
+    up = os.path.dirname(path)
+    while True:
+        try:
+            st = os.stat(_long_path(up))
+            break
+        except (FileNotFoundError, NotADirectoryError):
+            if os.path.lexists(_long_path(up)) or os.path.dirname(up) == up:
+                return PATH_UNREADABLE
+        except (OSError, ValueError):
+            return PATH_UNREADABLE
+        up = os.path.dirname(up)
+    # (Windows writes the number of a volume in 32 or in 64 bits, by the version of Python.)
+    if type(volume) is int and volume and st.st_dev and (volume ^ st.st_dev) & 0xFFFFFFFF:
+        return PATH_UNREADABLE
+    return PATH_ABSENT
+
+
+def _aside_mend_cut(g, reads, writes, planned, dry=False, uses=False) -> dict:
+    """Put back the older JXLs whose new export never came and whose JPEG is gone, as far as
+    this run reads their folder: the JXL or its JPEG lay in one of `reads`, or the JXL in one of
+    `writes` (the folder a packing run fills). `planned()`: [(photo, output)] of this run, asked
+    only when such a JXL is found; a photo that goes to its place is its JPEG, and so is one of
+    its name that is that photo, wherever its folder is now (_aside_jpeg_moved). Never over a file. What
+    cannot be told or done is named and stays. `dry`: only said. `uses`: this run sets
+    older JXLs aside itself.
+    {"back": how many, "stays": how many, "shut": was that said of a folder, "went": those that
+    a run put back (_aside_cut_of), "later": what _aside_mend_again asks at the end}."""
+    def ways(folders):
+        return {w for f in folders for w in (os.path.normcase(_plain_path(f) or str(f)),
+                                             _aside_place_key(f))}
+    roots, mine = ways([*reads, *writes]), ways(reads)
+    found, shut, seen = _aside_cut_folders(_aside_tops_above([*reads, *writes]))
+    elsewhere = set(os.environ.get(ASIDE_ELSEWHERE_ENV, "").split())
+    out = {"back": 0, "stays": 0, "shut": bool(shut), "went": seen["back"], "later": []}
+    places, pairs, outs = {}, None, set()
+    for base, c in found:
+        home = os.path.join(base, c["rel"])
+        jpeg = _aside_jpeg_of(c["line"], base) if c["line"] else ""
+        if any(_under(home, r) for r in roots) or jpeg and any(_under(jpeg, r) for r in mine):
+            places.setdefault(_aside_place_key(home), []).append((c["when"], base, home, jpeg, c))
+    for top, x in shut:
+        if _aside_short(_aside_place_key(top)) in elsewhere:
+            continue
+        if uses or seen["older"]:
+            _aside_stays(g, out, top, top, "shut", str(x))
+        else:                           # nothing says that there is any: as before that option
+            g.logger.warning(f"{top} cannot be looked into ({x}): whether an older JXL waits in "
+                             f"there is not known")
+    for key, some in places.items():
+        if _aside_short(key) in elsewhere:
+            continue
+        # Two for one place: the one that left last is what stood there.
+        _when, base, home, jpeg, c = max(some, key=lambda x: x[0])
+        place = os.path.join(c["folder"], c["rel"])
+        there = _path_state(_long_path(home))
+        if there == PATH_PRESENT:
+            if not dry and c["why"] in ("", "landing"):
+                _aside_note_replaced(g, c, home)
+            continue
+        if pairs is None:
+            pairs = planned()
+            outs = {os.path.normcase(_plain_path(o) or str(o)) for _s, o in pairs}
+        if os.path.normcase(home) in outs:
+            continue                    # the run makes the new one, and says so
+        state = _aside_jpeg_state(jpeg, (c["line"] or {}).get("new_volume")) if c["line"] else ""
+        now = (_aside_jpeg_moved(g, c["line"], jpeg, place, pairs)
+               if state != PATH_PRESENT and c["why"] in ("", "landing") else None)
+        # The folder it lay in is gone (this run would make it again, if it made JXLs there).
+        gone = _path_state(_long_path(os.path.dirname(home))) == PATH_ABSENT and not any(
+            os.path.dirname(o) == os.path.dirname(os.path.normcase(home)) for o in outs)
+        if state == PATH_PRESENT:
+            g.logger.warning(f"NOT IN THE LIBRARY | {home}: an earlier run was stopped before the JXL "
+                             f"of a new export was in place. The JPEG is there ({jpeg}), and the next "
+                             f"run that packs it makes the JXL; the older one is whole in {place}")
+        elif now:
+            g.logger.info(f"The JPEG whose older JXL waits in {place} is {now[0]} now: its JXL is "
+                          f"{now[1]}, and the older one stays set aside, whole")
+            if not dry:
+                out["later"].append(("moved", base, now, c))
+        elif gone and c.get("named"):   # an event that was renamed or deleted: said once in full
+            g.logger.warning(f"NOT IN THE LIBRARY | {home}: this older JXL still waits, whole, as an "
+                             f"earlier run said; move it to where you want it | {place}")
+        elif gone and c["why"] in ("", "landing") and state == PATH_ABSENT:
+            _aside_stays(g, out, home, place, c["why"] or "folder_gone")
+            if not dry:
+                _aside_note(c, "named")
+        elif c["why"]:
+            _aside_stays(g, out, home, place, c["why"], c["words"])
+        elif state != PATH_ABSENT:
+            _aside_stays(g, out, home, place, "jpeg_unread", jpeg)
+        elif there != PATH_ABSENT:
+            _aside_stays(g, out, home, place, "refused", "its place cannot be looked at")
+        elif dry and (no := _aside_other_bytes(c)):
+            _aside_stays(g, out, home, place, *no)
+        elif dry:
+            out["back"] += 1
+            g.logger.warning(f"NOT IN THE LIBRARY | {home}: an earlier run set this older JXL aside "
+                             f"for a new export and was stopped, and its JPEG is gone. The next run "
+                             f"puts it back from {place}")
+        else:
+            code, words = _run_with_ctrl_c_held(lambda b=base, h=home, x=c: _aside_undo_cut(g, b, h, x))
+            if code == "busy":          # asked again when this run is done
+                out["later"].append(("busy", base, home, c))
+            elif code:
+                _aside_stays(g, out, home, place, code, words)
+            else:
+                _aside_went_back(g, out, home)
+    return out
+
+
+def _aside_stays(g, out, home, place, code, words="") -> None:
+    """Name an older JXL that stays in the set-aside folder, or ("shut") that folder itself."""
+    out["stays"] += 1
+    said = f"{ASIDE_CUT_WHY[code]}{f' ({words})' if words else ''}"
+    if code == "shut":
+        g.logger.warning(f"SET-ASIDE FOLDER | {place}: {said}")
+        _note_not_perfect(g, home, NP_SAFETY, f"An older JXL waits in the set-aside folder [shut], "
+                          f"perhaps: {said}", action="nothing was moved")
+        return
+    g.logger.warning(f"NOT IN THE LIBRARY | {home}: an earlier run set this older JXL aside for a "
+                     f"new export and was stopped, and no JPEG of it is known here. It stays in "
+                     f"the folder [{code}]: {said}. Named until it goes back, or until you move it "
+                     f"to where you want it | {place}")
+    _note_not_perfect(g, home, NP_SAFETY, f"This older JXL waits in the set-aside folder "
+                      f"[{code}]: {said}. It is {place}", action="nothing was moved")
+
+
+def _aside_went_back(g, out, home) -> None:
+    out["back"] += 1
+    g.logger.warning(f"PUT BACK | {home}: an earlier run had set this older JXL aside for a new "
+                     f"export and was stopped, and the JPEG is gone since. It is whole, and in "
+                     f"its place again")
+
+
+def _aside_mend_again(g, out) -> None:
+    """At the end of a run, `out` of _aside_mend_cut: what another run held at its start is asked
+    once more, and is named only when it still waits; and a photo that got its JXL under
+    another name than the stopped run meant has it now, so its older one waits for nothing."""
+    for what, base, path, c in out.pop("later", ()):
+        if what == "moved":
+            src, jxl = path
+            with contextlib.suppress(OSError):
+                if g.read_md5_db(Path(jxl)) == g.md5_of_file(src):
+                    _aside_note_replaced(g, c, jxl)
+        elif _path_state(_long_path(path)) != PATH_PRESENT:
+            code, words = _run_with_ctrl_c_held(lambda b=base, h=path, x=c: _aside_undo_cut(g, b, h, x))
+            if not code:
+                _aside_went_back(g, out, path)
+            elif _path_state(_long_path(path)) != PATH_PRESENT:
+                _aside_stays(g, out, path, os.path.join(c["folder"], c["rel"]), code, words)
+
+
+def _aside_jpeg_moved(g, line, jpeg, place, pairs):
+    """(photo, output) of the one in `pairs` that is the JPEG of this line under another folder
+    name: its event was renamed since. By its bytes; else (rated since, or a line of beta 1,
+    which names no sum) by what makes a new export one: the time, the size and the scene of
+    the older JXL at `place`. None: there is none, or it cannot be told."""
+    stem = os.path.normcase(os.path.splitext(os.path.basename(jpeg))[0])
+    some = [(s, o) for s, o in pairs if os.path.normcase(Path(s).stem) == stem]
+    want = line.get("new_md5")
+    for same in (lambda s: want and g.md5_of_file(s) == want,
+                 lambda s: not g._other_export_why(Path(s), Path(place))[0]):
+        for src, out in some:
+            with contextlib.suppress(Exception):        # cannot be compared: it is not told
+                if same(src):
+                    return src, out
+    return None
+
+
+def _aside_other_bytes(c):
+    """None when the JXL `c` (_aside_cut_of) is byte for byte the one of its line, else (code
+    of ASIDE_CUT_WHY, words)."""
+    try:
+        with _aside_hold(os.path.join(c["folder"], c["rel"])) as held:
+            same = _aside_sha256(held).hexdigest() == c["line"].get("sha256")
+            return None if same else ("another_file", "")
+    except OSError as x:
+        return "refused", str(_aside_open_words(x))
+
+
+def _aside_undo_cut(g, base, home, c) -> tuple:
+    """("", "") when the JXL `c` (_aside_cut_of) is back at `home`, else (code of ASIDE_CUT_WHY,
+    words). Everything is asked again under the lock of the set-aside folder: another run
+    may have been in the middle of that very step."""
+    folder, rel = c["folder"], c["rel"]
+    try:
+        lock = _aside_locked(os.path.dirname(folder))
+        lock.__enter__()
+    except OSError as x:
+        return ("refused", str(x)) if getattr(x, "errno", None) else ("busy", "")
+    try:
+        now = next((x for x in _aside_cut_of(folder, base) if x["rel"] == rel), None)
+        if now is None:
+            return "busy", ""
+        no = (now["why"], now["words"]) if now["why"] else _aside_other_bytes(now)
+        if no:
+            return no
+        # A way back by hand may leave the line of checksums.md5 behind; nobody asked for this one.
+        old, db = Path(home), Path(home).parent / g.CHECKSUMS_FILENAME
+        if g._checksum_lines_of(old) != (now["line"].get("lines") or []):
+            g._checksums_patiently(db, lambda: g._checksums_changeable(db))
+        try:
+            journal = _AsideJournal(folder)
+        except OSError:
+            journal = None                          # the folder has the word, not the journal
+        try:
+            why, _new = _aside_one_back(g, folder, base, rel, [now["line"]], journal)
+            if not why and journal is not None:
+                with contextlib.suppress(OSError):      # not the owner's own way back
+                    journal.write("mended", source=rel)
+        finally:
+            if journal is not None:
+                journal.close()
+        if why:
+            return "refused", why
+        _aside_empty_folders(folder, [rel])
+        return "", ""
+    except OSError as x:
+        return "refused", str(x)
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _aside_note_replaced(g, c, home) -> None:
+    """A run that was cut after the new JXL was in place, before the line that says so: the
+    line is written now. Without it the older one would come back after the owner deletes
+    the photo. Only where a whole packed JPEG stands there."""
+    with contextlib.suppress(OSError):
+        if g._jbrd_box_state(Path(home)) is True and g._verify_file_integrity(Path(home)):
+            _aside_note(c, "replaced")
+
+
+def _aside_note(c, at) -> None:
+    """_aside_line about the JXL `c` (_aside_cut_of), when it can be written now: else a later run
+    says the same once more."""
+    with contextlib.suppress(OSError), _aside_locked(os.path.dirname(c["folder"])):
+        _aside_line(c["folder"], c["rel"], at)
+
+
+def _aside_line(folder, rel, at) -> None:
+    """One line about the file `rel` into the journal of `folder`. Raises OSError."""
+    journal = _AsideJournal(folder)
+    try:
+        journal.write(at, source=rel)
+    finally:
+        journal.close()
 
 
 # --- the commands without a conversion's command line -----------------------------
@@ -9183,8 +11878,8 @@ _ASIDE_ERASE_AS = {
     "jxl_jpeg_transcoder.py": ("jpeg", ["--mode", "3", "--force-transcode"])}
 # What a line of this journal can be; another one is a later version's.
 _ASIDE_LINES = frozenset({"start", "going", "done", "kept", "already", "end", "back", "back_end",
-                          "replaced", "delete_begin", "deleting", "deleted", "delete_kept",
-                          "delete_end"})
+                          "replaced", "landing", "not_landed", "mended", "mended_done", "named",
+                          "delete_begin", "deleting", "deleted", "delete_kept", "delete_end"})
 # The gate and the plan speak to a run that converts; here the same finding
 # means something else.
 _ASIDE_ERASE_WHY = {"not_converted": "jxl_gone", "changed_since": "jxl_other",
@@ -12073,6 +14768,91 @@ def _provenance_marker_args(g, src_paths, srcsum=None):
     return lines
 
 
+# jxlphoto-stamped:<how>: this file's jxlphoto-src and srcsum were put on it later
+# (--provenance adopt), not written with its picture. Written since 3.0.0-beta2;
+# an older stamp is told by _stamped_later. A re-encode of the file keeps it.
+STAMPED_PREFIX = "jxlphoto-stamped:"
+# This JXL was made by a run that deletes its source (3.0.0-beta2): the photo's
+# only copy, so that every later run asks for a proof before it writes over it
+# (_find_other_photos). Written with the picture, never put on a finished JXL
+# (a run that finds its JXL there, --delete-skipped, writes none; nor can a packed
+# JPEG carry one: its checksum line protects it). A re-encode keeps it: the original
+# is still gone. Never in a copy, an export, a decode or what is made from one.
+# Not taken off again: what clears it is a new encode from a source that stays.
+ONLY_PREFIX = "jxlphoto-only:"
+# jxlphoto-was:<SHA-256>: the bytes of this whole file before --restamp-moved wrote its
+# record anew (3.0.0-beta2). What was made from it until then names it by these
+# (_ids_then_and_now): a reduced decode (--none, --depth 8) would pass for an original
+# otherwise. One more a rename. In this file alone: never in a copy, an export, a decode.
+# It may only refuse or skip, never let anything be written over: 3.0.0-beta1 and older take it
+# along into a TIFF and into the JXL that is made of it, which was never that master.
+WAS_PREFIX = "jxlphoto-was:"
+ONLY_MARK = ONLY_PREFIX + "1"
+_FROM_TO_RE = re.compile(r"from (\S+/\S+) to (\S+/\S+)")
+# What an encode writes after its srcsum, and never takes over from the TIFF; and a
+# copy's own mark: the recompressor leaves the src and srcsum of the master out of a
+# copy (no codesum before v2.31.1), so a copy that has them was stamped.
+_AFTER_SRCSUM = (DERIVED_MARK_PREFIX, CODESUM_PREFIX, ICC_PROFILE_PREFIX, "jxlphoto-mpg:",
+                 "jxlphoto-page:", "jxlphoto-pages:", "jxlphoto-grayscale", "jxlphoto-thumb",
+                 "jxlphoto-subfiletype:", "jxlphoto-extrasamples:", "jxlphoto-scan:",
+                 "jxlphoto-tifftag:", "jxlphoto-droppedpage:", "jxlphoto-icc:inherited",
+                 "jxlphoto-exif:inherited", "jxlphoto-tagbox:", LEFTOUT_PREFIX, ONLY_PREFIX)
+# (Not WAS_PREFIX: ExifTool puts what it adds where it took the old src out, before the srcsum.)
+
+
+def _ids_then_and_now(g, jxls) -> set:
+    """The content ids (_file_content_id) of these JXLs, a photo's in the order of its
+    pages: of their bytes now, and of those they had before their records were written
+    anew (WAS_PREFIX). Raises OSError."""
+    was = [[bytes.fromhex(m.decode("ascii"))
+            for m in re.findall(rb"jxlphoto-was:([0-9a-f]{64})(?![0-9a-f])",
+                                _jxl_plain_boxes(j, exif=False)[1] or b"")] for j in jxls]
+    if not any(was):
+        return {g._file_content_id(jxls)}
+    all_ = [[g._file_digest_cached(j), *w] for j, w in zip(jxls, was)]
+    if math.prod(map(len, all_)) > 4096:    # pages of one photo are renamed together
+        n = max(map(len, all_))
+        some = zip(*(x + [x[-1]] * (n - len(x)) for x in all_))
+    else:
+        some = itertools.product(*all_)
+    return {hashlib.sha256(b"".join(x)).hexdigest()[:16] for x in some}
+
+
+def _stamped_later(g, relation, history) -> bool:
+    """Were the provenance marks of a JXL put on it later? Then they say who
+    claimed it, not that it holds that TIFF. False only where the file shows that
+    the TIFF encoder wrote them with the picture; what cannot be told is True.
+
+    `relation`: its dc:Relation, in its order; `history`: its xmpMM:History as
+    structures. Written with the picture (every encoder since v2.13.0; v2.0 to
+    v2.12 wrote no History, and cannot be told from a stamp):
+    - the last step of the History that is not a re-encode of the JXL
+      (jxl -> jxl) is this toolkit's "from image/tiff to image/jxl";
+    - jxlphoto-depth stands before the srcsum, and nothing an encode writes after
+      it does: a stamp is appended, --restamp-moved leaves the srcsum alone."""
+    marks = [str(t).strip() for t in (relation if isinstance(relation, list) else
+                                      [] if relation is None else [relation])]
+    marks = [t for t in marks if t.startswith(_TOOLKIT_MARKER_NAMESPACE)]
+    sums = [i for i, t in enumerate(marks) if t.startswith(g.SRCSUM_PREFIX)]
+    if len(sums) != 1 or any(t.startswith(STAMPED_PREFIX) for t in marks):
+        return True
+    before = marks[:sums[0]]
+    if (not any(t.startswith(DEPTH_MARK_PREFIX) for t in before)
+            or any(t.startswith(_AFTER_SRCSUM) for t in before)):
+        return True
+    for step in reversed(history if isinstance(history, list) else [history]):
+        if not isinstance(step, dict):
+            return True
+        if not str(step.get("SoftwareAgent", "")).startswith(f"{g.TOOLKIT_NAME} "):
+            continue
+        way = _FROM_TO_RE.search(str(step.get("Parameters", "")))
+        if way is None:
+            return True
+        if way.groups() != ("image/jxl", "image/jxl"):
+            return way.groups() != ("image/tiff", "image/jxl")
+    return True
+
+
 # === xmpMM:History and the visible record ===
 
 
@@ -14205,6 +16985,9 @@ def _record_planned_outputs(g, pairs) -> None:
         key = os.path.normcase(os.path.abspath(str(out)))
         if key in g._planned_outputs:
             continue
+        if _from_behind_link(g, _src):          # its output never replaces anything
+            g._planned_outputs[key] = None
+            continue
         try:
             st = os.stat(out)
         except FileNotFoundError:
@@ -14219,7 +17002,11 @@ def _output_changed_since_planned(g, final_path):
     """Why `final_path` must not be written now, or None. Not None when a
     file is there that is not the one this run planned over: one that
     appeared, one that changed, or one whose state could not be read at
-    planning or cannot be read now (fail closed)."""
+    planning or cannot be read now (fail closed); or, in modes 6 and 7, when
+    its folder lies behind a link (_landing_problem)."""
+    why = _landing_problem(g, final_path)
+    if why:
+        return why
     key = os.path.normcase(os.path.abspath(str(final_path)))
     if key not in g._planned_outputs:
         return None
@@ -14396,6 +17183,7 @@ def _jxlinfo_text(g, jxl_path):
 # (the recompressor's "deleted sources" once did).
 SUMMARY_PREFIX = "##JXLSUM## "
 SUMMARY_NEW_EXPORT = "Replaced by a new export (the old JXL set aside)"
+SUMMARY_NEW_DATA = "Of these, only the photo's data changed"
 SUMMARY_DELETED = "Sources deleted"
 SUMMARY_DELETED_ARCHIVED = "Sources deleted (already archived)"
 SUMMARY_KEPT = "Sources KEPT by a delete gate"
@@ -14405,6 +17193,20 @@ SUMMARY_REFUSED = "Refused (output belongs to another source)"
 SUMMARY_REFUSED_COPY = "Refused (a reduced copy of its own JXL)"
 # Round 130: the same.
 SUMMARY_OTHER_PHOTO = "Refused (the output name is another photo's)"
+# 3.0.0-beta2 (_over_unproven): the wizard gives it a line of its own, which the
+# window reads (gui/summary.py).
+SUMMARY_BEHIND_LINKS = "Not converted, behind links"
+SUMMARY_LINKS_UNTOLD = "Links that could not be looked into"
+SUMMARY_UNPROVEN = "Made again from files without a camera's time"
+# 3.0.0-beta2 (_settle_skips), read by the window as well: what was skipped, and whose the
+# output there is.
+SUMMARY_ELSEWHERE = "Up to date, the output records another folder"
+SUMMARY_COMPARED = "Up to date, another folder, and compared: the same photo"
+SUMMARY_UNTOLD = "Up to date, another folder, and not to be compared"
+SUMMARY_BY_NAME = "Up to date by name only"
+SUMMARY_NOT_READ = "Up to date, the output's record could not be read"
+SUMMARY_SKIPS = (SUMMARY_ELSEWHERE, SUMMARY_COMPARED, SUMMARY_BY_NAME, SUMMARY_NOT_READ,
+                 SUMMARY_UNTOLD)
 
 # MIME types named in the xmpMM:History entry (_history_args).
 _HISTORY_MIME = {".tif": "image/tiff", ".tiff": "image/tiff",
@@ -14731,6 +17533,13 @@ _RAW_TIFF_TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10
 _RAW_TIFF_STRUCT = {1: "B", 3: "H", 4: "I", 6: "b", 8: "h", 9: "i", 11: "f", 12: "d",
                     13: "I", 16: "Q", 17: "q", 18: "Q"}
 _RAW_TIFF_DEFLATE = (8, 32946)
+
+
+def _no_answer(e) -> bool:
+    """Does this error say that nothing could be asked (a file locked, no memory, a
+    program that did not end or gave nothing), not that what was read is wrong?"""
+    return any(isinstance(x, (OSError, MemoryError, subprocess.SubprocessError, _ToolSilent))
+               for x in (e, e.__cause__, e.__context__))
 
 
 class _RawTiffError(Exception):
@@ -15349,6 +18158,35 @@ def _jpeg_size(path):
     """(width, height) of that image as it is stored, or None."""
     head = _jpeg_frame_header(path)
     return None if head is None else struct.unpack(">HH", head[1][1:5])[::-1]
+
+
+def _jpeg_picture_sum(f):
+    """A sum of everything in a JPEG (an open file) but the data about the photo: the EXIF and
+    XMP (APP1), the IPTC (APP13) and the comments. Two JPEGs with one sum hold the same
+    picture, bit for bit, in the same colours: at most a rating, keywords or a title changed. None: no
+    JPEG, or one that is not understood."""
+    h = hashlib.sha256()
+    if f.read(2) != b"\xff\xd8":
+        return None
+    while True:
+        seg = f.read(4)
+        if len(seg) < 4 or seg[0] != 0xFF:
+            return None
+        if seg[1] == 0xFF:                          # a fill byte
+            f.seek(-3, 1)
+            continue
+        if seg[1] in (0x01, 0xD9) or 0xD0 <= seg[1] <= 0xD8:
+            return None
+        size = struct.unpack(">H", seg[2:4])[0]
+        if size < 2:
+            return None
+        data = f.read(size - 2)
+        if seg[1] not in (0xE1, 0xED, 0xFE):
+            h.update(seg + data)
+        if seg[1] == 0xDA:                          # the picture, and what lies behind it
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+            return h.digest()
 
 
 def _jpeg_frame_header(path):
@@ -16040,6 +18878,9 @@ _DERIVED_TOKENS_MAY_CHANGE = {
     ("tokens", "jxlphoto-src"): ("a derivative never proves the master archived (A7)", None),
     ("tokens", "jxlphoto-srcsum"): ("a derivative never proves the master archived (A7)",
                                     None),
+    ("tokens", "jxlphoto-stamped"): ("a stamp speaks of the master's src and srcsum", None),
+    ("tokens", "jxlphoto-only"): ("a copy is not the photo's only one", None),
+    ("tokens", "jxlphoto-was"): ("what the master was before its record was mended", None),
     ("tokens", "jxlphoto-derived"): ("the derivative's own recipe", None),
     ("tokens", "jxlphoto-icc"): ("a page-level icc:inherited flag is not a derivative's",
                                  None),
@@ -17070,6 +19911,269 @@ def _put_boxes_back(path, taken) -> None:
         _box_list(Path(path).read_bytes()) + list(taken)))
 
 
+# === Where IrfanView finds a JXL's EXIF (T0) ===
+#
+# IrfanView 4.76 (asked on 2026-12-28, 40 layouts) reads a JXL's first 1,024
+# bytes, looks for the first word "Exif" in them and takes what follows for
+# the block when it is four zero bytes and a TIFF header, all inside those
+# bytes: a plain Exif box, offset 0, that begins at byte 1,008 at the latest.
+# A box before it does no harm while it is small and does not hold that word:
+# "before the XMP" (#561) and "before the image" (#562) were this rule seen
+# from two sides.
+_IRFANVIEW_HEAD = 1024
+# Why a state of _exif_place shows no camera data, in plain words.
+_EXIF_PLACE_WORDS = {
+    "compressed": "compressed EXIF", "behind": "EXIF too far behind in the file",
+    "offset": "EXIF box with an offset", "several": "more than one EXIF block",
+    "none": "no EXIF", "unread": "its EXIF block is damaged"}
+
+
+def _irfanview_sees(head) -> bool:
+    """Does IrfanView find an EXIF block in the first bytes of a JXL? (The
+    rule above.)"""
+    head = head[:_IRFANVIEW_HEAD]
+    at = head.find(b"Exif")
+    return (at >= 0 and len(head) >= at + 12 and head[at + 4:at + 8] == bytes(4)
+            and head[at + 8:at + 10] in (b"II", b"MM"))
+
+
+def _exif_place(path):
+    """(state, why) of a JXL's EXIF, from its boxes alone:
+      "shown"       IrfanView shows it;
+      "compressed"  in a brob box;
+      "behind"      plain, but where IrfanView does not look;
+      "offset"      plain, its TIFF header not at offset 0 (ImageMagick: 6);
+      "several"     more than one Exif box, one of them with something in it;
+      "none"        no EXIF (an empty Exif box too, a bare codestream);
+      "unread"      the block is damaged, or the file or its boxes could not
+                    be read (`why` tells the two apart): never "none".
+    `why`: plain words, "" for "shown"."""
+    try:
+        with open(path, "rb") as f:
+            end = f.seek(0, 2)
+            f.seek(0)
+            head = f.read(_IRFANVIEW_HEAD)
+            if head[:2] == b"\xff\x0a":
+                return "none", _EXIF_PLACE_WORDS["none"]
+            if head[:12] != b"\x00\x00\x00\x0cJXL \r\n\x87\n":
+                return "unread", "not a JPEG XL file"
+            boxes = _jxl_boxes(f, end)
+            if boxes[-1][1] + boxes[-1][3] != end:
+                return "unread", "its boxes could not be read to the end of the file"
+            found, full = [], 0
+            for typ, pos, hdr, size in boxes:
+                if typ not in (b"Exif", b"brob"):
+                    continue
+                f.seek(pos + hdr)
+                first = f.read(min(size - hdr, 4))
+                if typ == b"brob":
+                    if first != b"Exif":
+                        continue
+                    full += 1
+                else:
+                    off = struct.unpack(">I", first)[0] if len(first) == 4 else 0
+                    # (An offset AT the end: nothing in it, as _exif_blob_of.)
+                    full += size - hdr > 4 and off != size - hdr - 4
+                found.append((typ, pos, hdr, size, first))
+            if not full:
+                return "none", _EXIF_PLACE_WORDS["none"]
+            if len(found) > 1:
+                return "several", _EXIF_PLACE_WORDS["several"]
+            typ, pos, hdr, size, first = found[0]
+            if typ == b"brob":
+                return "compressed", _EXIF_PLACE_WORDS["compressed"]
+            off = struct.unpack(">I", first)[0]
+            f.seek(pos + hdr + 4 + off)
+            # (Under ten bytes there is no directory, so nothing to show.)
+            if 4 + off + 10 > size - hdr or f.read(2) not in (b"II", b"MM"):
+                return "unread", _EXIF_PLACE_WORDS["unread"]
+            if off:
+                return "offset", _EXIF_PLACE_WORDS["offset"]
+            if hdr == 8 and _irfanview_sees(head) and head.find(b"Exif") == pos + 4:
+                return "shown", ""
+            return "behind", _EXIF_PLACE_WORDS["behind"]
+    except OSError as e:
+        return "unread", f"the file could not be read ({e.strerror or e})"
+    except (struct.error, IndexError):
+        return "unread", "its boxes could not be read to the end of the file"
+
+
+def _exif_block_for_front(g, path) -> bytes:
+    """The EXIF block of a JXL whose _exif_place is one that can be mended, to
+    be written again as a plain box. _RawTiffError when what it holds is not
+    certain. A compressed box is unpacked here and by ExifTool: they must agree.
+    Bytes an offset steps over must be the six ("Exif", two zeros) that some
+    programs copy from a JPEG: others would be lost, and nobody knows what they
+    are."""
+    blob = _exif_blob_of(g, path, "jxl")
+    if not blob or blob[:2] not in (b"II", b"MM"):
+        raise _RawTiffError("its EXIF block could not be read")
+    typ, payload = _exif_boxes_of(path)[0]
+    if typ == b"brob":
+        try:
+            import imagecodecs
+            payload = bytes(imagecodecs.brotli_decode(payload[4:]))
+        except Exception as e:
+            raise _RawTiffError(f"its compressed EXIF could not be unpacked ({e})") from e
+        off = struct.unpack(">I", payload[:4])[0] if len(payload) >= 4 else 0
+        if payload[4 + off:] != blob:
+            raise _RawTiffError("its compressed EXIF is not what ExifTool reads out of it")
+    if payload[4:len(payload) - len(blob)] not in (b"", b"Exif\x00\x00"):
+        raise _RawTiffError("its EXIF box holds more than the EXIF")
+    return blob
+
+
+def _put_exif_first(path, blob) -> None:
+    """Rewrite the container at `path` with `blob` as its one Exif box, plain,
+    offset 0, right behind the boxes every JXL begins with. Every other box
+    keeps its bytes, its header and its order. Through a temp beside it and
+    os.replace; ValueError when the boxes do not read to the end."""
+    path = Path(path)
+    tmp = _box_temp_path(path)
+    try:
+        with open(path, "rb") as f:
+            end = f.seek(0, 2)
+            boxes = _jxl_boxes(f, end)
+            if not boxes or boxes[-1][1] + boxes[-1][3] != end:
+                raise ValueError("unreadable container")
+            with open(tmp, "wb") as out:
+                placed = False
+                for typ, pos, hdr, size in boxes:
+                    if not placed and typ not in (b"JXL ", b"ftyp", b"jxll"):
+                        out.write(struct.pack(">I4s", 12 + len(blob), b"Exif") + bytes(4))
+                        out.write(blob)
+                        placed = True
+                    f.seek(pos + hdr)
+                    if typ == b"Exif" or (typ == b"brob" and f.read(4) == b"Exif"):
+                        continue
+                    f.seek(pos)
+                    left = size
+                    while left:
+                        chunk = f.read(min(left, 1 << 22))
+                        if not chunk:
+                            raise OSError("short read")
+                        out.write(chunk)
+                        left -= len(chunk)
+        os.replace(str(tmp), str(path))
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+
+
+def _boxes_beside_exif(path) -> list:
+    """[(type, SHA-256 of the whole box, header included)] of every box of a
+    container except its Exif boxes and the Explorer thumbnail's, in file
+    order: what an edit of those two must leave as it is. RuntimeError when
+    the boxes do not read to the end."""
+    out = []
+    with open(path, "rb") as f:
+        end = f.seek(0, 2)
+        boxes = _jxl_boxes(f, end)
+        if not boxes or boxes[-1][1] + boxes[-1][3] != end:
+            raise RuntimeError("the JXL's boxes could not be read to the end of the file")
+        for typ, pos, hdr, size in boxes:
+            f.seek(pos + hdr)
+            first = f.read(min(16, size - hdr))
+            if (typ == b"Exif" or (typ == b"brob" and first[:4] == b"Exif")
+                    or (typ == b"uuid" and first == THUMB_BOX_UUID)):
+                continue
+            f.seek(pos)
+            h, left = hashlib.sha256(), size
+            while left:
+                chunk = f.read(min(left, 1 << 22))
+                if not chunk:
+                    raise OSError("short read")
+                h.update(chunk)
+                left -= len(chunk)
+            out.append((typ, h.hexdigest()))
+    return out
+
+
+def _keep_windows_facts(src, dst) -> None:
+    """The date `src` was made and its marks (hidden, system, not indexed) on
+    `dst`, another version of it. Best effort: no photo depends on them. Not
+    carried: the file's other streams, such as the one that says it was
+    downloaded. **Never on a temp that still has work before it**: with an old
+    day of birth another run's sweep takes it for a leftover (S-1). For a
+    replace: `facts = _windows_facts(src)`, os.replace, `_set_windows_facts`."""
+    _set_windows_facts(dst, _windows_facts(src))
+
+
+def _windows_facts(path):
+    """(the day it was made, as Windows counts it; its marks), or None."""
+    return _windows_facts_call(path, None)
+
+
+def _set_windows_facts(path, facts) -> None:
+    """_windows_facts' answer on the file `path`; None: nothing."""
+    if facts is not None:
+        _windows_facts_call(path, facts)
+
+
+def _windows_facts_call(path, facts):
+    """Reads them (`facts` None), or writes them."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateFileW.restype = wintypes.HANDLE
+        k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                  ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                  wintypes.HANDLE]
+        k.GetFileTime.argtypes = k.SetFileTime.argtypes = [
+            wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        made = wintypes.FILETIME(*(facts[0] if facts else ()))
+        # FILE_READ_ATTRIBUTES / FILE_WRITE_ATTRIBUTES, shared, OPEN_EXISTING.
+        name, access = _long_path(os.path.abspath(path)), 0x100 if facts else 0x80
+        h = k.CreateFileW(name, access, 7, None, 3, 0, None)
+        if h in (None, wintypes.HANDLE(-1).value):
+            return None
+        try:
+            ask = k.SetFileTime if facts else k.GetFileTime
+            if not ask(h, ctypes.byref(made), None, None):
+                return None
+        finally:
+            k.CloseHandle(h)
+        marks = 0x2 | 0x4 | 0x2000
+        now = os.stat(path).st_file_attributes
+        if facts:
+            k.SetFileAttributesW(name, now & ~marks | facts[1] or 0x80)
+        return (made.dwLowDateTime, made.dwHighDateTime), now & marks
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def _exif_before_image(path) -> bool:
+    """Does every Exif box of a container stand before its first codestream
+    box? (A box put right before the codestream then moves none of them.)"""
+    with open(path, "rb") as f:
+        image = False
+        for typ, pos, hdr, _size in _jxl_boxes(f, f.seek(0, 2)):
+            f.seek(pos + hdr)
+            if typ in (b"jxlc", b"jxlp"):
+                image = True
+            elif image and (typ == b"Exif" or (typ == b"brob" and f.read(4) == b"Exif")):
+                return False
+    return True
+
+
+def _holds_signature_box(path) -> bool:
+    """Does a JXL hold a JUMBF box (`jumb`, or a brob holding one)? The home
+    of a C2PA signature, which covers the file's bytes: any edit breaks it."""
+    with open(path, "rb") as f:
+        for typ, pos, hdr, _size in _jxl_boxes(f, f.seek(0, 2)):
+            f.seek(pos + hdr)
+            if typ == b"jumb" or (typ == b"brob" and f.read(4) == b"jumb"):
+                return True
+    return False
+
+
 def _jpeg_app_segments(path):
     """[(marker, payload)] of a JPEG's segments up to its first SOS."""
     out = []
@@ -17205,6 +20309,10 @@ def _exif_blob_of(g, path, kind):
     return None
 
 
+class _ToolSilent(_RawTiffError):
+    """ExifTool did not give what was asked of it."""
+
+
 def _exif_blob_via_exiftool(g, path, tag="Exif"):
     """A JXL's Brotli-compressed Exif (or XMP) box, through `exiftool -b
     -<tag>`."""
@@ -17223,7 +20331,7 @@ def _exif_blob_via_exiftool(g, path, tag="Exif"):
             pass
     data = r.stdout or b""
     if r.returncode != 0 or not data or (tag == "Exif" and data[:2] not in (b"II", b"MM")):
-        raise _RawTiffError(f"the Brotli {tag} box could not be read by ExifTool")
+        raise _ToolSilent(f"the Brotli {tag} box could not be read by ExifTool")
     return data
 
 
@@ -19180,6 +22288,13 @@ def _codestream_icc_diff(src, dst, s_icc, d_icc, add, g=None):
         named = _libjxl_profile_colour(other)
         if as_blob is False and named is not None and _same_colour(col, named):
             return                               # libjxl's profile OF that encoding
+        if as_blob is False and isinstance(other, (bytes, bytearray)) and (
+                _codestream_icc_blob(g, jxl_side) == bytes(other)):
+            # T0b: a wide space whose primaries have no name (another program's
+            # lossy JXL of a ProPhoto photo): _libjxl_profile_colour cannot read
+            # it from the description, but the profile is, byte for byte, the
+            # one djxl gives for this very JXL.
+            return
         if as_blob is False:                     # an enum colour encoding
             add("ICC", "profile", "changed", "the profile's bytes -> a colour encoding "
                                              "in the JXL's codestream (no copy of them)")
@@ -19392,9 +22507,10 @@ def _metadata_diff(g, src, dst, route, src_page=0, dst_page=0):
 
     turned = False
     if skind == "jxl" and any(v[1] == "if_turned" for v in may.values()):
-        orient = getattr(g, "_jxl_orientation", None)
+        # (The encoder has no jxlinfo reader: the header is read in Python there.)
+        orient = getattr(g, "_jxl_orientation", None) or _header_orientation
         try:
-            turned = orient is not None and orient(src) not in (None, 1)
+            turned = orient(src) not in (None, 1)
         except Exception:
             turned = False
     stv = _token_values(stokens)
@@ -20242,7 +23358,8 @@ def _decode_additions(g, tiff_path, jxls, without=()):
 
     Asks nothing about the pixels, and not whether the TIFF was made from these
     JXLs: the caller's (the encoder's _own_decode; the window's own). Never raises:
-    what cannot be read is on the list."""
+    what cannot be read is on the list, as "read" where nothing could be asked
+    (_no_answer), as "form" where it was read and is not what the decoder writes."""
     out = []
     try:
         raw = _raw_tiff(tiff_path)
@@ -20270,7 +23387,8 @@ def _decode_additions(g, tiff_path, jxls, without=()):
             out += [(page, *x) for x in _page_additions(
                 g, tiff_path, raw, page, j, tokens[str(j)], packets[str(j)])]
     except Exception as e:
-        out.append((0, "read", str(Path(tiff_path).name), f"cannot tell ({type(e).__name__}: {e})"))
+        out.append((0, "read" if _no_answer(e) else "form", str(Path(tiff_path).name),
+                    f"cannot tell ({type(e).__name__}: {e})"))
     return out
 
 
@@ -20321,7 +23439,10 @@ def _page_additions(g, tiff_path, raw, page, jxl_path, tokens, packets):
         if a is None or b is None:
             continue                            # (one alone: the diff's)
         a, b = (_raw_numbers(t, o) for t, o in ((a, src_bo), (b, bo)))
-        if b != a and (not b or len(b) != 1 or b[0] not in good):
+        # (A turned picture comes back upright, its tag 1: the JXL's own value there is
+        # somebody's turning of the TIFF.)
+        same = b == a and (code != 274 or _header_orientation(jxl_path) in (None, 1))
+        if not same and (not b or len(b) != 1 or b[0] not in good):
             out.append((name, code, f"{a} -> {b}, not the decoder's"))
     own = tags.get(700)
     first = raw.pages[0].tags.get(700)
@@ -20440,7 +23561,14 @@ def _metadata_left_out(g, sources, dst, reported, label):
     every delete gate and in-place swap (_metadata_keep_reason), the output
     counted in the summary."""
     what = _diff_text([(p, gr, k, kd, why) for p, gr, k, kd, why in reported])
-    g._METADATA_LEFT_OUT_FILES.add(os.path.normcase(str(dst)))
+    # A PNG's orNT that says the turn the JXL says too: held for the gates like
+    # any other, only not announced.
+    _known = _script_get(g, "_png_turn_known")
+    quiet = bool(_known and all(d[1] == "PNG chunk" and d[3] == "lost"
+                                and str(d[2]).startswith("orNT (") for d in reported)
+                 and all(_known(s, dst) for s in sources))
+    if not quiet:
+        g._METADATA_LEFT_OUT_FILES.add(os.path.normcase(str(dst)))
     for s in sources:
         g._METADATA_LEFT_OUT[os.path.normcase(os.path.abspath(str(s)))] = what
         # Round 126: on the list, with the output that left it out: class B
@@ -20453,7 +23581,7 @@ def _metadata_left_out(g, sources, dst, reported, label):
                                   action="source kept")
             if _meta:
                 _note_not_perfect(g, s, NP_METADATA, _diff_text(_meta), output=dst,
-                                  action="source kept")
+                                  action="source kept", quiet=quiet)
     _classes = ({NP_PICTURE} if any(_np_is_picture_diff(d) for d in reported) else set()) | (
         {NP_METADATA} if any(not _np_is_picture_diff(d) for d in reported) else set())
     if _moving(g) and _classes & _sending(g) and not any(
@@ -20464,8 +23592,9 @@ def _metadata_left_out(g, sources, dst, reported, label):
                       f"source; --move-originals moves its original into the JXL's folder "
                       f"at the end of the run, once checked")
     else:
-        g.logger.warning(f"  >Metadata left out | {label} | {what} -- the source is kept "
-                         f"(neither deleted nor replaced)")
+        (g.logger.info if quiet else g.logger.warning)(
+            f"  >Metadata left out | {label} | {what} -- the source is kept "
+            f"(neither deleted nor replaced)")
     return what
 
 

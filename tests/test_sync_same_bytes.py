@@ -28,6 +28,7 @@ import tifffile
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jxl_tiff_encoder as enc
+from _r128_helpers import shot
 
 REPO = Path(__file__).resolve().parent.parent
 ENCODER = REPO / "jxl_tiff_encoder.py"
@@ -226,7 +227,21 @@ def test_delete_skipped_deletes_a_same_bytes_tiff_but_not_an_edited_one(tmp_path
     _future(tif2)
     rc, out = _run([tif2] + SYNC_D3 + delete)
     assert "are the same bytes" not in out, out
-    assert _sha(jxl2) != sha2, "an edited TIFF must be re-encoded, never skipped"
+    # Nobody can tell that it is the same photo: both stay, and it is named.
+    assert rc == 1 and _sha(jxl2) == sha2 and tif2.exists() and "can be the only copy" in out, out
+
+    d3 = tmp_path / "a camera's"
+    d3.mkdir()
+    tif3, jxl3 = d3 / "DSC_0003.tif", d3 / "DSC_0003.jxl"
+    for seed in (4, 5):
+        tifffile.imwrite(str(tif3), _pixels(seed), photometric="rgb")
+        shot(tif3)
+        if seed == 5:
+            _future(tif3)
+        before = _sha(jxl3) if jxl3.exists() else ""
+        rc, out = _run([tif3] + SYNC_D3 + (delete if seed == 5 else []))
+        assert rc == 0, out
+    assert before and _sha(jxl3) != before, "an edited TIFF must be re-encoded, never skipped"
 
 
 def test_would_skip_stays_a_pure_lookup(tmp_path, monkeypatch):

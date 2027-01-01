@@ -228,7 +228,9 @@ def test_a001_a_jbrd_is_never_stamped_nor_proves_a_tiff(tmp_path):
 # ================================================= item 2 — decision #8
 def _lossy_unmarked_output(root: Path, sigma: int):
     src, out = root / "src", root / "out"
-    a16 = _page(2, grain=64)
+    # More grain than the noise put on it below: an archive that shows another
+    # grain than its TIFF's is another photo's (3.0.0-beta2, _parts_differ).
+    a16 = _page(2, grain=2048)
     tif = _tiff(src / "DSC_0001 (2).tif", [a16])
     rng = np.random.default_rng(7)
     noisy = (a16.astype(np.int64) + rng.normal(0, sigma, a16.shape).round()).clip(0, 65535)
@@ -831,4 +833,5 @@ def test_a142_a_skipped_output_of_another_photo_never_deletes_the_jpeg(tmp_path)
                       "--mode", "1", "--workers", "1", "--delete-source", "--delete-skipped",
                       "--delete-confirm-off")
     assert jpg.exists(), log[-3000:]
-    assert "SKIP" in log, log[-3000:]
+    # Until 3.0.0-beta1 a SKIP, exit 0: its JPEG was in no JXL, and nobody said so.
+    assert rc == 1 and "NOT ARCHIVED: 1 file(s)" in log, log[-3000:]

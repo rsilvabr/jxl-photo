@@ -63,6 +63,12 @@ class Case:
                              "--workers", "2", *flags)
         assert rc == 0, self.log[-3000:]
 
+    def kept(self, **k):
+        """An archived photo whose TIFF stayed: (the TIFF, the JXL)."""
+        t = _tif(self.d / f"{NAME}.tif", **k)
+        self.enc()
+        return t, t.with_suffix(".jxl")
+
     def master(self, d=None, dist="0", **k):
         """An archived photo whose TIFF was deleted: (where the TIFF was, the JXL)."""
         t = _tif((d or self.d) / f"{NAME}.tif", **k)
@@ -147,7 +153,7 @@ def full_decode_of_an_8bit_master_retouched(c):
 
 @state("replaced", 0)
 def new_export_8bit_with_xmp_and_profile(c):
-    t, j = c.master()
+    t, j = c.kept()
     b = j.read_bytes()
     _tif(t, (h.picture(6) >> 8).astype(np.uint8))
     h.dated(t, 30)
@@ -157,7 +163,7 @@ def new_export_8bit_with_xmp_and_profile(c):
 
 @state("replaced", 0)
 def new_export_without_xmp_and_profile(c):
-    t, j = c.master()
+    t, j = c.kept()
     b = j.read_bytes()
     _tif(t, h.picture(5), icc=None, xmp=False)
     h.dated(t, 30)
@@ -167,7 +173,7 @@ def new_export_without_xmp_and_profile(c):
 
 @state("replaced", 0)
 def scan_without_profile_scanned_again(c):
-    t, j = c.master(icc=None, xmp=False)
+    t, j = c.kept(icc=None, xmp=False)
     b = j.read_bytes()
     _tif(t, h.picture(5), icc=None, xmp=False)
     h.dated(t, 30)
@@ -914,14 +920,14 @@ def test_a_kind_the_encoder_does_not_convert_is_named_as_such(tmp_path, flags):
     grey = h.picture(1)[..., 0]
     tifffile.imwrite(t, grey, photometric="minisblack", metadata=None, software="")
     h.tag(t, "-XMP-dc:Title=orig")
-    h.dated(t, -9999)
+    h.dated(h.shot(t), -9999)       # (without a time the run that deletes names it before)
     assert c.enc() == 0, c.log[-3000:]
     j = t.with_suffix(".jxl")
     b = j.read_bytes()
     ramp = np.linspace(0, 65535, 256).astype(np.uint16)
     tifffile.imwrite(t, (grey >> 8).astype(np.uint8), photometric="palette",
                      colormap=np.stack([ramp] * 3), metadata=None, software="")
-    h.dated(t, 30)
+    h.dated(h.shot(t), 30)
     assert c.enc(*flags) == 1
     assert "Palette-color TIFFs are not supported. Convert to RGB first" in c.log, c.log[-3000:]
     assert "holds less than the JXL" not in c.log and "picture is the same" not in c.log

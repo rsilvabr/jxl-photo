@@ -115,6 +115,8 @@ def test_registry_flags_exist_in_their_children(wp):
 # Child choices the wizard deliberately does not offer.
 _WIZARD_OMITS = {k: {"ask"} for k in ("on_downgrade", "on_regeneration",
                                       "on_unknown", "on_scan")}
+# 'keep' belongs to --refresh-explorer-thumbnails, which is menu 6, not a job.
+_WIZARD_OMITS["explorer_thumbnail"] = {"keep"}
 
 
 def test_registry_choices_match_the_children(wp):

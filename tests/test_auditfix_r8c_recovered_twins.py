@@ -55,6 +55,9 @@ BACK = "JPEG_back 写真"
 DUP = "Duplicate output destination"
 PROVEN = "recovered copies, proven by their content"
 NOT_PROVEN = "are not proven copies of it"
+# The new export itself, without a capture time: in no JXL, and named for it since
+# 3.0.0-beta2 (until then "SKIP (exists)", exit 0).
+NOT_ARCHIVED = "it is not what DSC_0001 (2).jxl was made from"
 
 
 # ----------------------------------------------------------------- helpers
@@ -154,7 +157,7 @@ def test_r8c_reexported_original_recovery_proven_by_the_archive_line(tmp_path):
     _jpeg(a, seed=9)                                   # the re-export
     assert _md5(a) != a_md5
     rc, log = _run(tmp_path, root, "--mode", "6", overlay=ov)
-    assert rc == 0 and DUP not in log, log
+    assert rc == 1 and DUP not in log and NOT_ARCHIVED in log, log
     assert PROVEN in log and NOT_PROVEN not in log, log
     assert _md5(back) == a_md5 and _md5(jxl) == jxl_md5
 
@@ -256,7 +259,7 @@ def test_r8c_unreadable_checksums_keeps_the_file_a_source(tmp_path):
         db.rmdir()
         shutil.move(str(aside), str(db))
     rc, log = _run(tmp_path, root, "--mode", "6", overlay=ov)
-    assert rc == 0 and DUP not in log and PROVEN in log, log
+    assert rc == 1 and DUP not in log and PROVEN in log and NOT_ARCHIVED in log, log
 
 
 # ===================== (5) an older db: no self-hash line (the review's)
@@ -284,7 +287,7 @@ def test_r8c_db_without_self_hash_lines_is_proven_by_a_reconstruction(tmp_path):
     _jpeg(a, seed=9)                    # re-exported: only the archive proves its copy
     for extra in ((), ("--dry-run",)):
         rc, log = _run(tmp_path, root, "--mode", "6", *extra, overlay=ov)
-        assert rc == 0 and DUP not in log, (extra, log)
+        assert rc == int(not extra) and DUP not in log and NOT_ARCHIVED in log, (extra, log)
         assert PROVEN in log and NOT_PROVEN not in log, (extra, log)
     # the archive of DSC_0001 replaced by DSC_0002's, the old line kept: the
     # line is still the copy's MD5, the JXL is not its archive
