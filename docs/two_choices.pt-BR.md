@@ -67,7 +67,7 @@ Na figura abaixo, cada faixa vem de um arquivo diferente, depois de editado. Rep
 
 [Todas as distâncias, em imagens](distances.pt-BR.md)
 
-As **digitalizações de filme** que o programa reconhece são guardadas sem perdas ([por quê](film_scans.md), em inglês).
+As **digitalizações de filme** que o programa reconhece são guardadas sem perdas ([por quê](film_scans.pt-BR.md)).
 
 **Na dúvida,** use 0,1 e guarde os TIFFs até ter visto alguns resultados.
 

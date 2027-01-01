@@ -1,5 +1,7 @@
 # Why film scans are kept lossless
 
+**English** · [Português](film_scans.pt-BR.md) · [日本語](film_scans.ja.md)
+
 *In short: a finished photo can take a little loss, and nobody will see it. A scanned negative is not a finished photo: it still has to be inverted, and that brings out what the compression did. The scan is also the only digital original there is. So jxl-photo keeps film scans without any loss, whatever distance the other photos get.*
 
 ## A finished photo: distance 1 is already hard to tell apart
@@ -80,7 +82,7 @@ A TIFF counts as a film scan if it names a scanner program (SilverFast, VueScan,
 
 ## If you decide otherwise
 
-These are options of the scripts. The window keeps scans without loss, unless the scripts' settings file gives them another distance; then it says so.
+These are options of the scripts. The window keeps scans without loss, unless you change *Film scans* under *More options*, or the scripts' settings file gives them another distance; then it says so.
 
 - **Every scan like the other photos:** `--scan-distance same`, or a number of its own, such as `--scan-distance 0.05`.
 - **Only the raw ones without loss,** finished scans like the other photos: `--scan-scope raw`.

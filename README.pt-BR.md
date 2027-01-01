@@ -10,7 +10,7 @@ Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e m
 
 ![As abas Fotos, Comparar, Converter e Sincronizar, uma depois da outra](docs/images/tour.webp)
 
-**Esta é uma versão de teste, v3.0.0-beta2.** Experimente primeiro com cópias de algumas fotos. A janela fala português, inglês e japonês, conforme o Windows; para trocar: *Configurações*, *Aparência*, *Idioma*. O restante da documentação está em inglês, menos duas páginas: [Duas escolhas antes de converter](docs/two_choices.pt-BR.md) e [O que cada distância faz, em imagens](docs/distances.pt-BR.md).
+**Esta é uma versão de teste, v3.0.0-beta2.** Experimente primeiro com cópias de algumas fotos. A janela fala português, inglês e japonês, conforme o Windows; para trocar: *Configurações*, *Aparência*, *Idioma*. O restante da documentação está em inglês, menos três páginas: [Duas escolhas antes de converter](docs/two_choices.pt-BR.md), [O que cada distância faz, em imagens](docs/distances.pt-BR.md) e [Por que as digitalizações de filme são guardadas sem perdas](docs/film_scans.pt-BR.md).
 
 | | |
 |---|---|
@@ -41,7 +41,7 @@ Tamanhos típicos de fotos de 16 bits (MB):
 |---|---|---|---|
 | TIFF sem compressão | 273 | 146 | |
 | TIFF em ZIP | 255 | 139 | |
-| JXL 0 | 173 | 89 | lossless: digitalizações de filme |
+| JXL 0 | 173 | 89 | lossless: digitalizações de filme, por exemplo |
 | JXL 0,05 | 42 | 21 | masters, com cuidado extra |
 | JXL 0,1 | 31 | 15 | masters: a recomendação |
 | JXL 1 | 5,5 | 2,7 | cópias para olhar |
@@ -67,7 +67,7 @@ O programa roda no seu computador. Suas fotos não são enviadas a lugar nenhum.
 
 Um número, a **distância**, ajusta os dois: quanto maior, menor o arquivo. Comece com 0,1, a recomendação para os masters.
 
-As digitalizações de filme que o programa reconhece são guardadas sem perdas (lossless). A aba *Fotos* mostra quantas ele achou; se faltar alguma, use distância 0 nessa pasta.
+As digitalizações de filme que o programa reconhece são guardadas sem perdas (lossless): [veja por quê](docs/film_scans.pt-BR.md). A aba *Fotos* mostra quantas ele achou; se faltar alguma, use distância 0 nessa pasta.
 
 ## Compare antes de converter
 
@@ -85,6 +85,7 @@ Em português:
 
 - [Duas escolhas antes de converter](docs/two_choices.pt-BR.md): o que exportar e qual distância usar
 - [O que cada distância faz, em imagens](docs/distances.pt-BR.md)
+- [Por que as digitalizações de filme são guardadas sem perdas](docs/film_scans.pt-BR.md)
 
 Em inglês:
 

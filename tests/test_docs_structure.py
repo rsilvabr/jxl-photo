@@ -210,10 +210,11 @@ def _kind_and_size(raw):
 @pytest.mark.parametrize("lang,ending", OTHER_LANGUAGES, ids=[lang for lang, _ in OTHER_LANGUAGES])
 def test_the_two_choices_in_another_language_show_the_same(lang, ending):
     """Written anew like the distances, with the room it takes to say why (the owner,
-    2026-12-31: these two pages hold what is technical and not intuitive; no other page is
-    put into other languages). The table, the pictures and the links to other sites are the
-    English page's. A picture has the words of its language and is of the same kind and size;
-    "which ProPhoto" can be linked to in all three; the distances are those of the language."""
+    2026-12-31: these two pages hold what is technical and not intuitive; the film scans
+    joined them on 2027-01-01, no other page is put into other languages). The table, the
+    pictures and the links to other sites are the English page's. A picture has the words of
+    its language and is of the same kind and size; "which ProPhoto" can be linked to in all
+    three; the distances are those of the language."""
     en, page = _two_choices(), _two_choices(lang)
     assert len(en["table"]) == 3 and all(distances and shares for distances, shares in en["table"]) and page["table"] == en["table"]
     assert len(en["outside"]) == 2 and page["outside"] == en["outside"]
@@ -230,6 +231,40 @@ def test_the_two_choices_in_another_language_show_the_same(lang, ending):
     for other in (f"README.{lang}.md", f"docs/distances.{lang}.md"):
         text = (REPO / other).read_text(encoding="utf-8")
         assert f"two_choices.{lang}.md)" in text and "two_choices.md)" not in text, other
+
+
+def _film_scans(lang=None):
+    """What the pages of the film scans share, whatever their language."""
+    text = (REPO / "docs" / ("film_scans.md" if lang is None else f"film_scans.{lang}.md")).read_text(encoding="utf-8")
+    numbers = [[n.replace(",", ".") for n in re.findall(r"\d+(?:[.,]\d+)?", row)] for row in text.splitlines() if row.startswith("|")]
+    return {
+        "head": text.splitlines()[2],
+        "tables": [row for row in numbers if row],      # the heads and the rules have no number
+        "pictures": re.findall(r"!\[[^\]]+\]\(images/([\w.]+)\)", text),
+        "other pages": sorted(re.findall(r"\]\((\w+\.md#[\w-]+)\)", text)),
+        "options": sorted(re.findall(r"`(--[^`]+)`", text)),
+    }
+
+
+@pytest.mark.parametrize("lang,ending", OTHER_LANGUAGES, ids=[lang for lang, _ in OTHER_LANGUAGES])
+def test_the_film_scans_in_another_language_show_the_same(lang, ending):
+    """Written anew like the two others. The numbers of both tables, the two figures, the
+    scripts' options and the links to the pages that are only in English are the English
+    page's. A figure has the words of its language and is of the same kind and size."""
+    en, page = _film_scans(), _film_scans(lang)
+    assert len(en["tables"]) == 6 and page["tables"] == en["tables"]
+    assert len(en["other pages"]) == 3 and page["other pages"] == en["other pages"]
+    assert len(en["options"]) == 3 and page["options"] == en["options"]
+    own = lambda name: name.replace(".", ending + ".")
+    assert len(en["pictures"]) == 2 and page["pictures"] == [own(name) for name in en["pictures"]]
+    for mine, theirs in zip(page["pictures"], en["pictures"]):
+        a, b = ((REPO / "docs/images" / name).read_bytes() for name in (mine, theirs))
+        assert _kind_and_size(a) == _kind_and_size(b) and len(a) < 1.05 * len(b), mine
+    assert en["head"] == _line_of_languages("film_scans") and page["head"] == _line_of_languages("film_scans", lang)
+    # the README and the two other pages of a language lead to its own page
+    for other in (f"README.{lang}.md", f"docs/two_choices.{lang}.md", f"docs/distances.{lang}.md"):
+        text = (REPO / other).read_text(encoding="utf-8")
+        assert f"film_scans.{lang}.md)" in text and "film_scans.md)" not in text, other
 
 
 @pytest.mark.parametrize("doc", [d for d, _ in USER_PAGES] + ["docs/two_choices.md"])

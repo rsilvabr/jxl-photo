@@ -41,7 +41,7 @@ Typical sizes of 16-bit photos (MB):
 |---|---|---|---|
 | TIFF, uncompressed | 273 | 146 | |
 | TIFF, ZIP | 255 | 139 | |
-| JXL 0 | 173 | 89 | lossless: film scans |
+| JXL 0 | 173 | 89 | lossless: film scans, for example |
 | JXL 0.05 | 42 | 21 | masters, extra caution |
 | JXL 0.1 | 31 | 15 | masters: recommended |
 | JXL 1 | 5.5 | 2.7 | copies to look at |

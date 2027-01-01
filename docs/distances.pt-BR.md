@@ -30,7 +30,7 @@ Esses são os valores que quase todas as fotos aguentaram. **Uma foto fácil de 
 
 Na figura, cada foto foi clareada a partir de três arquivos: o TIFF, o JXL na distância 0,1 e o JPEG na qualidade 100. Até 3 stops os três parecem iguais, e o JXL é o menor deles. A partir de 4 stops o JPEG ganha pontinhos nas partes escuras e, em 6, perde detalhe.
 
-As medições foram feitas em dez fotos de 16 bits, em partes escuras que não estouram ao serem clareadas, e cada JXL e cada JPEG foi feito diretamente de um TIFF de 16 bits. Nas linhas da tabela com dois números, o menor valeu para quase todas as fotos e o maior, para pelo menos sete das dez. Para negativos, veja a página sobre [digitalizações de filme](film_scans.md) (em inglês).
+As medições foram feitas em dez fotos de 16 bits, em partes escuras que não estouram ao serem clareadas, e cada JXL e cada JPEG foi feito diretamente de um TIFF de 16 bits. Nas linhas da tabela com dois números, o menor valeu para quase todas as fotos e o maior, para pelo menos sete das dez. Para negativos, veja a página sobre [digitalizações de filme](film_scans.pt-BR.md).
 
 Num teste às cegas, com as imagens embaralhadas, o autor não conseguiu distinguir o JXL 0,1 do TIFF quando a foto estava clareada em 3 stops; com 4 stops, acertou duas vezes em três.
 
