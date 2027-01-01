@@ -3010,8 +3010,8 @@ changes first.
 
 ## Verification
 - **ALWAYS test with hostile paths** (owner's rule, 2026-10-17: "SEMPRE da erro").
-  The owner's real library has every one of these, often in one path:
-  `G:\2025\250118_吾妻山公園_菜の花_Canola [FINAL]\01_Z7\_EXPORT\TIFF16\DSC_0001 (2).tif`
+  The owner's real library has every one of these, often in one path, as in this invented one:
+  `G:\2025\250301_見本公園_花の道_Flowers [FINAL]\01_A\_EXPORT\TIFF16\DSC_0001 (2).tif`
   -- Japanese, `[ ]` brackets, spaces, parentheses, `%`, long paths, sources on
   another drive than `%TEMP%`/the staging folder. Every change that touches a path
   (discovery, cjxl/djxl/magick/exiftool calls, staging, moves, markers, reports)
@@ -3270,8 +3270,16 @@ known_issues.md or upgrading.md), never a -devN.
   a few lines on the scripts and a SHORT "What's new" for the current release
   ONLY. It does not grow (`tests/test_docs_structure.py`). No earlier
   releases, no release table, no table of contents.
-- `docs/README.md` — the way into the docs, two doors: the window, the menu
-  and the scripts. A new page gets its line there.
+- `docs/README.md` — the way into the docs, three doors: the window, the menu
+  and the scripts, developers and the curious. Below them the list "I want to…",
+  one line for each task with its link for the window and for the scripts: a new
+  function gets its line there. Every page stands in exactly one of three tables:
+  the README's, `docs/python.md`'s, or this page's last part
+  (`tests/test_docs_structure.py`).
+- For a new user: `docs/start.md` (the first conversion, step by step),
+  `docs/your_originals.md` (what is read and written, how a file is checked, when
+  originals may go), `docs/troubleshooting.md` (when something goes wrong in the
+  window). Their limits of words are in `tests/test_docs_structure.py`.
 - The window: `docs/window.md` (first start, Photos, History, Settings, known
   limits, where things lie, updating, removing), `docs/window_compare.md`,
   `docs/window_convert.md` (also where the files go, and how much of the
@@ -3287,15 +3295,16 @@ known_issues.md or upgrading.md), never a -devN.
 - `docs/python.md` — the scripts, from the start (the README's text up to
   v2.31): the features by task, a five-line install, the wizard's quick start,
   one command per script, "Good to know" one line each. The pages for the
-  scripts say in one line at their top that the window has its own guide.
+  scripts say in one line at their top where the window's side is.
 - Entrance: `docs/features.md` (everything it does, by case, one or two lines
   each: a new feature gets its line there), `docs/install.md` (the Python
   install; the "Tested with" line is checked by a test), `docs/why_jxl.md`
   ("Sizes and quality", for everybody, at most 700 words: one number a cell,
   measurements go to file_sizes.md), `docs/distances.md` (its pictures, at most
-  500 words), `docs/two_choices.md` (what to export and which distance, for people
-  who read nothing else: at most 400 words, no word of the scripts; the two
-  pictures of "what to export" live only there).
+  820 words), `docs/two_choices.md` (what to export and which distance, for people
+  who read nothing else: at most 510 words, no word of the scripts; the two
+  pictures of "what to export" live only there), `docs/film_scans.md` (why scans are
+  kept without loss). These last three are there in Portuguese and Japanese too.
 - Use: `docs/README_jxl_tools.md` (the wizard; every flag of jxl_photo.py),
   `docs/guide_archive_tiffs.md`, `docs/guide_jpeg_archive.md`,
   `docs/guide_copies.md`, `docs/guide_delete_safely.md` (the ONE place that
@@ -3304,7 +3313,7 @@ known_issues.md or upgrading.md), never a -devN.
   `docs/README_manifest.md` (the CSV: do not re-document columns elsewhere),
   `docs/automation.md` (presets without the menu, Task Scheduler, exit codes
   of every script, logs, environment variables, --summary-json, --serve),
-  `docs/troubleshooting.md` (viewers, messages, common problems).
+  `docs/messages.md` (what a script said, viewers, colours, refused or kept files).
 - Reference: `docs/settings.md` (every setting and flag with its default, by
   theme; `tests/test_settings_doc.py` checks names, defaults, scripts,
   overlay/safety and flags against the code, `tools/settings_doc.py
@@ -3326,7 +3335,9 @@ known_issues.md or upgrading.md), never a -devN.
   number changes it), `docs/performance_details.md` (a speed or memory change
   adds its row and paragraph there), `docs/design_notes.md` (why it works
   this way: a design decision goes there, never into a guide or a reference
-  page), `docs/jxl_color_internals.md`, `docs/related_projects.md`.
+  page), `docs/jxl_color_internals.md`, `docs/without_jxl_photo.md` (the TIFFs back with
+  free tools), `docs/related_projects.md`. The window's code, module by module:
+  `gui/README.md`.
 - Records, only added to: `docs/whats_new.md`, `docs/upgrading.md`,
   `docs/known_issues.md`, `docs/version_history.md`,
   `docs/bug_tracking_since_v1.0.md`, `docs/bug_tracking_archive.md`,
@@ -3338,17 +3349,17 @@ known_issues.md or upgrading.md), never a -devN.
   text. Never the owner's folders, shoots or presets in any page.
 - `docs/RELEASE_v*.md` — gitignored; local drafts for GitHub Releases.
 - `docs/whats_new.md` — the short "What's new" of every recent release,
-  newest first, with the at-a-glance table of the last releases. Each release
-  adds its section at the top (the same bullets as the README's) and one
-  table row; the README's own section is replaced, never appended to
+  newest first, with the at-a-glance table of the releases at its end. Each release
+  adds its section at the top (the same bullets as the README's) and one row at
+  the top of that table, whose name leads to the section; the README's own
+  section is replaced, never appended to
 - `docs/upgrading.md` — what to check when upgrading, newest first (one
   section per release that changed an existing command line's behaviour)
 - `docs/known_issues.md` — only the bugs that changed FILES the toolkit
   wrote: which versions, how to find those files (an ExifTool `-if` on the
   `xmpMM:History` version, tested on a real master) and what to do. A fix of
   such a bug adds its entry at the top in the same change; everything else
-  stays in the bug tracker only. The table of `docs/README.md` gets its
-  row at the next release
+  stays in the bug tracker only
 - `docs/bug_tracking_since_v1.0.md` — every fix since v1.0, newest round
   first (bugs #1–#171 in their original format: `docs/bug_tracking_archive.md`).
   A new bug takes the header's "Next free number" (then bump it), goes in its

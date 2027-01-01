@@ -36,7 +36,7 @@ A routine cannot be edited. To change it, choose *Forget this routine (the photo
 ## What happens to your files
 
 - **The originals are only read,** unless you have added [photo-origin-tag](#the-origin-of-each-photo) and said yes to it. Only the tab [Free up space](window_free_space.md) takes any out of the library.
-- **A TIFF exported again:** its older JPEG XL file, and the copy made from that, are **replaced** by new ones. This is the one place where the window replaces files. The old ones do not go to the recycle bin.
+- **A TIFF exported again:** its older JPEG XL file, and the copy made from that, are **replaced** by new ones. The old ones do not go to the recycle bin.
 - **A JPEG exported again** does not replace its packed file by itself: that one still gives back the JPEG before it. It is listed as needing a look.
   - A routine made here then offers **Make these again…**. It compares them first and says how many can be made anew, how large the older ones are, and which photos stay and why: another time, another size, another picture. It also says what else of this folder is made along: photos without a packed file, and JPEGs that only have a new date. Then it asks. If a folder may have another name now, answer that first.
   - After your yes the older files lie whole in [`jxl-photo set aside`](window_free_space.md#where-they-go). Your backup keeps them only if you add that folder. The program never deletes them.

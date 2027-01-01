@@ -6,7 +6,7 @@
 
 **You no longer have to choose between the headroom of a TIFF and the size of a JPEG** ([why](#why-jpeg-xl)). A 45-megapixel TIFF of 273 MB becomes 31 MB (distance 0.1) and keeps its 16 bits, its colour profile and its camera data. Even with this lossy compression, a difference is hard to find after heavy editing: [see for yourself](docs/distances.md). Lossless, with every pixel the same, it is still 37 % smaller: 173 MB.
 
-**[Download and first start](#download-and-first-start)** · [Is it for you?](#is-it-for-you) · [Two choices before you convert](docs/two_choices.md) · [Your first conversion](docs/start.md) · [How your photos stay safe](docs/your_originals.md)
+**[Download and first start](#download-and-first-start)** · [Menu and scripts](docs/python.md) · [Find by task](docs/README.md#i-want-to) · [Two choices first](docs/two_choices.md) · [How your photos stay safe](docs/your_originals.md) · [For developers](docs/README.md#you-want-to-know-how-it-works-or-what-happened)
 
 ![The tabs Photos, Compare, Convert and Sync, one after the other, with a folder of 52 photos](docs/images/tour.webp)
 
@@ -23,7 +23,7 @@
 
 ## Your originals
 
-**Converting, comparing and syncing only read your originals.** The new files go into a new folder beside yours, and a name that is already there is skipped, not replaced. Only *Sync* replaces files, and only JPEG XL files: when you export a TIFF again, its old JPEG XL is replaced. One tab, *Free up space*, can take originals out of your folders, only when you press its button: you can put them back, and deleting them is a second step, a week later. Everything runs on your computer; your photos are not sent anywhere.
+**Converting, comparing and syncing only read your originals.** The new files go into a new folder beside yours, and a name that is already there is skipped, not replaced. When you export a TIFF again, *Sync* replaces its old JPEG XL file and the copies made from it. One tab, *Free up space*, can take originals out of your folders, only when you press its button: you can put them back, and deleting them is a second step, a week later. Everything runs on your computer; your photos are not sent anywhere.
 
 What a new file keeps, how it is checked, how a photo comes back, and what is different with the menu and the scripts: [How your photos stay safe](docs/your_originals.md)
 
@@ -104,7 +104,7 @@ v3.0.0-beta2: several qualities side by side, Japanese, renamed folders known ag
 
 ## Documentation
 
-New here? Start with **[your first conversion](docs/start.md)**. You need no other page to use the program, and two minutes for [two choices](docs/two_choices.md) are worth it for everybody.
+New here? Start with **[your first conversion](docs/start.md)**: you need no other page, and [two choices](docs/two_choices.md) are worth two minutes. Looking for one thing? [Find by task](docs/README.md#i-want-to).
 
 | Page | What it is about |
 |---|---|
@@ -119,7 +119,7 @@ New here? Start with **[your first conversion](docs/start.md)**. You need no oth
 
 **The menu, the scripts, Python and scheduled runs** do more than the window and have [their own pages](docs/python.md#documentation). If you used them in an earlier version: [known issues](docs/known_issues.md) names the faults that changed files, and what to do.
 
-**For the curious, and for the history:** how it works inside, [every field that is written into a file](docs/metadata_written.md), every release and every fault that was mended: [the map of all pages](docs/README.md).
+**For the curious:** how it works inside, [every field that is written into a file](docs/metadata_written.md), and [the map of all pages](docs/README.md).
 
 JXL Photo is used on its author's own archive of about 9,000 photos. The TIFFs are still there: the JPEG XL files serve as the copy that goes onto other disks. Please try it on a few copies first. If something goes wrong or a sentence is unclear, [open an issue](https://github.com/rsilvabr/jxl-photo/issues): that is what a test version is for.
 

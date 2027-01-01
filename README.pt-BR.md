@@ -8,6 +8,8 @@ Suas fotos ocupam uma fração do espaço, com alta qualidade e 16 bits, e aguen
 
 Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e mantém os 16 bits, o perfil de cor e os metadados. Mesmo com essa compressão lossy, é difícil achar uma diferença depois de uma edição pesada: [veja você mesmo](docs/distances.pt-BR.md). Na opção lossless, com cada pixel igual, ele ainda fica 37 % menor: 173 MB.
 
+**[Baixar e abrir](#baixar-e-abrir)** · [Menu e scripts](docs/python.md) · [O que você quer fazer?](docs/README.md#i-want-to) · [Duas escolhas iniciais](docs/two_choices.pt-BR.md) · [Suas fotos em segurança](docs/your_originals.md) · [Desenvolvedores](docs/README.md#you-want-to-know-how-it-works-or-what-happened)
+
 ![As abas Fotos, Comparar, Converter e Sincronizar, uma depois da outra](docs/images/tour.webp)
 
 **Esta é uma versão de teste, v3.0.0-beta2.** Experimente primeiro com cópias de algumas fotos. A janela fala português, inglês e japonês, conforme o Windows; para trocar: *Configurações*, *Aparência*, *Idioma*. O restante da documentação está em inglês, menos três páginas: [Duas escolhas antes de converter](docs/two_choices.pt-BR.md), [O que cada distância faz, em imagens](docs/distances.pt-BR.md) e [Por que as digitalizações de filme são guardadas sem perdas](docs/film_scans.pt-BR.md).
@@ -57,7 +59,7 @@ Tamanhos típicos de fotos de 16 bits (MB):
 
 ## Os originais não são alterados
 
-**Converter, comparar e sincronizar só leem os originais.** Os arquivos novos vão para uma pasta nova ao lado da sua. Um nome que já existe lá é pulado, não substituído. Só a aba *Sincronizar* substitui arquivos, e só JPEG XL: quando você exporta um TIFF de novo, o JPEG XL antigo dá lugar ao novo.
+**Converter, comparar e sincronizar só leem os originais.** Os arquivos novos vão para uma pasta nova ao lado da sua. Um nome que já existe lá é pulado, não substituído. Quando você exporta um TIFF de novo, a aba *Sincronizar* substitui o JPEG XL antigo, e também as cópias feitas a partir dele.
 
 Só a aba *Liberar espaço* tira originais das suas pastas, e só quando você aperta o botão dela. Ela compara cada original com o seu JPEG XL e o move para uma pasta no mesmo disco. *Pôr de volta* traz as fotos de volta. Apagar de vez é um segundo passo, uma semana depois, e você digita quantas fotos são.
 
@@ -93,6 +95,7 @@ Em inglês:
 - [A primeira conversão, passo a passo](docs/start.md)
 - [Como suas fotos ficam seguras](docs/your_originals.md)
 - [A janela, aba por aba](docs/window.md)
+- [O que você quer fazer?](docs/README.md#i-want-to): cada tarefa, na janela e com os scripts
 - [Quando algo dá errado](docs/troubleshooting.md)
 
 Achou um erro, ou uma frase não ficou clara? [Abra uma issue](https://github.com/rsilvabr/jxl-photo/issues), pode ser em português.

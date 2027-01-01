@@ -158,4 +158,3 @@ The pages about the menu and the scripts. The pages about the window, film scans
 | **History** | |
 | [Upgrading](upgrading.md) | What to check when you come from an older version |
 | [Known issues](known_issues.md) | Faults that changed files: which versions, how to find them, what to do |
-| [Bugs mended](bug_tracking_since_v1.0.md) · [older ones](bug_tracking_archive.md) · [features since v1.0](new_features_since_v1.0.md) · [old notes](prerelease_archive.md) · [code quality](code_quality_refactoring.md) | The archive |
