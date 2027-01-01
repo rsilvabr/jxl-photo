@@ -80,14 +80,14 @@ def test_no_other_search_of_the_window_goes_through_folders():
     right = {
         ("library.py", "_walk"): "passes over them", ("quick.py", "_list"): "passes over them", ("make.py", "_distances"): "passes over them",
         ("library.py", "again"): "the folders of photos that are known",
-        ("quick.py", "rglob"): "the listing of _list, not the disk", ("rows.py", "propose"): "the listing of _list, not the disk", ("make.py", "_lying"): "passes over them",
+        ("quick.py", "rglob"): "the listing of _list, not the disk", ("make.py", "_lying"): "passes over them",
         ("rows.py", "room"): "is there anything in a folder of results: with originals in it, too, it is not free",
         ("whose.py", "all_of"): "is all in a folder of results of these photos: with originals in it, too, it is not",
         ("where.py", "rglob"): "the photos the page has as its listing, not the disk",
-        ("where.py", "auto"): "the same listing", ("where.py", "_one_sub"): "the same listing", ("where.py", "__init__"): "holds that rglob",
+        ("where.py", "_walk"): "the same listing, for Auto Mode", ("where.py", "_one_sub"): "the same listing", ("where.py", "__init__"): "holds that rglob",
         ("make.py", "state"): "is there anything at all in a result folder",
         ("whose.py", "older"): "only folders a routine fills, beside those of its photos",
-        ("absent.py", "_of"): "these very folders: which originals were set aside", ("aside.py", "inside"): "one dated folder of originals set aside: what lies in it", ("aside.py", "_found"): "the dated folders in such a folder", ("aside.py", "days"): "the same, to find one photo by its name",
+        ("absent.py", "_of"): "these very folders: which originals were set aside", ("aside.py", "inside"): "one dated folder of originals set aside: what lies in it", ("aside.py", "_dated"): "the dated folders in such a folder", ("exported.py", "newer"): "passes over them", ("aside.py", "days"): "the same, to find one photo by its name",
         ("reach.py", "_export_below"): "passes over them",
         ("begun.py", "_there"): "can one folder be opened? It reads no name",
         ("convert.py", "_look"): "can one folder be opened? It reads no name",
@@ -95,6 +95,7 @@ def test_no_other_search_of_the_window_goes_through_folders():
         ("probe.py", "sweep"): "the one folder a killed run noted, not those in it, and only the scripts' own half files of the names it noted",
         ("jxl_places.py", "_empty"): "is there a JXL in a folder of results: originals set aside are none", ("jxl_places.py", "newest"): "the dates of the JXLs in one folder of results",
         ("converted.py", "_sums"): "the lists of sums beside JXLs, in folders of results",
+        ("event_name.py", "_with_jxls"): "a folder of results: JXLs set aside in it only have one step more asked", ("several_save.py", "_photos_in"): "the one folder a comparison is saved in, by names: is it one of photos",
         ("probe.py", "of_it"): "a part of sweep", ("probe.py", "main"): "holds sweep",
     }                                                                                  # (work.py: its own folders)
     assert {w for w in walks if w[0] != "work.py"} == set(right)

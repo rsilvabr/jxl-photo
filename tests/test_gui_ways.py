@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 tifffile = pytest.importorskip("tifffile")
 imagecodecs = pytest.importorskip("imagecodecs")
 
+from _kept_bytecode import copy_scripts  # noqa: E402
 from gui import calls, convert, engine, library, memory, paths, server, shell, ways  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not all(map(paths.tool, ("cjxl", "djxl", "exiftool", "magick"))), reason="needs the tools")
@@ -508,8 +509,7 @@ def test_a_chosen_jxl_photo_answers_with_its_own_names(app, tmp_path, monkeypatc
     from gui import toolkit
     kit = tmp_path / "kit"
     kit.mkdir()
-    for n in toolkit.SCRIPTS:
-        shutil.copy2(ROOT / n, kit)
+    copy_scripts(kit)
     t = tree_of(tmp_path / "T", "a/x.tif")
     monkeypatch.setattr(toolkit, "chosen", lambda: str(kit))
     opened(app, t)

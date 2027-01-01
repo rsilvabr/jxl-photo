@@ -170,9 +170,9 @@ def test_the_card_and_its_page(page):
     page.wait("Convert.plan?.task === 'light' && !Convert.waiting")
     said = lambda: page.js("$('#cv-panel').innerText")
     assert "in - Lighter JXL" in said() and "4 JXLs become lighter JXLs, in the same size. Distance 1." in said()
-    assert "2 of these have a loss already" in said() and "Colours: they stay as they are" in said()
+    assert "2 of these are lossy already" in said() and "Colours: they stay as they are" in said()
     assert page.js("$('.recipe-is').textContent") == "This is the recipe for a lighter JXL." and page.js("!$('#convert .pick .link')")      # Compare shows sRGB: no way there
-    assert page.js("$$('#convert .pick option').map(o => o.value)") == ["0.2", "0.5", "0.7", "1", "2", "5", "10", "15", "other"]
+    assert page.js("$$('#convert .pick option').map(o => o.value)") == ["0.3", "0.5", "0.7", "1", "2", "5", "10", "15", "other"]
     page.js("[...$$('#cv .seg button')].find(b => b.textContent === '2048').click()")
     page.wait("Convert.plan?.opts.long === 2048 && !Convert.waiting")
     assert "JXLs of up to 2,048 pixels" in said() and page.js("!!$('.recipe-use')")

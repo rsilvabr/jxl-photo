@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 tifffile = pytest.importorskip("tifffile")
 pytest.importorskip("imagecodecs")
 
+from _kept_bytecode import copy_scripts, names_in  # noqa: E402
 from gui import calls, convert, engine, folders, library, lines, made, make, memory, others, parts, paths, routine, server, shell, today, toolkit, whose  # noqa: E402
 from test_gui_today import needs, until  # noqa: E402
 
@@ -58,8 +59,7 @@ class Home:
     def __init__(self, tmp, monkeypatch):
         self.own, self.lib = tmp / "program" / "scripts", tmp / "Fotos 写真 [x] 100%"
         self.own.mkdir(parents=True)
-        for n in toolkit.SCRIPTS:
-            shutil.copy2(ROOT / n, self.own)
+        copy_scripts(self.own)
         self.save({})
         monkeypatch.setattr(paths, "SCRIPTS_DIR", self.own)
         monkeypatch.setenv("JXLGUI_DATA", str(tmp / "data"))
@@ -164,7 +164,7 @@ def test_made_looked_at_run_and_run_again(home):
     made_, r = there(home.lib), home.run()
     assert r["word"] == "good" and home.totals() == {MASTERS: (0, 0, 3, 0), PACK: (0, 0, 1, 0), PHONE: (0, 0, 3, 0)} and there(home.lib) == made_
     # Its logs and all that is known of it lie in the window's data folder, and nothing in the program's.
-    assert {f.name for f in home.own.iterdir()} == {*toolkit.SCRIPTS, toolkit.CONFIG} and list((paths.logs_dir() / "jxl_photo").glob("*.log"))
+    assert names_in(home.own) == {*toolkit.SCRIPTS, toolkit.CONFIG} and list((paths.logs_dir() / "jxl_photo").glob("*.log"))
     assert set(paths.read_json(today.counts_file())) == {"own"} and memory.runs()[-1]["from"] == "own"
     # The quick look reads such a list, too.
     a.call("quick", {})
@@ -206,12 +206,12 @@ def test_a_jpeg_that_is_exported_again_keeps_its_jxl(home):
 
 
 def test_the_masters_are_checked_as_convert_does_and_nothing_can_delete(home):
-    home.choose(on=["phone"], d=0.2)
+    home.choose(on=["phone"], d=0.4)
     assert home.press(look=False) is None
     until(lambda: not home.app.today.busy, 600)
     ps = by_hand(home.app)
-    m = ps["Travel - JXL copies"]                                                         # above 0.1 it is no master, and not called one
-    assert "--verify-roundtrip" in m["flags"] and m["distance"] == 0.2 and [(r["mode"], r["src"], r["dst"]) for r in m["rows"]] == [(2, str(home.src), str(home.lib / "Travel - JXL copies"))]
+    m = ps["Travel - JXL copies"]                                                         # above 0.3 it is no master, and not called one
+    assert "--verify-roundtrip" in m["flags"] and m["distance"] == 0.4 and [(r["mode"], r["src"], r["dst"]) for r in m["rows"]] == [(2, str(home.src), str(home.lib / "Travel - JXL copies"))]
     c = ps[PHONE]["rows"][0]
     assert (c["src"], c["size"], c["sharpen"], c["icc"], ps[PHONE]["distance"]) == (str(home.lib / "Travel - JXL copies"), "long:3072", "screen", "sRGB", 1.0)
     head = (paths.data_dir() / "lists" / "Travel - JXL copies.csv").read_text("utf-8-sig").splitlines()
@@ -241,7 +241,7 @@ def test_a_presets_file_that_is_broken_or_newer_is_left_as_it_is(home, text, why
     home.choose()
     x = home.press(look=False)
     assert x["key"] == f"make.why.{why}" and x["file"] == str(f) and f.read_text("utf-8") == text
-    assert not (home.lib / MASTERS).exists() and nothing_noted(home) and {p.name for p in home.own.iterdir()} == {*toolkit.SCRIPTS, toolkit.CONFIG}
+    assert not (home.lib / MASTERS).exists() and nothing_noted(home) and names_in(home.own) == {*toolkit.SCRIPTS, toolkit.CONFIG}
 
 
 FULL = {                                             # what lies in the result folder: how the page calls it
@@ -271,7 +271,9 @@ def converted(home, task="masters", **more):
     a.open_paths([str(home.src)])
     until(lambda: a.col.done)
     kinds = ["tiff", "jpeg"] if task == "masters" else ["jpeg"]
-    a.call("run", {"task": task, "opts": {"e": 3, **more}, "kinds": kinds})
+    q = {"task": task, "opts": {"e": 3, **more}, "kinds": kinds}
+    until(lambda: not (p := a.call("plan", q))["reading"] and not p["sorting"])           # (what is there already may have to be read; the page's button waits for it, too)
+    a.call("run", q)
     until(lambda: not a.run.busy, 300)
     until(lambda: any(r["kind"] == "convert" for r in memory.runs()))
     assert not a.run.failed, a.run.failed
@@ -528,7 +530,7 @@ def test_one_of_the_folders_inside_the_other(home, how):
 
 def test_a_whole_drive_and_a_folder_that_went(home):
     d = make.Draft(home.app, os.path.splitdrive(str(home.lib))[0] + "\\", col=type("C", (), {"items": [], "scanned": True, "public": lambda s, with_items: {
-        "scanned": True, "done": True, "capped": False, "unread": 0, "folders": 0, "aside": 0, "kinds": {}}})(), on={"masters": True}, place=str(home.lib))
+        "scanned": True, "done": True, "capped": False, "unread": 0, "folders": 0, "aside": 0, "kept": 0, "kept_jxl": 0, "kinds": {}}})(), on={"masters": True}, place=str(home.lib))
     home.app.make.begin(d)
     refused(home, "drive_root")
     home.choose(off=["pack"])
@@ -1315,3 +1317,37 @@ def test_the_ticks_and_what_goes_along(home, tiffs, jpegs, clicks, want):
         d.set(c[1:], c[0] == "+")
     assert "".join(x if d.parts[k] else "." for k, x in zip(make.PARTS, "MPC")) == want
     assert d.before() == ("masters" if "M" in want else "pack")
+
+
+def test_a_conversion_leads_to_free_up_space_only_where_that_can_take_its_originals(home, monkeypatch):
+    """(aside.py: after) Not before Sync looks after the folder, not for copies, not when the JXLs went elsewhere, and
+    only the folders of that conversion."""
+    frees = lambda: home.app.make.public()["frees"]
+    converted(home)
+    assert frees() is None and home.app.make.public()["offer"]                          # nobody looks after it yet
+    home.ask(do="from_run")
+    home.ready()
+    assert home.press() is None
+    f = frees()
+    offers = {o["name"]: o for o in home.app.aside.offers()}
+    assert f["name"] in offers and f["src"] == [str(home.src)] and offers[f["name"]]["kind"] == "tiff"
+    tif(home.src / "Harbour" / "new.tif", 30)
+    converted(home)                                                                      # by hand, into the same place
+    assert frees() == f
+    row = home.app.aside.offers
+    home.app.aside.offers = lambda: [{**o, "rows": [{**r, "why": "cloud"} for r in o["rows"]]} for o in row()]
+    assert frees() is None
+    home.app.aside.offers = lambda: [{**o, "rows": [{**r, "off": True} for r in o["rows"]]} for o in row()]
+    assert frees() is None
+    home.app.aside.offers = row
+    other = home.lib / "Elsewhere"
+    with monkeypatch.context() as m:
+        m.setattr(convert, "default_out", lambda col, task: str(other))
+        converted(home)
+    assert len(jxls(other)) >= 4 and frees() is None                                     # the scripts would not find these
+    for d in (0.5, 0.1):
+        tif(home.src / f"later{d}.tif", 40)
+        converted(home, d=d)
+        assert (frees() is None) == (d == 0.5)                                           # a copy proves no original
+    before = there(home.lib)
+    assert home.app.aside.public()["look"] is None and there(home.lib) == before         # nothing was pressed for anybody

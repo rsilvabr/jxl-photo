@@ -398,10 +398,10 @@ def test_who_keeps_the_jpegs_first_can_keep_the_tiffs_later(two):
 
 
 @pytest.mark.parametrize("ticks,d,of,made_", [
-    ({"on": ["phone"], "off": ["masters"]}, None, MASTERS, 5), ({"on": ["phone"]}, None, MASTERS, 5), ({"on": ["phone"], "off": ["pack"]}, None, MASTERS, 5), ({"on": ["phone"]}, 0.2, "", 3)],
+    ({"on": ["phone"], "off": ["masters"]}, None, MASTERS, 5), ({"on": ["phone"]}, None, MASTERS, 5), ({"on": ["phone"], "off": ["pack"]}, None, MASTERS, 5), ({"on": ["phone"]}, 0.5, "", 3)],
     ids=["masters unticked", "both", "JPEGs unticked", "another distance"])
 def test_what_the_smaller_copies_are_made_of_is_said(two, ticks, d, of, made_):
-    """Of all that lies in the folder they read, whatever is ticked above; at another distance the TIFFs' copies lie apart."""
+    """Of all that lies in the folder they read, whatever is ticked above; above the border of a master the TIFFs' copies lie apart."""
     converted(two)
     x = two.choose(**ticks, d=d)
     assert x["copied"] == of

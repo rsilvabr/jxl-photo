@@ -20,6 +20,7 @@ pytest.importorskip("imagecodecs")
 
 import jxl_photo as wizard  # noqa: E402
 
+from _kept_bytecode import copy_scripts  # noqa: E402
 from gui import memory, parts, paths, quick, quicklook, routine, server, shell, today, toolkit  # noqa: E402
 from gui.dev import drive  # noqa: E402
 from gui.shell import EdgeShell  # noqa: E402
@@ -148,8 +149,7 @@ class Lib:
     def __init__(self, top):
         self.top, self.lib, self.kit = top, top / "Fotos 写真", top / "jxl-photo LOCAL"
         self.kit.mkdir(parents=True)
-        for n in toolkit.SCRIPTS:
-            shutil.copy2(ROOT / n, self.kit)
+        copy_scripts(self.kit)
         for y in ("2024", "2025"):
             for n in ("a", "b [x] 100%"):
                 self.photo(y, n)
@@ -240,7 +240,7 @@ def test_what_the_dates_say(lib, name):
     assert lones(r) == alone and r["lones"] == len(alone) and not r["refused"] and not r["bads"]
 
 
-@pytest.mark.parametrize("how, want", [("", (0, 0)), ("another, older date", "full"), ("the same file came home", (0, 0)), ("put back", (0, 0)), ("its JXL was made since", (0, 0)), ("another, newer", (0, 1)), ("deleted by hand", "full")])
+@pytest.mark.parametrize("how, want", [("", (0, 0)), ("another, older date", "dim"), ("the same file came home", (0, 0)), ("put back", (0, 0)), ("its JXL was made since", "dim"), ("its JXL was rated since", "dim"), ("another, newer", (0, 1)), ("deleted by hand", "dim")])
 def test_another_photo_under_the_name_of_an_original_that_left(lib, how, want):
     """By its date it is up to date; its JXL is the other one's (jxl_photo_common.py: _aside_left)."""
     a, j = lib.at("2024", "TIFF16", "a_ProPhoto.tif"), lib.at("2024", "16B_JXL", "a_ProPhoto.jxl")
@@ -260,8 +260,13 @@ def test_another_photo_under_the_name_of_an_original_that_left(lib, how, want):
         put(a, b"another one", 0 if how == "another, newer" else 5000)
     if how == "its JXL was made since":
         put(j, b"new one", 100)
+    if how == "its JXL was rated since":             # (no date tells it from one that was made since)
+        put(j, j.read_bytes() + b"a rating", 100)
     r = lib.ask(env=env)
-    assert told(r, "MASTERS") == [want, (0, 0)] and told(r, "SRGB") == [(0, 1) if how == "its JXL was made since" else (0, 0), (0, 0)] and not r["refused"]
+    lines = list(r["presets"]["MASTERS"]["lines"].values())
+    dims = [x.get("dim") for x in lines]             # that photo cannot be told, the rest of its line can
+    assert dims == [int(want == "dim"), 0]
+    assert told(r, "MASTERS") == [(0, 0) if want == "dim" else want, (0, 0)] and told(r, "SRGB") == [(0, 1) if "since" in how else (0, 0), (0, 0)] and not r["refused"]
 
 
 def test_folders_that_are_not_there_or_empty(lib):
@@ -724,6 +729,7 @@ def page(tmp_path_factory):
     if not EdgeShell.find_browser():
         pytest.skip("needs a browser")
     with drive.Session([], data=tmp_path_factory.mktemp("page") / "data", size=(1440, 1100)) as s:
+        s.wait("App.about", 120)                     # (what the scripts say of themselves comes seconds later, and the page then asks something by itself: it would stand in `sent`)
         s.js("App.state.settings.hinted = true; go('today'); window.wasToday = Today.s; window.sent = []; window.realPost = post; post = async (p, b = {}) => { sent.push([p, b]); return Today.s; }")
         yield s
         s.js("post = realPost; Today.set(wasToday)")
@@ -777,8 +783,8 @@ def test_one_button_with_two_ways(page):
     assert page.js("sent") == [["look", {"names": names}]]
 
 
-@pytest.mark.parametrize("lang,says,lone", [("en", "36 new, 4 exported again", "2 JXLs whose TIFF is no longer in the folder (they stay as they are)"),
-                                            ("pt", "36 novas, 4 exportadas de novo", "2 JXL cujo TIFF já não está na pasta (ficam como estão)")])
+@pytest.mark.parametrize("lang,says,lone", [("en", "36 new, 4 exported again", "2 JXLs whose TIFF is not in the folder (they stay as they are)"),
+                                            ("pt", "36 novas, 4 exportadas de novo", "2 JXL cujo TIFF não está na pasta (ficam como estão)")])
 def test_the_answer_in_three_numbers(page, lang, says, lone):
     a, b = shown(page, lang)
     shown(page, lang, answer=an_answer({"name": a, "new": 36, "again": 4}, {"name": b}, steps=[a, b], lone=[["tiff", "D:\\x\\1.jxl"], ["tiff", "D:\\x\\2.jxl"]], lones=2, quiet=7))
@@ -791,6 +797,14 @@ def test_the_answer_in_three_numbers(page, lang, says, lone):
     page.js("Go.asked = null; Today.render()")
     page.click("#quick-close")
     assert page.js("$('#td-quick').hidden")
+
+
+@pytest.mark.parametrize("lang,says", [("en", "1 new, 1,200 exported again"), ("pt", "1 nova, 1.200 exportadas de novo"), ("ja", "新規 1 枚、再書き出し 1,200 枚")])
+def test_the_large_number_stands_where_the_sentence_has_it(page, lang, says):
+    a, b = shown(page, lang)
+    shown(page, lang, answer=an_answer({"name": a, "new": 1, "again": 1200}, {"name": b}, steps=[a]))
+    plain = lambda s: s.replace("\u200b", "").replace("\u2060", "").replace("\u00a0", " ")             # (where a Japanese line may break)
+    assert [plain(x) for x in page.js("[$('#quick-says').textContent, ...$$('#quick-says b').map(e => e.textContent)]")] == [says, "1", "1.200" if lang == "pt" else "1,200"]
 
 
 def test_never_a_tick_beside_what_the_dates_found(page):
@@ -857,6 +871,23 @@ def test_what_is_missing_is_said(page, lang):
         ("Pasta não encontrada", "Não dá para ler uma pasta", "3 pastas não puderam ser lidas: pode haver mais", "Só a completa sabe dizer", "ainda espera o seu sim", "A lista é de", "Só pelas datas não há resposta aqui", "parada antes do fim")
     assert not [w for w in want if w not in text], text
     assert "qk." not in text and "{" not in text and ("Nada novo" if lang == "pt" else "Nothing new") not in text
+
+
+@pytest.mark.parametrize("lang", ["en", "pt"])
+def test_links_that_are_not_gone_through_are_said(page, lang):
+    """Of one preset or of two, with something new or without: in the answer, and on the card."""
+    a, b = shown(page, lang)
+    few, one = ("2 links not gone through", "1 link leads to another folder") if lang == "en" else ("2 atalhos não seguidos", "1 atalho leva a outra pasta")
+    for new in (1, 0):
+        for more in ([], [{"name": b}]):
+            shown(page, lang, answer=an_answer({"name": a, "new": new, "links": 2}, *more, steps=[a] if new else []))
+            said_, cards = page.js("[$('#quick-links').textContent, $$('.preset .fast').map(e => e.textContent)]")
+            assert said_.startswith("2 ") and "qk." not in said_ and "{" not in said_ and " log" in said_
+            assert len(cards) == 1 and few in cards[0] and (("1 new" if lang == "en" else "1 nova") in cards[0]) == bool(new), cards
+    shown(page, lang, answer=an_answer({"name": a, "new": 1, "links": 1}))
+    assert page.js("$('#quick-links').textContent").startswith(one)
+    shown(page, lang, answer=an_answer({"name": a, "new": 1}))
+    assert not page.js("$('#quick-links')")
 
 
 def test_while_it_works(page):

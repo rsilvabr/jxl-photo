@@ -157,7 +157,7 @@ def test_the_keyboard_stays_where_it_was(page):
     in_row = lambda label, n, css="button": f"$$('{css}', $$('#cv .line').find(r => $('.label', r)?.innerText === '{label}'))[{n}]"
     put = lambda v: f"x.value = '{v}'; x.dispatchEvent(new Event('change', {{ bubbles: true }}))"
     for task, x, do, now in [
-            ("masters", in_row("Distance", 0, "select"), put(0.2), "|Distance|0.2"),
+            ("masters", in_row("Distance", 0, "select"), put(0.3), "|Distance|0.3"),
             ("masters", in_row("Check every file", 1), "x.click()", "|Check every file|No"), ("masters", in_row("Check every file", 0), "x.click()", "|Check every file|Yes"),
             ("masters", "$('#mo-scan')", put(0.1), "mo-scan|Film scans|0.1"), ("masters", "$('#mo-scan')", put(0), "mo-scan|Film scans|0"),
             ("masters", in_row("Originals of incomplete JXLs", 1), "x.click()", "|Originals of incomplete JXLs|Copy them too"),
@@ -295,9 +295,9 @@ def test_tiffs_back(page, lang):
     s.js("Convert.task = 'tiff'; Convert.setup()")                                                              # (the row alone: no JXL lies here)
     assert s.js("Convert.task") == "masters"
     html = s.js("(() => { const o = { ...App.state.defaults.tiff }, x = el('div', {}, More.tiff(o, Convert.row)); return [$$('.on', x).map(b => b.textContent), x.textContent] })()")
-    assert html[0] == [("16 bits"), "ZIP"] and ("The master's own depth" if en else "A profundidade do master") in html[1]
+    assert html[0] == ["16 bits", "ZIP", "Yes" if en else "Sim"] and ("The master's own depth" if en else "A profundidade do master") in html[1]
     html = s.js("(() => { App.about.tiff = { bits: 8, pack: 'lzw' }; const x = el('div', {}, More.tiff({ ...App.state.defaults.tiff }, Convert.row)); App.about.tiff = { bits: 16, pack: 'zip' }; return $$('.on', x).map(b => b.textContent) })()")
-    assert html == ["8 bits", "LZW"]                                                                            # what the settings say is what is shown
+    assert html == ["8 bits", "LZW", "Yes" if en else "Sim"]                                                                            # what the settings say is what is shown
 
 
 def test_the_command(page):

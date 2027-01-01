@@ -670,7 +670,7 @@ def test_there_and_back(lab):
     x = lab.look()
     assert (x["n"], x["stay"], x["refused"]) == (9, 0, []) and {w["proof"]: w["n"] for w in x["ways"]} == {"same_picture": 6, "same_file": 3}
     assert not lab.whole() and not (lab.top / paths.ASIDE).exists(), "a look moves nothing, and makes no folder"
-    if time.localtime().tm_sec > 25:                 # (each script names its folder by the minute: one press may make two)
+    if time.localtime().tm_sec > 5:                  # (each script names its folder by the minute: one press may make two)
         time.sleep(61 - time.localtime().tm_sec)
     e = lab.press(x)
     assert (e["n"], e["stay"], e["missing"], e["unknown"], e["why_not"], e["stopped"]) == (9, 0, 0, 0, "", False) and e["size"] == x["size"]
@@ -1182,6 +1182,14 @@ def test_two_folders_put_together_and_one_without_its_list(seconds):
         lab.ask(do="back", folders=[f["id"]])
 
 
+def _taken_away(f):
+    try:
+        f.unlink()
+    except PermissionError:
+        return False
+    return True
+
+
 @needs
 def test_the_number_of_a_folder_is_never_given_twice(seconds, monkeypatch):
     """History goes by it: after the notes were lost an old line must not mean another folder."""
@@ -1196,7 +1204,7 @@ def test_the_number_of_a_folder_is_never_given_twice(seconds, monkeypatch):
         lab.over()
         f, = lab.a.folders
         assert f["state"] == "here" and f["id"] not in (1, 2, 3, *old["ids"]), broken
-    aside.notes_file().unlink()
+    until(lambda: _taken_away(aside.notes_file()))   # (somebody may have it open this instant, a virus scanner too)
     monkeypatch.setattr(lab.a, "_found", lambda: [])
     time.sleep(1.1)
     lab.press(lab.look(MASTERS=[1]))

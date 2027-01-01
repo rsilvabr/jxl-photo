@@ -19,7 +19,6 @@ What was tried for each state of a folder, when it is chosen / before each work:
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -34,6 +33,7 @@ sys.path.insert(0, str(ROOT))
 tifffile = pytest.importorskip("tifffile")
 pytest.importorskip("imagecodecs")
 
+from _kept_bytecode import copy_scripts  # noqa: E402
 from gui import compare, convert, engine, library, parts, paths, server, shell, work  # noqa: E402
 
 needs = pytest.mark.skipif(not all(map(paths.tool, ("cjxl", "djxl", "exiftool", "magick"))) or os.name != "nt", reason="needs the tools")
@@ -610,7 +610,7 @@ def test_a_run_whose_folder_goes_says_so_and_does_not_change_it(app, tmp_path, m
     (10, 10**12, False, ("work", False)), (10**12, 10, False, ("out", False)), (10, 10, True, ("out", True))])
 def test_which_disk_was_full(tmp_path, monkeypatch, work_free, out_free, same, said):
     class I:
-        id, kind, ok, unread, rel, treat, name, w, h, size = "1", "tiff", True, False, "", "", "a.tif", 9, 9, 9
+        id, kind, ok, unread, rel, treat, name, w, h, size, bits, grey, pages = "1", "tiff", True, False, "", "", "a.tif", 9, 9, 9, 16, False, None
         path = str(tmp_path / "a.tif")
     monkeypatch.setattr(work, "free", lambda p: work_free)
     monkeypatch.setattr(convert, "room", lambda p: out_free)
@@ -634,8 +634,7 @@ def test_the_folders_sync_uses_are_shown_and_nothing_is_written(tmp_path, monkey
     kit, lib, t, s = (tmp_path / n for n in ("kit", "lib", "his temp", "his ssd"))
     for d in (kit, lib, t, s):
         d.mkdir()
-    for n in toolkit.SCRIPTS:
-        shutil.copy2(ROOT / n, kit)
+    copy_scripts(kit)
     photo(lib / "TIFF16" / "a.tif")
     write_list(kit / "m.csv", [(lib, "", 7, "tiff2jxl", "TIFF16", "16B_JXL")])
     presets = {"ONE": job("tiff", "jxl", kit / "m.csv", "jxl_tiff_encoder", last_distance=0.1, last_staging=str(s)),

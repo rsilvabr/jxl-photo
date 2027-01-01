@@ -342,7 +342,8 @@ def test_a_master_with_a_new_date_only_that_no_preset_makes(two, kit):          
     os.utime(b, (time.time() + 9,) * 2)
     look(two.app, ("SECOND",))
     assert {k: v for k, v in tag(two.app)["by"]["SECOND"]["n"].items() if v} == {"there": 2, "write": 1}
-    press(two.app, ("SECOND",))
+    r = press(two.app, ("SECOND",))
+    assert r["word"] == "good" and r["tag"]["done"] == 1, r
     assert [bool(said(f)) for f in (a, b, c)] == [False, True, False]
 
 

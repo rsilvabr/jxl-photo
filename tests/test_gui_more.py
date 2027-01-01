@@ -343,7 +343,7 @@ def test_the_distance_of_film_scans(app, photos, tmp_path, scan):  # noqa: F811
     assert r["ok"] == 3 and p["scans"] == {"n": 1, "guess": False, "d": scan or 0, "chosen": scan is not None}
     s = {f.stem: engine.probe.ask(op="what", file=str(f))["distance"] for f in Path(r["folder"]).glob("*.jxl")}
     assert s == {"scan": scan or 0, "photo": 0.2, "eight": 0.2}
-    assert r["above"] == 2 + (scan == 0.5)                                                   # made above 0.1: copies, not masters
+    assert r["above"] == (scan == 0.5) and r["above_any"] is (scan == 0.5)                   # made above 0.3: copies, not masters
     assert ("--scan-distance" in engine.encoder_opts(0.1, 7)) is False
     # Done again at another distance: what is there stays, and it is said at which.
     p = app.call("plan", {"task": "masters", "kinds": ["tiff"], "opts": {"d": 0.2, "scan": 0.3, "e": 3}})

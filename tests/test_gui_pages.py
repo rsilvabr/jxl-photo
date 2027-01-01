@@ -69,13 +69,22 @@ def scan(path, second=True, small=False, seed=3):
             t.write(photo(seed + 90, (300, 400)), photometric="minisblack")
 
 
+def planned(app, q, seconds=90):
+    """The plan as the page has it: it asks again as long as something is still being compared (on a busy computer the first answer comes before that)."""
+    end = time.time() + seconds
+    while (p := app.call("plan", q))["comparing"] or p["checking"] or p["proving"]:
+        assert time.time() < end
+        time.sleep(0.1)
+    return p
+
+
 def go(app, folder, **opts):
     """(the plan, the run or None) of masters of this folder."""
     app.open_paths([str(folder)])
     until(lambda: app.col.done)
     app.about_known.wait(60)
     q = {"task": "masters", "kinds": ["tiff"], "opts": {"d": 0, "e": 1, "verify": False, **opts}}
-    plan = app.call("plan", q)
+    plan = planned(app, q)
     if not plan["todo"]:
         return plan, None
     app.call("run", {**q, "seen": plan["sign"]})
@@ -255,7 +264,7 @@ def all_kinds(app, folder, **opts):
     until(lambda: app.col.done)
     app.about_known.wait(60)
     q = {"task": "masters", "kinds": ["tiff", "jpeg", "png"], "opts": {"d": 0, "e": 1, "verify": True, **opts}}
-    plan = app.call("plan", q)
+    plan = planned(app, q)
     if plan["todo"]:
         app.call("run", {**q, "seen": plan["sign"]})
         app.run.wait(120)
@@ -318,7 +327,7 @@ def test_a_jpeg_that_was_cut_before_its_proof_gets_it(app, tmp_path):
         app.open_paths([str(d)])
         until(lambda: app.col.done)
         app.about_known.wait(60)
-        p = app.call("plan", q(**o))
+        p = planned(app, q(**o))
         if p["todo"]:
             app.call("run", {**q(**o), "seen": p["sign"]})
             app.run.wait(60)
@@ -398,7 +407,8 @@ def test_whose_it_is_when_the_letter_is_another(app, tmp_path):
     (d / "gone").rename(d / "a.tif")
     assert ask(other(tmp_path / "x" / "a.tif"), other(d / "b.tif"), "\\\\nas\\photos" + tail, "\\\\?\\Q:" + tail, "\\\\?\\UNC\\nas\\q" + tail) == ["other"] * 5
     strict = lambda p: engine.probe.ask(op="whose", files=[[str(f), [p]]])["whose"][0]
-    assert strict(t) == "mine" and strict(other(t)) != "mine"           # a routine decides about replacing by it
+    # A routine decides about replacing by it: as the scripts, on any letter (they refuse one of another letter themselves).
+    assert strict(t) == strict(other(t)) == "mine" != strict(other(d / "b.tif"))
     marked([f], t, "\\\\nas\\photos" + tail)
     assert ask(t, other(t)) == ["other"] * 2
     copy = f.with_name("copy.jxl")
@@ -798,6 +808,31 @@ def test_what_is_not_its_own_stays(data, tmp_path):
         pass                                                          # (Windows lets not everybody make one)
     begun.sweep()
     assert all(os.path.lexists(f) for f in keep) and not note.exists()
+
+
+def boxed(kind=b"jxlc", cut=0):
+    """The bytes of a small JXL in its container; cut: so many of its last ones are missing. kind jbrd: a packed JPEG."""
+    box = lambda t, body: (len(body) + 8).to_bytes(4, "big") + t + body
+    b = box(b"JXL ", b"\r\n\x87\n") + box(b"ftyp", b"jxl \0\0\0\0jxl ") + (box(b"jbrd", b"j" * 40) if kind == b"jbrd" else b"") + box(b"jxlc", b"\xff\x0a" + b"p" * 400)
+    return b[:len(b) - cut]
+
+
+@pytest.mark.parametrize("name", ["{}_a.jxl.tmp", "{}_a.tmp"])
+def test_a_jxl_that_was_cut_goes_and_a_whole_one_waits_for_its_own(data, tmp_path, name):
+    """As in the scripts, a whole JXL under such a name alone may be the photo. It goes when the photo's JXL is there."""
+    note, cut, whole = dead(tmp_path, ["a.jxl"]), tmp_path / name.format(hexed()), tmp_path / name.format(hexed())
+    cut.write_bytes(boxed(cut=100)), whole.write_bytes(boxed())
+    assert begun.sweep() == 1 and not cut.exists() and whole.exists() and note.exists()
+    (tmp_path / "a.jxl").write_bytes(boxed(b"jbrd"))
+    assert begun.sweep() == 0 and whole.exists() and note.exists()                      # another kind of file: that one is not it
+    (tmp_path / "a.jxl").write_bytes(boxed())
+    assert begun.sweep() == 1 and not whole.exists() and (tmp_path / "a.jxl").read_bytes() == boxed() and not note.exists()
+
+
+def test_a_whole_jxl_beside_one_that_is_cut_stays(data, tmp_path):
+    note, whole = dead(tmp_path, ["a.jxl"]), tmp_path / f"{hexed()}_a.jxl.tmp"
+    whole.write_bytes(boxed()), (tmp_path / "a.jxl").write_bytes(boxed(cut=50))
+    assert begun.sweep() == 0 and whole.exists() and note.exists()
 
 
 def test_a_second_window_at_work_keeps_its_files(data, tmp_path):

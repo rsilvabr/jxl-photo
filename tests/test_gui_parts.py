@@ -133,10 +133,18 @@ def test_what_may_be_done_beside_a_run(app, monkeypatch, name):
 
 
 def test_who_may_not_run_beside_another():
-    """The table itself: these ten and no others, so that a new call that writes is thought of."""
+    """The table itself: these eleven and no others, so that a new call that writes is thought of."""
     assert {n: c.beside for n, c in server.App.CALLS.items() if c.beside is not True} == {
         "run": False, "again": False, "toolkit": "run", "allow": "run", "look": ("stop", "stop_now"), "quick": ("stop",), "lines": "run", "order": "run",
         "routine": ("stop", "stop_now", "stop_other", "stop_other_now", "pace", "tag_go"),
         "programs": ("look", "answer", "stop"), "folders": ("ask",), "thumbs": False,
-        "aside": ("state", "open", "look_no", "stop", "stop_now", "pace", "erase_no", "backup", "no_backup", "seen", "forget", "names", "photos")}
+        "aside": ("state", "open", "look_no", "stop", "stop_now", "pace", "erase_no", "backup", "no_backup", "seen", "forget", "names", "photos"),
+        "renamed": ("stop", "seen")}
     assert json.dumps(parts.words())                          # (and the words go out as they are)
+
+
+def test_the_style_of_compares_grid_stays_in_it():
+    """Photos has cells too: a rule without its place took the pointer from them."""
+    css = (paths.WEB_DIR / "several.css").read_text("utf-8")
+    bare = [x.strip() for x in re.findall(r"(?:^|[}\n])\s*([^{}\n@/*]+)\{", css) if re.search(r"(^|, )\.(cell|pic|name)\b", x.strip())]
+    assert not bare, bare

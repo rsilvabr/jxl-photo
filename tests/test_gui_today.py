@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 tifffile = pytest.importorskip("tifffile")
 pytest.importorskip("imagecodecs")
 
+from _kept_bytecode import copy_scripts  # noqa: E402
 from gui import engine, memory, paths, progress, reveal, server, shell, stopping, today, toolkit  # noqa: E402
 
 EXE = ROOT / "dist" / "jxl-photo" / "jxl-photo.exe"
@@ -54,8 +55,7 @@ def kit(tmp_path):
     """A jxl-photo folder and a small library, shaped like the owner's."""
     k, lib = tmp_path / "jxl-photo LOCAL", tmp_path / "Fotos 写真"
     k.mkdir()
-    for n in toolkit.SCRIPTS:
-        shutil.copy2(ROOT / n, k)
+    copy_scripts(k)
     y, x = np.mgrid[0:120, 0:160]
     for year, names in (("2024", ("a", "b")), ("2025", ("c",))):
         d = lib / year / "Kyoto [final]" / "_EXPORT" / "TIFF16"
@@ -187,7 +187,7 @@ def test_the_presets_in_plain_facts(app, kit):
     ("today.why.flags", {"last_expert_flags": "--overw"}),
     ("today.why.flags", {"last_expert_flags": "--no_overwrite_guard"}),
     ("today.why.flags", {"last_expert_flags": "--on-imperfect=all"}),
-    ("today.why.flags", {"last_extra_options": {"strip_metadata": True}}),
+    ("today.why.flags", {"last_extra_options": {"restamp_then_sync": True}}),
     ("today.why.list_gone", {"last_manifest_path": "E:\\nowhere\\m.csv"})])
 def test_what_is_greyed_out(app, kit, why, change):
     kit.presets["MASTERS"].update(change)

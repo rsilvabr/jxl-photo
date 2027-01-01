@@ -123,6 +123,26 @@ def said(f):
     return every_tag(f).get("IFD0:XPComment", "")
 
 
+def only_ours(monkeypatch):
+    """Only the scripts that this test itself has started are at work. One that doesn't say its folders may be
+    anywhere, and Sync rightly stops for it: so did the tests here, whenever another suite on this computer
+    set originals aside in that moment (`--set-aside FILE`)."""
+    was = others.at_work
+
+    def ours(pid, up):
+        seen = set()
+        while pid in up and pid not in seen and pid != os.getpid():
+            seen.add(pid)
+            pid = up[pid]
+        return pid == os.getpid()
+
+    def at_work():
+        now = was()
+        up = others._parents() if now else {}
+        return [x for x in now if ours(x[0], up)]
+    monkeypatch.setattr(others, "at_work", at_work)
+
+
 @pytest.fixture
 def mine(real, kit, tmp_path, monkeypatch):          # noqa: F811
     """MASTERS and the copies of them; a.tif of a RAW, b.tif of a JPEG, c.tif (2025) of
@@ -139,6 +159,7 @@ def mine(real, kit, tmp_path, monkeypatch):          # noqa: F811
     there.mkdir()
     shutil.copy(THEIR, there / origin.NAME)
     monkeypatch.setattr(real.shell, "pick_files", lambda t, kind: [str(there / origin.NAME)], raising=False)
+    only_ours(monkeypatch)
     monkeypatch.setattr(absent.Absent, "_of", lambda s, top: ({}, False))         # (what lies at the top of this computer's drive is no part of a test; test_gui_tagging_places.py)
     assert real.call("origin", {"do": "pick"})["ready"]
     real.today.read()

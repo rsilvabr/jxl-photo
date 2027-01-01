@@ -18,18 +18,19 @@ from gui import news, parts, paths, shell, stopping, work  # noqa: E402
 
 OLD, NAME = "jxl-photo", "JXL Photo"
 # Words of the window that name a folder, and which: nothing else of them may say it.
-PLACES = {"photos.aside": paths.ASIDE, "work.picked": work.NAME}
+PLACES = {"photos.aside": paths.ASIDE, "exp.yes": paths.ASIDE, "ev.older": paths.ASIDE, "work.picked": work.NAME, "go.apart": paths.ASIDE, "go.apart_n": paths.ASIDE, "go.apart_n.one": paths.ASIDE, "today.new_exports": paths.ASIDE, "today.new_exports.one": paths.ASIDE, "today.put_back.look": paths.ASIDE, "today.put_back.look.one": paths.ASIDE, "why.cut_another_file": paths.ASIDE, "why.cut_busy": paths.ASIDE, "why.cut_folder_gone": paths.ASIDE, "why.cut_journal": paths.ASIDE, "why.cut_jpeg_unread": paths.ASIDE, "why.cut_landing": paths.ASIDE, "why.cut_refused": paths.ASIDE}
 
 
 def test_the_words_of_the_window():
     words = parts.words()
+    quoted = lambda folder, s: "“%s”" % folder in s or "「%s」" % folder in s       # (as Japanese quotes)
     said = {k: [s for s in w.values() if re.search(r"jxl[- ]?photo", s, re.I)] for k, w in words.items()}
     for k, all_ in said.items():
         for s in all_:
-            rest = s.replace(f"“{PLACES[k]}”", "") if k in PLACES else s
+            rest = s.replace(f"“{PLACES[k]}”", "").replace(f"「{PLACES[k]}」", "") if k in PLACES else s
             assert OLD not in rest and not re.search(r"jxl-?photo", re.sub(r"JXLPHOTO_[A-Z]+", "", rest), re.I), (k, s)      # one spelling, and no other
     for k, folder in PLACES.items():
-        assert all(f"“{folder}”" in s for s in words[k].values()), k
+        assert all(quoted(folder, s) for s in words[k].values()), k
     assert sum(any(NAME in s for s in v) for v in said.values()) > 90                  # it is said, and in both languages alike
     assert [k for k, w in words.items() if (NAME in w["en"]) != (NAME in w["pt"])] == []
 

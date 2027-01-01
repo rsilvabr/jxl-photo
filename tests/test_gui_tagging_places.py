@@ -47,7 +47,7 @@ from gui import absent, converted, jxl_places, masters_of, memory, others, paths
 from test_gui_lines import lib  # noqa: E402,F401
 from test_gui_order import FOUR, four  # noqa: E402,F401
 from test_gui_routine import app, jxls, kit, look, play, real, until  # noqa: E402,F401
-from test_gui_tagging import back, exports, mine, numbers, of4, press, said, tag, their, two, with_it  # noqa: E402,F401
+from test_gui_tagging import back, exports, mine, numbers, of4, only_ours, press, said, tag, their, two, with_it  # noqa: E402,F401
 from test_gui_tagging_disk import Asks, asks, packed  # noqa: E402,F401
 from test_gui_tagging_history import converts, entry, opened, places  # noqa: E402,F401
 from test_gui_today import needs  # noqa: E402
@@ -773,6 +773,28 @@ def test_the_scripts_at_work_for_somebody_else(their, monkeypatch, words, stops)
     monkeypatch.setattr(others, "at_work", lambda: [(7, ["python", "C:\\x\\jxl_tiff_encoder.py", src, *words])] if words else [(7, ["python", "C:\\x\\jxl_tiff_encoder.py", str(their.play.lib.parent / "elsewhere" / "deep"), "--mode", "2"])])
     r = of4(their)
     assert (r["over"] or {}).get("key") == ("over.others" if stops else None) and len(their.written()) == (0 if stops else 6)
+
+
+def test_the_scripts_of_another_suite_are_nobody_here(tmp_path, monkeypatch):
+    """One that doesn't say its folders, started by somebody else, and then the same as a child of this test."""
+    script, on = tmp_path / "suite" / "jxl_tiff_encoder.py", tmp_path / "on.txt"
+    script.parent.mkdir()
+    script.write_text("import os, sys, time\nfor _ in range(600):\n    os.path.exists(sys.argv[2]) and time.sleep(0.1)\n", "utf-8")
+    on.write_text("")
+    words, all_ = [sys.executable, str(script), "--set-aside", str(on)], others.at_work
+    now = lambda at_work: [x for x in at_work() if str(on) in x[1]]
+    try:
+        subprocess.run([sys.executable, "-c", "import subprocess, sys; subprocess.Popen(sys.argv[1:])", *words], check=True)      # who started it is gone: a stranger's
+        until(lambda: now(all_))
+        assert others.scripts_around(str(tmp_path / "L"), now(all_)), "Sync would stop for it"
+        only_ours(monkeypatch)
+        assert not now(others.at_work) and now(all_)
+        child = subprocess.Popen(words)
+        until(lambda: [pid for pid, _ in now(others.at_work)] == [child.pid])
+    finally:
+        on.unlink()
+    child.wait(60)
+    until(lambda: not now(all_))
 
 
 def test_a_disk_that_went_away_is_the_reason(their, monkeypatch):

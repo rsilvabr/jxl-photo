@@ -127,6 +127,20 @@ def test_the_version_stands_in_one_place(tmp_path, monkeypatch):
         build.version()
 
 
+def test_no_link_is_dead_in_the_scripts_zip(tmp_path, monkeypatch):
+    """Of any page in it. What is only in the repository (AGENTS.md, most of tools) is linked there."""
+    import posixpath
+    import urllib.parse
+    import zipfile
+    monkeypatch.setattr(build, "WORK", tmp_path)
+    with zipfile.ZipFile(build.python_zip(tmp_path, "0")) as z:
+        there = {n.rstrip("/") for n in z.namelist()}
+        links = [(n, urllib.parse.unquote(a or b)) for n in sorted(there) if n.endswith(".md")
+                 for a, b in re.findall(r'\]\(([^)\s#:]+)[)#]|(?:src|href|srcset)="([^"#:]+)"', re.sub(r"```.*?```", "", z.read(n).decode("utf-8"), flags=re.DOTALL))]
+    assert len({n for n, _ in links}) > 20 and len(links) > 200
+    assert not [(n, x) for n, x in links if posixpath.normpath(posixpath.join(posixpath.dirname(n), x)) not in there]
+
+
 def test_a_beta_is_known_to_the_scripts():
     import jxl_photo
     import jxl_photo_common
@@ -302,7 +316,7 @@ def test_a_preset_in_a_task_without_any_output(place, exe):
     if exe != WINDOW or sys.getwindowsversion().build < 26100:
         pytest.skip("Windows opens a console for it, in full view")
     r = place.bare(exe, [*place.cmd(exe), "--run-preset", "NIGHT"], console=False)
-    assert (r["code"], r["windows"], place.made()) == (0, 0, ALL)
+    assert (r["code"], r["windows"], place.made()) == (0, 0, ALL), r                      # (red once on GitHub: r says which window it was)
     assert place.bare(exe, [*place.cmd(exe), "--run-preset", "none"], console=False)["code"] == 2
     assert place.bare(exe, [*place.cmd(exe), "encode", "--nonsense"], console=False)["code"] == 2
 

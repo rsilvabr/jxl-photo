@@ -10,7 +10,6 @@ import ctypes
 import json
 import msvcrt
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from _kept_bytecode import copy_scripts  # noqa: E402
 from gui import engine, toolkit  # noqa: E402
 from test_gui_today import job, write_list  # noqa: E402
 from test_v300_k3_set_aside import _jpg, _pixels, _tif  # noqa: E402,F401
@@ -97,8 +97,7 @@ def only_there(monkeypatch, *drives):
 def make_kit(folder):
     """A jxl-photo folder of its own, the scripts of this repository."""
     folder.mkdir(parents=True, exist_ok=True)
-    for n in toolkit.SCRIPTS:
-        shutil.copy2(ROOT / n, folder)
+    copy_scripts(folder)
     return folder
 
 

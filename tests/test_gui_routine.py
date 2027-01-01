@@ -197,7 +197,7 @@ def test_one_place_asks_for_a_real_run():
     calls = [(n, m) for n, t in text.items() for m in re.findall(r"preset_cmd\((.*?)\)", t) if not m.startswith("folder, name, dry=True, rows=None")]
     assert calls == [("routine.py", "self.folder, self.name, self.dry, rows")]
     assert [n for n, t in text.items() for _ in re.findall(r"[^.\w]Step\(", t)] == ["routine.py"]
-    assert not any("--overwrite" in t for n, t in text.items() if n not in ("engine.py",))
+    assert not any("--overwrite" in t for n, t in text.items() if n not in ("engine.py", "options.py"))      # (the words that a preset may not hold)
 
 
 # --- the steps file ------------------------------------------------------------------------------
@@ -748,6 +748,37 @@ def test_the_drive_goes_in_the_middle(app, play):                               
     assert says(r) == ["look", None, None] and r["over"]["key"] == "over.gone" and play.started == ["MASTERS"]
 
 
+@pytest.mark.parametrize("play_,says_", [({"wait": 30}, "stopped"), ({"rows": [["ok", 2, 0, 0, 0, 7]], "exit": 1}, "look"), ({"rows": [["ok", 2, 0, 0, 0, 7]], "exit": 1, "back": True}, "look"), ({}, "good")])
+def test_a_drive_that_goes_while_a_step_works(app, play, monkeypatch, play_, says_):
+    """The step is told to stop; one that came to its end by itself, with errors, is the last one too. A drive that
+    is back at once, or that went after a step without any trouble, stops nothing by itself."""
+    counted(app, play)
+    back, asked, real = play_.pop("back", False), [], routine.work.away
+    play.play(MASTERS=play_)
+    monkeypatch.setattr(routine, "WATCH", 0.1)
+
+    def away(places):
+        step = app.today.routine and app.today.routine.step
+        if not step or not step.drives or step.name != "MASTERS" or not play.started:      # (it was there when the step began)
+            return real(places)
+        asked.append(1)
+        return "" if back or play_.get("wait") and not play.listening or not play_ and step.state != "done" else "Y:"
+    monkeypatch.setattr(routine.work, "away", away)
+    r = go(app)
+    assert says(r)[0] == says_ and (asked or says_ == "good")
+    if says_ == "good" or back:
+        assert (r["over"] or {}).get("key") != "over.went" and len(play.started) > 1
+        return
+    assert r["over"] == {"key": "over.went", "what": "Y:", "step": "MASTERS"} and r["word"] == "over" and says(r)[1:] == [None, None] and play.started == ["MASTERS"]
+    assert [(h["task"], h["state"]) for h in memory.runs()[-2:]] == [("MASTERS", "stopped" if says_ == "stopped" else "partly"), ("JPEG", "not_run")]
+
+
+def test_a_look_watches_no_drive(app, play, monkeypatch):
+    monkeypatch.setattr(routine.work, "away", lambda places: "Y:")
+    look(app)
+    assert all(s["result"]["say"] == "good" for s in app.today.public()["routine"]["steps"])
+
+
 def test_one_folder_of_two_is_there(app, play):                                      # H
     play.src["MASTERS"] = [str(play.lib), str(play.lib / "gone")]
     app.today.read()
@@ -1043,6 +1074,19 @@ def test_who_counts_as_running_it():
                ["C:\\x\\jxl-photo.exe", "--run-preset", "MASTERS"], ["C:\\x\\jxl-photo-cui.exe", "encode", "D:\\2024"], ["C:\\x\\jxl-photo-exe.exe", "E:\\Kit\\jxl_photo.py", "--run-preset", "MASTERS"],
                ["py", "origin_tag\\photo_origin_tag.py", "D:\\2024"], ["cmd", "/c", "py jxl_photo.py --run-preset MASTERS"]):
         assert others.what(ln, k, *a) == "", ln
+
+
+def test_a_press_with_an_answer_is_a_run_and_a_look_is_none(monkeypatch, tmp_path):
+    """The look at packed JPEGs writes nothing. --restamp-moved --answer (from Convert) writes into JXLs."""
+    enc, tra, d = "E:\\Kit\\jxl_tiff_encoder.py", "E:\\Kit\\jxl_jpeg_transcoder.py", tmp_path / "ev" / "JXL"
+    d.mkdir(parents=True)
+    press = [sys.executable, enc, str(tmp_path / "ev" / "TIFF"), str(d), "--mode", "0", "--restamp-moved", "--answer", "a.jsonl", "--only", "a.json"]
+    look = [sys.executable, tra, str(d), "--repair-jbrd", "--dry-run", "--answer", "a.jsonl", "--workers", "2"]
+    monkeypatch.setattr(others, "tag_running", lambda folder: False)
+    for words, n in ((press, 1), (look, 0), ([w for w in look if w not in ("--dry-run", "--answer", "a.jsonl")], 1)):
+        monkeypatch.setattr(others, "commands", lambda words=words: [(4, words)])
+        assert len(others.at_work()) == n and others.scripts_around(str(d)) == bool(n), words
+        assert (others.running("E:\\Kit") is not None) == bool(n) and others.what(words, "E:\\Kit", [], []) == (os.path.basename(words[1]) if n else "")
 
 
 def test_a_bare_name_belongs_to_the_folder_it_runs_in(tmp_path):

@@ -5,7 +5,7 @@ it any stream, and writes down what came of it.
 
 CONSOLE 1: this process has a console of its own (hidden), and what stands in it at
 the end is in the answer. 0: there is none, as for a scheduled task; new windows on
-the screen are counted. PRESS: how often Ctrl+C is pressed once the folder WATCH
+the screen are counted, and named. PRESS: how often Ctrl+C is pressed once the folder WATCH
 holds a file.
 """
 import ctypes
@@ -55,6 +55,9 @@ def type_(lines):
         k.WriteConsoleInputW(h, some, len(some), ctypes.byref(n))
 
 
+told = {}                                            # {a window: [title, class, process]}: whose it was, for the test that does not expect it
+
+
 def windows():
     found = set()
 
@@ -65,6 +68,9 @@ def windows():
         u.GetWindowTextW(h, title, 500)              # a new console is called after its program: others may be opened meanwhile
         if u.IsWindowVisible(h) and name.value in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS") and "jxl" in title.value:
             found.add(h)
+            pid = w.DWORD()
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            told[h] = [title.value, name.value, pid.value]
         return True
     u.EnumWindows(each, 0)
     return found
@@ -100,7 +106,7 @@ def main():
         p.kill()
     over.set()
     with open(answer, "w", encoding="utf-8") as f:
-        json.dump({"code": p.wait() & 0xFFFFFFFF, "says": said(), "windows": len(new)}, f)
+        json.dump({"code": p.wait() & 0xFFFFFFFF, "says": said(), "windows": len(new), "seen": [told[h] for h in new], "mine": p.pid}, f)
 
 
 main()

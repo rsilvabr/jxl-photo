@@ -8,6 +8,8 @@
 | ... while a run works, before the first scan                       | the run goes on with those of the press      |
 | ask for TIFFs of 8 bits while a run works, and then "Light"        | all in 16, with the time that Light gives    |
 | are damaged, or there is no file                                   | the scripts' own, for the whole run          |
+
+That every door asks it, and the second line of the table: test_gui_command.py.
 """
 import json
 import re
@@ -22,6 +24,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 tifffile = pytest.importorskip("tifffile")
 pytest.importorskip("imagecodecs")
 
+from _kept_bytecode import copy_scripts, keep  # noqa: E402
 from gui import calls, engine, paths, server, shell  # noqa: E402
 from test_gui_ways import files, opened, photos, picture, pytestmark  # noqa: E402, F401
 
@@ -31,6 +34,7 @@ def mine(tmp_path, monkeypatch):
     """A window over scripts of its own, that can be changed by hand."""
     src = tmp_path / "src"
     shutil.copytree(ROOT, src, ignore=shutil.ignore_patterns("tests", "docs", "tools", "gui", "dist", "build", ".*", "__pycache__"))
+    copy_scripts(src)
     monkeypatch.setenv("JXLGUI_DATA", str(tmp_path / "data")), monkeypatch.setenv("JXLPHOTO_SETTINGS", str(tmp_path / "settings.json"))
     monkeypatch.setattr(paths, "SCRIPTS_DIR", src)
     engine.probe.rest()
@@ -53,6 +57,7 @@ def set_to_delete(src, script):
     new = re.sub(r"^DELETE_CONFIRM = True", "DELETE_CONFIRM = False", re.sub(r"^DELETE_SOURCE = False", "DELETE_SOURCE = True", s, flags=re.M), flags=re.M)
     assert new != s
     f.write_text(new, "utf-8")
+    keep(f)
 
 
 @pytest.mark.parametrize("script", [engine.ENCODER, engine.RECOMPRESSOR])
@@ -78,36 +83,6 @@ def test_scripts_that_are_set_to_delete(mine, photos, tmp_path, script, since): 
         assert (e.value.key, e.value.detail) == ("err.unsafe", script[:-3] + ".DELETE_SOURCE"), name
     assert a.about["unsafe"] and a.run is None and files(t) == was and sorted(x.name for x in tmp_path.iterdir() if "Trip" in x.name) == ["Trip"]
     a.call("open", {"id": tif})                                       # a photo can still be looked at
-
-
-def test_every_door_asks_the_one_question():
-    """Whoever starts a script that is given the user's photos asks safe.py first; the word is read nowhere else."""
-    of = lambda f: (ROOT / "gui" / f).read_text("utf-8")
-    assert [f.name for f in (ROOT / "gui").glob("*.py") if re.search(r"""["']unsafe["']""", f.read_text("utf-8"))] == ["probe.py", "safe.py", "server.py"]      # (asked, judged, and empty until it is known)
-    starts = {f.name for f in (ROOT / "gui").glob("*.py") if re.search(r"engine\.(Serve|run_recompressor)\(|script_command\(", f.read_text("utf-8"))}
-    assert starts == {"command.py", "compare.py", "convert.py", "engine.py", "paths.py"}
-    assert all("safe.ask(app)" in of(f) for f in ("command.py", "compare.py", "convert.py"))
-
-
-def test_the_settings_give_scans_another_distance_since(mine, tmp_path):  # noqa: F811
-    """Changed in the menu while the window is open: nothing begins at a distance the page never named."""
-    t = tmp_path / "Trip"
-    t.mkdir()
-    tifffile.imwrite(t / "s.tif", picture(6), photometric="rgb", software="SilverFast 8")
-    a = mine()
-    opened(a, t)
-    q = {"task": "masters", "kinds": ["tiff"], "opts": {"d": 0, "e": 1, "verify": False}, "way": None}
-    p = a.call("plan", q)
-    assert p["scans"]["d"] == 0
-    mine.settings.write_text(json.dumps({"jxl_tiff_encoder": {"SCAN_DISTANCE": 0.5}}), "utf-8")
-    with pytest.raises(calls.Problem, match="run.changed"):
-        a.call("run", {**q, "seen": p["sign"]})
-    assert a.run is None and a.about["scan_distance"] == 0.5
-    p = a.call("plan", q)
-    assert p["scans"]["d"] == 0.5
-    a.call("run", {**q, "seen": p["sign"]})
-    a.run.wait(60)
-    assert engine.probe.ask(op="what", file=str(tmp_path / "Trip - JXL masters" / "s.jxl"))["distance"] == 0.5
 
 
 def noisy(seed):

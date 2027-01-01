@@ -28,7 +28,8 @@ def page(tmp_path_factory):
     if not EdgeShell.find_browser():
         pytest.skip("needs a browser")
     with drive.Session([], data=tmp_path_factory.mktemp("page") / "data", size=(1440, 1100)) as s:
-        s.js("App.state.settings.hinted = true; go('today'); window.wasToday = Today.s; window.sent = []; window.realPost = post; post = async (p, b = {}) => { sent.push([p, b]); return window.next || Today.s; }")
+        s.wait("App.about", 120)                     # (what the scripts say of themselves comes seconds later, and the page then asks something by itself: it would stand in `sent`)
+        s.js("App.state.settings.hinted = true; go('today'); window.wasToday = Today.s; window.sent = []; window.realPost = post; post = async (p, b = {}) => { sent.push([p, b]); return window.next || Today.s; }; Events.ask = () => {}")      # (the question before a run asks whether a folder got another name)
         yield s
         s.js("post = realPost; Today.set(wasToday)")
         assert not [x for x in s.log if "409" not in x and "400" not in x], s.log
@@ -463,7 +464,7 @@ def test_an_event_says_what_all_its_lines_say(page):
     assert said == ["Nada novo", "3 novas, 1 exportada de novo", "Pasta não encontrada"]
     assert page.js("Lines.sum([{s: 'made', todo: 1}, {s: 'work', a: 0, n: 1}, {s: 'wait'}])") == {"s": "work", "a": 1, "n": 3}
     assert page.js("[Lines.quicks([{s: 'told', new: 1, at: 5}, {s: 'told', new: 2, again: 1, at: 4}]), Lines.quicks([null, {s: 'told', at: 1}]).part, Lines.quicks([null, null]), Lines.quicks([{s: 'told'}, {s: 'gone'}]).s]") == [
-        {"s": "told", "at": 4, "n": 0, "new": 3, "again": 1, "dim": 0, "part": False}, True, None, "gone"]
+        {"s": "told", "at": 4, "n": 0, "new": 3, "again": 1, "dim": 0, "links": 0, "part": False}, True, None, "gone"]
 
 
 @pytest.mark.parametrize("lang", ["en", "pt"])

@@ -4,7 +4,6 @@ cores shared between the scripts, and the same file whatever the number."""
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -18,7 +17,8 @@ sys.path.insert(0, str(ROOT))
 tifffile = pytest.importorskip("tifffile")
 pytest.importorskip("imagecodecs")
 
-from gui import convert, engine, library, others, parts, paths, server, shell  # noqa: E402
+from _kept_bytecode import copy_scripts  # noqa: E402
+from gui import convert, engine, fits, library, others, parts, paths, server, shell  # noqa: E402
 
 needs = pytest.mark.skipif(os.name != "nt" or not all(map(paths.tool, ("cjxl", "djxl", "exiftool", "magick"))), reason="needs the tools")
 
@@ -26,6 +26,7 @@ needs = pytest.mark.skipif(os.name != "nt" or not all(map(paths.tool, ("cjxl", "
 @pytest.fixture(autouse=True)
 def data(tmp_path, monkeypatch):
     monkeypatch.setenv("JXLGUI_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(fits, "free", lambda: (80 << 30, 80 << 30))
 
 
 def until(f, seconds=90):
@@ -85,17 +86,20 @@ def test_page_and_server_have_one_number(monkeypatch):
 
 # --- the memory --------------------------------------------------------------------------------
 
-def test_the_scripts_say_how_many_fit():
-    ask = lambda n=16, pixels=45_000_000, task="masters", d=0.05, e=7, small=0: engine.probe.ask(
-        op="lanes", n=n, task=task, pixels=pixels, small=small or pixels, d=d, e=e)["lanes"]
-    free = engine.probe.ask(op="lanes", n=10 ** 6, task="masters", pixels=45_000_000, small=0, d=0.05, e=7)["lanes"]
-    if free < 2:
-        pytest.skip("no memory free now")
-    assert ask(pixels=300_000) == 16 and ask(pixels=20_000_000_000) == 1            # small ones all, a giant alone
-    n = 10 ** 6
-    assert ask(n, d=1, e=9) < ask(n, d=1, e=7) / 3                                  # an effort that takes the whole picture at once
-    assert ask(n, task="phone", d=1, e=9, small=3_000_000) > 2 * ask(n, task="srgb", d=1, e=9)       # a small copy of it takes little
-    assert ask(n, pixels=90_000_000) < free
+def test_as_many_as_the_memory_holds(tmp_path, monkeypatch):
+    """The scripts' own estimates, and the memory there is now (test_gui_fits.py has the rest)."""
+    items = photos(tmp_path / "in", 16)
+
+    def most(mp, task="masters", **o):
+        for i in items:
+            i.w, i.h = int(mp * 1000), 1000
+        return convert.lanes_that_fit(convert.Plan(items, task, {"d": 0.05, "e": 7, **o}, str(tmp_path / "out")), 16)
+    monkeypatch.setattr(convert.pace, "cores", lambda: 8)
+    monkeypatch.setattr(fits, "free", lambda: (32 << 30, 32 << 30))
+    assert most(0.3) == 16 and most(20000) == 1                                      # small ones all, a giant alone
+    assert most(45, d=1, e=9) < most(45, d=1) / 3                                    # an effort that takes the whole picture at once
+    assert most(45, "phone", d=1, e=9, long=1200) > 2 * most(45, "srgb", format="jxl", d=1, e=9)      # a small copy of it takes little
+    assert most(90) < most(45)
 
 
 def run(items, out, task="masters", **opts):
@@ -107,21 +111,16 @@ def run(items, out, task="masters", **opts):
 def test_fewer_than_asked_is_done_and_said(tmp_path, monkeypatch):
     items, ask, asked = photos(tmp_path / "in", 6), engine.probe.ask, []
     monkeypatch.setattr(convert.os, "cpu_count", lambda: 32)
-
-    def two(**q):
-        if q["op"] != "lanes":
-            return ask(**q)
-        asked.append(q)
-        return {"lanes": 2}
-    monkeypatch.setattr(engine.probe, "ask", two)
+    monkeypatch.setattr(engine.probe, "ask", lambda **q: (asked.append(q["op"]), ask(**q))[1])
+    monkeypatch.setattr(convert.pace, "held", lambda pids: [0, 0])
+    monkeypatch.setattr(fits, "free", lambda: (2500 << 20, 2500 << 20))              # two of them: most of it goes to the scripts themselves
     r = run(items, tmp_path / "out")
     most = 0
     while r.busy:
         most = max(most, len(r.active))
         time.sleep(0.01)
     p = r.public(True)
-    assert (p["lanes"], p["asked"], p["ok"]) == (2, 6, 6) and most <= 2
-    assert asked[0]["n"] == 6 and asked[0]["pixels"] == 320 * 240                    # six photos: no more than six were asked for
+    assert (p["lanes"], p["asked"], p["ok"]) == (2, 6, 6) and most <= 2 and asked.count("lanes") == 1
     monkeypatch.setattr(engine.probe, "ask", lambda **q: (_ for _ in ()).throw(RuntimeError("no answer")))
     assert convert.lanes_that_fit(r.plan, 5) == 5                                    # not to be told: as the scripts do then
 
@@ -132,7 +131,7 @@ def told(tmp_path, lanes):
     """What a script that has one worker gives its cjxl, started by share.py."""
     d = tmp_path / "scripts 写真"
     d.mkdir(exist_ok=True)
-    shutil.copy2(ROOT / "jxl_photo_common.py", d)
+    copy_scripts(d, ["jxl_photo_common.py"])
     (d / "asks.py").write_text("import sys, jxl_photo_common as c\nclass G: _CJXL_THREADS = None\nwith c._cjxl_threads_while(G, 1):\n"
                                "    print(c._cjxl_threads_flag(G), sys.argv[1:], __name__)\n", "utf-8")
     r = subprocess.run([sys.executable, str(ROOT / "gui" / "share.py"), str(d), str(lanes), "asks.py", "--serve", "x"], capture_output=True, text=True, timeout=60)
@@ -210,7 +209,7 @@ items = []
 for f in sorted(Path({str(tmp_path / 'in')!r}).glob("*.tif")):
     i = library.Item(f.stem, str(f), "", f.stat().st_size); i.read_facts(); items.append(i)
 r = convert.Run(convert.Plan(items, "masters", {{"d": 0.5, "e": 7, "verify": False, "lanes": 16}}, {str(tmp_path / 'out')!r}), lambda e: None)
-while len(r.active) < 16: time.sleep(.01)
+while len(r.crew.all) < 16: time.sleep(.01)                      # (a photo is at work before its script has started)
 print("sixteen", flush=True)
 r.wait()
 """

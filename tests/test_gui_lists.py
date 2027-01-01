@@ -54,7 +54,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 pytest.importorskip("tifffile")
 pytest.importorskip("imagecodecs")
 
-from gui import calls, engine, lists, made, others, paths, routine, server, shell, toolkit  # noqa: E402
+from _kept_bytecode import copy_scripts  # noqa: E402
+from gui import calls, drafts, engine, lists, made, others, paths, routine, server, shell, toolkit  # noqa: E402
 from test_gui_make import jpg, jxls, there, tif  # noqa: E402
 from test_gui_today import needs, until  # noqa: E402
 
@@ -70,8 +71,7 @@ class Kit:
         self.tmp, self.own, self.lib = tmp, tmp / "program" / "scripts", tmp / "Fotos 写真 [x] 100%"
         self.own.mkdir(parents=True)
         self.lib.mkdir()
-        for n in toolkit.SCRIPTS:
-            shutil.copy2(ROOT / n, self.own)
+        copy_scripts(self.own)
         self.write({})
         monkeypatch.setattr(paths, "SCRIPTS_DIR", self.own)
         monkeypatch.setenv("JXLGUI_DATA", str(tmp / "data"))
@@ -511,7 +511,7 @@ def test_the_recipe(kit):
     kit.add("M")
     kit.ask(do="task", task="archive_tiff")
     kit.ask(do="set", opts={"d": 0.5})
-    assert kit.settled()["name"] == "M - JXL copies" and kit.row(kit.line("M"))["out"].endswith("M - JXL copies")     # above 0.1 it is no master
+    assert kit.settled()["name"] == "M - JXL copies" and kit.row(kit.line("M"))["out"].endswith("M - JXL copies")     # above 0.3 it is no master
 
 
 def test_a_press_is_for_what_the_page_says(kit):
@@ -618,6 +618,11 @@ time.sleep(600)
     finally:
         p.kill()
         p.p.wait(10)
+    # Windows lets go of a killed program's locks a moment after it is gone. A window that looks for a draft in that moment takes
+    # it for somebody else's, and does not look again: the draft stays on the disk, and the window after that offers it.
+    shelf = drafts.Shelf()
+    until(lambda: all(shelf._hold(f.stem) for f in drafts.folder().glob("*.json")), 60)
+    shelf.free()
     shutil.copy2(ROOT / "jxl_photo.py", wizard)
     name = f"{kit.lib.name} - JXL masters"
     assert set(kit.presets) == (set() if at == "list" else {name})
@@ -625,7 +630,8 @@ time.sleep(600)
         assert len(kit.rows(name)) == 3
     kit.app = None
     kit.begin()                                                                            # the next window, when the tab is opened there
-    s = kit.ask()
+    s = {}
+    until(lambda: s.update(kit.ask()) or s["draft"] or s["saved"], 60)                     # (while Sync still reads it waits, and the page asks again)
     if at == "list":                                                                       # nothing was written: the list is offered as it was
         assert s["draft"]["restored"] and [x["name"] for x in s["draft"]["lines"]] == ["a", "b"]
         assert kit.save()["name"] == name

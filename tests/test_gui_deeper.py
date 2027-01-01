@@ -88,12 +88,94 @@ def until(what, seconds=90):
 
 # --- the push ----------------------------------------------------------------------------
 
-@pytest.mark.parametrize("how", ["e", "s", "es"])
+@pytest.mark.parametrize("how", push.KINDS[1:])
 def test_the_push_never_turns_two_lights_around(how):
     y = push.curve(np.linspace(0, 1, 65536), how)
     assert (np.diff(y) >= 0).all() and y[0] == 0 and abs(y[-1] - 1) < 1e-9
     assert push.curve(np.array([0.001]), "s")[0] > 0.007                    # nearly three stops in the deep shadow
     assert push.curve(np.array([0.5]), "s")[0] < 0.54                       # and next to nothing in the light
+    if not how.endswith("s"):                                               # (with the shadows it is lifted from where it is then)
+        assert push.curve(np.array([0.0001]), how)[0] / 0.0001 == pytest.approx({"e": 4, "e4": 16, "e6": 64}[how])
+
+
+def night(w=1600, h=1200, seed=5):
+    """Dark with fine detail on the left, bright on the right, and a black corner without anything."""
+    r = np.random.default_rng(seed)
+    a = r.normal(size=(h, w))
+    a = (a + np.roll(a, 1, 0) + np.roll(a, 1, 1) + np.roll(a, 1, (0, 1))) / 2 + np.kron(r.normal(size=(h // 40, w // 40)), np.ones((40, 40)))
+    light = np.where(np.arange(w) < w * 0.6, 0.0025, 0.35) * np.exp(0.35 * a)
+    light[: h // 3, : w // 4] = 0
+    return np.round(np.clip(light, 0, 1)[..., None] ** (1 / 2.2) * np.array([1, 0.97, 0.95]) * 65535).astype(np.uint16)
+
+
+def test_a_hard_place_is_dark_and_has_detail(app, tmp_path):
+    """After a push the loss shows elsewhere than in the verdict: in the dark, where there is something to lose. Nothing of it is in the
+    verdict, and a photo without such a place has none."""
+    write(tmp_path / "night.tif", night())
+    write(tmp_path / "day.tif", picture(1, light=0.7, noise=300, w=1600, h=1200))
+    write(tmp_path / "tiny.tif", picture(1, light=0.01, w=200, h=150))
+    app.open_paths([str(tmp_path / f"{n}.tif") for n in ("night", "day", "tiny")])
+    wait_done(app.col)
+    ids = {i.name[:-4]: i.id for i in app.col.items}
+    post(app, "open", id=ids["night"])
+    before = {}
+    for how in ("e4", "e6", "e4s"):
+        at = post(app, "hard", id=ids["night"], how=how)["places"]
+        assert 0 < len(at) <= 12 and all(x < 1600 * 0.6 + 64 and not (x < 1600 // 4 - 128 and y < 1200 // 3 - 128) for x, y in at), (how, at)
+        before[how] = at
+    p = app.compare.photos[ids["night"]]
+    assert post(app, "hard", id=ids["night"], how="e4")["places"] == before["e4"] and set(p.hard) == set(before)      # looked for once
+    assert not p.results                                                    # (it is no result, and nothing hangs on it)
+    s, real = p.s16, compare.places.hardest(p.s16, p.px, lambda r, h: app.compare.encode_part(p, r, 1.0, 7, h), "e4")
+    assert [q[2] for q in real] == sorted(q[2] for q in real) and [q[:2] for q in real] == before["e4"] and s.dtype == np.uint16
+    for n in ("day", "tiny"):
+        post(app, "open", id=ids[n])
+        assert post(app, "hard", id=ids[n], how="e4") == {"places": []}
+    for how in ("", "e5", "n"):
+        assert ask(app, "POST", "/api/hard", {"id": ids["tiny"], "how": how})[0] == 400
+
+
+def test_the_quick_part_goes_the_way_of_the_file(app, tmp_path):
+    """Near black, after four and six stops: a part made at once is no better and no worse than the whole file Convert writes, by the
+    same score. It is made in the photo's own colours, never in the screen's."""
+    write(tmp_path / "night.tif", night())
+    app.open_paths([str(tmp_path / "night.tif")])
+    wait_done(app.col)
+    i = app.col.items[0].id
+    post(app, "open", id=i)
+    post(app, "want", id=i, d=0.3, e=7)
+    p = app.compare.photos[i]
+    r = p.results[(0.3, 7)]
+    until(lambda: r.shown is not None and r.file)
+    whole, rect = imaging.read_result(r.file, p.px), (320, 560, 832, 1072)
+    part = app.compare.encode_part(p, rect, 0.3, 7, [None])
+    assert part.icc == p.px.icc == WIDE
+    cut = lambda px: imaging.Pixels(np.ascontiguousarray(px.a[rect[1]:rect[3], rect[0]:rect[2]]), px.icc)
+    for how in ("", "e4", "e6"):
+        o, a, b = (imaging.to_srgb16(push.pushed(x, how)) for x in (cut(p.px), cut(whole), part))
+        assert abs(measure.score(o, a, [None]) - measure.score(o, b, [None])) < 3, how
+
+
+def test_a_look_for_a_hard_place_ends_with_the_photo(app, tmp_path, monkeypatch):
+    write(tmp_path / "night.tif", night())
+    write(tmp_path / "other.tif", picture(2))
+    app.open_paths([str(tmp_path / f"{n}.tif") for n in ("night", "other")])
+    wait_done(app.col)
+    ids = {i.name[:-4]: i.id for i in app.col.items}
+    post(app, "open", id=ids["night"])
+    began, real, got = threading.Event(), app.compare.encode_part, []
+
+    def slow(*a):
+        began.set()
+        time.sleep(0.4)
+        return real(*a)
+    monkeypatch.setattr(app.compare, "encode_part", slow)
+    t = threading.Thread(target=lambda: got.append(ask(app, "POST", "/api/hard", {"id": ids["night"], "how": "e6"})))
+    t.start()
+    assert began.wait(30)
+    post(app, "open", id=ids["other"])
+    t.join(30)
+    assert not t.is_alive() and got[0][0] == 409 and "err.overtaken" in str(got[0][1])
 
 
 def test_two_stops_are_four_times_the_light_whatever_the_profile():
@@ -120,7 +202,7 @@ def test_the_push_shows_what_the_screen_cannot():
 
 def test_a_push_for_every_kind_of_photo():
     grey = np.linspace(0, 20000, 64 * 64).astype(np.uint16).reshape(64, 64)
-    for a, icc in ((grey, None), (grey, imagecodecs.cms_profile("sgray")), (grey, WIDE), ((grey >> 8).astype(np.uint8), None),
+    for a, icc in ((grey, None), (grey, grey_icc(2.2)), (grey, WIDE), ((grey >> 8).astype(np.uint8), None),
                    (np.stack([grey] * 3, -1), None)):
         px = imaging.Pixels(np.ascontiguousarray(a), icc)
         q = push.pushed(px, "e")
@@ -433,7 +515,7 @@ def test_another_size_begins_with_the_same_lossless_photo(app, folder, monkeypat
     i = app.col.items[0].id
     for long in (400, 500, 600):
         copy(app, i, long, "none")
-    assert started.count(tuple(engine.encoder_opts(0, 1))) == 1
+    assert started.count(tuple(engine.passing_opts())) == 1
     run, calls = engine.run_recompressor, []
     monkeypatch.setattr(engine, "run_recompressor", lambda *a, **k: (calls.append(a), run(*a, **k))[1])
     first = app.compare.photos[f"{i}@400-none"]
@@ -551,18 +633,19 @@ def test_the_size_in_compare_is_that_of_the_file_convert_writes(app, tmp_path, k
 
 
 def test_the_size_without_loss_is_made_last_and_gives_way(app, tmp_path, monkeypatch):
-    """Of a TIFF, at any effort: after every other size, with what nobody else wants of the processor, and
+    """Of a TIFF, at any effort: it begins after every other size, with what nobody else wants of the processor, and is
     ended at once by a conversion, by Sync or by another wish; it begins again when they are over."""
     made, hold = [], threading.Event()
     real = engine.Serve
 
     class Serve(real):
         def __init__(self, script, opts, low=False, **k):
-            made.append((float(opts[opts.index("--distance") + 1]), low))
+            self.d = float(opts[opts.index("--distance") + 1])
+            made.append((self.d, low))
             super().__init__(script, opts, low=low, **k)
 
         def job(self, src, out):
-            while made[-1][0] == 0 and not hold.is_set() and not self.child.killed:             # as long as a large scan takes
+            while self.d == 0 and not hold.is_set() and not self.child.killed:             # as long as a large scan takes
                 time.sleep(0.01)
             return super().job(src, out)
     monkeypatch.setattr(engine, "Serve", Serve)
@@ -574,12 +657,11 @@ def test_the_size_without_loss_is_made_last_and_gives_way(app, tmp_path, monkeyp
     post(app, "want", id=i, d=1, e=9)
     p = app.compare.photos[i]
     zero = lambda: [m for m in made if m[0] == 0]
-    until(lambda: zero(), 300)
-    others = [p.result(d, 9) for d in compare.STOPS if d]
-    assert all(r.state == "done" for r in others) and p.result(1.0, 9).score is not None
-    assert zero() == [(0.0, engine.LAST)] and engine.LAST not in [m[1] for m in made if m[0]]
+    until(lambda: zero() and all(p.result(d, 9).state == "done" for d in compare.STOPS if d), 300)      # none of them waits for it
+    assert p.result(1.0, 9).score is not None and p.result(0.0, 9).state == "running"
+    assert zero() == [(0.0, True if app.compare.side > 1 else engine.LAST)] and engine.LAST not in [m[1] for m in made if m[0]]
     app.compare.paused = True                                       # a conversion begins
-    until(lambda: not app.compare.running, 10)
+    until(lambda: not app.compare.jobs, 10)
     time.sleep(0.3)
     assert len(zero()) == 1 and p.result(0.0, 9).state == "new"
     app.compare.paused = False

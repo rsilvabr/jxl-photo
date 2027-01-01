@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 pytest.importorskip("imagecodecs")
 
+from _kept_bytecode import copy_scripts  # noqa: E402
 from gui import calls, engine, folders, news, origin, paths, server, shell, toolkit  # noqa: E402
 
 NOW, BEGIN = 1_800_000_000, news.begin
@@ -393,8 +394,7 @@ def kit(app, tmp_path, monkeypatch):
 def test_a_jxl_photo_knows_the_command_from_3_0_0_on(app, tmp_path, monkeypatch):
     k = tmp_path / "real"
     k.mkdir()
-    for n in toolkit.SCRIPTS:
-        shutil.copy2(ROOT / n, k)
+    copy_scripts(k)
     assert folders.known(str(k)) is True and folders.known("") is False and folders.known(str(tmp_path)) is False
     monkeypatch.setattr(paths, "SCRIPTS_DIR", k)                                          # this program's own has no folders to move
     assert folders.known(str(k)) is False

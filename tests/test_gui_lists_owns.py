@@ -554,7 +554,7 @@ class Player:
     def not_in_vain(self, s, out, place, d):
         """Nor does it give way for nothing: where nobody writes, and there is no file, or only its own at this distance,
         it has the plain name, and carries on."""
-        plain = os.path.join(place, "TIFF - " + ("JXL masters" if d <= 0.1 else "JXL copies"))
+        plain = os.path.join(place, "TIFF - " + ("JXL masters" if d <= 0.3 else "JXL copies"))
         wanted = [q for q in self.want if self.expected(q)[:3:2] == (2, None) and lines.norm(self.want[q][2] or os.path.dirname(q)) == lines.norm(place)]
         others = {lines.norm(r["output"]) for p in self.w.presets.values() for r in p["rows"] if r["output"]}
         its = [self.w.read(os.path.join(plain, n)) for n in os.listdir(plain)] if os.path.isdir(plain) else []

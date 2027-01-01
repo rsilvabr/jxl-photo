@@ -32,8 +32,9 @@ def page(tmp_path_factory):
     if not EdgeShell.find_browser():
         pytest.skip("needs a browser")
     with drive.Session([], data=tmp_path_factory.mktemp("page") / "data", size=(1440, 1000)) as s:
+        s.wait("App.about", 120)                     # (what the scripts say of themselves comes seconds later, and the page then asks something by itself: it would stand in `sent`)
         s.js("App.state.settings.hinted = true; window.wasToday = Today.s; window.wasMake = Make.s; window.sent = []; window.realPost = post; window.answers = {};"
-             "post = async (p, b = {}) => { sent.push([p, b]); const a = answers[p]; if (a?.error) { const x = new Error(a.error); x.key = a.error; x.detail = a.detail || ''; throw x; } return a || (p === 'make' ? Make.s : ['today', 'lines', 'routine', 'look', 'quick'].includes(p) ? Today.s : {}); }")
+             "post = async (p, b = {}) => { sent.push([p, b]); const a = answers[p]; if (a?.error) { const x = new Error(a.error); x.key = a.error; x.detail = a.detail || ''; throw x; } return a || (p === 'make' ? Make.s : ['today', 'lines', 'routine', 'look', 'quick'].includes(p) ? Today.s : {}); }; Events.ask = () => {}")      # (the question before a run asks whether a folder got another name)
         yield s
         s.js("post = realPost; Make.set(wasMake); Today.set(wasToday)")
         assert not [x for x in s.log if "409" not in x and "400" not in x], s.log
@@ -101,9 +102,9 @@ def test_three_lines_and_one_button(page, lang):
     page.js("sent.length = 0; Compare.words()")                                           # (Compare writes its own words into the page by class)
     assert page.js("$('[data-part=masters] .made-from').innerText").startswith("TIFF \u2192 JXL") and page.js("$('#mk-d').offsetWidth > 60")
     page.click("[data-part=phone] .check i")
-    page.js("$('#mk-d').value = '0.2'; $('#mk-d').dispatchEvent(new Event('change'))")
-    assert page.js("sent") == [["make", {"do": "set", "part": "phone", "on": True}], ["make", {"do": "set", "d": 0.2}]]
-    assert page.js("[...$('#mk-d').options].map(o => +o.value)") == [0, 0.05, 0.1, 0.2, 0.5, 0.7, 1, 2]
+    page.js("$('#mk-d').value = '0.3'; $('#mk-d').dispatchEvent(new Event('change'))")
+    assert page.js("sent") == [["make", {"do": "set", "part": "phone", "on": True}], ["make", {"do": "set", "d": 0.3}]]
+    assert page.js("[...$('#mk-d').options].map(o => +o.value)") == [0, 0.05, 0.1, 0.3, 0.5, 0.7, 1, 2]
 
 
 TOO = {"n": 2, "a": ["TIFF_16bits"], "beside": False}
@@ -344,6 +345,66 @@ def test_a_copy_that_was_not_made_is_named(page, lang):
 
 
 @LANGS
+def test_jxls_made_again_from_undated_photos_are_said_without_alarm(page, lang):
+    """The number of the scripts' own line (summary.py: unproven): at the end of a run, and on the step's panel."""
+    d = sync(now={}, i=2, word="good")
+    for s, n in zip(d["routine"]["steps"], (1, 12, 0)):
+        s["result"].update(say="good", unproven=n)
+    d["results"] = {M: result("good", ran=True, unproven=1), J: result("good", ran=False, unproven=12), C: result("good", ran=True)}
+    show(page, lang, d=d)
+    text = page.js("$('#ended').innerText")
+    one, many = ("1 JXL was made again", "12 JXLs were made again") if lang == "en" else ("1 JXL foi refeito", "12 JXLs foram refeitos")
+    assert one in text and many in text and text.count("made again from" if lang == "en" else "a partir de") == 2
+    assert page.js("$$('#ended h2 .tick').length") == 1 and page.js("$$('#ended .steps li.bad').length") == 0
+    page.js("Go.seen = Go.r.at; Today.render()")
+    for name, want in ((M, True), (J, False), (C, False)):                                # a look only says what would be: not this
+        page.js(f"Today.pick = {json.dumps(name)}; Today.render()")
+        assert ((one if name == M else many) in page.js("$('#td-panel').innerText")) == want, name
+
+
+SKIPPED = {
+    "moved": ({"skip_moved": 8950, "skip_same": 12}, "8,950 photos were skipped: their files are there, made when the folder had another name (compared: 12, the same). Nothing to do.",
+              "8.950 fotos foram puladas: os arquivos delas estão lá, feitos quando a pasta tinha outro nome (comparadas: 12, as mesmas). Nada a fazer."),
+    "moved, one": ({"skip_moved": 1, "skip_same": 1}, "1 photo was skipped: its file is there", "1 foto foi pulada: o arquivo dela está lá"),
+    "not compared": ({"skip_moved": 40}, "They could not be compared, so look whether they are the same photos.", "Não deu para comparar, então veja se são as mesmas fotos."),
+    "one row of two": ({"skip_moved": 52, "skip_same": 12, "skip_untold": 40}, "12 photos were skipped: their files are there, made when the folder had another name (compared: 12, the same). Nothing to do.",
+                       "40 fotos foram puladas: os arquivos com o nome delas dizem que foram feitos em outra pasta."),
+    "neither": ({"skip_moved": 40, "skip_untold": 40}, "40 photos were skipped: the files with their names say", "40 fotos foram puladas: os arquivos com o nome delas dizem"),
+    "by name": ({"skip_name": 3}, "3 photos were skipped by name alone", "3 fotos foram puladas só pelo nome"),
+    "unread": ({"skip_unread": 1}, "1 photo was skipped, but what the file there says", "1 foto foi pulada, mas não deu para ler o que o arquivo que está lá diz"),
+}
+
+
+@LANGS
+@pytest.mark.parametrize("how", SKIPPED)
+def test_what_was_skipped_without_its_name_is_said_without_alarm(page, lang, how):
+    """At the end of a run, on the step's panel (a look skips the same), and in the history."""
+    n, en, pt = SKIPPED[how]
+    d = sync(now={}, i=2, word="good")
+    d["routine"]["steps"][0]["result"].update(say="good", **n)
+    d["results"] = {M: result("good", ran=True, **n), J: result("good", ran=False, **n), C: result("good", ran=True)}
+    show(page, lang, d=d)
+    want = en if lang == "en" else pt
+    assert page.js("$('#ended').innerText").count(want) == 1
+    assert page.js("$$('#ended h2 .tick').length") == 1 and page.js("$$('#ended .steps li.bad').length") == 0
+    page.js("Go.seen = Go.r.at; Today.render()")
+    for name, there in ((M, True), (J, True), (C, False)):
+        page.js(f"Today.pick = {json.dumps(name)}; Today.render()")
+        assert (want in page.js("$('#td-panel').innerText")) == there, name
+    run_ = {**result("good", ran=True, **n), "kind": "run", "task": M}
+    said = page.js(f"History.result({json.dumps(run_)})")
+    assert want in said and not said.rstrip().endswith(",") and ", ," not in said
+
+
+def test_a_new_name_is_offered_once_for_both_sentences(page):
+    """Some rows were compared, some could not be: the link writes the new name into all of them."""
+    r = {"skip_moved": 52, "skip_same": 12, "skip_untold": 40, "at": 1}
+    for more, lines in ((r, 2), ({**r, "skip_untold": 0}, 1), ({"skip_moved": 40, "at": 1}, 1)):
+        got = page.js(f"(s => {{ const was = Renamed.sync; Renamed.sync = () => el('button', {{ class: 'rn' }}); const b = el('div', {{}}, Go.counted({json.dumps(more)}, 'M').map(x => el('p', {{}}, x))); Renamed.sync = was; return [b.children.length, b.querySelectorAll('.rn').length, !!b.lastChild.querySelector('.rn')]; }})()")
+        assert got == [lines, 1, True], more
+
+
+@LANGS
 def test_the_first_question_promises_no_replacing(page, lang):
     """Nothing lies in the new folders, so nothing there can be replaced, whatever the masters bring to the copies."""
     n = {"todo": 214, "over": 0, "same": 0, "corrupt": 0, "err": 0}
@@ -356,6 +417,23 @@ def test_the_first_question_promises_no_replacing(page, lang):
     show(page, lang, d=d)
     page.js("Go.open(Today.s.steps)")
     assert not page.js("$('#go-replaces').textContent").startswith(none)
+
+
+@LANGS
+def test_a_preset_that_keeps_the_older_ones_apart_is_not_said_to_replace_them(page, lang):
+    pt, n = lang == "pt", {"todo": 3, "over": 3, "same": 9, "corrupt": 0, "err": 0}
+    d = sync(names=[J], results={J: result(total=n)})
+    p = d["presets"][0]
+    for of, words in ((12, "3 JPEGs parecem exportados de novo" if pt else "3 JPEGs seem to be exported again"), (None, "Onde um JPEG foi exportado" if pt else "Where a JPEG was exported")):
+        p.update(made=None, apart=True, swaps={"n": 3 if of else 0, "of": of or 0, "seen": False})
+        show(page, lang, d=d)
+        page.js("Go.open(Today.s.presets.map(p => p.name))")
+        assert page.js("$('#go-apart').textContent").startswith(words) and not page.js("$('#go-replaces')")
+        page.wait("!$('#go-start').disabled")
+    p["swaps"] = {"n": 11, "of": 12, "seen": True}
+    show(page, lang, d=d)
+    page.js("Go.open(Today.s.presets.map(p => p.name))")
+    assert ("11 das 12 fotos parecem" if pt else "11 of the 12 photos seem") in page.js("$('#td-panel').innerText") and page.js("$$('[data-sure]').length") == 0
 
 
 @LANGS
@@ -507,22 +585,24 @@ def test_the_next_step_after_a_conversion(page, lang, run, offer, there):
 
 
 @LANGS
-@pytest.mark.parametrize("run,there", [({"opts": {"d": 1}, "above": 3}, True), ({"opts": {"d": 0.11}, "above": 1, "cancelled": True}, True), ({"opts": {"d": 1}, "above": 0}, False), ({"opts": {"d": 0.1}, "above": 0}, False),
+@pytest.mark.parametrize("run,there", [({"opts": {"d": 1}, "above": 3}, True), ({"opts": {"d": 0.31}, "above": 1, "cancelled": True}, True), ({"opts": {"d": 0.3}, "above": 0}, False), ({"opts": {"d": 1}, "above": 0}, False), ({"opts": {"d": 0.1}, "above": 0}, False),
                                        ({"opts": {"d": 0.1, "scan": 0.5}, "above": 2}, False), ({"task": "srgb", "opts": {"d": 1, "format": "jxl"}, "above": 0}, False)])
-def test_above_a_tenth_the_end_says_that_it_is_a_copy(page, lang, run, there):
+def test_above_the_masters_the_end_says_that_it_is_a_copy(page, lang, run, there):
     show(page, lang)
     page.js("Make.s.offer = null; Convert.run = %s; Convert.showSetup = false; go('convert'); Convert.result()" % json.dumps({**RUN, **run}))
     assert page.js("$('#run-copy')?.textContent ?? null") == ((COPY[lang]) if there else None)
     page.js("Convert.run = null; Convert.showSetup = true")
 
 
-COPY = {"en": "Above 0.1 this is a copy, not a master: keep the TIFFs. Free up space does not take them.", "pt": "Acima de 0,1 isto é uma cópia, não um master: guarde os TIFFs. O Liberar espaço não mexe neles."}
+COPY = {"en": "Above 0.3 this is a copy, not a master: keep the TIFFs. Free up space does not take them.", "pt": "Acima de 0,3 isto é uma cópia, não um master: guarde os TIFFs. O Liberar espaço não mexe neles."}
 
 
 @LANGS
-def test_a_routine_above_a_tenth_says_it_too(page, lang):
+def test_a_routine_above_the_masters_says_it_too(page, lang):
     show(page, lang, m={"draft": draft(d=0.5)})
     assert page.js("$('#mk-d-says').textContent") == COPY[lang]
+    show(page, lang, m={"draft": draft(d=0.3)})                                              # a master, but none that Free up space takes a TIFF for
+    assert page.js("$('#mk-d-says').textContent") == {"en": "A master too, in a smaller file. Keep the TIFFs: Free up space takes them only up to 0.1.", "pt": "Também é um master, num arquivo menor. Guarde os TIFFs: o Liberar espaço só os pega até 0,1."}[lang]
     show(page, lang, m={"draft": draft()})
     assert page.js("$('#mk-d-says').textContent") == {"en": "Good for an archive.", "pt": "Boa para guardar como master."}[lang]
 
@@ -643,3 +723,21 @@ def test_a_row_of_a_list_has_two_small_buttons(page):
     page.wait("sent.some(x => x[0] === 'see')")
     assert page.js("sent.find(x => x[0] === 'see')[1]") == {"name": "MASTERS", "keys": None}
     page.js("App.photos = null")
+
+
+@LANGS
+def test_the_end_of_a_conversion_leads_to_free_up_space(page, lang):
+    """One quiet line, and there that folder alone is ticked. Nothing is looked for by itself."""
+    row = lambda src: {"src": src, "lines": [1], "off": False, "why": ""}
+    offers = [{"name": "A", "made": True, "kind": "tiff", "d": 0.1, "sum": "1", "rows": [row("E:\\A")]}, {"name": "B", "made": True, "kind": "tiff", "d": 0.1, "sum": "2", "rows": [row("E:\\B1"), row("E:\\B2"), row("E:\\B3")]}]
+    show(page, lang)
+    page.js("Make.s.offer = null; Make.s.frees = null; Convert.run = " + json.dumps({**RUN, "opts": {"d": 0.1}}) + "; Convert.showSetup = false; go('convert'); Convert.result()")
+    assert page.js("!$('#run-frees')")
+    page.js("Make.set({...Make.s, frees: {name: 'B', src: ['E:\\\\B2']}})")
+    assert page.js("$('#run-frees').textContent") == ("When you have opened a few of the new files, you can set the originals aside: Free up space" if lang == "en" else "Depois de abrir alguns dos arquivos novos, você já pode separar os originais: Liberar espaço")
+    page.js("sent.length = 0; was_ = Aside.s; Aside.ticks.clear(); Aside.chosen = true; Aside.ticks.set('A', new Set([0])); Aside.sums.clear(); answers.aside = {...Aside.s, look: null, erase: null, seq: 1e9, offers: " + json.dumps(offers) + "}")
+    page.click("#run-frees .link")
+    page.wait("App.screen === 'aside' && !Aside.leads", 20)
+    assert page.js("Aside.of().map(o => [o.name, o.rows])") == [["B", [1]]]
+    assert {b["do"] for u, b in page.js("sent.filter(x => x[0] === 'aside')")} <= {"open", "state", "look_no"}
+    page.js("Aside.s = was_; Aside.ticks.clear(); Aside.chosen = false; Make.s.frees = null; Convert.run = null; Convert.showSetup = true; go('today')")

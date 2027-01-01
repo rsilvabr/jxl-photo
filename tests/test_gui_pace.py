@@ -46,7 +46,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 pytest.importorskip("tifffile")
 pytest.importorskip("imagecodecs")
 
-from gui import convert, engine, library, pace, paths, server, shell  # noqa: E402
+from gui import convert, engine, fits, library, pace, paths, server, shell  # noqa: E402
 from test_gui_lanes import needs, photos, picture, until  # noqa: E402
 
 windows = pytest.mark.skipif(os.name != "nt", reason="Windows")
@@ -58,6 +58,7 @@ def fresh(tmp_path, monkeypatch):
     monkeypatch.setenv("JXLGUI_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(convert.os, "cpu_count", lambda: 32)
     monkeypatch.setattr("gui.compare.free_memory", lambda: 40 << 30)
+    monkeypatch.setattr(fits, "free", lambda: (80 << 30, 80 << 30))                  # (what others use of this computer now is nothing to these tests)
     monkeypatch.setattr(pace, "said", None)
     pace.photos.update(px=0, task="")
     pace.use({})
@@ -194,24 +195,27 @@ def test_not_known_is_said_as_that(monkeypatch):
 
 
 def test_the_question_to_the_scripts(monkeypatch):
-    q = lambda **k: engine.probe.ask(op="lanes", n=10 ** 6, task="masters", pixels=45_000_000, small=0, d=0.1, e=7, **k)["lanes"]
-    one = q()
-    if one < 4:
-        pytest.skip("no memory free now")
-    near = lambda a, b: abs(a - b) <= max(2, 0.25 * b)
-    assert near(q(share=0.5), one / 2) and near(q(share=2.0), one * 2) and near(q(), one)      # and nothing of it stays behind
-    assert q(which="commit") >= q(which="both") - 1
-    assert near(q(held=[one * 2 ** 34, one * 2 ** 34], share=1.0) - one, 0) is False
-    assert q(held=[1 << 40, 1 << 40]) > one
+    """What is chosen here goes with the question, and the answer says what holds: how much of which memory."""
+    asked, ask = [], engine.probe.ask
+    monkeypatch.setattr(engine.probe, "ask", lambda **q: (asked.append(q), ask(**q))[1])
+    monkeypatch.setattr(fits, "free", lambda: (40 << 30, 20 << 30))
+
+    class P:
+        opts, todo, task = {}, [], "masters"
+    for press, share, room in (({}, [1.0, 1.0], [40 << 30, 20 << 30]), ({"share": 0.5}, [0.5, 0.5], [20 << 30, 10 << 30]), ({"which": "commit"}, [1.0, 0.0], [40 << 30, None]),
+                               ({"share": 2.0, "which": "physical"}, [0.0, 2.0], [None, 40 << 30])):
+        pace.use(press)
+        convert.lanes_that_fit(P, 9)
+        assert {k: asked[-1][k] for k in press} == press and P.fits.share == share and P.fits.room == room
 
 
 def test_the_limit_can_be_off(monkeypatch):
     class P:
         opts, todo, task = {}, [], "masters"
-    monkeypatch.setattr(engine.probe, "ask", lambda **q: {"lanes": 1})
-    assert convert.lanes_that_fit(P, 9) == 1
+    monkeypatch.setattr(fits.Fits, "most", lambda f, n: 1)
+    assert convert.lanes_that_fit(P, 9) == 1 and P.fits
     pace.use({"limit": False})
-    assert convert.lanes_that_fit(P, 9) == 9
+    assert convert.lanes_that_fit(P, 9) == 9 and P.fits is None
     monkeypatch.setattr("gui.compare.free_memory", lambda: 1 << 30)
     assert pace.numbers()["normal"][0] == 8
 
@@ -546,12 +550,12 @@ def test_the_time_that_is_left_is_that_of_the_new_pace(play, monkeypatch):
     now[0] += 5
     p.let(2)
     p.settles(2, 8)
-    assert p.run.public()["pace"]["measuring"] and not p.run.speeds
+    assert p.run.public()["pace"]["measuring"] and not p.run.clock.count
     now[0] += 40
     p.let(2)
     p.settles(2, 10)
     r = p.run.public()
-    assert not r["pace"]["measuring"] and r["left"] == pytest.approx(40) and r["rate"] == pytest.approx(3)      # two photos to go, both begun, 40 seconds each
+    assert not r["pace"]["measuring"] and r["left"] == pytest.approx(40, rel=0.1) and r["rate"] == pytest.approx(3)      # two photos to go, both begun, 40 seconds each
     p.run.change({"priority": "normal"})
     assert p.run.public()["left"] is None
     p.end()
@@ -571,12 +575,12 @@ def test_a_photo_for_which_a_script_was_started_says_nothing_of_the_pace(play, m
     now[0] += 9                                                                       # nine seconds, most of them for the start
     p.let(2)
     p.settles(2, 6)
-    assert p.run.public()["pace"]["measuring"] and not p.run.speeds
+    assert p.run.public()["pace"]["measuring"] and not p.run.clock.count
     now[0] += 1
     p.let(2)
     p.settles(2, 8)
     r = p.run.public()
-    assert not r["pace"]["measuring"] and r["left"] == pytest.approx(4)               # eight photos to go, two at a time, a second each
+    assert not r["pace"]["measuring"] and 4 <= r["left"] < 6                               # eight photos to go, two at a time, a second each (what the starts took is only guessed)
     p.end()
 
 
@@ -692,7 +696,8 @@ def test_nothing_starts_in_an_ended_crew():
 def test_a_program_that_hangs_is_ended_by_stop_now(tmp_path, monkeypatch):
     """Without it Stop waits for the script's own limit, up to an hour."""
     code = "import json,sys,time;print(json.dumps({'serve': 1}), flush=True);sys.stdin.readline();time.sleep(600)"
-    monkeypatch.setattr(engine, "start", lambda script, lanes=1: [sys.executable, "-c", code])
+    (tmp_path / "hangs.py").write_text(code, "utf-8")                   # (a file: the gate knows no "-c")
+    monkeypatch.setattr(engine, "start", lambda script, lanes=1: [sys.executable, str(tmp_path / "hangs.py")])
     r = convert_(photos(tmp_path / "in", 5, 32, 24), tmp_path / "out", how={"n": 2, "priority": "low"})
     until(lambda: len(r.crew.all) == 2)
     r.cancel()

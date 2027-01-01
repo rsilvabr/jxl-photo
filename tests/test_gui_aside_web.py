@@ -420,11 +420,11 @@ QUESTIONS = {
     "not read": ({"backup": {**B, "yes": 0, "unknown": 1190, "why": "", "last": "", "asked": False}}, ("The backup was not read now", "O backup não foi lido agora", "Check it now", "Conferir agora"), ("Their JXLs are in the backup", "None of their", "can't tell")),
     "which disk": ({"backup": {**B, "yes": 0, "unknown": 1190, "why": "which_disk", "last": "", "asked": False}}, ("can't tell whether", "does not say on which disk", "não diz em que disco"), ("Their JXLs are in the backup", "None of their", "Check it now")),
     "some not told": ({"backup": {**B, "yes": 1000, "no": 100, "unknown": 90, "why": "copy_unread"}}, ("1,000 have their JXL in the backup. 100 do not have it there. Of 90 it can't be told. Some copies", "De 90 não dá para saber. Algumas cópias"), ("Their JXLs are",)),
-    "before the day": ({"n": 1190, "waits": 5, "backup": {**B, "no": 5, "over": False, "day": 1.8e9}}, ("5 more stay until", "Outros 5 ficam até", "Their JXLs are in the backup"), ()),
+    "before the day": ({"n": 1190, "waits": 5, "backup": {**B, "no": 5, "over": False, "day": 1.8e9}}, ("5 more can't be deleted before", "Outros 5 não podem ser apagados antes de", "Their JXLs are in the backup"), ()),
     "untold": ({"untold": 2, "deleted": 3, "shut": 1}, ("Of 2 more it can't be told whether they were deleted", "De outros 2 não dá para saber", "3 of this folder were deleted for good before", "1 folder in it can't be looked into"), ("5 of this folder",)),
     "data differs": ({"stay": 1, "why": [["data_differs", 1]]}, ("not found equal", "não foram achados iguais"), ("by hand", "à mão")),
     "refused": ({"n": 0, "refused": {"why": "merged", "words": "a JXL lies in it (x.jxl)"}}, ("deletes nothing from this folder", "não apaga nada desta pasta", "put together with it", "x.jxl"), ("Delete 1,190", "Type how many", "Digite quantos")),
-    "nothing": ({"n": 0, "waits": 3, "backup": {**B, "yes": 0, "unknown": 3, "why": "same_disk", "over": False, "day": 1.8e9}}, ("Nothing here can be deleted for good now", "3 more stay until", "same disk as the photos"), ("Type how many", "Digite quantos")),
+    "nothing": ({"n": 0, "waits": 3, "backup": {**B, "yes": 0, "unknown": 3, "why": "same_disk", "over": False, "day": 1.8e9}}, ("Nothing here can be deleted for good now", "3 more can't be deleted before", "same disk as the photos"), ("Type how many", "Digite quantos")),
 }
 
 

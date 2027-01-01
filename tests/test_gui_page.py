@@ -77,8 +77,8 @@ def rows(s):
         "$$('#ladder button').map(b => [b.dataset.d, $('.n', b).textContent, b.classList.contains('idle'), parseFloat($('u', b).style.width)])")}
 
 
-REDUCED = [0, 0.2, 0.5, 0.7, 1, 2, 5, 10, 15]
-OF_JPEG = [0, 0.5, 1, 2, 5, 10, 15]                             # of a JPEG: 0.2 gives up the way back and saves little more than 0, and 0.7 is close to 0.5
+REDUCED = [0, 0.3, 0.5, 0.7, 1, 2, 5, 10, 15]
+OF_JPEG = [0, 0.5, 1, 2, 5, 10, 15]                             # of a JPEG: 0.3 gives up the way back and saves little more than 0, and 0.7 is close to 0.5
 HIS = {0: 4500, 0.5: 9400, 1: 4800, 2: 3800, 5: 1900}
 
 
@@ -134,7 +134,7 @@ def test_one_quiet_line_says_the_kind_and_what_is_recommended(page, lang):
     page.js(f"language('{lang}'); window.items = App.photos.items")
     want = {
         "jpeg": ("JPEG · recommended: 0, lossless", "JPEG · recomendado: 0, sem perdas", 0),
-        "tiff 16": ("TIFF, 16-bit · recommended: 0.1 · 0.05 for extra care, 0.2 for less space", "TIFF, 16 bits · recomendado: 0,1 · 0,05 para mais cuidado, 0,2 para menos espaço", 0.1),
+        "tiff 16": ("TIFF, 16-bit · recommended: 0.1 · 0.05 for extra care, 0.3 for less space", "TIFF, 16 bits · recomendado: 0,1 · 0,05 para mais cuidado, 0,3 para menos espaço", 0.1),
         "tiff 8": ("TIFF, 8-bit · recommended: 0, lossless · it is small enough without loss", "TIFF, 8 bits · recomendado: 0, sem perdas · ele já fica pequeno sem perdas", 0),
         "scan": ("Film scan · recommended: 0, lossless · it can only be redone by scanning again", "Scan de filme · recomendado: 0, sem perdas · só dá para refazer escaneando de novo", 0),
         "scan, a guess": ("Treated as a film scan · recommended: 0, lossless", "Tratado como scan de filme · recomendado: 0, sem perdas", 0),
@@ -257,6 +257,75 @@ def test_the_mark_of_what_is_recommended(page, theme):
         page.resize(1440, 1100)
 
 
+@pytest.mark.parametrize("large", [False, True])
+@pytest.mark.parametrize("lang", ["en", "pt"])
+def test_the_name_beside_the_mark_stays_on_one_line(page, lang, large):
+    """"Sem perdas" broke in two on a notebook, at 1280 wide: beside the mark, a size and a scroll bar. At every width of the panel."""
+    page.js(f"document.documentElement.classList.toggle('large', {json.dumps(large)}); language('{lang}')")
+    try:
+        for kind, d in (("jpeg", 0), ("tiff", 0.1), ("png", 0)):
+            for kb in (4400, 999, 123 * 1024, 2.3 * 1024 ** 2):                              # 4.3 MB, 999 KB, 123 MB, 2.3 GB
+                opened(page, kind, 9 * 1024 ** 2, {d: kb})
+                page.js(f"Compare.d = {d}; Compare.paint()")
+                for w in (960, 1000, 1080, 1081, 1100, 1101, 1280, 1300, 1301, 1440, 2200):
+                    page.resize(w, 640)                                                      # low: the bar is there
+                    x = page.js("(() => { const m = $('#ladder .rec'), b = m.closest('button'), r = e => e.getBoundingClientRect(), n = $('.n > span', b), v = $('#cmp-panel .scroll'); return "
+                                "{ lines: Math.round(r(n).height / parseFloat(getComputedStyle(b).lineHeight)), after: r(m).left - r(n).right, gap: r($('.s', b)).left - r(m).right, edge: r(b).right - r($('.s', b)).right, bar: v.offsetWidth - v.clientWidth }; })()")
+                    assert x["lines"] == 1 and min(x["after"], x["gap"], x["edge"]) >= 0 and x["bar"] > 0, (kind, kb, w, x)
+    finally:
+        page.js("document.documentElement.classList.remove('large'); language('en')")
+        page.resize(1440, 1100)
+
+
+@pytest.mark.parametrize("lang", ["en", "pt"])
+@pytest.mark.parametrize("kind", ["tiff", "jpeg", "copy"])
+def test_what_a_low_window_hides_is_said(page, kind, lang):
+    """1920 x 1080 at 150 %: the verdict pushed "Work out all" and "Exact distance" out of sight, and nothing said so."""
+    see = "(() => { const v = $('#cmp-panel .scroll').getBoundingClientRect(), on = s => { const e = $(s), r = e.getBoundingClientRect(); return !!e.offsetParent && r.top >= v.top - 1 && r.bottom <= v.bottom + 1; }; return [on('#all-steps'), on('#exact'), !!$('#below').offsetParent]; })()"
+    frames = "new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok, 30))))"
+    d = 0.1 if kind == "tiff" else 1
+    page.js("window.was = { on: App.ahead.on }")
+    try:
+        opened(page, "tiff" if kind == "tiff" else "jpeg", 100000, {d: 19000})
+        page.js(f"language('{lang}'); App.ahead.on = false; App.ahead.all = ''; Compare.d = {d}; $('#cmp-panel .scroll').scrollTop = 0")
+        page.js("App.kinds = new Set(['tiff', 'jpeg'])")                                      # (the choice above it all is there)
+        if kind == "copy":
+            page.js("Compare.photo.copy = { long_side: 3072, sharpen: 'none' }; Compare.scope = 'copy'")
+        hidden = 0
+        for w, h in ((1280, 672), (1280, 640), (1000, 640), (960, 588), (1440, 1100)):
+            page.resize(w, h)
+            for score in (95, 85, 75, 40):                                                    # each verdict there is, with the link to the blind test
+                page.js(f"Object.assign(Compare.results.get(Compare.key({d})), {{ score: {score}, full: true, worst: [[0, 0, {score}, 0, 0, 9, 9]] }}); Compare.paint()")
+                page.js(frames)
+                work, exact, says = page.js(see)
+                assert work and exact != says, (w, h, score, exact, says)
+                assert exact or (w, h) != (1440, 1100) and (kind == "copy" or (w, h) != (1280, 672)), (w, h, score)
+                hidden += says
+        assert hidden or kind == "jpeg"
+        if kind == "copy":                                                                    # it leads there, and goes; and comes again
+            page.resize(1280, 672)
+            page.wait("$('#below').offsetParent")
+            page.click("#below")
+            page.wait("!$('#below').offsetParent", 5)
+            assert page.js(see)[1:] == [True, False]
+            page.js("$('#cmp-panel .scroll').scrollTop = 0")
+            page.wait("$('#below').offsetParent", 5)
+    finally:
+        page.js("App.ahead.on = was.on; Compare.scope = 'photo'; language('en')")
+        page.resize(1440, 1100)
+
+
+def test_no_wait_is_promised_shorter_than_it_can_be(page):
+    """"This takes some seconds" was 95 on a computer of two cores."""
+    for lang, slow in (("en", "slow computer"), ("pt", "computador lento")):
+        page.js(f"language('{lang}')")
+        opened(page, "tiff", 100000, {0.1: 19000})
+        page.js("Compare.d = 0.1; Object.assign(Compare.results.get(Compare.key(0.1)), { measuring: true, score: null }); Compare.paint()")
+        assert slow in page.js("$('#verdict').textContent")
+        assert not re.search(r"takes some seconds|[Ll]eva alguns segundos", page.js("t('v.measuring') + t('mk.making')"))
+    page.js("language('en')")
+
+
 def test_what_is_said_of_a_step_without_gain(page):
     opened(page, sizes=HIS)
     page.js("Compare.d = 0.5; Compare.paint()")
@@ -305,7 +374,7 @@ def test_above_two_the_loss_is_said_and_the_person_decides(page):
     assert page.js("$('#use-note').textContent") == "Above 2, artifacts become visible."
     page.js("Compare.d = 0.1; go('convert'); Convert.task = 'srgb'; Convert.touched = true; Convert.opts.srgb.format = 'jxl'; Convert.typing = false; Convert.opts.srgb.d = 0.5; Convert.render()")
     offered = page.js("[...$('#cv select').options].map(o => o.value)")
-    assert offered == ["0", "0.05", "0.1", "0.2", "0.5", "0.7", "1", "2", "other"] and page.js("$('#cv .distance')") is None
+    assert offered == ["0", "0.05", "0.1", "0.3", "0.5", "0.7", "1", "2", "other"] and page.js("$('#cv .distance')") is None
     page.js("$('#cv select').value = 'other'; $('#cv select').dispatchEvent(new Event('change'))")
     for text, d in (("7,5", 7.5), ("99", 25), ("no", 25)):
         page.js(f"$('#cv .distance').value = '{text}'; $('#cv .distance').dispatchEvent(new Event('change'))")
@@ -563,7 +632,7 @@ def test_only_a_jxl_has_a_fold_to_open(kinds, tmp_path):
             assert not s.js("Compare.r.unmeasured"), name
             verdict = s.js(look)[2]
             assert "8-bit" not in verdict and "film scan" not in verdict               # said once
-        for name, says in (("plain.jxl", ("A master, made by JXL Photo", "Distance 0.3", "The picture data is as it was written.")), ("bare.jxl", ("It carries no notes from JXL Photo",))):
+        for name, says in (("plain.jxl", ("A master, made by JXL Photo from its original", "Distance 0.3", "The picture data is as it was written.")), ("bare.jxl", ("It carries no notes from JXL Photo",))):
             s.js(f"Compare.open(App.photos.items.find(i => i.name === '{name}').id)")
             s.wait(opened_ % name, 120)
             assert s.js(look)[:2] == [False, ""] and s.js("$('#cmp-card summary').textContent") == "How this JXL was made"
@@ -573,11 +642,24 @@ def test_only_a_jxl_has_a_fold_to_open(kinds, tmp_path):
         assert not [x for x in s.log if "409" not in x], s.log
 
 
+def test_above_the_border_nothing_is_called_a_master(page):
+    """Convert, its end, the bar at the bottom, History, Compare's card, Sync and the lists: a JXL of a TIFF above 0.3 is a copy."""
+    for lang, master, copy in (("en", "Masters to keep", "JXL copies"), ("pt", "Masters para guardar", "Cópias em JXL")):
+        page.js(f"language('{lang}')")
+        name = lambda **r: page.js(f"[taskName({json.dumps(r)}), History.name({json.dumps({**r, 'kind': 'convert'})})]")
+        assert name(task="masters", above_any=True) == [copy] * 2 and name(task="masters", above_any=False) == [master] * 2 == name(task="masters") and name(task="phone", above_any=False)[0] != copy
+        card = lambda d, chain: page.js(f"Card.says({{id: 'x'}}, {{chain: {json.dumps(chain)}, distance: {json.dumps(d)}, ours: true, generations: 0, before: 0, state: 'ok'}})[0].textContent")
+        assert ["master," in card(d, c) for d, c in ((0, []), (0.1, [0.1]), (None, []), (0.2, [0.2]), (0.3, [0.3]), (0.31, [0.31]), (0.05, [1, 0.05]))] == [True, True, True, True, True, False, False]
+        says = lambda d: page.js(f"Today.what({{origin: 'tiff', dest: 'jxl', distance: {d}, rows: [{{}}]}})")
+        assert "master" in says(0.1) and "master" in says(0.3) and "master" not in says(0.5) and "master" in says(0)
+    page.js("language('en')")
+
+
 def test_the_card_tells_notes_as_notes_where_nothing_proves_them(page):
     """Another program can compress a JXL again and keep every note."""
     notes = {"unread": False, "jpeg": False, "distance": 0.7, "effort": 7, "chain": [0.1, 0.7], "generations": 2, "before": 0, "copy": "", "origin": "tiff16", "ours": True, "scan": "", "page": False}
-    steps = {"en": ["A master, made by JXL Photo from its original.", "Distance 0.7, effort 7.", "Compressed with loss 2 times (0.1 → 0.7)", "The first original was a TIFF."],
-             "pt": ["Um master, feito pelo JXL Photo a partir do original.", "Distância 0,7, esforço 7.", "Comprimido com perdas 2 vezes (0,1 → 0,7)", "O primeiro original era um TIFF."]}
+    steps = {"en": ["A copy, made by JXL Photo from its original: above distance 0.3 it is not a master.", "Distance 0.7, effort 7.", "Compressed with loss 2 times (0.1 → 0.7)", "The first original was a TIFF."],
+             "pt": ["Uma cópia, feita pelo JXL Photo a partir do original: acima da distância 0,3 não é um master.", "Distância 0,7, esforço 7.", "Comprimido com perdas 2 vezes (0,1 → 0,7)", "O primeiro original era um TIFF."]}
     first = {("en", "bad"): "The picture in this file is not the one JXL Photo wrote: another program changed it, or it is damaged. Its notes still say:", ("pt", "bad"): "A imagem neste arquivo não é a que o JXL Photo gravou: outro programa a mudou, ou ela está danificada. As anotações ainda dizem:",
              ("en", "none"): "Its notes say this, and nothing in the file confirms it:", ("pt", "none"): "As anotações dizem isto, e nada no arquivo confirma:",
              ("en", "unread"): "Its notes say this; the file could not be read whole to check it:", ("pt", "unread"): "As anotações dizem isto; não deu para ler o arquivo inteiro para conferir:"}
@@ -623,12 +705,12 @@ def test_photos_compare_and_convert_say_what_a_scan_really_gets(tmp_path, settin
         tifffile.imwrite(d / n, a, photometric="rgb", software=sw, metadata=None)
     f.write_text(json.dumps({"jxl_tiff_encoder": settings}), "utf-8")
     at, own_en, own_pt = settings.get("SCAN_DISTANCE", 0), " as your JXL Photo settings say.", " como dizem as suas configurações do JXL Photo."
-    says = {"en": (["2 TIFFs are film scans", "2 TIFFs are treated as film scans"][guessed] + [". As masters they are always kept lossless.", ". As masters they are made at distance 0.1," + own_en][bool(at)],
-                   ["A film scan", "Treated as a film scan"][guessed] + [": Convert makes a lossless master of it, whatever the distance.", ": Convert makes its master at distance 0.1," + own_en][bool(at)],
+    says = {"en": (["2 TIFFs are film scans", "2 TIFFs are treated as film scans"][guessed] + [". As masters they are always kept lossless.", ". Their JXLs are made at distance 0.1," + own_en][bool(at)],
+                   ["A film scan", "Treated as a film scan"][guessed] + [": Convert makes a lossless master of it, whatever the distance.", ": Convert makes its JXL at distance 0.1," + own_en][bool(at)],
                    ["2 film scans (TIFF)", "2 TIFFs treated as film scans"][guessed] + [" are kept lossless.", " are made at distance 0.1," + own_en][bool(at)],
                    ["Convert without loss", "Convert with 0.1"][bool(at)]),
-            "pt": (["2 TIFFs são digitalizações de filme", "2 TIFFs são tratados como scans de filme"][guessed] + [". Como masters, ficam sempre sem perdas.", ". Como masters, ficam na distância 0,1," + own_pt][bool(at)],
-                   ["É uma digitalização de filme", "É tratado como scan de filme"][guessed] + [": o Converter faz um master sem perdas, seja qual for a distância.", ": o Converter faz o master na distância 0,1," + own_pt][bool(at)],
+            "pt": (["2 TIFFs são digitalizações de filme", "2 TIFFs são tratados como scans de filme"][guessed] + [". Como masters, ficam sempre sem perdas.", ". Os JXLs deles ficam na distância 0,1," + own_pt][bool(at)],
+                   ["É uma digitalização de filme", "É tratado como scan de filme"][guessed] + [": o Converter faz um master sem perdas, seja qual for a distância.", ": o Converter faz o JXL na distância 0,1," + own_pt][bool(at)],
                    ["2 digitalizações de filme (TIFF)", "2 TIFFs tratados como scans de filme"][guessed] + [" ficam sem perdas.", " ficam na distância 0,1," + own_pt][bool(at)],
                    ["Converter sem perdas", "Converter com 0,1"][bool(at)])}
     with drive.Session([d], data=tmp_path / "data", env={"JXLPHOTO_SETTINGS": str(f)}) as s:
@@ -655,7 +737,7 @@ def test_photos_compare_and_convert_say_what_a_scan_really_gets(tmp_path, settin
         # The twelve hardest places: a sentence for those among them, and why one was chosen.
         s.js("language('en')")
         tile = lambda n, d_: f"{{treat: 'scan', guess: {json.dumps(guessed and n == 1)}, scan_d: {json.dumps(d_)}}}"
-        for d_, end in ((0, ": as masters they stay lossless, whatever the distance."), (0.1, ": as masters they are made at distance 0.1," + own_en), (None, ".")):
+        for d_, end in ((0, ": as masters they stay lossless, whatever the distance."), (0.1, ": their JXLs are made at distance 0.1," + own_en), (None, ".")):
             assert s.js(f"scanSays('sheet.scans', scansOf([{tile(0, d_)}, {tile(1, d_)}, {{treat: ''}}]))") == ["2 TIFFs are film scans", "2 TIFFs are treated as film scans"][guessed] + end
         assert s.js(f"Sheet.about({{why: 'scan', guess: {json.dumps(guessed)}, name: 'x'}})") == ["film scan", "film scan?"][guessed]
         assert not [x for x in s.log if "409" not in x], s.log
@@ -672,7 +754,7 @@ def test_the_scan_the_encoder_knows_has_its_word(kinds, tmp_path):
 
 def test_the_size_without_loss_comes_later(page):
     """Nothing is said by silence: the step that is made last of all says so until it has its size."""
-    page.js("App.ahead = {...App.ahead, on: true, all: ''}")
+    page.js("App.ahead = {...App.ahead, on: true, all: ''}; Compare.about = { get() {}, set() {}, clear() {} }")      # (no estimate: one of the page's own photo may still come)
     said = lambda: page.js("[$('#ladder button .s').textContent, $('#ladder button .s').classList.contains('later')]")      # (0 stands first)
     for lang, word in (("en", "later"), ("pt", "depois")):
         page.js("App.kinds = new Set(['jpeg'])")             # (what is there, whatever a test before made up)
@@ -690,7 +772,7 @@ def test_the_size_without_loss_comes_later(page):
     assert said()[0].startswith("2") and not said()[1]
     page.js("App.ahead = {...App.ahead, on: false}; Compare.results.delete(Compare.key(0)); Compare.paint()")
     assert said() == ["", False]                              # a small computer makes nothing ahead: no promise
-    page.js("App.ahead = {...App.ahead, on: true}; Compare.paint()")
+    page.js("App.ahead = {...App.ahead, on: true}; Compare.about = new Map(); Compare.paint()")
 
 
 def test_the_worst_part_and_the_verdict_say_one_number(page):
@@ -736,7 +818,7 @@ def test_the_title_of_history_asks_for_no_look_where_nothing_is_to_be_done(page,
 
 # --- the ladder ------------------------------------------------------------------------------------------------------
 
-LADDER = [0, 0.05, 0.1, 0.2, 0.5, 0.7, 1, 2, 5]
+LADDER = [0, 0.05, 0.1, 0.3, 0.5, 0.7, 1, 2, 5]
 
 
 def test_the_steps_are_the_same_on_both_sides(page):
@@ -749,18 +831,18 @@ def test_the_steps_are_the_same_on_both_sides(page):
         opened(page, kind, 100000, {0: 60000})
         page.js("Compare.paint()")
         assert page.js("$$('#ladder button').filter(b => b.dataset.tip === 'tip.artifacts').map(b => +b.dataset.d)") == many
-    assert page.js("Object.keys(App.words).filter(k => /^d\\.(0\\.3|3)(\\.|$)/.test(k))") == []
+    assert page.js("Object.keys(App.words).filter(k => /^d\\.(0\\.2|3)(\\.|$)/.test(k))") == []
 
 
 
 def test_near_master_is_a_word_for_tiffs_only(page):
-    """Above 0.1 is no archive, whatever the name says; and a JPEG, a JXL or a copy never becomes a master."""
+    """Above 0.1 no archive that stands for its TIFF is promised; and a JPEG, a JXL or a copy never becomes a master."""
     for kind, name in (("tiff", "Near master"), ("png", "Near master"), ("jxl", "Close")):
-        opened(page, kind, 100000, {0: 60000, 0.2: 9000})
-        assert rows(page)[0.2][0] == name, kind
-    page.js("App.kinds = new Set(['tiff']); Convert.touched = true; Convert.typing = false; Convert.task = 'masters'; Convert.opts.masters.d = 0.2; go('convert'); Convert.render()")
+        opened(page, kind, 100000, {0: 60000, 0.3: 9000})
+        assert rows(page)[0.3][0] == name, kind
+    page.js("App.kinds = new Set(['tiff']); Convert.touched = true; Convert.typing = false; Convert.task = 'masters'; Convert.opts.masters.d = 0.3; go('convert'); Convert.render()")
     assert "Near master" in page.js("$('#cv select').selectedOptions[0].textContent") and "Good for an archive" not in page.js("$('#cv').innerText")
-    page.js("Convert.task = 'srgb'; Object.assign(Convert.opts.srgb, {format: 'jxl', d: 0.2}); Convert.render()")
+    page.js("Convert.task = 'srgb'; Object.assign(Convert.opts.srgb, {format: 'jxl', d: 0.3}); Convert.render()")
     assert "Close" in page.js("$('#cv select').selectedOptions[0].textContent")
     page.js("Convert.opts.masters.d = 0.1; Convert.opts.srgb.d = 0.5; Convert.render()")
 
@@ -783,7 +865,7 @@ def test_a_file_that_has_lost_already_has_its_own_steps(page):
     try:
         assert page.js("[['jpeg'], ['jpeg', 'jxl']].map(k => { App.kinds = new Set(k); return Compare.stops; })") == [OF_JPEG, REDUCED]
         # Convert's list for the copies of JPEGs is what it was.
-        assert page.js("(() => { App.kinds = new Set(['jpeg']); return offered(); })()") == [0, 0.2, 0.5, 0.7, 1, 2]
+        assert page.js("(() => { App.kinds = new Set(['jpeg']); return offered(); })()") == [0, 0.3, 0.5, 0.7, 1, 2]
     finally:
         page.js("App.photos.items = items; App.kinds = new Set(['jpeg']); Compare.scope = 'photo'")
     opened(page, "jpeg", 5500, {0: 4500, 0.5: 4000, 10: 200, 15: 100})
@@ -797,19 +879,19 @@ def test_a_file_that_has_lost_already_has_its_own_steps(page):
 
 def test_from_a_tiff_to_a_jpeg_and_back(page):
     page.js("window.suits = d => { Compare.wished = null; const a = Compare.suit(d, REDUCED), b = Compare.suit(a, STOPS); return [a, b, Compare.wished]; }")
-    assert [page.js(f"suits({d})") for d in (0.1, 0.05, 0.2, 1, 0, 0.13)] == \
-        [[0.2, 0.1, None], [0.2, 0.05, None], [0.2, 0.2, None], [1, 1, None], [0, 0, None], [0.13, 0.13, None]]       # a typed one stays
+    assert [page.js(f"suits({d})") for d in (0.1, 0.05, 0.3, 1, 0, 0.13)] == \
+        [[0.3, 0.1, None], [0.3, 0.05, None], [0.3, 0.3, None], [1, 1, None], [0, 0, None], [0.13, 0.13, None]]       # a typed one stays
     # To a JXL that holds a JPEG: the closest of its steps for one of the others' steps, never for a number that was typed.
     page.js("window.packs = d => { Compare.wished = null; const a = Compare.suit(d, OF_JPEG), b = Compare.suit(a, STOPS); return [a, b, Compare.wished]; }")
-    assert [page.js(f"packs({d})") for d in (0.05, 0.1, 0.2, 0.5, 0.7, 1, 0, 0.13)] == \
-        [[0.5, 0.05, None], [0.5, 0.1, None], [0.5, 0.2, None], [0.5, 0.5, None], [0.5, 0.7, None], [1, 1, None], [0, 0, None], [0.13, 0.13, None]]
+    assert [page.js(f"packs({d})") for d in (0.05, 0.1, 0.3, 0.5, 0.7, 1, 0, 0.13)] == \
+        [[0.5, 0.05, None], [0.5, 0.1, None], [0.5, 0.3, None], [0.5, 0.5, None], [0.5, 0.7, None], [1, 1, None], [0, 0, None], [0.13, 0.13, None]]
     page.js("window.had = [App.state.settings.d, Compare.d, Compare.wished]")
     try:
         opened(page, "jpeg", 5500, {0: 4500})
         page.js("Compare.d = Compare.suit(0.1, REDUCED); App.state.settings.d = 0.1; Compare.remember()")
-        assert page.js("[Compare.d, Compare.saveTimer && App.state.settings.d]")[0] == 0.2
+        assert page.js("[Compare.d, Compare.saveTimer && App.state.settings.d]")[0] == 0.3
         time.sleep(1.1)
-        assert page.js("App.state.settings.d") == 0.1                                                                # the next start with a TIFF is not at 0.2
+        assert page.js("App.state.settings.d") == 0.1                                                                # the next start with a TIFF is not at 0.3
         page.js("Compare.choose(1)")
         assert page.js("[Compare.jpegs, Compare.wished, Compare.suit(1, STOPS)]") == [1, 0.1, 0.1]                    # chosen for a JPEG: the TIFFs keep their own
     finally:
@@ -855,25 +937,25 @@ def test_a_jpeg_opens_where_it_loses_nothing(tmp_path):
         assert at("c.tif") == 0.5                                                    # (as chosen in the folder of all kinds) what was chosen for a JPEG is no wish for a TIFF
         s.js("Compare.choose(0.05)")
         assert [at("a.jpg"), at("d.tif")] == [1, 0.05]
-        # 0.2 and 0.7 are typed for a JPEG, and stay what was typed; a step of a TIFF is none of a JPEG's.
-        for d_ in (0.2, 0.7, 0.13):
+        # 0.3 and 0.7 are typed for a JPEG, and stay what was typed; a step of a TIFF is none of a JPEG's.
+        for d_ in (0.3, 0.7, 0.13):
             at("a.jpg")
             s.js(f"$('#d-num').value = '{d_}'; $('#d-num').dispatchEvent(new Event('change'))")
             assert s.js("[Compare.d, $$('#ladder .on').length, $('#d-num').value]") == [d_, 0, str(d_)]
             at("b.jpg")
             assert s.js("[Compare.d, $$('#ladder .on').length, $('#d-num').value]") == [d_, 0, str(d_)]
         at("a.jpg")
-        s.js("Compare.choose(0); Compare.setScope('folder'); Compare.choose(0.2)")      # a place of the folder at 0.2
+        s.js("Compare.choose(0); Compare.setScope('folder'); Compare.choose(0.3)")      # a place of the folder at 0.3
         s.js("Compare.scope = 'photo'; Sheet.hide()")
         assert at("b.jpg", ", { x: 100, y: 100 }") == 0.5
-        assert [at("a.jpg"), at("c.tif")] == [0, 0.2]
-        # A TIFF's step asked for in Convert is no number that was typed for a JPEG; 0.2 from its list of copies is shown as it is.
+        assert [at("a.jpg"), at("c.tif")] == [0, 0.3]
+        # A TIFF's step asked for in Convert is no number that was typed for a JPEG; 0.3 from its list of copies is shown as it is.
         at("c.tif")
         s.js("Compare.lookAt(0.1, 'photo')")
         assert s.js("[Compare.d, Compare.typed, Compare.suit(0.1, OF_JPEG), Compare.suit(0.5, STOPS)]") == [0.1, None, 0.5, 0.1]
         at("a.jpg")
-        s.js("Compare.lookAt(0.2, 'photo')")
-        assert s.js("[Compare.d, $('#d-num').value]") == [0.2, "0.2"]
+        s.js("Compare.lookAt(0.3, 'photo')")
+        assert s.js("[Compare.d, $('#d-num').value]") == [0.3, "0.3"]
         # Asked for in Convert.
         at("a.jpg")
         s.js("Compare.choose(0); Compare.lookAt(1, 'photo')")
@@ -882,14 +964,14 @@ def test_a_jpeg_opens_where_it_loses_nothing(tmp_path):
 
 
 def test_a_distance_between_two_steps_stays_what_it_is(page):
-    """0.3 and 3 were steps once: a setting kept from then is a typed value now."""
-    for d in (0.3, 3):
+    """0.2 and 3 were steps once: a setting kept from then is a typed value now."""
+    for d in (0.2, 3):
         opened(page, "tiff", 100000, {0: 60000, d: 9000})
         page.js(f"Compare.d = {d}; Compare.paint()")
         assert page.js("[Compare.d, $$('#ladder .on').length, $('#d-num').value, $('#use').disabled, $('#use').textContent]") == \
             [d, 0, str(d), False, f"Convert with {d}"]
         page.js("Compare.stepStop(1)")
-        assert page.js("Compare.d") == {0.3: 0.5, 3: 5}[d]                            # one press goes to the next step
+        assert page.js("Compare.d") == {0.2: 0.3, 3: 5}[d]                            # one press goes to the next step
         page.js(f"App.kinds = new Set(['jpeg']); Convert.task = 'srgb'; Convert.touched = true; Convert.typing = false; Object.assign(Convert.opts.srgb, {{format: 'jxl', d: {d}}}); go('convert'); Convert.render()")
         assert page.js("[Convert.opts.srgb.d, $('#cv select').value, $('#cv .distance').value]") == [d, "other", str(d)]
         page.wait(f"Convert.plan?.task === 'srgb' && Convert.plan.opts.d === {d}")     # and the server takes it as it is

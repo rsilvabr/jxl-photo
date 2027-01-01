@@ -423,10 +423,17 @@ def test_the_list_cannot_be_written(data, tmp_path, monkeypatch):               
 
 
 def test_the_drive_got_another_letter(data, tmp_path):                                 # noqa: F811
-    a, b, c = "Q:\\Trip\\JPEGs as JXL", "R:\\Trip\\JPEGs as JXL", "S:\\Trip\\JPEGs as JXL"
+    # Not Q to Y: other tests lend those to folders of theirs (gui_aside_helper.py), and Windows then knows them by another name.
+    import ctypes
+    there = ctypes.windll.kernel32.GetLogicalDrives()
+    free = [x for x in "KLMNOP" if not there >> (ord(x) - 65) & 1]
+    if len(free) < 3:
+        pytest.skip("no three letters without a drive")
+    a, b, c = (f"{x}:\\Trip\\JPEGs as JXL" for x in free[:3])
+    other = free[0] + ":\\Other\\JPEGs as JXL"
     known = lambda f: any((x, "a.jxl") in begun.owed() for x in begun.where(f))
     begun.keep([(a, "a.jxl")])
-    assert known(a) and known(b) and not known("Q:\\Other\\JPEGs as JXL")
+    assert known(a) and known(b) and not known(other)
     begun.compared(b, "a.jxl")
     assert not known(a)
     begun.keep([(a, "a.jxl"), (b, "a.jxl")])                                           # two cards with the same folders
@@ -643,7 +650,8 @@ def test_the_result_says_what_was_not_compared_and_not_written(page, lang):
 @pytest.mark.parametrize("sync", [False, True])
 def test_stop_now_is_in_reach_while_the_window_waits_to_close(page, sync):
     """The question lies over the page: with a program that hangs it would stay for ever."""
-    page.js("App.lang = 'pt'; sent.length = 0; post = async (p, b) => { sent.push([p, b]); return {}; }; window.was = window.was || Object.getOwnPropertyDescriptor(Go, 'writes'); Object.defineProperty(Go, 'writes', { get: () => %s, configurable: true }); emit('closing', { t: 'closing', finishing: false })" % json.dumps(sync))
+    page.js("window.soon = window.soon || setTimeout; window.asleep = []; setTimeout = (f, ms, ...a) => ms === 900 ? asleep.push(f) : soon(f, ms, ...a)")      # (the page's own second is not the test's: on a busy computer three clicks take longer)
+    page.js("App.lang = 'pt'; sent.length = 0; post = async (p, b) => { if (b?.do) sent.push([p, b]); return {}; }; window.was = window.was || Object.getOwnPropertyDescriptor(Go, 'writes'); Object.defineProperty(Go, 'writes', { get: () => %s, configurable: true }); emit('closing', { t: 'closing', finishing: false })" % json.dumps(sync))
     assert page.js("$('#closing').open && $('#closing-cut').hidden")
     box = page.js("(() => { const r = $('#closing-go').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()")
     for _ in range(3):                                                                 # a double click, and one more: never the second word
@@ -653,7 +661,7 @@ def test_stop_now_is_in_reach_while_the_window_waits_to_close(page, sync):
     assert page.js("sent.map(x => x[1].do)") == ["finish"] and page.js("$('#closing-now').disabled && !$('#closing-cut').hidden")
     page.key("Escape", code=27)
     assert page.js("$('#closing').open")                                               # it still waits
-    page.wait("!$('#closing-now').disabled", 3)
+    assert page.js("asleep.length") == 1 and page.js("(setTimeout = soon, asleep[0](), !$('#closing-now').disabled)")
     r = page.js("(() => { const r = $('#closing-now').getBoundingClientRect(); return [r.top, r.bottom, innerHeight, $('#closing').scrollHeight - $('#closing').clientHeight]; })()")
     assert 0 < r[0] < r[1] < r[2] and r[3] <= 0
     page.click("#closing-now")

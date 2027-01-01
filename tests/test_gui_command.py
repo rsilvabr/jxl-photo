@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 tifffile = pytest.importorskip("tifffile")
 pytest.importorskip("imagecodecs")
 
+from _kept_bytecode import copy_scripts, keep  # noqa: E402
 from gui import calls, command, convert, engine, paths, safe, server, shell  # noqa: E402
 from test_gui_more import alike, layered, look, profile, chosen  # noqa: E402
 from test_gui_ways import FLAT, KINDS, NAME, OPTS, always_four, app, files, go, opened, photos, picture, run, until  # noqa: E402, F401
@@ -316,6 +317,7 @@ def mine(tmp_path, monkeypatch):
     """A window over scripts of its own, that can be changed by hand."""
     src = tmp_path / "src"
     shutil.copytree(ROOT, src, ignore=shutil.ignore_patterns("tests", "docs", "tools", "gui", "dist", "build", ".*", "__pycache__"))
+    copy_scripts(src)
     monkeypatch.setenv("JXLGUI_DATA", str(tmp_path / "data")), monkeypatch.setenv("JXLPHOTO_SETTINGS", str(tmp_path / "settings.json"))
     monkeypatch.setattr(paths, "SCRIPTS_DIR", src)
     engine.probe.rest()
@@ -338,6 +340,7 @@ def set_to_delete(src, script):
     new = re.sub(r"^DELETE_CONFIRM = True", "DELETE_CONFIRM = False", re.sub(r"^DELETE_SOURCE = False", "DELETE_SOURCE = True", s, flags=re.M), flags=re.M)
     assert new != s
     f.write_text(new, "utf-8")
+    keep(f)
 
 
 @pytest.mark.parametrize("script", [engine.ENCODER, engine.RECOMPRESSOR])

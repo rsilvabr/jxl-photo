@@ -145,16 +145,18 @@ def test_never_ends_what_nobody_looks_at(app):
     class Child:
         def kill(self):
             killed.append(1)
-    until(lambda: made(app) == set(compare.stops_for(app.compare.current.item)) and not c.running, 200)
+    until(lambda: made(app) == set(compare.stops_for(app.compare.current.item)) and not c.jobs, 200)
     p = c.photos[app.id]
+
+    def at_work(d, ahead):
+        j = compare.Job(p, d, 3, ahead)
+        j[0] = Child()
+        return j
     with c.cond:
-        c.running = (p, 15.0, 3, [Child()])
+        c.jobs = [at_work(15.0, True), at_work(1.0, True), at_work(2.0, True)]       # the one looked at goes on
         c.choose("never")
-        assert killed == [1]
-        c.running = (p, 1.0, 3, [Child()])                    # the one looked at goes on
-        c.choose("never")
-        assert killed == [1]
-        c.running = None
+        assert killed == [1, 1] and [j.killed for j in c.jobs] == [True, False, True]
+        c.jobs = []
 
 
 def test_the_choice_is_kept_and_only_a_known_one(app):
@@ -183,7 +185,7 @@ def test_the_time_is_measured_on_the_one_looked_at(app, monkeypatch):
 
 
 def test_of_a_jpeg_its_own_steps_are_made(app, tmp_path):
-    """Neither 0.2 nor 0.7: they are not on its list (compare.js: OF_JPEG)."""
+    """Neither 0.3 nor 0.7: they are not on its list (compare.js: OF_JPEG)."""
     from PIL import Image
     y, x = np.mgrid[0:240, 0:320]
     Image.fromarray(np.stack([x // 2 + 40, y // 2 + 60, (x + y) // 4 + 30], -1).astype(np.uint8)).save(tmp_path / "j.jpg", quality=95)
@@ -249,6 +251,49 @@ def test_the_link_by_the_ladder(page):
     assert page.js("$('#all-steps').textContent") == "Work out all" and page.js("$('#ladder button .s').textContent") == ""      # no "later": nobody makes it
     page.click("#all-steps")
     page.wait("$('#all-steps').hidden")
-    page.wait("[...$$('#ladder .s')].every(s => /\\d/.test(s.textContent))", 200)
+    page.wait("[...$$('#ladder button')].every(b => /\\d/.test($('.s', b).textContent) && !b.classList.contains('about'))", 200)
     page.js("App.ahead = {...App.ahead, all: ''}; Compare.paint()")
     assert page.js("$('#all-steps').hidden")                  # nothing is missing
+
+
+ALONE = """(() => {
+  window.kept = [new Map(Compare.results), new Map(Compare.about)]; window.id = Compare.photo.id;
+  App.ahead = {...App.ahead, on: false, all: ''}; Compare.about.clear();
+  for (const d of Compare.stops) if (d !== Compare.d) Compare.results.delete(Compare.key(d));
+  window.tell = (kind, d, more) => emit(kind, {id: window.id, d, e: Compare.e, ...more});
+  Compare.paint();
+})()"""
+ROWS = """Array.from($$('#ladder button')).map(b =>
+  [+b.dataset.d, $('.s', b).textContent, b.classList.contains('about'), Math.round(b.getBoundingClientRect().height)])"""
+HUGE = 100 << 20                                              # far more than the photo itself
+
+
+@pytest.mark.parametrize("lang,width", [("en", 1440), ("pt", 1280)])
+def test_an_estimate_is_shown_until_the_exact_size_and_nothing_goes_by_it(page, lang, width):
+    """Quieter, with its sign; the page decides nothing by it, and no line moves when the exact size comes."""
+    page.js("realPost('settings', {ahead: 'never'})")
+    page.js("go('compare')")
+    page.wait("App.ahead.choice === 'never' && Compare.r?.score != null", 200)
+    page.resize(width, 900)
+    page.js(f"language('{lang}')")
+    page.js(ALONE)
+    try:
+        use, on = page.js("$('#use').textContent + $('#use').disabled"), page.js("Compare.d")
+        page.js(f"Compare.stops.forEach(d => tell('size_about', d, {{size: {HUGE}}}))")
+        page.js("emit('size_about', {id: 'c9-9', d: 0, e: Compare.e, size: 5e6})")       # of another photo
+        got = page.js(ROWS)
+        assert [r[2] for r in got] == [r[0] != on for r in got]
+        assert all(("≈" in r[1]) == r[2] and ("100" in r[1]) == r[2] for r in got), got
+        assert page.js("!$('#about-key').hidden && $('#about-key').textContent") == {"en": "≈ about", "pt": "≈ cerca de"}[lang]
+        assert page.js("Compare.stops.every(d => d === Compare.d || !Compare.measured(d) && !Compare.idle(d))")
+        assert page.js("Compare.free()?.size || 0") < HUGE and page.js("!$('#all-steps').hidden")
+        assert page.js("$('#use').textContent + $('#use').disabled") == use
+        page.js("Compare.stops.filter(d => d !== Compare.d).forEach(d => tell('result', d, {state: 'done', size: 5000 - 100 * d, parts: [], worst: []}))")
+        after = page.js(ROWS)
+        assert not any(r[2] or "≈" in r[1] for r in after) and page.js("$('#about-key').hidden")
+        assert [r[3] for r in after] == [r[3] for r in got]
+        page.js(f"tell('size_about', 5, {{size: {HUGE}}})")                               # one that comes too late
+        assert page.js(ROWS) == after
+    finally:
+        page.js("[Compare.results, Compare.about] = window.kept; language('en'); Compare.paint()")
+        page.resize(1440, 1000)

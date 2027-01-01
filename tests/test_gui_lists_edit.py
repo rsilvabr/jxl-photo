@@ -453,7 +453,7 @@ def test_another_distance_as_long_as_nothing_was_made(ours):
     names = lambda: [Path(r[1]).name for r in rows(k.presets[k.name]["last_manifest_path"])[1:]]
     (k.lib / "a - JXL masters").mkdir()
     (k.lib / "a - JXL masters" / ".DS_Store").write_bytes(b"x")                            # (no file of ours)
-    for d, name in ((0.05, "JXL masters"), (0.5, "JXL copies"), (0.1, "JXL masters")):
+    for d, name in ((0.05, "JXL masters"), (0.5, "JXL copies"), (0.31, "JXL copies"), (0.3, "JXL masters"), (0.2, "JXL masters"), (0.1, "JXL masters")):
         k.ask(do="open", name=k.name)
         until(lambda: k.d["locked"] is False)
         k.ask(do="set", opts={"d": d})

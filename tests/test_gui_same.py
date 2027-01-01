@@ -64,13 +64,11 @@ def tree(base):
     from PIL import Image
     from test_gui_routine import make
     from test_gui_today import Kit, job, write_list
-    from gui import toolkit
-    import shutil
+    from _kept_bytecode import copy_scripts
     import tifffile
     k, lib = base / "jxl-photo LOCAL", base / "Fotos 写真"
     k.mkdir(parents=True)
-    for n in toolkit.SCRIPTS:
-        shutil.copy2(ROOT / n, k)
+    copy_scripts(k)
     y, x = np.mgrid[0:120, 0:160]
     for year, names in (("2024", ("a", "b")), ("2025", ("c",))):
         d = lib / year / "Kyoto [final]" / "_EXPORT" / "TIFF16"

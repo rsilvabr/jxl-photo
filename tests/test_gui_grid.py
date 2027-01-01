@@ -577,7 +577,7 @@ def test_a_film_scan_says_so(page):
         known = {"en": "JXL Photo recognised this TIFF as a film scan", "pt": "O JXL Photo reconheceu este TIFF como scan de filme"}[lang]
         guess = {"en": "This TIFF does not say which camera or program it came from, so JXL Photo treats it like a film scan", "pt": "Este TIFF não diz de que câmera ou programa veio, então o JXL Photo o trata como scan de filme"}[lang]
         free = {"en": ": its master is lossless, whatever the distance.", "pt": ": o master dele fica sem perdas, seja qual for a distância."}[lang]
-        at = {"en": ": its master is made at distance 0.125, as your JXL Photo settings say.", "pt": ": o master dele é feito na distância 0,125, como dizem as suas configurações do JXL Photo."}[lang]
+        at = {"en": ": its JXL is made at distance 0.125, as your JXL Photo settings say.", "pt": ": o JXL dele é feito na distância 0,125, como dizem as suas configurações do JXL Photo."}[lang]
         assert titles[0] == known + free
         for d, end in ((0, free), (0.125, at), (None, ".")):
             for g, start in ((False, known), (True, guess)):

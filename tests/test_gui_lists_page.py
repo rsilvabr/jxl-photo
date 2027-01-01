@@ -306,7 +306,7 @@ def test_the_name_and_the_choices(win):
     assert "Este vai se chamar Eventos 2." in w.text()
     w.js("$('#ls-d').value = '0.5'; $('#ls-d').dispatchEvent(new Event('change'))")
     w.wait("Lists.d.opts.d === .5")
-    assert "Acima de 0,1 isto é uma cópia, não um master: guarde os TIFFs." in w.text() and w.js("Lists.s.draft.name") == "Eventos"
+    assert "Acima de 0,3 isto é uma cópia, não um master: guarde os TIFFs." in w.text() and w.js("Lists.s.draft.name") == "Eventos"
     w.js("$('#ls-d').value = 'other'; $('#ls-d').dispatchEvent(new Event('change'))")
     w.js("$('#ls-typed').value = '0,33'; $('#ls-typed').dispatchEvent(new Event('change'))")
     w.wait("Lists.d.opts.d === .33")

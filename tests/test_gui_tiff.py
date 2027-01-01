@@ -93,7 +93,7 @@ def test_what_does_not_fit_is_named(tmp_path):
 
 
 def test_only_the_known_kinds():
-    assert convert.clean_options("tiff", {"kind": "--overwrite", "d": 3}) == {"bits": 0, "pack": "", "lanes": convert.lanes_default()}
+    assert convert.clean_options("tiff", {"kind": "--overwrite", "d": 3}) == {"bits": 0, "pack": "", "preview": "", "lanes": convert.lanes_default()}
     assert engine.decoder_opts() == ["--mode", "0", "--workers", "1"]          # full quality needs no option
 
 
@@ -198,7 +198,7 @@ def test_there_is_no_reduced_kind(app, tmp_path):
     tifffile.imwrite(d / "a.tif", photo(1), photometric="rgb", software="Capture One")
     masters = encode(app, d)
     _, r = back(app, masters, kind="8bit")
-    assert r["ok"] == 1 and r["opts"] == {"bits": 0, "pack": "", "lanes": r["opts"]["lanes"]}
+    assert r["ok"] == 1 and r["opts"] == {"bits": 0, "pack": "", "preview": "", "lanes": r["opts"]["lanes"]}
     assert tifffile.imread(Path(r["folder"]) / "a.tif").dtype == np.uint16
 
 

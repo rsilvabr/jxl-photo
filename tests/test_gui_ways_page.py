@@ -63,18 +63,21 @@ def way(s):
     return s.js("Ways.way && [Ways.way.n, Ways.way.sub]")
 
 
-COPY = {"en": "Above 0.1 this is a copy, not a master: keep the TIFFs. Free up space does not take them.", "pt": "Acima de 0,1 isto é uma cópia, não um master: guarde os TIFFs. O Liberar espaço não mexe neles."}
+COPY = {"en": "Above 0.3 this is a copy, not a master: keep the TIFFs. Free up space does not take them.", "pt": "Acima de 0,3 isto é uma cópia, não um master: guarde os TIFFs. O Liberar espaço não mexe neles."}
 
 
 @LANGS
-def test_above_a_tenth_it_is_a_copy_and_said_before_the_press(page, lang):
+def test_above_the_masters_it_is_a_copy_and_said_before_the_press(page, lang):
     fresh(page, lang, ("tiff", "jpeg"))
     note = "$('#cv-copy')?.textContent ?? null"
     try:
         for d, small in ((0.1, {"en": "Good for an archive.", "pt": "Boa para guardar como master."}[lang]), (0, {"en": "Every pixel comes back", "pt": "Cada pixel volta"}[lang])):
             page.js(f"Convert.set('d', {d})")
             assert page.js(note) is None and small in page.js("$('#cv .lines').innerText")
-        for d in (0.11, 0.2, 1, 2, 5):
+        for d in (0.11, 0.2, 0.3):                                          # a master, but Free up space takes no TIFF for it
+            page.js(f"Convert.set('d', {d})")
+            assert page.js(note) is None and {"en": "Keep the TIFFs: Free up space takes them only up to 0.1.", "pt": "Guarde os TIFFs: o Liberar espaço só os pega até 0,1."}[lang] in page.js("$('#cv .lines').innerText"), d
+        for d in (0.31, 1, 2, 5):
             page.js(f"Convert.set('d', {d})")
             assert page.js(note) == COPY[lang] and page.js("$('#cv .lines').innerText").count(COPY[lang]) == 1, d
             assert page.js("getComputedStyle($('#cv-copy')).fontSize") != page.js("getComputedStyle($('#cv .lines small')).fontSize")      # no small grey line
@@ -111,7 +114,7 @@ def test_the_list_stays_closed_and_one_line_proposes(page, lang):
     assert page.js("$('#cv-go').textContent") == ("Convert 8 photos" if lang == "en" else "Converter 8 fotos")
     assert page.js("$('#way-said').textContent") == ("Inside the export folders, from all6" if lang == "en" else "Dentro das pastas de exportação, de todas6")
     page.js("$('#left-which').click()")
-    assert page.js("$$('#cv-panel .names li b').map(b => b.textContent)") == [f"p{n:02}.tif" for n in range(9, 13)]
+    assert page.js("$$('#cv-panel .names:not(#cv-doubt) li b').map(b => b.textContent)") == [f"p{n:02}.tif" for n in range(9, 13)]
 
 
 @LANGS
