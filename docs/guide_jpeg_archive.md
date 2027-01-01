@@ -1,5 +1,7 @@
 # Keep JPEGs as JXL, and get them back
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 How to store JPEGs (camera, phone or scanned) as JXL files 12 to 20 % smaller, from which the very same JPEG comes back, byte for byte, whenever you need it.
@@ -165,3 +167,5 @@ A file is replaced only by a repaired copy that rebuilds; the same run also rewr
 - Every setting and flag of the four scripts, with its default: [settings.md](settings.md#deleting-and-verification).
 - JPEG and PNG copies made from JXL masters: [the copies guide](guide_copies.md#jpeg-or-png-for-sharing).
 - Messages about archives: [messages](messages.md#jpeg-archives).
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

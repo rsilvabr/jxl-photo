@@ -2,6 +2,8 @@
 
 [English](two_choices.md) · **Português** · [日本語](two_choices.ja.md)
 
+← [JXL Photo](../README.pt-BR.md) · [Todas as páginas (em inglês)](README.md)
+
 *São duas decisões, e delas depende o que você ainda vai conseguir fazer com as suas fotos mais tarde.*
 
 **A resposta curta:**
@@ -72,3 +74,5 @@ As **digitalizações de filme** que o programa reconhece são guardadas sem per
 **Na dúvida,** use 0,1 e guarde os TIFFs até ter visto alguns resultados.
 
 A seguir: [a primeira conversão, passo a passo](start.md) (em inglês).
+
+← [JXL Photo](../README.pt-BR.md) · [Todas as páginas (em inglês)](README.md)

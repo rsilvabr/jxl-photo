@@ -2,6 +2,8 @@
 
 [English](distances.md) · **Português** · [日本語](distances.ja.md)
 
+← [JXL Photo](../README.pt-BR.md) · [Todas as páginas (em inglês)](README.md)
+
 Quanto dá para clarear as sombras de uma foto antes que a compressão apareça? Para responder, convertemos dez fotos de 16 bits para JPEG XL (JXL) em várias distâncias, clareamos cada uma e comparamos o resultado com o TIFF original clareado do mesmo jeito. A distância é o ajuste de compressão do JXL: quanto maior ela é, menor fica o arquivo e mais ele pode se afastar do original. Na distância 0,1, que é a recomendada, dá para clarear cerca de 4 stops e, mesmo com as duas imagens lado a lado a 100%, a maioria das pessoas não percebe a diferença.
 
 Quando se passa desse ponto, a foto não estraga de repente. Ela começa perdendo o grão mais fino (o ruído natural da foto), o que deixa as áreas escuras um pouco mais lisas, e só bem depois aparecem os blocos que costumamos associar a uma compressão pesada.
@@ -146,3 +148,5 @@ O recorte é uma janela numa parede que parecia preta. A distância 0,05 parece 
 ▶ **[Ver alternando](images/distances_sky_moving.webp)** (animação, 0,3 MB)
 
 </details>
+
+← [JXL Photo](../README.pt-BR.md) · [Todas as páginas (em inglês)](README.md)

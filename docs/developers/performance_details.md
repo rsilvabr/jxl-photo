@@ -1,5 +1,7 @@
 # Performance in detail
 
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 > **This is the long version.** The summary, the life of one photo and the settings that matter for speed: [Performance](../performance.md).
@@ -600,3 +602,5 @@ this:
   healthy disk. They wait.
 - **Effort 9, `--buffering 0` or lossy modular by default.** Measured above:
   more time or more memory, for the same file or a larger one.
+
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)

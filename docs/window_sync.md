@@ -1,5 +1,7 @@
 # Sync: keeping a library in step
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)
+
 Sync is for folders that change: new photos, or photos exported again. To convert a folder once, use [Convert](window_convert.md).
 
 ## What it is for
@@ -144,3 +146,5 @@ For your own copy of the scripts, a file `today_steps.json` in its folder can sa
 | `nothing` | The exit code, 3 to 125, with which it says that there is nothing to do |
 
 The window asks before it starts such a program for the first time, and again whenever the file has changed. One mistake in the steps file, and Sync only looks; it names the line.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)

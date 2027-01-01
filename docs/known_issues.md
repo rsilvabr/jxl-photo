@@ -1,5 +1,7 @@
 # Known issues by version
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 **Do you have to read this page?**
 
 - **You start with the window today, on copies of a few photos:** no. Come back if a photo ever looks wrong.
@@ -1735,3 +1737,5 @@ back bit for bit until the archive is repaired.
 **What to do:** `jxl_jpeg_transcoder.py --repair-jbrd` (wizard menu 7) finds
 and repairs them. JPEG archives carry no history: run the repair over the
 folders those versions wrote.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

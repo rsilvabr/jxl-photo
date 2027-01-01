@@ -1,5 +1,7 @@
 # Code Quality & Refactoring Log
 
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 > **Frozen at v1.8.1.** Since then every internal change is filed as a
@@ -145,3 +147,5 @@ This document tracks changes that improve code maintainability, compatibility, a
 | 50 | `== False` → `is False` | Style |
 | 66 | Note dead code in D50 counter | Cleanup |
 | 78 | Remove unsupported `--output_format` | Tool Compatibility |
+
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)

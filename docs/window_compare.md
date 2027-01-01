@@ -1,5 +1,7 @@
 # Compare: what each quality does to your photo
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)
+
 Compare converts one photo for real and lays the result over the original. Nothing you do here changes a file.
 
 ![Compare: a tree frog, split, the original on the left and distance 0.1 on the right; beside it the size at each distance](images/compare.jpg)
@@ -144,3 +146,5 @@ The button at the bottom takes the distance to [Convert](window_convert.md).
 | G | The folder, and back |
 | B | Try it blind |
 | Ctrl+Left, Ctrl+Right | The photo before, the next one |
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)

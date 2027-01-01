@@ -1,5 +1,7 @@
 # Lists: several folders in one job
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)
+
 You need this page only if several folders are to be kept up to date together, or if each wants its new files in another place. For one folder, [Convert](window_convert.md) or a routine in [Sync](window_sync.md) is enough.
 
 A **folder list** is one kind of work for several folders, for example masters from `2024`, `2025` and `2026`. Each folder is a line, with its own rule for where the new files go. The list is saved under a name, and [Sync](window_sync.md) makes only what is new in each folder.
@@ -60,3 +62,5 @@ A folder that is new in the list, or goes another way now, is looked at more clo
 - **The originals are only read.**
 - **A TIFF exported again:** its JPEG XL file is replaced by the new one, as in a routine of Sync. A packed JPEG is never replaced.
 - **A file that was not made here is not replaced.** That list does not start, and the window names the file.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)

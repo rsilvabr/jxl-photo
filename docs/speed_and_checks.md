@@ -1,5 +1,7 @@
 # What can be turned off, and the risk
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
 
 Which settings make a run faster, how much, and what each one risks. Every entry says what still protects your files afterwards. Where a cost was not measured, the page says so instead of guessing. The default of every setting named here is in [settings and options](settings.md).
@@ -131,3 +133,5 @@ These are the settings marked **safety** in [settings and options](settings.md#s
 - `FAST_COLOR_CONVERSION` (R): converts plain matrix and curve profiles in Python, with no ImageMagick and no temporary PNG ([how it was measured](developers/performance_details.md#the-srgb-copys-colour-conversion-in-python)).
 
 What was measured and left out on purpose: [not done, on purpose](developers/performance_details.md#not-done-on-purpose). What the checks prove before a delete: [what the checks cost](guide_delete_safely.md#what-the-checks-cost).
+
+← [JXL Photo](../README.md) · [All pages](README.md)

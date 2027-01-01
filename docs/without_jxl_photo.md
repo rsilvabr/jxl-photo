@@ -1,5 +1,7 @@
 # Your photos do not depend on JXL Photo
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 JPEG XL is an open standard, and nothing locks your files to this program. This page needs only free programs that others make: `djxl`, from [libjxl](https://github.com/libjxl/libjxl), and [ExifTool](https://exiftool.org).
 
 ## What needs nothing special
@@ -51,3 +53,5 @@ A few files also need ImageMagick; it says which. The Windows package of JXL Pho
 Its TIFFs have the same pixels, profile, pages, keywords and captions as those of *Get the TIFF back*; JXL Photo's own tests compare the two. It says when a page is missing or a file is damaged.
 
 It leaves out the exposure data of later pages, mostly a repetition of the first page's: they stay in the JXL files. The small preview that Capture One puts into its TIFFs is not made again.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

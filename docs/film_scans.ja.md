@@ -2,6 +2,8 @@
 
 [English](film_scans.md) · [Português](film_scans.pt-BR.md) · **日本語**
 
+← [JXL Photo](../README.ja.md) · [全ページ一覧 (英語)](README.md)
+
 *仕上がった写真なら、圧縮でわずかに劣化しても、見て気づく人はいません。しかし、ネガのスキャンはまだ仕上がった写真ではありません。これから反転する必要があり、そのときに圧縮の影響が表に出てきます。しかも、デジタルデータの原本と呼べるものは、そのスキャンしかありません。そのため JXL Photo は、ほかの写真の distance がいくつであっても、フィルムスキャンをロスレスで保存します。*
 
 ## 仕上がった写真なら、distance 1 でも見分けるのは難しい
@@ -88,3 +90,5 @@ TIFF がフィルムスキャンとみなされるのは、SilverFast、VueScan�
 詳しい決まりは[フィルムスキャンのロスレス保存 (英語)](README_jxl_tiff_encoder.md#film-scans-are-archived-lossless-scan_distance)に、必要な容量は[スキャン 13 点の distance ごとのファイルサイズ (英語)](file_sizes.md#film-scans)にまとめてあります。
 
 容量に余裕がないときは、仕上げ済みのスキャンを 0.1 で保存するのも妥当な選択です。ただし、これから反転するネガについては、慎重に判断してください。
+
+← [JXL Photo](../README.ja.md) · [全ページ一覧 (英語)](README.md)

@@ -1,5 +1,7 @@
 # Installing jxl-photo (the Python version)
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 > Rather not install Python and the tools? A Windows program packages
@@ -228,3 +230,5 @@ You should see: `[✓] cjxl/djxl | [✓] exiftool | [✓] magick | [✓] tifffil
 Problems after the install (a run that stops before the first file, a run that seems stuck, a viewer): [messages.md](messages.md#errors-at-the-start-of-a-run).
 
 Setup feels heavy? [tiff-workflow](related_projects.md#a-simpler-tiff-only-alternative) needs no libjxl at all.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

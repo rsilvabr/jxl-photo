@@ -1,5 +1,7 @@
 # Bug Tracking — Archive: v1.0 → v1.8.1
 
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 Bugs **#1–#171** in their original long-form format: the summary table, the
@@ -3053,3 +3055,5 @@ The encoder now aborts with a clear error message instead of producing incorrect
 - `jxl_jpeg_transcoder.py` `cmd_auto()`, `_process_file_group()`
 
 ---
+
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)

@@ -2,6 +2,8 @@
 
 **English** · [Português](distances.pt-BR.md) · [日本語](distances.ja.md)
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 Each JXL and JPEG is made straight from a 16-bit TIFF. In short: [two choices](two_choices.md).
 
 How many stops you can brighten a photo and keep **very high quality**: 80 or more in [SSIMULACRA 2](https://github.com/cloudinary/ssimulacra2), against the TIFF brightened as much. Side by side at 100%, most people see no difference.
@@ -147,3 +149,5 @@ A colour photo made black and white, its blue darkened. At 100%; each bar is ano
 
 - **Cleaner is not better.** From 0.7 on, dark places can look cleaner than in the TIFF: their grain has vanished.
 - **Sharper is not better.** Coarser grain is false texture, not detail.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

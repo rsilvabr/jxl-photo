@@ -1,5 +1,7 @@
 # Modes: where a script looks and where it writes
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *In the window, [Convert](window_convert.md#where-the-new-files-go) begins with a way of its own: a new folder beside the photos, with the same folders inside. The modes 0 to 8 stand behind* Other ways. *The menu, the scripts, and the presets you run in [Sync](window_sync.md#presets-you-already-have) use the modes only. A line of a [list](window_lists.md) can have either.*
 
 ![One folder with four TIFFs, and where the new files go: with Convert in the window, and with each of the modes 0 to 8](images/where_files_go.png)
@@ -209,3 +211,5 @@ Two things carry this name. In the window, Convert uses the first one too: when 
 
 - **In the wizard, `[A]` in the mode step** analyses the folder: how many files of the kind, how many folders, where the marker folders are. It recommends a mode with its reasons and a confidence, and offers `[Y]` use it, `[P]` write a folder list (a manifest CSV you can edit), `[V]` view that list or `[N]` choose yourself. For modes 6 and 7 it looks through no link: an export folder behind one is no row of the list, and the report names the link. It recommends mode 1 only when the folder has files of its own (modes 0 and 1 never look into subfolders), recommends a recursive mode when the files are only in subfolders, and never recommends mode 0 or 8 for JXL → JXL, which replace files. A run that finds no file of its kind ends with `Nothing to convert`. [The wizard](README_jxl_tools.md#new-job-menu-1).
 - **In the transcoder, no flag at all** is auto-detection: a `.jpg` is transcoded to a JXL, a `.jxl` with a JPEG inside goes back to its JPEG bit for bit, a `.jxl` without one is converted to a new JPEG or PNG, a `.png` is converted to a JXL. A deleting folder run works in one direction only: add `--from-jxl` or `--decode` to decode JXLs. [The transcoder](README_jxl_jpeg_transcoder.md).
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

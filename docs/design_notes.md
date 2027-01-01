@@ -1,5 +1,7 @@
 # Design notes: why it works this way
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
 
 ## Who this page is for
@@ -248,3 +250,5 @@ Three habits come from earlier bugs:
 [tools/real_photo_battery.py](https://github.com/rsilvabr/jxl-photo/blob/main/tools/real_photo_battery.py) runs the four scripts end to end, as separate processes, on copies of your own photos (`py tools/real_photo_battery.py --fixtures <folder>`; the fixture layout is in the script's docstring): 16-bit exports, a film scan with an infrared channel, JPEGs, PNGs and some broken files. It checks the files on disk: delete gates, markers, exclusions, the colour profile and the pixels against an independent decode, the metadata verdict of every route (no real file may give an unexpected difference), multi-page split and rebuild, JPEG round trips, and that no run ends in a traceback. It runs inside a hostile folder, and it kills runs in the middle and runs them again. It is run before every release and after any change to what the codecs or ExifTool read or write, a delete gate or an in-place path.
 
 Your own check of a round trip, with the commands: [guide_archive_tiffs.md](guide_archive_tiffs.md#check-a-round-trip-yourself).
+
+← [JXL Photo](../README.md) · [All pages](README.md)

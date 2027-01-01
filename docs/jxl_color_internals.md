@@ -1,5 +1,7 @@
 # JXL Color Internals
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
 
 Deep dive into how JPEG XL handles color management internally — XYB vs non-XYB,
@@ -416,3 +418,5 @@ check a file yourself are under [How to Verify Your Files](#how-to-verify-your-f
 
 *This document is part of the JXL-TIFF-JPEG Converter project.*
 *For usage instructions, see [README_jxl_tiff_encoder.md](README_jxl_tiff_encoder.md) and [README_jxl_tiff_decoder.md](README_jxl_tiff_decoder.md).*
+
+← [JXL Photo](../README.md) · [All pages](README.md)

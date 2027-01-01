@@ -1,5 +1,7 @@
 # Messages of the menu and the scripts: what you see, why, and what to do
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? See [When something goes wrong](troubleshooting.md).*
 
 Something looked strange: a viewer, a colour, a refused file, a message at the start of a run. The messages in `this type` are those of the menu and the scripts. Each entry gives the symptom in bold, the cause, and what to do. The settings named here, with their defaults, are in [settings.md](settings.md); the rules behind the refusals are in [behavior_and_limitations.md](behavior_and_limitations.md). If the Windows program does not start: [the window's page](troubleshooting.md#the-program-does-not-start).
@@ -261,3 +263,5 @@ Its JPEG is deleted only when the recovered JPEG matched the archive's `checksum
 ## Installation
 
 The installation steps, the PATH setup and the table of install problems (`cjxl` not recognized, `exiftool` returns nothing, `ModuleNotFoundError`, the setup's `NOT_AN_EXE` and `PYTHON_FOLDER_COPY` findings) are in [install.md](install.md#troubleshooting).
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

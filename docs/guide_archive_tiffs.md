@@ -1,5 +1,7 @@
 # Archive TIFFs as JXL, and get them back
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 How to turn 16-bit TIFF exports and film scans into JPEG XL masters, what the master keeps, and how to get the TIFF back. This page is the guide; every setting and option of the two scripts is in their reference pages ([encoder](README_jxl_tiff_encoder.md), [decoder](README_jxl_tiff_decoder.md)), and the reasons behind the design are in [design_notes.md](design_notes.md).
@@ -226,3 +228,5 @@ From the masters you can also make lighter copies: a 16-bit sRGB JXL, JPEGs for 
 - Every setting of every script, by theme, and the three ways to change one: [settings.md](settings.md).
 - The modes and their folder names: [modes.md](modes.md).
 - The wizard: [README_jxl_tools.md](README_jxl_tools.md).
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

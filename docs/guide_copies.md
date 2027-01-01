@@ -1,5 +1,7 @@
 # Copies from your masters: lighter JXLs, JPEGs and PNGs
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 How to make the files you share, send to a lab or keep on a phone, from the JXL masters. The masters stay as they are; the copies are made again on their own when a master changes.
@@ -219,3 +221,5 @@ py jxl_jpeg_transcoder.py "D:\Photos\2025\Wedding [final]\_EXPORT\16B_JXL" --mod
 - The transcoder: [README_jxl_jpeg_transcoder.md](README_jxl_jpeg_transcoder.md).
 - Every setting and flag of the four scripts, with its default: [settings.md](settings.md#resize-and-sharpening).
 - Folder names per mode: [modes.md](modes.md).
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

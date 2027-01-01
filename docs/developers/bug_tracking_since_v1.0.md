@@ -1,5 +1,7 @@
 # Bug Tracking Since v1.0
 
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 Every bug fixed since v1.0, one numbered row each, newest round first. Bugs
@@ -3235,3 +3237,5 @@ Twelve full audit rounds on the 4 scripts, each verified with reproductions and 
 - TRC/gamma offsets, D50 dedup stats, uppercase extension finders, `--container=1` lossy-only.
 - Test-suite hygiene: tests no longer depend on exiftool/rich/root semantics (fixtures + `skipif`).
 - 18th round hygiene: `default_depth` initialized on all paths (no latent `UnboundLocalError`); ICC sniff checks `srgb` before `adobe` (log label); `get_exif_software` cache bounded (1024); 3 tests skip cleanly without imagecodecs (`importorskip`).
+
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)

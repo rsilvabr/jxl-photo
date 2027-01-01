@@ -1,5 +1,7 @@
 # What's new, release by release
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 The short version: what you will notice in each release and whether you
 need to do anything. Newest first. The technical notes of every release
 are in [version_history.md](developers/version_history.md), what to check when
@@ -465,3 +467,5 @@ Full notes: [version history](developers/version_history.md#v2220).
 | v2.17.0 | 2026-10-24 | Film scans archived lossless and never recompressed lossy unless asked; they keep what their scanner software needs (whole XMP, private tags); thumbnail pages kept by default, except Capture One's |
 
 Every release since v1.0: [version_history.md](developers/version_history.md#release-history).
+
+← [JXL Photo](../README.md) · [All pages](README.md)

@@ -2,6 +2,8 @@
 
 [English](two_choices.md) · [Português](two_choices.pt-BR.md) · **日本語**
 
+← [JXL Photo](../README.ja.md) · [全ページ一覧 (英語)](README.md)
+
 *決めることは 2 つだけですが、あとで写真をどこまで編集できるかは、この 2 つで決まります。*
 
 **結論から:**
@@ -72,3 +74,5 @@ distance は、変換結果が元画像からどれだけ離れてよいかを�
 **迷ったら** 0.1 にして、変換結果をいくつか確かめるまでは TIFF を残しておいてください。
 
 次は[はじめての変換 (英語)](start.md) です。
+
+← [JXL Photo](../README.ja.md) · [全ページ一覧 (英語)](README.md)

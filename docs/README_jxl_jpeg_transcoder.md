@@ -1,5 +1,7 @@
 # jxl_jpeg_transcoder.py
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 The JPEG, PNG and JXL script. It keeps a JPEG as a JXL that rebuilds the very same file (lossless, 12 to 20 % smaller), converts PNGs and JPEGs to lossy JXL, and decodes JXLs to JPEG or PNG, with colour conversion, resizing and sharpening when you ask for them.
@@ -635,3 +637,5 @@ A job that raises an unexpected error is answered (exit 2) and the process ends,
 ---
 
 Part of jxl-photo: [README](../README.md) · [MIT license](../LICENSE)
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

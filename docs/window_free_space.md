@@ -1,5 +1,7 @@
 # Free up space: taking originals out of the library
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)
+
 This tab moves originals that have a checked JPEG XL file out of your photo folders, into a folder of their own on the same drive.
 
 - **Nothing happens by itself.** Nothing is moved or deleted until you press the button for it. No other tab does either.
@@ -72,3 +74,5 @@ If you use [photo-backup](https://github.com/rsilvabr/photo-backup), choose its 
 ## If it is interrupted
 
 If the program ended in the middle, open the tab again: it says how far it came. A photo that was being moved is whole in one of its two places. Of a photo that was being deleted in that very moment it may say that *it can't be told*. [History](window.md#history) keeps every time you set aside, put back or deleted.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)

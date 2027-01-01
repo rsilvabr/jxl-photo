@@ -1,5 +1,7 @@
 # The complete destination
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 A photo that does not become a perfect JXL is always named at the end of the run, in `--summary-json` and in `jxlphoto_not_perfect.txt` ([the list of imperfect outputs](guide_delete_safely.md#the-list-of-imperfect-outputs)). This page is about the next step: sending its **original** into the JXL's folder, so the destination holds every photo. Archiving TIFFs (the encoder) and JPEGs or PNGs (the transcoder's JPEG/PNG to JXL direction) can do it; a decode and a recompression never do.
@@ -95,3 +97,5 @@ py jxl_jpeg_transcoder.py "D:\Phone" --mode 6 --force-convert --on-failed send
 
 - **Ctrl+C or a failure during a copy**: the temp file is removed and the source is untouched. A run killed during a copy can leave one temp file (`<id>_<name>.tmp`, at most the photo's size) in the destination folder. A later run that sends that photo, writes its output, or writes into or leaves a recorded original out of that folder, removes it once it is an hour old (also once the photo has moved); when no later run does -- the photo was sent to a folder outside the input, or, in mode 7 with a subfolder, its export folder is empty after the move and no run writes into that JXL folder again -- delete it by hand when no run is going: it is never a photo (its name ends in `.tmp`).
 - **A destination that refuses the file, or a full disk**: the photo stays at the source and is listed `original not sent: ...`.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

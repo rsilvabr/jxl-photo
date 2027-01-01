@@ -1,5 +1,7 @@
 # Sizes and quality
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 The **distance** is how far a file may be from the original: 0 is identical, a higher number is smaller.
 
 ## How large?
@@ -78,3 +80,5 @@ The answer in two minutes, with what to export: [two choices](two_choices.md). M
 
 - [All the measurements](file_sizes.md): every distance, camera and scan, and what a higher effort buys.
 - [The author's posts on r/jpegxl](file_sizes.md#posts-on-rjpegxl), and what they found.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

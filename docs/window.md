@@ -1,5 +1,7 @@
 # The window
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 How to start the program, what each tab is for, and where it keeps its things. Five tabs have their own page: [Compare](window_compare.md), [Convert](window_convert.md), [Sync](window_sync.md), [Lists](window_lists.md), [Free up space](window_free_space.md).
 
 ## First start
@@ -148,3 +150,5 @@ Close the program. Unzip the new version, and copy what is in its folder `jxl-ph
 3. Delete `%LOCALAPPDATA%\jxl-photo-gui`: type that into Explorer's address bar to get there. Your photos are never in it.
 4. If you chose a working folder, look there for `jxl-photo temporary files`. It normally goes by itself when the program closes.
 5. If you used the menu, it leaves its settings file (above), logs in `%LOCALAPPDATA%\jxl-photo` and a small cache in `%APPDATA%\jxl-photo`.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

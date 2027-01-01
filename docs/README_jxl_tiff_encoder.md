@@ -1,5 +1,7 @@
 # jxl_tiff_encoder.py
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Batch TIFF → JPEG XL converter: it writes the **masters**. It encodes 16-bit and 8-bit TIFFs (Capture One, Lightroom, NX Studio and Photoshop exports, film scans with their IR channel, multi-page TIFFs) to JXL, lossless or lossy, keeps the EXIF and XMP, and stores the original ICC profile in the XMP, so `jxl_tiff_decoder.py` can give the exact profile back even from a lossy JXL.
@@ -661,3 +663,5 @@ python jxl_tiff_encoder.py --serve --mode 0 --distance 0.1 --workers 1 --verify-
 ---
 
 Part of [jxl-photo](../README.md) · [MIT License](../LICENSE)
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

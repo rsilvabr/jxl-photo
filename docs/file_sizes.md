@@ -1,5 +1,7 @@
 # All the measurements
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 For the curious. If you only want an idea of how large the files get and which
 distance to take, read [Sizes and quality](why_jxl.md) instead.
 
@@ -428,3 +430,5 @@ The per-pixel SNR analyzer used in the first two is [jxl-quality-analyzer](https
 - **Quality** is measured against the original pixels with `ssimulacra2` and
   `butteraugli_main` (`--pnorm 3`) from libjxl 0.12.0: higher ssimulacra2 and
   lower butteraugli are better.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

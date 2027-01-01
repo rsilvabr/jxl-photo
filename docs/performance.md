@@ -1,5 +1,7 @@
 # Performance
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 > **This is the short version.** Every change, with the release that made it and what it measured: [Performance in detail](developers/performance_details.md).
 
 Converting a photo library means hours of cjxl and djxl, and the toolkit cannot
@@ -224,3 +226,5 @@ unusual. → [How a speed change is checked](developers/performance_details.md#h
 
 What was measured and left out on purpose:
 [Not done, on purpose](developers/performance_details.md#not-done-on-purpose).
+
+← [JXL Photo](../README.md) · [All pages](README.md)

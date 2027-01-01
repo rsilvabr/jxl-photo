@@ -1,5 +1,7 @@
 # The documentation
 
+← [JXL Photo](../README.md)
+
 Three doors: take the one that fits you. Or look for [what you want to do](#i-want-to).
 
 | You want to… | Start with | Then |
@@ -77,3 +79,5 @@ The scripts can do more than fits here: [every function, in one or two lines eac
 | [Performance](performance.md) | Why it is fast, and where the time goes; the long version is linked at its top |
 
 The faults that changed files, and what to do about them, are in [known issues](known_issues.md).
+
+← [JXL Photo](../README.md)

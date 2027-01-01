@@ -1,5 +1,7 @@
 # What jxl-photo does, case by case
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Every function of the toolkit in one or two lines, with the page that explains it. Read the headings for your case and follow the links; [what it does not do](#what-it-does-not-do), at the end, says where it stops. To start: [the scripts, from the start](python.md) and [install.md](install.md).
@@ -161,3 +163,5 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 - **No unattended delete:** a preset that deletes or replaces files in place is refused when it runs without the menu ([run a preset](automation.md#run-a-preset-without-the-menu)).
 - **No serve mode in the recompressor.**
 - **Windows is where it is made and tested;** the install page and every example are written for Windows.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

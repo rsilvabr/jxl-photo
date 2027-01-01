@@ -1,5 +1,7 @@
 # How your photos stay safe
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 ## In short
 
 | What you do | What happens to your originals |
@@ -85,3 +87,5 @@ From a lossy master, libjxl alone writes a general colour profile. The original 
 ## What is not known yet
 
 This is a test version. Not tried so far: Windows 10 and network drives (a NAS). Which programs open the files: [the table](../README.md#where-the-files-open). Start with copies, and keep a backup.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

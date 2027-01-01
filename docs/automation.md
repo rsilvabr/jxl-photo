@@ -1,5 +1,7 @@
 # Running without anyone watching, and from other programs
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Everything here is for a run that nobody starts by hand: a scheduled task that keeps a library in sync, a batch file with several presets, or another program that calls the scripts and reads what they print. A run started from the menu is in [the wizard's page](README_jxl_tools.md).
@@ -286,3 +288,5 @@ py jxl_tiff_encoder.py --serve --mode 0 --distance 0.1 --workers 1 --verify-roun
 - **An unexpected error** in a job is answered (`exit` 2) and the process ends, so nothing half done reaches the next job. On Windows the process and everything it started (cjxl, djxl, ImageMagick, ExifTool) end together, however it ends.
 - **Ctrl+C** ends the process with `130`. An idle process, one waiting for the next job, ends only when its input moves: the Ctrl+C is acted on when the program sends a line or closes the pipe, not before. The log says `Interrupted (Ctrl+C) while waiting for the next job`.
 - **The per-file state is cleared before each job**: a file rewritten between two jobs, with the same size and date, is read again.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

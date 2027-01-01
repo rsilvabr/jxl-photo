@@ -2,6 +2,8 @@
 
 [English](film_scans.md) · **Português** · [日本語](film_scans.ja.md)
 
+← [JXL Photo](../README.pt-BR.md) · [Todas as páginas (em inglês)](README.md)
+
 *Uma foto pronta pode perder um pouco na compressão sem que ninguém veja. Um negativo digitalizado ainda não é uma foto pronta: falta invertê-lo, e a inversão põe à mostra o que a compressão fez. Além disso, a digitalização é o único original digital que existe. Por isso o JXL Photo guarda as digitalizações de filme sem perda nenhuma, seja qual for a distância das outras fotos.*
 
 ## Numa foto pronta, a distância 1 já é difícil de distinguir
@@ -84,3 +86,5 @@ As opções abaixo são dos scripts. A janela guarda as digitalizações sem per
 - **Quanto isso custa:** [os tamanhos de 13 digitalizações em cada distância](file_sizes.md#film-scans) (em inglês).
 
 Para as digitalizações finalizadas, 0,1 é uma escolha razoável quando falta espaço. Para um negativo que ainda vai ser invertido, pense duas vezes.
+
+← [JXL Photo](../README.pt-BR.md) · [Todas as páginas (em inglês)](README.md)

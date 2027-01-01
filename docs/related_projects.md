@@ -1,5 +1,7 @@
 # Related projects
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 ## jxl-photo as a Windows program
 
 From v3.0.0 on, the Windows program comes from [jxl-photo's own release page](https://github.com/rsilvabr/jxl-photo/releases): nothing to install, with cjxl/djxl, ExifTool and ImageMagick in the same folder. `jxl-photo` opens [the window](window.md); `jxl-photo-cui` is the menu and the command line, and runs the same scripts as these pages (`jxl-photo-cui.exe encode ...`). The versions up to v2.31 are in [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe).
@@ -45,3 +47,5 @@ A 45 MP photo (medians, MB):
 It also runs jxl-photo itself: a developed TIFF, a film scan or a JPEG that stays as it is on your disk can be kept as JXL in the backup, each one proven before it counts (every TIFF page decoded and compared, a JPEG rebuilt byte for byte), and the restore gives the original formats back with the copy of jxl-photo the backup keeps. The window can ask it, too, before [originals are deleted for good](window_free_space.md#sooner-with-photo-backup). What photo-backup relies on is written down item by item (its contract with jxl-photo) and tested against every jxl-photo change. [How much smaller the backup gets](https://github.com/rsilvabr/photo-backup#smaller-with-jxl-photo).
 
 It was written around one folder layout: the originals beside an export folder (`_EXPORT`, `Lightroom_Export`, … — any name containing "export"), the exports inside it. Run its dry-run first and read what it would copy; a different layout may need its settings, or the script, adapted.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

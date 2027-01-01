@@ -1,5 +1,7 @@
 # jxl_photo.py — the wizard
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 `jxl_photo.py` is the menu that runs the four scripts for you. You pick a task (archive TIFFs, get them back, make copies, archive JPEGs, ...), a folder, where the outputs go and a quality; the last screen shows every option with its value and where that value came from, and runs the job. Nothing it does is out of reach of the scripts themselves: the review's `[c]` prints the exact command line.
@@ -513,3 +515,5 @@ Each script writes its own log, `Logs\<script name>\YYYYMMDD_HHMMSS_<pid>.log` n
 * * *
 
 Part of [jxl-photo](../README.md) · [MIT License](../LICENSE)
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

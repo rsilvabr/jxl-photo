@@ -1,5 +1,7 @@
 # The scripts, from the start
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 jxl-photo is a set of Python scripts with a menu: batch JPEG XL conversion with **full ICC colour profile and EXIF metadata preservation**, for whole folder trees, folder lists and scheduled runs. This page is the way in. If you would rather click than type, the Windows program, JXL Photo, has a window for the same conversions: [its guide](window.md).
 
 Tested with Capture One, Lightroom, NX Studio, Photoshop, and Fuji Hyper Utility exported 16-bit TIFFs. How large the files get: [why_jxl.md](why_jxl.md) and, camera by camera, [file_sizes.md](file_sizes.md).
@@ -158,3 +160,5 @@ The pages about the menu and the scripts. The pages about the window, film scans
 | **History** | |
 | [Upgrading](upgrading.md) | What to check when you come from an older version |
 | [Known issues](known_issues.md) | Faults that changed files: which versions, how to find them, what to do |
+
+← [JXL Photo](../README.md) · [All pages](README.md)

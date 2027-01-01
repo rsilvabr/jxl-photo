@@ -2,6 +2,8 @@
 
 **English** · [Português](two_choices.pt-BR.md) · [日本語](two_choices.ja.md)
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 *Two minutes. They decide what you can still do with your photos later.*
 
 **The short answer:**
@@ -56,3 +58,5 @@ Each bar from another file, edited. Look at the sky:
 **Not sure?** 0.1, and keep the TIFFs until you have seen a few.
 
 Next: [your first conversion](start.md).
+
+← [JXL Photo](../README.md) · [All pages](README.md)

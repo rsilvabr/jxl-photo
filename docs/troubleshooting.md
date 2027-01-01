@@ -1,5 +1,7 @@
 # When something goes wrong
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 *This page is about the window. Messages of the menu and the scripts, which are written `like this`, have [a page of their own](messages.md).*
 
 Find what you see below. In each case the page says whether your photos are affected.
@@ -93,3 +95,5 @@ These were on this page once and have [a page of their own](messages.md) now: <a
 ## Still stuck
 
 Please [open an issue](https://github.com/rsilvabr/jxl-photo/issues) and say what you see. *Settings*, *Logs and data* opens the folder with the logs: the newest file there helps.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

@@ -2,6 +2,8 @@
 
 **English** · [Português](film_scans.pt-BR.md) · [日本語](film_scans.ja.md)
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 *In short: a finished photo can take a little loss, and nobody will see it. A scanned negative is not a finished photo: it still has to be inverted, and that brings out what the compression did. The scan is also the only digital original there is. So jxl-photo keeps film scans without any loss, whatever distance the other photos get.*
 
 ## A finished photo: distance 1 is already hard to tell apart
@@ -90,3 +92,5 @@ These are options of the scripts. The window keeps scans without loss, unless yo
 - **What it costs:** [sizes of 13 scans at every distance](file_sizes.md#film-scans).
 
 Finished scans at `0.1` are a fair choice where space is short. For a negative that still has to be inverted, think twice.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

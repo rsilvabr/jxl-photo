@@ -1,5 +1,7 @@
 # Version history
 
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 Detailed notes for every release, newest first — the current one included.
@@ -6036,3 +6038,5 @@ For reliable EXIF viewing regardless of source, use **XnView MP** or **digiKam**
 **Wide-gamut Note:** On an Adobe RGB calibrated monitor, IrfanView and XnView MP may display wide-gamut JXL files (e.g. ProPhoto RGB) with a slightly muted appearance — comparable to the difference between an original Adobe RGB file and the same file properly converted to sRGB. The most vibrant colors that extend beyond sRGB may appear dulled. This is a **subtle viewer rendering limitation**, not data loss — the JXL file still holds the full gamut intact. If the image looks *heavily* desaturated, that is a real bug. You can verify preservation by decoding the JXL back to TIFF: the round-trip TIFF will show the original vibrant colors again in any color-managed editor. See [docs/jxl_color_internals.md](../jxl_color_internals.md) for details.
 
 ---
+
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)

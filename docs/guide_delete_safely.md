@@ -1,5 +1,7 @@
 # Delete the originals safely
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Every script can delete its sources once their outputs are written: the TIFFs after archiving them, the JPEGs after a lossless archive, the JXLs after a decode or a recompression. This page says what each conversion proves before it deletes, what is never deleted, how the confirmation works, and what to do when a run was stopped. It is the one place for those rules; the script pages give their own details and link here.
@@ -243,3 +245,5 @@ What happens next depends on the script:
 - **A check that keeps failing** on a file that looks right: decode the output and compare it yourself ([check a round trip yourself](guide_archive_tiffs.md#check-a-round-trip-yourself)), and read [a file was kept](messages.md#a-file-was-kept). If the output is really damaged, run that file again with `--overwrite`.
 
 A `--verify-roundtrip` run that does not delete checks each page as it is written: a page that fails is an error and gets no JXL at all.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

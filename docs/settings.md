@@ -1,5 +1,7 @@
 # Settings and options, with their defaults
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Every setting at the top of the four scripts and every option of the scripts and the wizard, with its default and a line on what it does. Find the theme you need below; the long explanation of each is on the page the last column links to.
@@ -319,3 +321,5 @@ Saved defaults of the wizard itself (Settings, menu 9 → 1). They live in `~/.j
 | Explorer thumbnail tip | on | Show the menu's line about JXL thumbnails in Explorer |
 | `child_idle_timeout_minutes` | `60` (at least `5`) | Minutes a script may print nothing before the wizard stops it as hung; file only |
 | `check_for_updates` | on | Ask GitHub at most once a day whether a new release is out (menu 9 → 1 asks it). `JXLPHOTO_NO_UPDATE_CHECK` set to any non-empty value turns it off too |
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

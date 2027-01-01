@@ -1,5 +1,7 @@
 # What jxl-photo writes into your photos
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
 
 Everything your source file carries — the EXIF and XMP from Capture One,
@@ -674,3 +676,5 @@ up to v2.18.x shows that block in `CreatorTool` instead.
 
 `tests/test_metadata_doc.py` fails when a script gains a `jxlphoto-*` token
 that this page does not list.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

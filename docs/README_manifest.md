@@ -1,5 +1,7 @@
 # Manifests — running a list of folders
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 A manifest is a CSV where **each row is one folder, processed as its own run** —
@@ -589,3 +591,5 @@ with no change to the preset.
 | `KeepFolders` cell empty | Row keeps the run's choice (normally: mode 2 writes flat) |
 | BOM | Optional for reading; always written by the generator |
 | Rows | Empty `Source` or a leading `#` = comment |
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

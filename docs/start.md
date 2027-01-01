@@ -1,5 +1,7 @@
 # Your first conversion
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 *About ten minutes, with copies of a few photos.*
 
 Nothing on this page changes, moves or deletes one of your photos. The program reads them and writes new files into a new folder.
@@ -67,3 +69,5 @@ Drop the new folder on the window, go to *Convert*, choose **Get the TIFF back**
 | Light copies for the phone and the web | [Convert, *Smaller copies*](window_convert.md#smaller-copies) |
 | To know why film scans are treated differently | [Film scans](film_scans.md) |
 | Help, because something did not work | [When something goes wrong](troubleshooting.md) |
+
+← [JXL Photo](../README.md) · [All pages](README.md)

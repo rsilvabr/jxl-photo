@@ -1,5 +1,7 @@
 # New Features Since v1.0
 
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 > This page has not been updated since v2.25.0. For later releases see
@@ -1181,3 +1183,5 @@ D50 patch: 2 already correct | 8 would have needed (mode: off)
 **All bug fixes since v1.0 are documented in `bug_tracking_since_v1.0.md`.**
 
 **Code quality and compatibility notes are in `code_quality_refactoring.md`.**
+
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)

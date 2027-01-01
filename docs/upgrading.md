@@ -1,5 +1,7 @@
 # Upgrading
 
+← [JXL Photo](../README.md) · [All pages](README.md)
+
 Most releases need nothing from you: same pixels, same colour profiles, same
 metadata, same command lines. This page lists the few that changed what an
 existing command line does, or that found something worth checking in
@@ -1296,3 +1298,5 @@ A repaired file reconstructs a JPEG with **identical image data**; only its meta
 **2. An archive made before this release can be refused.** Runs that delete sources in a folder-collapsing mode (2/4/5/6/7, and mode 0 with an output folder) now check that the existing output really came from the source about to replace it. Outputs written before v2.0.0 carry no such record, so they are refused rather than overwritten. For TIFF → JXL, `--provenance adopt` verifies and stamps them in a single pass; the decoder and the transcoder have no equivalent yet — use a structure-preserving mode (0/1/3/8) for those folders.
 
 Read [Upgrading from v1.9.1](developers/version_history.md#upgrading-from-v191) before running anything destructive. Nothing about ordinary conversion changed: same pixels, same ICC, same metadata.
+
+← [JXL Photo](../README.md) · [All pages](README.md)

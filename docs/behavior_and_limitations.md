@@ -1,5 +1,7 @@
 # Behavior, defaults and known limitations
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *A page for looking something up, written for the menu and the scripts. Two parts serve the window too: [what a JXL cannot hold](#what-a-jxl-cannot-hold) and [whose file is that](#whose-file-is-that-before-a-photo-is-skipped). For the rest, [the guide to the window](window.md) is enough.*
 
 [The scripts, from the start](python.md#good-to-know) keeps a one-line summary of these; the detail is here. How the tools behave by default, where other software does not follow along, and the limits worth knowing before a large batch. Every setting named here, with its default, is in [settings.md](settings.md).
@@ -421,3 +423,5 @@ What cannot be checked: a JXL written before v2.31.1, by another program, or wit
 ### Viewer quirks (not data loss)
 
 Explorer, IrfanView and XnView MP each show a JXL differently from its real content in some cases. The table, with the cause and what to do: [messages.md](messages.md#viewers).
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)

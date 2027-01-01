@@ -1,5 +1,7 @@
 # For developers
 
+← [JXL Photo](../../README.md) · [All pages](../README.md)
+
 *For changing JXL Photo, or for looking up what happened in it. You need nothing in this folder to use the program: [back to the documentation](../README.md).*
 
 | To change it | |
@@ -16,3 +18,5 @@
 | [Version history](version_history.md) | Every release and development version |
 | [Faults mended](bug_tracking_since_v1.0.md) · [the first 171](bug_tracking_archive.md) | One numbered row each. The faults that changed files, and what to do: [known issues](../known_issues.md) |
 | [Features until v2.25.0](new_features_since_v1.0.md) · [notes of removed test releases](prerelease_archive.md) · [clean-ups of v1.x](code_quality_refactoring.md) | Old records |
+
+← [JXL Photo](../../README.md) · [All pages](../README.md)

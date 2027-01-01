@@ -1,5 +1,7 @@
 # Pre-release notes (archive)
 
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)
+
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 The test releases of jxl-photo (`vX.Y.Z_betaN`, since v2.30.1-rc1
@@ -564,3 +566,5 @@ Every fix has a regression test proven to fail against the pre-fix code (`tests/
 **Beta:** these are delete-path and audit fixes, every one with a failing-pre-fix regression test — but if you archive with `--delete-source`, stable v2.1.0 is the conservative choice until v2.1.1 final. Report issues at https://github.com/rsilvabr/jxl-photo/issues.
 
 Full detail: [bug tracking, round 37](bug_tracking_since_v1.0.md).
+
+← [JXL Photo](../../README.md) · [All pages](../README.md) · [For developers](README.md)

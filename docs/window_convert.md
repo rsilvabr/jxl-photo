@@ -1,5 +1,7 @@
 # Convert: what photos can become
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)
+
 Choose photos in the first tab, then say here what they should become. The panel on the right tells what will happen before you start.
 
 ![Convert: masters to keep, and in the panel the new folders with how many files come into each](images/convert.jpg)
@@ -148,3 +150,5 @@ Running the same thing again is safe, also after a crash or a power cut. A new f
 ### More photos coming?
 
 A line may ask *Will this folder get new photos, or photos exported again?* **Keep it up to date** hands the folder to [Sync](window_sync.md#start-with-a-folder-of-your-own), or makes a [list](window_lists.md) of it. The line is not there when some photos were left out, or when the folder is kept up to date already.
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [The window](window.md)

@@ -1,5 +1,7 @@
 # jxl_tiff_decoder.py
 
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
+
 *This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Batch JPEG XL → TIFF converter. It decodes JXL files back to editable TIFFs (16-bit by default) and puts the metadata back: EXIF, XMP, IPTC and the ICC colour profile.
@@ -491,3 +493,5 @@ More about logs: [Logs](automation.md#logs).
 ---
 
 Part of [jxl-photo](https://github.com/rsilvabr/jxl-photo) · [README](../README.md) · MIT
+
+← [JXL Photo](../README.md) · [All pages](README.md) · [Menu and scripts](python.md)
