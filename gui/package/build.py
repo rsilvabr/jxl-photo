@@ -47,8 +47,8 @@ TOOLS = {                                                # name: (address, SHA-2
                  "44b512b25af500724ba579d0a53c8fc5851628b692dd5e5d94ae4a15c2cba9ec"),
     "imagemagick": ("https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-27/ImageMagick-7.1.2-27-portable-Q16-HDRI-x64.7z",
                     "c7d6f13b3021db5d2e23876d85f06d6039a9a345236f0d32cdb73886ddfe70ed"),
-    "jxl-thumb": ("https://github.com/rsilvabr/jxl-thumb/releases/download/v0.2.3/jxl-thumb-0.2.3-x64.zip",
-                  "869035bc69b8f01d008cc5f5949409b84c5303417fe5ab3f4663205f4832aa50"),
+    "jxl-thumb": ("https://github.com/rsilvabr/jxl-thumb/releases/download/v0.2.5/jxl-thumb-0.2.5-x64.zip",
+                  "8e0c2b410ef9b8e70c8d3d6f15397830ff128370f173df1d56c634eb6fb7a483"),
 }
 # .NET reads this beside the window's .exe. The first line lets it start from a
 # zip that came through a browser: Windows marks such files, and .NET would
@@ -300,9 +300,11 @@ def python_zip(dist, v):
     top.mkdir(parents=True)
     for n in SCRIPTS:
         script(n, top)
-    for n in ("README.md", "LICENSE"):
+    for n in ("README.md", "README.pt-BR.md", "README.ja.md", "LICENSE"):
         shutil.copyfile(ROOT / n, top / n)
     shutil.copytree(ROOT / "docs", top / "docs")
+    (top / "tools").mkdir()                             # the page without_jxl_photo.md leads there
+    shutil.copyfile(ROOT / "tools" / "get_tiffs_back.py", top / "tools" / "get_tiffs_back.py")
     return Path(shutil.make_archive(str(dist / f"jxl-photo-{v}-python"), "zip", top.parent, top.name))
 
 
