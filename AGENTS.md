@@ -3332,18 +3332,22 @@ known_issues.md or upgrading.md), never a -devN.
   README's and why_jxl.md's size tables are its summary: update the three
   together),
   `docs/performance.md` (SHORT on purpose: only a new idea or a new headline
-  number changes it), `docs/performance_details.md` (a speed or memory change
+  number changes it), `docs/developers/performance_details.md` (a speed or memory change
   adds its row and paragraph there), `docs/design_notes.md` (why it works
   this way: a design decision goes there, never into a guide or a reference
   page), `docs/jxl_color_internals.md`, `docs/without_jxl_photo.md` (the TIFFs back with
   free tools), `docs/related_projects.md`. The window's code, module by module:
   `gui/README.md`.
 - Records, only added to: `docs/whats_new.md`, `docs/upgrading.md`,
-  `docs/known_issues.md`, `docs/version_history.md`,
-  `docs/bug_tracking_since_v1.0.md`, `docs/bug_tracking_archive.md`,
-  `docs/prerelease_archive.md` (their rules, below, are unchanged);
-  `docs/new_features_since_v1.0.md` and `docs/code_quality_refactoring.md`
+  `docs/known_issues.md`, `docs/developers/version_history.md`,
+  `docs/developers/bug_tracking_since_v1.0.md`, `docs/developers/bug_tracking_archive.md`,
+  `docs/developers/prerelease_archive.md` (their rules, below, are unchanged);
+  `docs/developers/new_features_since_v1.0.md` and `docs/developers/code_quality_refactoring.md`
   are frozen (no new entries).
+- `docs/developers/` — the pages only a developer needs; its `README.md` is their index:
+  a new page there gets its line in it (`tests/test_docs_structure.py`).
+  `docs/version_history.md` and `docs/bug_tracking_since_v1.0.md` are two short pages
+  that lead there: other repositories link to these addresses.
 - Headings a record, the code or a test links to are listed in
   AI_tools/261201_Fable_plan_docs-architecture.md, section 5.2: keep their
   text. Never the owner's folders, shoots or presets in any page.
@@ -3360,16 +3364,16 @@ known_issues.md or upgrading.md), never a -devN.
   `xmpMM:History` version, tested on a real master) and what to do. A fix of
   such a bug adds its entry at the top in the same change; everything else
   stays in the bug tracker only
-- `docs/bug_tracking_since_v1.0.md` — every fix since v1.0, newest round
-  first (bugs #1–#171 in their original format: `docs/bug_tracking_archive.md`).
+- `docs/developers/bug_tracking_since_v1.0.md` — every fix since v1.0, newest round
+  first (bugs #1–#171 in their original format: `docs/developers/bug_tracking_archive.md`).
   A new bug takes the header's "Next free number" (then bump it), goes in its
   round's table, and the round's row in the index table is updated;
   `tests/test_bug_tracker_numbers.py` fails on a reused number, a stale next
   number, an out-of-order round or a stale index row
-- `docs/version_history.md` — detailed notes for EVERY release, the current
+- `docs/developers/version_history.md` — detailed notes for EVERY release, the current
   one included, plus the full release table (the README keeps the last few
   rows)
-- `docs/prerelease_archive.md` — the notes of the GitHub pre-releases whose
+- `docs/developers/prerelease_archive.md` — the notes of the GitHub pre-releases whose
   release pages were removed (the owner's call, 2026-11-23: too many
   pre-releases), as published, with the tag, the commit and the date. A later
   clean-up adds its releases there FIRST (from the API's JSON, kept in
@@ -3395,7 +3399,7 @@ known_issues.md or upgrading.md), never a -devN.
   2026-11-27):** commits that run from this repo (photo-backup's backups do)
   and from `jxl-photo_LOCAL` between releases. A git tag only — no GitHub
   release, no exe, no release notes, the README keeps the published version;
-  `docs/version_history.md` gets a short "not published" section (the version
+  `docs/developers/version_history.md` gets a short "not published" section (the version
   test needs it). Any change to what a conversion runs — even one meant to
   write the same bytes — takes the next `-devN` before it runs anywhere; only
   screen, log, count and install changes keep the number. `-rcN` stays for a
@@ -3406,12 +3410,12 @@ known_issues.md or upgrading.md), never a -devN.
   never headline a fix with "lost files" / "destroyed the archive" when it
   took an unusual setup to happen. Lead with what the user will notice and
   whether they need to do anything; the mechanism, reproductions and numbers
-  belong in `docs/version_history.md` and the bug tracker. An action the
+  belong in `docs/developers/version_history.md` and the bug tracker. An action the
   user really must take goes in `docs/upgrading.md` and gets one clear line
   in the notes. Doc housekeeping (a shorter README, pages moved or split) is
   not a change to announce: it stays out of the release notes, the README's
   "What's new" and the release tables — one plain line in
-  `docs/version_history.md` at most.
+  `docs/developers/version_history.md` at most.
 - **The release notes' first line points to the Windows program** (owner's
   rule, 2026-11-08): `> **Windows program, no Python needed:**
   [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases/latest)
@@ -3426,7 +3430,7 @@ known_issues.md or upgrading.md), never a -devN.
 - **Every release bumps `TOOLKIT_VERSION` in ALL FIVE scripts and in
   `jxl_photo_common.py`** (each script refuses a common module of another
   version), even when only one changed, to the version of the newest
-  `docs/version_history.md` section — `tests/test_toolkit_version.py`
+  `docs/developers/version_history.md` section — `tests/test_toolkit_version.py`
   fails until they match.
 - Commits carry the repo owner's authorship only — **no `Co-Authored-By` or
   `Claude-Session` trailers** (AI assistance is credited in the README's

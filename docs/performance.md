@@ -1,6 +1,6 @@
 # Performance
 
-> **This is the short version.** Every change, with the release that made it and what it measured: [Performance in detail](performance_details.md).
+> **This is the short version.** Every change, with the release that made it and what it measured: [Performance in detail](developers/performance_details.md).
 
 Converting a photo library means hours of cjxl and djxl, and the toolkit cannot
 make libjxl itself faster. What it controls is everything around the codec, and
@@ -28,7 +28,7 @@ A few measurements from the releases that made the changes (Windows, real
 | A d=3 run with 30 workers on a 64 GB machine | 314 of 681 files failed | workers capped to what fits | v2.6.0 |
 
 The single-photo rows ran one photo at a time on an NVMe drive. Every number,
-with its conditions: [At a glance](performance_details.md#at-a-glance).
+with its conditions: [At a glance](developers/performance_details.md#at-a-glance).
 
 The checks added since v2.31.0 (a damaged-file check, an integrity record of each master, the metadata check) cost time on top of these figures. What each one costs, as measured, and what turning it off would risk: [speed_and_checks.md](speed_and_checks.md#checks-the-settings-file-cannot-turn-off).
 
@@ -59,7 +59,7 @@ metadata in one ExifTool command: the XMP is edited first in a small file of
 its own (v2.31.0).
 
 **What stays.** ExifTool itself: it writes the XMP, the IPTC and the maker notes, and replacing it there with home-made code would put the metadata at risk. The EXIF directories are the exception since v2.31.1: they are copied as stored, written by the toolkit's own code from the source's raw block (the reason is in [the design notes](design_notes.md#the-exif-is-written-as-stored)). If the stub route meets anything unusual, the old steps run on the untouched file.
-→ [Less written to disk](performance_details.md#less-written-to-disk)
+→ [Less written to disk](developers/performance_details.md#less-written-to-disk)
 
 ### Images went through temporary files
 
@@ -83,7 +83,7 @@ exactly, keeps the temporary-file route, and so does anything that fails on the
 memory route. cjxl still writes its output as a file: reading it into memory
 while feeding cjxl its input would need a second thread or risk both programs
 waiting on each other forever, for under a second per photo.
-→ [Decodes that stay in memory](performance_details.md#decodes-that-stay-in-memory)
+→ [Decodes that stay in memory](developers/performance_details.md#decodes-that-stay-in-memory)
 
 ### Too many programs started
 
@@ -102,7 +102,7 @@ file's bytes.
 cannot report each command's result separately, and a failed write must never
 pass for a good one. A program that starts the toolkit once per photo
 (photo-backup's JPEGs) still pays Python's start each time.
-→ [Fewer processes](performance_details.md#fewer-processes)
+→ [Fewer processes](developers/performance_details.md#fewer-processes)
 
 ### Whole files read to answer small questions
 
@@ -118,7 +118,7 @@ checksum and not re-encoded.
 
 **What stays.** A run that deletes, overwrites or works in place still reads
 every file it plans: its safety checks must see everything.
-→ [Work a run does not do](performance_details.md#work-a-run-does-not-do)
+→ [Work a run does not do](developers/performance_details.md#work-a-run-does-not-do)
 
 ### Cores sat idle, or memory ran out
 
@@ -139,7 +139,7 @@ never waits for them.
 keeps a margin of about 10 %. And more workers stop paying with large photos:
 the disks and the memory become the limit (recompressing large photos: 0.68
 photos/s with 8 workers, 0.73 with 16).
-→ [Keeping every core busy](performance_details.md#keeping-every-core-busy)
+→ [Keeping every core busy](developers/performance_details.md#keeping-every-core-busy)
 
 ### Long runs could stop for nothing
 
@@ -153,7 +153,7 @@ planning step looked like a hang.
 timeouts follow the work (a planning batch stops only when ExifTool goes
 silent); planning shows its progress; a full disk stops the run instead of
 failing every file left.
-→ [A long run keeps going](performance_details.md#a-long-run-keeps-going)
+→ [A long run keeps going](developers/performance_details.md#a-long-run-keeps-going)
 
 ## What cannot get faster
 
@@ -196,7 +196,7 @@ checks before a delete: the pixel check decodes in memory           v2.30.2
 The staging folder is there for the disks: with it on an SSD (`--staging`), the
 library's hard disk mostly reads, and the new files reach it in bulk moves
 instead of small writes scattered between the reads
-([Staging](performance_details.md#staging-read-from-one-disk-write-to-another)).
+([Staging](developers/performance_details.md#staging-read-from-one-disk-write-to-another)).
 
 ## Faster never means different
 
@@ -204,7 +204,7 @@ A change made for speed runs old against new on real photos, in folders with
 Japanese characters, brackets and `%` in their names, and everything both
 versions write is compared byte for byte: image data, boxes, every metadata
 tag, decoded pixels. Each new route falls back to the old one when something is
-unusual. → [How a speed change is checked](performance_details.md#how-a-speed-change-is-checked)
+unusual. → [How a speed change is checked](developers/performance_details.md#how-a-speed-change-is-checked)
 
 ## Settings that matter for speed
 
@@ -223,4 +223,4 @@ unusual. → [How a speed change is checked](performance_details.md#how-a-speed-
 | Checks you could turn off | What each one costs and what turning it off risks: [speed_and_checks.md](speed_and_checks.md). In a run that deletes, the pixel check weighs most, and it is the one check not to give up. |
 
 What was measured and left out on purpose:
-[Not done, on purpose](performance_details.md#not-done-on-purpose).
+[Not done, on purpose](developers/performance_details.md#not-done-on-purpose).

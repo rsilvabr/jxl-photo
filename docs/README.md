@@ -6,7 +6,7 @@ Three doors: take the one that fits you. Or look for [what you want to do](#i-wa
 |---|---|---|
 | **click,** in the window of the program | [Your first conversion](start.md) | [Two choices before you convert](two_choices.md) · [How your photos stay safe](your_originals.md) · [When something goes wrong](troubleshooting.md) |
 | **type commands:** the menu, the Python scripts, scheduled runs | [The scripts, from the start](python.md) | [Install](install.md) · [The menu](README_jxl_tools.md) · [Every function](features.md) · [All their pages](python.md#documentation) |
-| **change the program,** or know how it works | [For developers](#you-want-to-know-how-it-works-or-what-happened) | The rules, the window's code, every fault, every version |
+| **change the program,** or know how it works | [For developers](developers/README.md) | The rules, the window's code, every fault, every version |
 
 **The window, tab by tab:** [Photos, History, Settings](window.md) · [Compare](window_compare.md) · [Convert](window_convert.md) · [Sync](window_sync.md) · [Lists](window_lists.md) · [Free up space](window_free_space.md)
 
@@ -62,7 +62,7 @@ The scripts can do more than fits here: [every function, in one or two lines eac
 
 *For whoever wants to change the program, and for the curious. You do not need these pages to use JXL Photo.*
 
-**To change the program,** read [AGENTS.md](https://github.com/rsilvabr/jxl-photo/blob/main/AGENTS.md) first: the rules, the tests, how a release is made. Then [the window's code](https://github.com/rsilvabr/jxl-photo/blob/main/gui/README.md), module by module.
+**To change the program, or to look up a version or a fault:** [for developers](developers/README.md).
 
 | Page | What it is about |
 |---|---|
@@ -72,8 +72,5 @@ The scripts can do more than fits here: [every function, in one or two lines eac
 | [How a JXL stores colour](jxl_color_internals.md) | XYB, native primaries, ICC profiles, and how to check a file |
 | [All the measurements](file_sizes.md) | Grain after an edit; sizes at every distance, per camera and for scans; what a higher effort buys |
 | [Performance](performance.md) | Why it is fast, and where the time goes; the long version is linked at its top |
-| [Version history](version_history.md) | Every release in detail |
-| [Faults mended](bug_tracking_since_v1.0.md) · [the first 171](bug_tracking_archive.md) | One numbered row each |
-| [Features until v2.25.0](new_features_since_v1.0.md) · [notes of removed test releases](prerelease_archive.md) · [clean-ups of v1.x](code_quality_refactoring.md) | Old records |
 
 The faults that changed files, and what to do about them, are in [known issues](known_issues.md).

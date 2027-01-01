@@ -6,7 +6,7 @@
 
 **You no longer have to choose between the headroom of a TIFF and the size of a JPEG** ([why](#why-jpeg-xl)). A 45-megapixel TIFF of 273 MB becomes 31 MB (distance 0.1) and keeps its 16 bits, its colour profile and its camera data. Even with this lossy compression, a difference is hard to find after heavy editing: [see for yourself](docs/distances.md). Lossless, with every pixel the same, it is still 37 % smaller: 173 MB.
 
-**[Download and first start](#download-and-first-start)** · [Menu and scripts](docs/python.md) · [Find by task](docs/README.md#i-want-to) · [Two choices first](docs/two_choices.md) · [How your photos stay safe](docs/your_originals.md) · [For developers](docs/README.md#you-want-to-know-how-it-works-or-what-happened)
+**[Download and first start](#download-and-first-start)** · [Menu and scripts](docs/python.md) · [Find by task](docs/README.md#i-want-to) · [Two choices first](docs/two_choices.md) · [How your photos stay safe](docs/your_originals.md) · [For developers](docs/developers/README.md)
 
 ![The tabs Photos, Compare, Convert and Sync, one after the other, with a folder of 52 photos](docs/images/tour.webp)
 

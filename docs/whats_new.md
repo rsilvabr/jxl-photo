@@ -2,7 +2,7 @@
 
 The short version: what you will notice in each release and whether you
 need to do anything. Newest first. The technical notes of every release
-are in [version_history.md](version_history.md), what to check when
+are in [version_history.md](developers/version_history.md), what to check when
 upgrading in [upgrading.md](upgrading.md), and the same notes are published
 as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 
@@ -82,7 +82,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **Exact metadata:** EXIF values copied exactly (a lens's f/2.83 no longer becomes f/2.8), each page of a multi-page TIFF with its own EXIF.
 - **For programs:** `--serve` converts many files in one process, and `--verify-roundtrip` checks every page.
 
-[Technical notes](version_history.md#v2310) · [what to check](upgrading.md)
+[Technical notes](developers/version_history.md#v2310) · [what to check](upgrading.md)
 
 ## v2.31.0-rc8
 
@@ -93,7 +93,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **Runs that stopped:** resized or colour-converted JPEG/PNG copies on long paths, another program's JXL copied as it is, and three combinations the wizard accepted and the scripts then refused.
 - **Smaller fixes:** a warning when a custom folder name in the settings hides your own files, and clearer messages.
 
-[Technical notes](version_history.md#v2310-rc8) · [what to check](upgrading.md)
+[Technical notes](developers/version_history.md#v2310-rc8) · [what to check](upgrading.md)
 
 ## v2.31.0-rc7
 
@@ -104,7 +104,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **Auto mode:** the documented `--sync` resume of a folder of JPEGs and their archives runs, and "convert to sRGB" converts the JPEG archives too.
 - **Smaller fixes:** `--repair-jbrd` checks its "OK" against the checksums, and a few edge cases.
 
-[Technical notes](version_history.md#v2310-rc7) · [what to check](upgrading.md)
+[Technical notes](developers/version_history.md#v2310-rc7) · [what to check](upgrading.md)
 
 ## v2.31.0-rc6
 
@@ -116,7 +116,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **Smaller fixes:** the transcoder's resized copies of scans with an infrared channel, the colours of some Explorer thumbnails of lossy scans, and a few wizard edge cases.
 - **Faster:** a plain JXL → JXL recompression now shares the cores among its encodes too (40 masters with 8 workers: 23.3 → 19.7 s, the same files).
 
-[Technical notes](version_history.md#v2310-rc6)
+[Technical notes](developers/version_history.md#v2310-rc6)
 
 ## v2.31.0-rc5
 
@@ -129,7 +129,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **Faster, the same files:** cjxl's threads shared among the encodes running at once, and the Explorer thumbnail made from the image in memory instead of a second decode — archiving 37 varied exports with 8 workers 22.3 → 17.6 s, their sRGB copies 32.5 → 26.0 s, decoding them 13.5 → 11.8 s.
 - Smaller fixes for film scans with an infrared channel, the EXIF of multi-page TIFFs, captions with `|`, private TIFF tags and a TIFF re-exported during its encode. What to check: [upgrading](upgrading.md); files older versions wrote: [known issues](known_issues.md).
 
-[Technical notes](version_history.md#v2310-rc5)
+[Technical notes](developers/version_history.md#v2310-rc5)
 
 ## v2.31.0-rc4
 
@@ -139,7 +139,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **A TMP of 261 characters or more is refused** at the start, with what to change: on Windows, a process with such a TMP hangs when it starts any program. Only a program that points TMP at a very deep folder could meet it. See [upgrading](upgrading.md).
 - **`jxl_photo.py encode` and the other script commands start a little sooner** (35–40 ms a call).
 
-[Technical notes](version_history.md#v2310-rc4)
+[Technical notes](developers/version_history.md#v2310-rc4)
 
 ## v2.31.0-rc3
 
@@ -152,7 +152,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **For programs: `--serve`.** The encoder, the decoder and the JPEG transcoder can stay open and convert files sent one per line, exactly as single calls (30 JPEGs: 4.8 s instead of 8.9). The wizard does not use it.
 - **[Known issues](known_issues.md):** the bugs that changed files earlier versions wrote, how to find them and what to do — most need nothing.
 
-[Technical notes](version_history.md#v2310-rc3)
+[Technical notes](developers/version_history.md#v2310-rc3)
 
 ## v2.31.0-rc2
 
@@ -161,7 +161,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **sRGB copies are faster.** A colour-converted copy of a master (`--output-icc`, such as the sRGB copy) no longer goes through ImageMagick and a temporary image of up to 270 MB per photo: for the usual working spaces (sRGB, AdobeRGB, ProPhoto) the recompressor converts the colour itself, with the same math. On 60 photos: 8 % faster with the temp folder on a fast SSD, about a third faster on a slower one.
 - **The copies are the same:** at most 1 level apart in 65 535, the same quality and size. Copies you already have are not redone. Other profiles, resized or sharpened copies keep ImageMagick; `FAST_COLOR_CONVERSION = False` uses it for everything.
 
-[Technical notes](version_history.md#v2310-rc2)
+[Technical notes](developers/version_history.md#v2310-rc2)
 
 ## v2.31.0-rc1
 
@@ -178,7 +178,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **Far less written to the disk.** Archiving a 45 MP photo writes 79 MB instead of 520 MB, a resized JPEG copy 2.5 MB instead of 209 MB, decoding it back to TIFF 1.2 GB instead of 2.4 GB: the photo goes from one program to the next in memory instead of through a temporary image, and the master is written once.
 - The files come out byte for byte the same. One fix: a resized black-and-white JPEG copy (the infrared page of a film scan) is now marked as a copy, so the next run no longer refuses it.
 
-[Technical notes](version_history.md#v2302)
+[Technical notes](developers/version_history.md#v2302)
 
 ## v2.30.2-rc2
 
@@ -188,7 +188,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - Less written to the disk when archiving: a new 48 MB master costs about 100 MB of disk writes instead of 340 MB. A sync with nothing to do starts much sooner: the scripts read a few KB of each JXL instead of the whole file.
 - The files come out byte for byte the same. One fix: a resized black-and-white JPEG copy (the infrared page of a film scan) is now marked as a copy, so the next run no longer refuses it.
 
-[Technical notes](version_history.md#v2302-rc2)
+[Technical notes](developers/version_history.md#v2302-rc2)
 
 ## v2.30.2-rc1
 
@@ -197,7 +197,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **Explorer thumbnails no longer write the whole photo to the temp folder.** The full-size image a 768 px thumbnail is made from now stays in memory; it used to be a temporary file of about 270 MB for a 45 MP photo, once per output. The thumbnails come out byte for byte the same.
 - Much faster when the temp folder sits on a slow disk: six thumbnails took 7 s instead of 262 s on a SATA SSD that had slowed down to about 45 MB/s. On a fast drive the speed is the same, with about 270 MB less written to the SSD per photo.
 
-[Technical notes](version_history.md#v2302-rc1)
+[Technical notes](developers/version_history.md#v2302-rc1)
 
 ## v2.30.1
 
@@ -208,7 +208,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - A manifest row whose Source is a single file runs in mode 2 with an empty Destination (it used to fail).
 - The file count and the manifest check of a JPEG ↔ JXL run are as fast as before v2.30.0. Closes edge cases in the delete preview and in the decoder's history entry.
 
-[Technical notes](version_history.md#v2301)
+[Technical notes](developers/version_history.md#v2301)
 
 ## v2.30.1-rc2
 
@@ -217,7 +217,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **Tested with libjxl 0.13.0.** With it, a lossless JPEG → JXL archive is still rebuilt bit for bit by every libjxl since 0.11 (cjxl 0.13 would otherwise mark 4:4:4 and gray JPEGs in a way older versions rebuild wrong), and a lossy encode keeps an alpha channel with nothing in it (cjxl 0.13 would drop it). Same sizes; files made before need nothing.
 - Masters, copies, sizes and quality are the same as with libjxl 0.12.0.
 
-[Technical notes](version_history.md#v2301-rc2)
+[Technical notes](developers/version_history.md#v2301-rc2)
 
 ## v2.30.1-rc1
 
@@ -228,7 +228,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - The file count and the manifest check of a JPEG ↔ JXL run are as fast as before v2.30.0.
 - Closes edge cases in the delete preview (a single file in modes 6/7) and in the decoder's history entry.
 
-[Technical notes](version_history.md#v2301-rc1)
+[Technical notes](developers/version_history.md#v2301-rc1)
 
 ## v2.30.0
 
@@ -240,7 +240,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - The decoder and the JPEG transcoder, in modes 6/7 with an output folder, put their outputs next to the library's own export folder even when a folder like `Lightroom_Export` sits above it ([upgrading](upgrading.md)).
 - Closes edge cases: a PNG named `.jpg` is refused by the lossless JPEG transcode; the wizard's delete preview and manifest check give the scripts' own answers; `--help` written to a file. `python jxl_photo.py encode|decode|recompress|transcode …` runs a script directly.
 
-[Version history](version_history.md#v2300).
+[Version history](developers/version_history.md#v2300).
 
 ## v2.30.0_beta1
 
@@ -252,7 +252,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - A PNG saved with a `.jpg` name is no longer turned into a lossy JXL by the lossless JPEG transcode: it is an error, and the file stays.
 - `python jxl_photo.py encode|decode|recompress|transcode …` runs a script directly, with the names of the Windows program.
 
-[Version history](version_history.md#v2300_beta1).
+[Version history](developers/version_history.md#v2300_beta1).
 
 ## v2.29.1
 
@@ -263,7 +263,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **The log file now holds the scripts' detail lines** (`DEBUG`: why a delete gate kept a file, which ICC profile was used); the console shows what it always did.
 - The code behind the delete gates and the start of each run was reorganized and is now tested directly; same command lines, settings and files written.
 
-[Version history](version_history.md#v2291).
+[Version history](developers/version_history.md#v2291).
 
 ## v2.29.0_beta1
 
@@ -272,7 +272,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **A release is now six files that go together**: the five scripts and `jxl_photo_common.py`, which holds the code they share. Keep them in one folder ([upgrading](upgrading.md)); a script copied on its own stops with a line that says so. The Windows program already carries all of them.
 - Same command lines, same settings, same files written.
 
-[Version history](version_history.md#v2290_beta1).
+[Version history](developers/version_history.md#v2290_beta1).
 
 ## v2.28.0
 
@@ -282,7 +282,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **JPEG and PNG copies are lighter**: they no longer carry the markers only a TIFF decode uses, and no copy is made of a camera TIFF's own 160 px thumbnail page.
 - **Resized copies work in a folder named like `100%off`**, where ImageMagick misread the name.
 
-[Version history](version_history.md#v2280).
+[Version history](developers/version_history.md#v2280).
 
 ## v2.27.1
 
@@ -291,7 +291,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **A lossy JPEG → JXL keeps a JPEG that has an HDR gain map** (Ultra HDR photos from recent phones): the lossy JXL holds the standard picture only, so `--delete-source` no longer deletes such a JPEG, and the run names each one. The lossless transcode keeps the whole file ([upgrading](upgrading.md)).
 - **A JPEG whose maker notes exiftool cannot rewrite** names the way out (`--force-transcode`) for more of exiftool's wordings.
 
-[Version history](version_history.md#v2271).
+[Version history](developers/version_history.md#v2271).
 
 ## v2.27.0
 
@@ -301,7 +301,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **The encoder's sync compares the content, not only the date**: a TIFF with a newer date but the same bytes (a backup restored, a folder copied) is skipped. `--overwrite` remakes a master on purpose ([upgrading](upgrading.md)).
 - **A lossy JPEG → JXL of a JPEG with a broken thumbnail IFD converts** instead of ending in an error.
 
-[Version history](version_history.md#v2270).
+[Version history](developers/version_history.md#v2270).
 
 ## v2.26.1
 
@@ -310,7 +310,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **A JXL made from a rotated JPEG is shown the right way up even without `jxlinfo`**: the scripts read the orientation from the file's header themselves.
 - **PNGs and turned-back JPEGs keep the camera's `InteropIndex`** (the DCF colour-space tag), and a JXL → JPEG run calls exiftool once less per file.
 
-[Version history](version_history.md#v2261).
+[Version history](developers/version_history.md#v2261).
 
 ## v2.26.0
 
@@ -320,7 +320,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **JXL → PNG of camera JPEGs, and resizing or colour-converting a source with the standard sRGB profile** (camera and phone JPEGs, sRGB TIFF masters), work instead of ending in an error. Nothing to do.
 - The decoder's new `--exiftool-ignore-minor`, off by default, for the rare JXL whose maker notes exiftool cannot read; the end of a run lists such files. `jxlinfo` is now part of the dependency check.
 
-[Version history](version_history.md#v2260).
+[Version history](developers/version_history.md#v2260).
 
 ## v2.25.3
 
@@ -331,7 +331,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **A move out of staging that fails is an error** (exit code 1), not a success with the old file in place.
 - The wizard follows the recompressor's own `ON_DOWNGRADE`/`ON_REGENERATION`/`ON_SCAN`, and a preset without effort, quality or distance uses the script's setting. What changes on an existing command line: [upgrading](upgrading.md).
 
-[Version history](version_history.md#v2253).
+[Version history](developers/version_history.md#v2253).
 
 ## v2.25.2
 
@@ -339,7 +339,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 
 - **Two runs started at the same time never write over each other's output**; a lossy JXL → JPEG/PNG `--sync` leaves a same-named camera JPEG/PNG alone ([upgrading](upgrading.md)); every script flushes each output to the disk before deleting the source.
 
-[Version history](version_history.md#v2252).
+[Version history](developers/version_history.md#v2252).
 
 ## v2.25.1
 
@@ -348,7 +348,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 - **The new-release notice reaches you even when you close the window after a job**: the check runs in the background and keeps its answer, so the next start shows it (with the day it was checked). `D` in the menu now checks for a new release too.
 - **A `TEMP_DIR` that does not exist yet** is created before the JPEG transcoder starts, like the other scripts already did; a dry run says the folder is missing instead of failing its reads.
 
-[Version history](version_history.md#v2251).
+[Version history](developers/version_history.md#v2251).
 
 ## v2.25.0
 
@@ -361,7 +361,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
   size or sharpening. JPEGs made before are kept; run once with
   `--overwrite` to redo them ([Upgrading](upgrading.md#v2250-the-tiffs-byte-order-is-kept-a-new-jpeg-quality-redoes-the-jpeg-copies)).
 
-[Version history](version_history.md#v2250).
+[Version history](developers/version_history.md#v2250).
 
 ## v2.24.0
 
@@ -380,7 +380,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
   copies; shorter names and lighter notes. The menu also says when
   [jxl-thumb](https://github.com/rsilvabr/jxl-thumb) has a newer release.
 
-[Version history](version_history.md#v2240).
+[Version history](developers/version_history.md#v2240).
 
 ## v2.23.0
 
@@ -395,7 +395,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
   Microsoft's extension makes the thumbnails; both reminders can be turned
   off in Settings.
 
-[Version history](version_history.md#v2230).
+[Version history](developers/version_history.md#v2230).
 
 ## v2.22.1–v2.22.5
 
@@ -403,7 +403,7 @@ A test version, after v2.31.3. JXL Photo gets a window, and the Windows program 
 finest lossy, near-lossless, high-quality lossy, visually lossless for
 viewing) and for smaller copies (cjxl's recommended 0.5 to 3). The review
 screen shows the distance film scans get, right below the run's. Enter still
-takes your default distance. [Version history](version_history.md#v2225).
+takes your default distance. [Version history](developers/version_history.md#v2225).
 
 ## v2.22.0
 
@@ -414,7 +414,7 @@ The wizard is organised by task, and every option is within reach.
 - **A JXL → JPEG (or 8-bit PNG) never deletes the JXL**; modes 6/7 anchor on the `_EXPORT` below the input and leave derivatives out.
 - The menu says when a newer release is out (checked at most once a day).
 
-Full notes: [version history](version_history.md#v2220).
+Full notes: [version history](developers/version_history.md#v2220).
 
 ## At a glance
 
@@ -464,4 +464,4 @@ Full notes: [version history](version_history.md#v2220).
 | v2.18.1 | 2026-11-01 | A recompressor sync plans only what it will process: up-to-date files are skipped without being read |
 | v2.17.0 | 2026-10-24 | Film scans archived lossless and never recompressed lossy unless asked; they keep what their scanner software needs (whole XMP, private tags); thumbnail pages kept by default, except Capture One's |
 
-Every release since v1.0: [version_history.md](version_history.md#release-history).
+Every release since v1.0: [version_history.md](developers/version_history.md#release-history).

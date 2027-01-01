@@ -16,7 +16,7 @@ The rest of this page is exact rather than short: it is written to be searched.
 The bugs that changed **files the toolkit wrote**, not the ones that only
 stopped a run, refused a file or printed something wrong. For each one: which
 versions wrote such files, how to tell, and what to do. Everything else that
-was fixed is in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md). What the
+was fixed is in [bug_tracking_since_v1.0.md](developers/bug_tracking_since_v1.0.md). What the
 window can't do yet: [its known limits](window.md#known-limits).
 
 Only eleven of these could cost the pixels of a master, and most took an

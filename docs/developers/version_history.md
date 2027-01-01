@@ -1,6 +1,6 @@
 # Version history
 
-*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 Detailed notes for every release, newest first — the current one included.
 The [main README](../README.md) keeps a short summary of the current release;
@@ -8,7 +8,7 @@ per-release notes are also published as
 [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases) (the notes of
 the test releases whose GitHub pages were removed are in
 [prerelease_archive.md](prerelease_archive.md)), and what to check when you
-upgrade is in [upgrading.md](upgrading.md).
+upgrade is in [upgrading.md](../upgrading.md).
 
 For the complete list of individual fixes see
 [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md) and
@@ -218,15 +218,15 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 **A test version**, after v3.0.0-beta1. Every file it writes records `3.0.0-beta2` in its
 `xmpMM:History`. Masters, copies and packed JPEGs are made as before; what an existing
 command line does differently is in
-[upgrading](upgrading.md#v300-beta2-from-v300-beta1-or-v2313-more-is-asked-before-a-jxl-is-written-over).
+[upgrading](../upgrading.md#v300-beta2-from-v300-beta1-or-v2313-more-is-asked-before-a-jxl-is-written-over).
 
 **The window:**
 
 - *Japanese*, beside English and Portuguese. It begins in the language of Windows;
   *Settings*, *Appearance* changes it. The menu, the logs and most of these pages are in English.
 - *Two new pages* help to decide before anything is converted, each also in Portuguese and
-  Japanese: [two choices before you convert](two_choices.md) and
-  [every distance, with photos](distances.md).
+  Japanese: [two choices before you convert](../two_choices.md) and
+  [every distance, with photos](../distances.md).
 - *Compare*, **Several** (V): one place of the photo in several files side by side: the
   original, JXLs at several distances, and JPEGs at quality 100, 95 or 90. It begins with up
   to nine pictures. One at a time, a round without the names, and the view saved as one PNG.
@@ -242,7 +242,7 @@ command line does differently is in
   shortage of memory it takes more photos at a time again.
 - *Sync*, **an event with a new name:** where the JXLs lie in folders of their own, each photo
   used to be made again. Now the photos are compared by their bytes, and after a yes the JXL
-  folders get the new name too ([how](window_sync.md#when-a-folder-gets-another-name)).
+  folders get the new name too ([how](../window_sync.md#when-a-folder-gets-another-name)).
   *Write down the new name* does what menu 5 does, from Sync, Convert and *Free up space*.
 - *Sync*, **JPEGs exported again:** *Make these again…* packs them anew after a yes, for this
   one time; the older JXLs go whole into `jxl-photo set aside`. Only for routines made in the
@@ -250,12 +250,12 @@ command line does differently is in
 - *Sync* **opens for a folder from a command line:** `jxl-photo.exe "E:\Photos\Travel" --page=sync`
   shows the routine that looks after that folder, or the page for a new one filled in with it.
   Nothing is looked at or run by it. A shortcut or another program can open it so
-  ([Sync](window_sync.md)).
+  ([Sync](../window_sync.md)).
 - *Care of the archive* (*Settings*) looks at every JXL of a folder: whether a packed JPEG
   still comes back, whether a picture is what was noted when it was made, whether camera data
   and small pictures are where IrfanView and Explorer look. What can be mended is offered with
   a tick each, and nothing is compressed again
-  ([more](window.md#before-you-trust-it-with-an-archive)).
+  ([more](../window.md#before-you-trust-it-with-an-archive)).
 - *Small pictures of JXLs in Explorer* (*Settings*, *Programs*): the Windows program brings
   [jxl-thumb 0.2.5](https://github.com/rsilvabr/jxl-thumb/releases/tag/v0.2.5) in place of 0.2.3.
   Each small picture now has a limit of memory and of time, and lossless SilverFast scans that
@@ -267,18 +267,18 @@ command line does differently is in
 - **A JXL that can be a photo's only copy is written over only with a proof.** Likeness was
   enough before, and scans with the same film edge are alike. A JXL made by a run that
   deletes its original remembers that (`jxlphoto-only:1`), so a plain `--sync` asks too
-  ([what proves it](behavior_and_limitations.md#what-proves-that-an-output-is-this-photos)).
+  ([what proves it](../behavior_and_limitations.md#what-proves-that-an-output-is-this-photos)).
 - **The notes of *Free up space* are asked by the photo's bytes too,** not only by the place
   it left, so they hold after its folder was renamed
-  ([known issues](known_issues.md#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1)).
+  ([known issues](../known_issues.md#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1)).
 - **A photo that would be skipped, while the file there may be another photo's,** is named,
   exit code 1: one file of each such folder is compared, 12 folders in a run at most
-  ([how](behavior_and_limitations.md#whose-file-is-that-before-a-photo-is-skipped)).
+  ([how](../behavior_and_limitations.md#whose-file-is-that-before-a-photo-is-skipped)).
 - **`--provenance adopt`** asks for the same proof, its grain included, and a mark it put on a
   JXL deletes nothing by itself.
 - **A TIFF that came back from a JXL** does not replace it, now also for turned photos, for
   JXLs of other programs and after menu 6
-  ([known issues](known_issues.md#a-jxl-of-another-program-encoded-again-from-the-tiff-that-came-back-from-it--up-to-v300-beta1)).
+  ([known issues](../known_issues.md#a-jxl-of-another-program-encoded-again-from-the-tiff-that-came-back-from-it--up-to-v300-beta1)).
 - **Menu 6 is for JXLs of any program:** it puts their camera data where IrfanView reads it,
   with or without small pictures (`--explorer-thumbnail keep`). A small picture no longer
   hides them. Nothing is compressed again.
@@ -290,11 +290,11 @@ command line does differently is in
   decoder ended with "ICC profile changed". A JXL of v2.18 or older whose profile stands alone
   in `CreatorTool` is exported to JPEG and PNG again.
 - **`tools/get_tiffs_back.py`**, a small program that makes the TIFFs from the masters
-  without JXL Photo ([more](without_jxl_photo.md)). A sync knows its
+  without JXL Photo ([more](../without_jxl_photo.md)). A sync knows its
   TIFFs of one page and keeps their masters.
 - **What tiff-workflow keeps is no photo:** folders `OLD_TIFFs`, `OLD_TIFF` and `OLD_PADDED`,
   and files it did not finish, get no JXLs and no copies any more, in the window too
-  ([the rule](modes.md#folders-and-files-of-tiff-workflow)). The log, the menu's Auto Mode and
+  ([the rule](../modes.md#folders-and-files-of-tiff-workflow)). The log, the menu's Auto Mode and
   the window say how many files are passed over.
 - **Modes 6 and 7 go through no link** (junctions, symbolic links, a disk mounted in a folder): a
   run takes what it would take in the same library without its links, and names each link. It ends
@@ -305,8 +305,8 @@ command line does differently is in
   that a link is to be left out; the menu and the window do not ask. Before, a link inside an
   export folder brought another event's originals in, and a run that deletes took them; a link
   beside the events that leads into an export folder hid photos
-  ([known issues](known_issues.md#modes-6-and-7-took-the-photos-behind-a-link-that-leads-out-of-the-export-folder--up-to-v300-beta1),
-  [the rule](modes.md#modes-6-and-7)). Auto Mode's list, the number of photos the menu says before a
+  ([known issues](../known_issues.md#modes-6-and-7-took-the-photos-behind-a-link-that-leads-out-of-the-export-folder--up-to-v300-beta1),
+  [the rule](../modes.md#modes-6-and-7)). Auto Mode's list, the number of photos the menu says before a
   run, *Convert*, *Sync* and *Lists* go by the same search. Right before a source goes or a result
   lands the scripts ask Windows once more. The other modes are as they were.
 - **A refused file no longer gets advice that was followed already:** under `--provenance content`
@@ -314,7 +314,7 @@ command line does differently is in
   They say now to move the existing output to another folder. What is refused is the same.
 - **A master whose record is written anew** after its folder was renamed also notes the bytes
   it had before (`jxlphoto-was:`), so what was made from it until then still knows it
-  ([the note](metadata_written.md)).
+  ([the note](../metadata_written.md)).
 
 **Verification.** With libjxl 0.13.0: 11,287 tests of the scripts pass (12 skipped), and
 4,912 of the window and of its steps (101 skipped). Two more of the window failed in that run:
@@ -334,7 +334,7 @@ writes records `3.0.0-beta1` in its `xmpMM:History`. Without the new options, a 
 line, a preset or a folder list of v2.31.3 makes the same files, but for the rare cases
 below.
 
-**The window** (`jxl-photo.exe`, in English and Portuguese; [its guide](window.md)).
+**The window** (`jxl-photo.exe`, in English and Portuguese; [its guide](../window.md)).
 It runs the same scripts. Converting, comparing and syncing only read the originals;
 one tab, *Free up space*, can take them out of the library.
 
@@ -384,7 +384,7 @@ one tab, *Free up space*, can take them out of the library.
 **The Windows program** is built from this repository, with two programs in one folder:
 `jxl-photo.exe` is the window and still answers every command of 2.x (`--run-preset`,
 `encode`, ...); `jxl-photo-cui.exe` is the menu
-([upgrading](upgrading.md#v300-beta1-the-windows-program-from-jxl-photo-exe)).
+([upgrading](../upgrading.md#v300-beta1-the-windows-program-from-jxl-photo-exe)).
 
 **The scripts, against v2.31.3:**
 
@@ -392,7 +392,7 @@ one tab, *Free up space*, can take them out of the library.
   all four scripts, as the `KeepFolders` column of a folder list and among all options of
   the wizard. The output folder lies outside the input, and the option is refused with a
   delete and in other modes (exit 2). An older version refuses a preset or a list that
-  uses it ([keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2)).
+  uses it ([keeping the subfolders](../modes.md#keeping-the-subfolders-in-mode-2)).
 - **A dry run says how many existing outputs would be replaced**, in the text, as
   `overwritten` in `--summary-json` and in the wizard's summary, which were 0 before. The
   decoder's dry run no longer counts a TIFF it would refuse as `ok`; the transcoder's
@@ -418,17 +418,17 @@ one tab, *Free up space*, can take them out of the library.
   next run, as long as it is what was written; a TIFF you changed is encoded as before.
 - **A JPEG exported again** can replace its JXL with `--new-export replace`, when capture
   time and scene say it is the same photo
-  ([the rule](behavior_and_limitations.md#a-jpeg-exported-again)). Without the option it is
+  ([the rule](../behavior_and_limitations.md#a-jpeg-exported-again)). Without the option it is
   refused, as before.
 - **Safer or stricter:** `--delete-skipped` over a master made without loss asks for
   identical pixels in every run; the setting `EXCLUDE_FOLDERS` holds; one folder written in
   two ways is known in a folder list; a work folder that refuses writes ends the run at once
-  ([upgrading](upgrading.md#v300-beta1-from-v2313-a-preset-that-keeps-the-subfolders-needs-this-version)).
+  ([upgrading](../upgrading.md#v300-beta1-from-v2313-a-preset-that-keeps-the-subfolders-needs-this-version)).
 - **Folder lists:** one with more than some 4,000 lines is checked in half a minute, where
   the check came to no end; one whose first line is empty is read.
 - **A 16-bit photo above some 178 megapixels** is converted, a stitched panorama or a
   large scan. Every version before stopped at it with "Getting pixel data failed", and
-  its TIFF stayed ([known issues](known_issues.md#a-16-bit-photo-above-some-178-megapixels-is-not-converted--all-versions-up-to-v2313-1147), #1147).
+  its TIFF stayed ([known issues](../known_issues.md#a-16-bit-photo-above-some-178-megapixels-is-not-converted--all-versions-up-to-v2313-1147), #1147).
 
 **Verification.** With libjxl 0.13.0: 10,269 tests of the scripts pass (13 skipped) and
 some 4,000 of the window, of its steps and of the built program; the real-photo battery
@@ -454,7 +454,7 @@ by the next run, exit 0. It is refused now, whatever the flags, in a dry run
 too: exit 1, both files stay, the others are converted. A `--none` TIFF carries
 one mark that says so (#1112). A full decode that was retouched and a new
 export at any depth go through as before.
-[What is refused, what goes through](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it).
+[What is refused, what goes through](../behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it).
 
 **Another photo under the name of an existing output is refused** (#1128,
 #1129, #1139), where the name and the date decided and it was "up to date" or
@@ -465,7 +465,7 @@ another scene is refused. In a run that deletes, a file or an output without a
 time is compared by its picture (#1130): refused, or written over and named
 with `--undated-other-scene replace`. Two photos with the same time under one
 name are still taken for one.
-[The rule and its limits](behavior_and_limitations.md#another-photo-of-the-same-name).
+[The rule and its limits](../behavior_and_limitations.md#another-photo-of-the-same-name).
 
 **Which programs run is a choice** of jxl-photo's own: `jxl_photo.py setup`
 keeps several versions of libjxl, ExifTool and ImageMagick, before the PATH and
@@ -474,7 +474,7 @@ archive or a folder when a download fails, prepares everything that is missing
 with one question, opens in the Windows program (`jxl-photo.exe setup`) and
 speaks JSON to other programs. A choice that cannot be obeyed stops the run
 before anything is written. Without a choice every run is as before.
-[Which programs jxl-photo runs](install.md#which-programs-jxl-photo-runs).
+[Which programs jxl-photo runs](../install.md#which-programs-jxl-photo-runs).
 
 **The check of a lossy page asks for its worst part** (#1131), 64 x 64 pixels,
 up to distance 0.25: an average hid a grey strip. Above distance 1 the
@@ -505,11 +505,11 @@ refuses writes (#1143).
 34 bugs, #1111–#1144 (rounds 128 to 131,
 [bug tracker](bug_tracking_since_v1.0.md)). What an existing command line does
 differently:
-[upgrading](upgrading.md#v2313-from-v2312-a-copy-made-from-a-jxl-is-refused-in-its-place-and-so-is-another-photo-of-the-same-name).
+[upgrading](../upgrading.md#v2313-from-v2312-a-copy-made-from-a-jxl-is-refused-in-its-place-and-so-is-another-photo-of-the-same-name).
 Files earlier versions wrote: a master may have been replaced by a smaller copy
-of itself ([how to find them](known_issues.md#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113)),
+of itself ([how to find them](../known_issues.md#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113)),
 or a photo's JXL by a second photo of the same name
-([known issues](known_issues.md#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129)).
+([known issues](../known_issues.md#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129)).
 
 **Verification.** With libjxl 0.13.0: 8279 tests pass (9 skipped); the
 real-photo battery passes all 220 checks, in folders named with Japanese
@@ -544,7 +544,7 @@ its `xmpMM:History`. Without a choice in the setup every run is as in dev5.
 - **Which programs run** is a choice of jxl-photo's own, kept by
   `jxl_photo.py setup` in `.jxl_photo_programs.json` and read before the PATH by
   the four scripts, `--serve`, the wizard and the Windows program
-  ([how](install.md#which-programs-jxl-photo-runs)). libjxl has two places,
+  ([how](../install.md#which-programs-jxl-photo-runs)). libjxl has two places,
   masters (from 0.11.2 on) and everything else (from 0.12 on). A choice that is
   gone, broken or another version stops the run, exit 2, before anything is
   written. The log names the copy that ran.
@@ -722,7 +722,7 @@ rule or a policy) is named with its class and its reason: in a block
 `jxlphoto_not_perfect.txt` in the destination folder. A JXL that leaves part
 of its source out carries a mark (`jxlphoto-leftout:`), so a later `--sync`
 lists it again. Nothing is deleted that was not before.
-[The list](guide_delete_safely.md#the-list-of-imperfect-outputs).
+[The list](../guide_delete_safely.md#the-list-of-imperfect-outputs).
 
 **The complete destination, when asked** (dev3–dev5). `--on-imperfect
 complete` or `all` (the setting `ON_IMPERFECT`; the wizard's *Imperfect
@@ -732,7 +732,7 @@ back, compared and recorded in `jxlphoto_sent_originals.txt`. The source
 stays where it is, also in a run that deletes. A later run leaves the copy
 out of its sources, and removes it once the photo has a perfect JXL. The
 default stays `list`, and sending needs the overwrite guard on.
-[The complete destination](guide_complete_destination.md).
+[The complete destination](../guide_complete_destination.md).
 
 **Or moved, when asked** (dev6–dev8). `--move-originals` (the TIFF encoder,
 with `--delete-source`; the row's `[m]` in the wizard) copies the original,
@@ -761,11 +761,11 @@ the run with "Duplicate output destination".
 97 bugs fixed, #1014–#1110 (rounds 125–127, M1, M2, dev8 and the setup's,
 [bug tracker](bug_tracking_since_v1.0.md)), most of them in the new options
 before they were published. What an existing command line does differently:
-[upgrading](upgrading.md#v2312-from-v2311-what-an-existing-command-line-does-differently).
+[upgrading](../upgrading.md#v2312-from-v2311-what-an-existing-command-line-does-differently).
 Files earlier versions wrote: only the encode record of a lossy JXL written
 below distance 0.05 with libjxl 0.12 or newer names a distance its pixels do
 not have; the toolkit reads it right, nothing to do
-([known issues](known_issues.md)).
+([known issues](../known_issues.md)).
 
 **Verification.** With libjxl 0.13.0: 7347 tests pass (11 skipped); the
 real-photo battery passes all 217 checks, in folders named with Japanese
@@ -995,7 +995,7 @@ its `xmpMM:History`. Round 127 (#1043–#1088):
   sources while it is the same bytes, and removes it once the photo has a
   perfect JXL and its source is there with the same bytes. The wizard's
   review has the row *Imperfect photos*, saved with the job and its preset.
-  [The complete destination](guide_complete_destination.md).
+  [The complete destination](../guide_complete_destination.md).
 - The five minors of round 126's last check: a dry run's refused TIFF keeps
   no "output written" entry (#1043); a JXL whose box cannot be read is
   listed `not_verified` (#1044), in plain words (#1045); `upgrading.md`
@@ -1084,7 +1084,7 @@ its `xmpMM:History`. Round 126 (#1022–#1028):
   `jxlphoto-leftout:picture:<what>` or `jxlphoto-leftout:metadata:<what>`,
   so a later `--sync` run lists it again (#1024). Nothing deletes more than
   before, and the exit codes do not change.
-  [The list](guide_delete_safely.md#the-list-of-imperfect-outputs).
+  [The list](../guide_delete_safely.md#the-list-of-imperfect-outputs).
 - The transcoder compares the pixels of every lossy JXL it writes, with or
   without a delete (#1022); one below its PSNR floor is set aside as
   `<name>_jxlphoto-error.jxl` and the next run converts the source again
@@ -1128,7 +1128,7 @@ read as one change, two notes of the owner and its check's two findings
   private data and Photoshop resources (#1017).
 - The encode record names the distance cjxl really encoded at: with libjxl
   0.12 or newer, `--distance 0.01` is recorded `d=0.05`, which is what cjxl
-  encodes ([known issues](known_issues.md)); `MASTER_MAX_DISTANCE` compares
+  encodes ([known issues](../known_issues.md)); `MASTER_MAX_DISTANCE` compares
   the same distance (#1018), for an existing master's record too: `d=0.01`
   and `d=0.05` of one encode get one answer, and below the floor the log
   says that only `--distance 0` meets the limit (#1020). A cjxl whose
@@ -1217,14 +1217,14 @@ too, every page of a TIFF the decoder finds already there included: a master
 without its source's metadata keeps its TIFF (dev24). That check is cautious
 with an output an earlier version wrote: what that version's ExifTool copy
 changed without changing a value passes, any other difference keeps the
-source ([known issues](known_issues.md)).
+source ([known issues](../known_issues.md)).
 
 **The TIFF that comes back is the TIFF that went in.** Each page of a
 multi-page TIFF keeps its own resolution, EXIF and XMP; the whole IPTC block
 and numeric private tags travel in the master; a Capture One export comes back
 with its preview page; every page comes back at its own bit depth (dev9). A TIFF decoded from a lossy
 JXL that keeps its profile in its codestream only holds the photo's own
-profile, no longer djxl's linear sRGB (dev24, [known issues](known_issues.md)).
+profile, no longer djxl's linear sRGB (dev24, [known issues](../known_issues.md)).
 
 **Exports and lineage.** An 8-bit export with a colour conversion is converted
 from 16 bits (more exact); a lossy JPEG → JXL keeps its IPTC fields and its
@@ -1244,10 +1244,10 @@ D50 patch is off by default. A staged output gone before its move is an error
 
 249 bugs fixed, #765–#1013 (rounds 96–124,
 [bug tracker](bug_tracking_since_v1.0.md)). What an existing command line does
-differently: [upgrading](upgrading.md#v2311-from-v2310-what-an-existing-command-line-does-differently)
+differently: [upgrading](../upgrading.md#v2311-from-v2310-what-an-existing-command-line-does-differently)
 — among them, do not recompress or re-encode with a version before 2.31.1 what
 this version wrote. The files earlier versions wrote wrong, how to find and fix
-them: [known issues](known_issues.md).
+them: [known issues](../known_issues.md).
 
 **Verification.** With libjxl 0.13.0: 6517 tests pass (4 skipped); the
 real-photo battery passes all 201 checks, in folders named with Japanese
@@ -1329,7 +1329,7 @@ its check (#1005–#1013):
   (#1005); a maker note of the source's size must hold its bytes, apart
   from the offsets that moved with it (#1006); a TIFF decoded from a lossy
   JXL that keeps its profile in its codestream only holds the photo's own
-  profile, not djxl's linear sRGB ([known issues](known_issues.md), #1007).
+  profile, not djxl's linear sRGB ([known issues](../known_issues.md), #1007).
 - An output an older version wrote is not held back for what its ExifTool
   copy changed without changing a value (#1008); a lossy JXL the
   transcoder wrote below its 25 dB floor is the file's error (#1009).
@@ -1639,10 +1639,10 @@ from the second run on (dev11, dev12). The D50 patch is off by default.
 
 189 bugs fixed, #765–#953 (rounds 96–116,
 [bug tracker](bug_tracking_since_v1.0.md)). What an existing command line
-does differently: [upgrading](upgrading.md#v2311-from-v2310-what-an-existing-command-line-does-differently)
+does differently: [upgrading](../upgrading.md#v2311-from-v2310-what-an-existing-command-line-does-differently)
 — among them, do not recompress or re-encode with a version before 2.31.1
 what this version wrote. The files earlier versions wrote wrong, how to find
-and fix them: [known issues](known_issues.md).
+and fix them: [known issues](../known_issues.md).
 
 **Verification.** With libjxl 0.13.0: 5924 tests pass (4 skipped); the
 real-photo battery passes all 194 checks, in folders named with Japanese
@@ -1676,7 +1676,7 @@ fixes, what a conversion leaves out:
   (`Ducky`) when it holds its quality setting and nothing else. A PNG with
   `pHYs`, `tIME`, text or private chunks, or data after its end, is named
   and kept the same way
-  ([what is left out](behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
+  ([what is left out](../behavior_and_limitations.md#what-a-lossy-jpeg-or-png--jxl-leaves-out)).
   The lossless JPEG archive keeps every byte and is unchanged.
 - The encoder names a TIFF's layers, SubIFD images, a Photoshop resources
   block over 4 KB and DNG private data in every run, once per file, and
@@ -1710,11 +1710,11 @@ fixes, the master's integrity record:
   the Explorer thumbnail refresh and `--restamp-moved` leave such a master
   as it is. A JXL a version before v2.31.1 (or an editor that keeps the
   XMP) writes from such a master inherits its record and is refused the
-  same way ([the way out](messages.md#a-file-was-refused)). A JXL
+  same way ([the way out](../messages.md#a-file-was-refused)). A JXL
   without the record
   (written before, by another program, with `--strip`) is used as before,
   and a line at the end of the run counts them
-  ([limits](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word)).
+  ([limits](../behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word)).
 - A 16-bit PNG whose `sBIT` says 1 or 2 significant bits was compared with
   one step of tolerance, and at 1 bit any JXL passed: the tolerance now
   starts at 3 bits.
@@ -1761,7 +1761,7 @@ deletes:
 - Not detectable: a bit changed, or a few bytes removed, inside a JPEG's
   image data that every decoder accepts; without ImageMagick, zeros
   inside a JPEG's image data
-  ([limits](behavior_and_limitations.md#a-damaged-jpeg-or-png-is-an-error-never-converted-or-deleted)).
+  ([limits](../behavior_and_limitations.md#a-damaged-jpeg-or-png-is-an-error-never-converted-or-deleted)).
 
 ## v2.31.1-dev14
 
@@ -1791,7 +1791,7 @@ fixes, damaged TIFFs at the encoder's input and the decoder's output:
   encoder's or the recompressor's check: the comparison refuses any sample
   type but 8 and 16 bits, so the source is kept.
 - Not detectable: a changed byte inside an uncompressed, LZW, PackBits or
-  JPEG strip (no checksum to fail) ([limits](behavior_and_limitations.md#a-damaged-tiff-is-an-error-never-converted-or-deleted)).
+  JPEG strip (no checksum to fail) ([limits](../behavior_and_limitations.md#a-damaged-tiff-is-an-error-never-converted-or-deleted)).
 
 ## v2.31.1-dev13
 
@@ -2367,7 +2367,7 @@ only. Against v2.30.2:
   takes its final name (rc1).
 - The failed files are listed again at the end of a run, and a tool's error
   message is one line with its whole cause (rc3, rc4).
-- [Known issues](known_issues.md): the bugs that changed files earlier versions
+- [Known issues](../known_issues.md): the bugs that changed files earlier versions
   wrote, how to find those files and what to do (rc3).
 
 **Exact metadata.** EXIF values are copied exactly, never through their printed
@@ -2400,10 +2400,10 @@ recognised (#759), and a run the scripts would refuse is refused before the HHMM
 token (#756).
 
 81 bugs fixed, #684–#764 (rounds 90–95, [bug tracker](bug_tracking_since_v1.0.md)).
-What to check when upgrading: [upgrading](upgrading.md) — `--verify-roundtrip`
+What to check when upgrading: [upgrading](../upgrading.md) — `--verify-roundtrip`
 without a delete now checks, a temp folder with `%` is refused, and some runs
 keep files they used to delete; the files earlier versions wrote wrong, how to
-find and fix them: [known issues](known_issues.md).
+find and fix them: [known issues](../known_issues.md).
 
 **Verification.** With libjxl 0.13.0: 4598 tests pass (1 skipped); the
 real-photo battery passes all 183 checks, in folders named with Japanese
@@ -2430,8 +2430,8 @@ rules — a proof one script or one direction requires and its twin does not
 (Fable, with four helpers, every finding reproduced in hostile folders before
 it was cited): 19 bugs, #746–#764, each fixed with a test that fails on rc7.
 The sweep found no regression of rc7. What to check is in
-[upgrading](upgrading.md); the files written wrong before, how to find them
-and what to do, in [known issues](known_issues.md).
+[upgrading](../upgrading.md); the files written wrong before, how to find them
+and what to do, in [known issues](../known_issues.md).
 
 **Deleting: kept in more cases.**
 - **A profile that could not be read is not "no profile" (#746).** A "skip"
@@ -2595,8 +2595,8 @@ parts the two sweeps had not read in full — the transcoder's auto mode and
 reviewers, every finding reproduced on real photos in hostile folders, and
 one more found by the review of the fixes: 17 bugs, #729–#745, each fixed
 with a test that fails on rc6. What to check is
-in [upgrading](upgrading.md); the files written wrong before, how to find
-them and what to do, in [known issues](known_issues.md) — by hand, without
+in [upgrading](../upgrading.md); the files written wrong before, how to find
+them and what to do, in [known issues](../known_issues.md) — by hand, without
 new code (the owner's call: the masters can be made again).
 
 **Scans.**
@@ -2780,8 +2780,8 @@ release is [v2.30.2](#v2302). Everything in
 of rc5 (Fable's, every reproduction run again before it was cited, the wizard
 read by two more agents): 17 bugs, #712–#728 — one of them rc5's own, most of
 the others in the wizard — and the plain recompression made faster. What to
-check is in [upgrading](upgrading.md); the masters rc5 wrote wrong are in
-[known issues](known_issues.md).
+check is in [upgrading](../upgrading.md); the masters rc5 wrote wrong are in
+[known issues](../known_issues.md).
 
 **rc5's own bug.**
 - **A later page of a multi-page TIFF turned upside down (#713).** rc5's fix
@@ -2911,7 +2911,7 @@ rc4 (Fable's, its reproduction scripts run on real photos in hostile
 folders): 22 bugs, #690–#711, most of them unusual combinations, three that
 could cost an archive in the setups they describe; and three speed-ups that
 leave the files as they were, but for the Explorer thumbnail's bytes. What to
-check is in [upgrading](upgrading.md): a colour-converted JPEG/PNG export
+check is in [upgrading](../upgrading.md): a colour-converted JPEG/PNG export
 never deletes now, a failed check before a delete renames the JXL, Ctrl+C
 finishes the files in progress, and the wizard remembers each task's own
 values.
@@ -2933,7 +2933,7 @@ values.
   `--output-icc` always did. For the files older versions made: the delete
   gate keeps a master whose 16-bit PNG has another colour profile than the one
   the master carries (a faithful decode embeds exactly that profile, measured
-  on lossless and lossy masters; [known issues](known_issues.md) says how to
+  on lossless and lossy masters; [known issues](../known_issues.md) says how to
   find them where the master carries none), and the same colour-only command
   run again skips such an export of the same master, as before, instead of
   refusing it (`--overwrite` remakes it as a derivative).
@@ -3048,7 +3048,7 @@ the last stable release is [v2.30.2](#v2302). Everything in
 photo-backup while it moved to `--serve`; none changes a file the toolkit
 writes. One thing to check, only for a program that starts the scripts with
 a TMP of its own: a TMP of 261 characters or more is refused
-([upgrading](upgrading.md)).
+([upgrading](../upgrading.md)).
 
 - **A tool's error message on one line, with its whole cause (#688).** When
   cjxl, djxl, ImageMagick or ExifTool failed, the file's ERROR line quoted the
@@ -3107,7 +3107,7 @@ round in two phases (plan 261121), each checked by an independent review,
 then a focused review of the four places where a bug costs files (the delete
 gate, the kept-open ExifTool, the decoder's single write, serve mode); every
 finding fixed. One thing to check when upgrading: a temp folder with `%` in
-its path is refused ([upgrading](upgrading.md)).
+its path is refused ([upgrading](../upgrading.md)).
 
 - **ExifTool kept open** (`EXIFTOOL_STAY_OPEN = True`, Windows; in the
   settings overlay too). Each script starts ExifTool once
@@ -3200,7 +3200,7 @@ its path is refused ([upgrading](upgrading.md)).
   and the first ten `  -> file: reason` as WARNING lines, for whoever reads
   only the last lines (not with `--summary-json`: the wizard prints its own
   list; photo-backup counts only the lines that start with ERROR).
-- **[known_issues.md](known_issues.md):** the bugs that changed files the
+- **[known_issues.md](../known_issues.md):** the bugs that changed files the
   toolkit wrote, which versions, how to find those files (an ExifTool `-if`
   on the History's version) and what to do.
 - Measured on copies of real photos in folders without `%`, rc2 against this
@@ -3282,7 +3282,7 @@ AGENTS.md now names photo-backup's contract items JP-1 to JP-21.
 superseded by [v2.31.0-rc2](#v2310-rc2) the same day; the last
 stable release is [v2.30.2](#v2302). One change, in the TIFF encoder. When
 upgrading, only command lines that pass `--verify-roundtrip` without
-`--delete-source` behave differently ([upgrading.md](upgrading.md)).
+`--delete-source` behave differently ([upgrading.md](../upgrading.md)).
 
 - **`--verify-roundtrip` without `--delete-source` checks every page.** Up to
   v2.30.x the flag was only the delete gate's pixel check: given without a
@@ -3625,7 +3625,7 @@ before it is v2.29.1, and everything in [v2.30.0_beta1](#v2300_beta1) is in it.
 Since the beta: the wizard asks the scripts where each output goes, and eight
 fixes for unusual setups (round 83, #655–#662), most found by comparing the
 wizard's old answers with the scripts'. What to check:
-[upgrading.md](upgrading.md) (modes 6/7 of the decoder and the transcoder with
+[upgrading.md](../upgrading.md) (modes 6/7 of the decoder and the transcoder with
 an output folder).
 
 - **Changed, internal — the wizard asks the scripts where each output goes.**
@@ -3674,7 +3674,7 @@ an output folder).
   creation date, so a derivative made again on another day carries the same
   `jxlphoto-iccprofile` bytes. The derivative's recipe is the label, never
   these bytes: no derivative is re-derived for it
-  ([metadata_written.md](metadata_written.md#the-icc-copy-jxlphoto-iccprofile)).
+  ([metadata_written.md](../metadata_written.md#the-icc-copy-jxlphoto-iccprofile)).
 - Tests: `tests/test_where_outputs_go.py` (#655–#660, real dry runs for
   #660), `tests/test_utf8_before_argparse.py` (#661, #662) and
   `tests/test_generated_srgb_icc.py` (real codecs); each failed on
@@ -3685,7 +3685,7 @@ an output folder).
 **Pre-release, 2026-11-13.** Superseded by v2.30.0. The last stable release before it is v2.29.1. Faster
 metadata writing, a stricter command line, the libjxl version in each output's
 history, and three fixes; the files written are the same apart from that
-field. What to check: [upgrading.md](upgrading.md) (flags written in full, a
+field. What to check: [upgrading.md](../upgrading.md) (flags written in full, a
 PNG named `.jpg`).
 
 - **Faster — a file's exiftool commands share one process.** The encoder's
@@ -3719,7 +3719,7 @@ PNG named `.jpg`).
   from the `--version` each script already asks once per run, never per file;
   it is left out when unknown. Nothing reads it back; a jbrd container and a
   verbatim copy still gain no History entry.
-  ([metadata_written.md](metadata_written.md#processing-history-xmpmmhistory))
+  ([metadata_written.md](../metadata_written.md#processing-history-xmpmmhistory))
 - **Fixed — a PNG named `.jpg` in a lossless JPEG → JXL run (#654).** cjxl
   reads a file by its content, so such a PNG was encoded from its pixels at
   cjxl's own default distance (lossy) by the path that promises a reversible
@@ -3766,7 +3766,7 @@ PNG named `.jpg`).
 **Released 2026-11-13.** Supersedes v2.29.0_beta1, and is the first stable
 release since v2.28.0: the common module of the beta, four fixes, and an
 internal reorganization that changes nothing in what the scripts do. What to
-check: [upgrading.md](upgrading.md) (the six files).
+check: [upgrading.md](../upgrading.md) (the six files).
 
 - **The common module of v2.29.0_beta1** (the section below): the helpers the
   scripts share have one copy, in `jxl_photo_common.py`, next to them.
@@ -3811,7 +3811,7 @@ check: [upgrading.md](upgrading.md) (the six files).
 
 **Pre-release, 2026-11-12.** Superseded by v2.29.1. The last stable release before it is v2.28.0. An internal
 change with one thing to know: the scripts now need `jxl_photo_common.py`
-next to them. What to check: [upgrading.md](upgrading.md).
+next to them. What to check: [upgrading.md](../upgrading.md).
 
 - **Changed — the helpers the scripts share have one copy, in
   `jxl_photo_common.py`.** 135 functions and 22 constants that were repeated
@@ -3847,7 +3847,7 @@ next to them. What to check: [upgrading.md](upgrading.md).
 same sweep, all decided as "fix" (round 80, #642–#647): edge cases of what is
 carried into a master and into its copies, and one path bug the new tests
 found. No delete gate changes; nothing here deleted or damaged a file. What
-changes on an existing command line: [upgrading.md](upgrading.md).
+changes on an existing command line: [upgrading.md](../upgrading.md).
 
 - **Changed — the Photoshop image resources of a TIFF are carried when small (encoder, #643).** Tag 34377 was skipped outright, so a TIFF → JXL → TIFF round trip dropped it. It now follows the IPTC block's rule: a block of 4 KB or less rides in a `jxlphoto-tifftag:34377` token and comes back byte for byte (on the test set, 7 of 13 blocks: a 28-byte caption digest written by SilverFast, VueScan and others); a larger one — a Lightroom or Photoshop TIFF keeps a preview and print settings there, 5 KB to 540 KB measured — is left out, counted in one line at the end of the run, and a file whose block holds saved paths is named in a warning. Its size never keeps a TIFF from being deleted. An IPTC block that exists only inside it (Sony's Edit) is copied into the XMP like the IPTC tag's (`_iptc_stream`).
 - **Changed — JPEG and PNG copies no longer carry the `jxlphoto-tifftag` markers (transcoder, #646).** Only the decoder reads them; they are the IPTC block, the Photoshop block and a scanner's private tags in hex. A JXL copy made by the recompressor keeps them.
@@ -3863,9 +3863,9 @@ changes on an existing command line: [upgrading.md](upgrading.md).
 JPEG → JXL conversion (round 79, #641), found by running the scripts on real
 files of kinds the test fixtures did not have. The lossless transcode, the
 default for JPEGs, was never affected. What changes on an existing command
-line: [upgrading.md](upgrading.md).
+line: [upgrading.md](../upgrading.md).
 
-- **#641 — a lossy JPEG → JXL never deletes a JPEG whose HDR gain map the JXL does not hold (transcoder).** Recent phones write an HDR photo as a standard JPEG followed by a second, smaller image, the gain map (Android's Ultra HDR, ISO 21496-1, Apple's). cjxl encodes the first image of the file, so `--force-convert --from-jpeg` at a distance above 0 gives a JXL with the standard picture only; nothing said so, and with `--delete-source` the JPEG, the only copy of the gain map, was deleted (measured on copies of a Xiaomi 17T Pro JPEG: 459 KB). The transcoder now reads the JPEG's own APP1/APP2 segments for the marks of a gain map (`_jpeg_gain_map`: the `hdrgm` namespace, the ISO 21496-1 segment, Apple's auxiliary type; the rest of the file only when an MPF index announces more images; no exiftool run), warns per converted file (`HDR gain map not carried`) and keeps the JPEG in both lossy delete gates, on the first run and on a later `--delete-skipped` one (`KEEP (the JPEG carries an HDR gain map …)`). A JPEG that cannot be read for the check is kept. A camera's MPO (preview images) has no gain map and is deleted as before; a `jbrd` output holds the whole JPEG and is not judged. The gain map is not carried into the lossy JXL: the format has a box for it (`jhgm`), cjxl and djxl have no option to write or apply one. See [behavior_and_limitations.md](behavior_and_limitations.md#a-jpeg-with-an-hdr-gain-map-converted-lossy-to-jxl).
+- **#641 — a lossy JPEG → JXL never deletes a JPEG whose HDR gain map the JXL does not hold (transcoder).** Recent phones write an HDR photo as a standard JPEG followed by a second, smaller image, the gain map (Android's Ultra HDR, ISO 21496-1, Apple's). cjxl encodes the first image of the file, so `--force-convert --from-jpeg` at a distance above 0 gives a JXL with the standard picture only; nothing said so, and with `--delete-source` the JPEG, the only copy of the gain map, was deleted (measured on copies of a Xiaomi 17T Pro JPEG: 459 KB). The transcoder now reads the JPEG's own APP1/APP2 segments for the marks of a gain map (`_jpeg_gain_map`: the `hdrgm` namespace, the ISO 21496-1 segment, Apple's auxiliary type; the rest of the file only when an MPF index announces more images; no exiftool run), warns per converted file (`HDR gain map not carried`) and keeps the JPEG in both lossy delete gates, on the first run and on a later `--delete-skipped` one (`KEEP (the JPEG carries an HDR gain map …)`). A JPEG that cannot be read for the check is kept. A camera's MPO (preview images) has no gain map and is deleted as before; a `jbrd` output holds the whole JPEG and is not judged. The gain map is not carried into the lossy JXL: the format has a box for it (`jhgm`), cjxl and djxl have no option to write or apply one. See [behavior_and_limitations.md](../behavior_and_limitations.md#a-jpeg-with-an-hdr-gain-map-converted-lossy-to-jxl).
 - **The way out of maker notes exiftool cannot rewrite is named for every wording (transcoder, completes #639).** A lossy JPEG → JXL of such a JPEG is an error by design, and its message names `--force-transcode` — but only for `Maker notes could not be parsed`. An HTC Desire 626 JPEG gives `Bad MakerNotes offset for …`, a cut-down copy of its block `Overlapping MakerNotes values`: any failure that names the maker notes gets the hint now. Nothing was deleted either way.
 - The real-photo battery reads more real files: camera JPEGs as shot (three-image MPOs with Orientation 6 and 8, eight more makers), lab scans, gray JPEGs with a profile or an odd sampling factor, more colour profiles, PNG structures from phones and screenshots, camera TIFFs with an unflagged thumbnail page, and TIFFs the encoder refuses (1-bit, CMYK). All of them passed as they were, the two items above aside.
 - Tests: `tests/test_gain_map_delete_gate.py` (real codecs and exiftool, in a folder named with Japanese, `[ ]`, a space, parentheses and `%`): 17 checks, 14 of them failing on v2.27.0; five more in `tests/test_lossy_jpeg_malformed_metadata.py`, three failing on v2.27.0.
@@ -3875,7 +3875,7 @@ line: [upgrading.md](upgrading.md).
 **Released 2026-11-11.** Superseded by v2.27.1. Supersedes v2.26.1. Two additions for TIFF archives
 (the IPTC block, a sync that compares the content) and one fix for lossy
 JPEG → JXL (round 78, #638–#640). What changes on an existing command line:
-[upgrading.md](upgrading.md).
+[upgrading.md](../upgrading.md).
 
 - **New — a TIFF's IPTC data reaches the master and comes back (encoder, #640).** A JXL has no IPTC box and the encoder copied only `-exif:all` and `-xmp:all`, so a field held only in the IPTC block (TIFF tag 33723) was not carried: two SilverFast scans of the test set had their capture date nowhere else, and their masters had no date. Two layers now. (1) The IPTC fields are copied into the XMP where the XMP does not hold them (`IPTC_TO_XMP_FILL`, 15 fields: keywords, caption, by-line, title, copyright, headline, location, credit, source, instructions, date created; exiftool's `-wm cg`, so an existing field or list is never replaced). Nothing is written into the EXIF: the IPTC has a date, not a time. (2) The block itself rides in a `jxlphoto-tifftag:33723:7:<hex>` marker and the decoder writes it back on page 0: the bytes of the tag are the original's (the tag's declared type becomes UNDEFINED; exiftool writes it as a LONG array with the same bytes in both byte orders). The block has its own 4 KB limit: a larger one is left out with a log line and no longer costs the page its other private tags (SilverFast's), and a page whose own private tag is too large to carry (Affinity Photo's document) still keeps its IPTC block. One more exiftool call per file, only for a TIFF whose first page has the tag. Measured on the 105 TIFFs of the test set: 68 have an IPTC block (every Capture One export; 16–208 bytes), and the copy adds a field to two of them — the two scans; for the others the XMP already holds everything. The marker travels with the XMP into recompressed copies and into a JPEG/PNG the transcoder decodes, like SilverFast's. `--strip` keeps neither layer. `docs/metadata_written.md` has the table.
 - **Changed — the encoder's smart sync compares the content, not only the date (#638).** `--sync` (and the default sync) re-encoded any TIFF newer than its JXL; a TIFF restored from a backup has a new date and the old bytes, and with a larger `--distance` than the master's the run replaced a good master by a worse one (measured: a lossless 247 181 B master became 9 301 B). The master records the sha256 of its TIFF (`jxlphoto-srcsum`); before the plan is judged, the run compares it with each newer TIFF (`Sync: K of N newer TIFF(s) are the same bytes — kept as up to date`) and skips the equal ones (`SKIP (sync: same TIFF bytes, JXL kept)`). A split multi-page TIFF is skipped as a whole. Nothing is written, the master's date included (the recompressor's sync compares it with its copies'), so each run reads those TIFFs again until they are re-saved or re-encoded. A master without a readable srcsum is judged by the date alone, as before; `--overwrite` remakes a master on purpose; `--delete-skipped` still needs its own proof (path and content).
@@ -3900,7 +3900,7 @@ command line changes.
 **Released 2026-11-10.** Superseded by v2.26.1. Supersedes v2.25.3. One new behaviour (the JPEG of
 a rotated JPEG's archive keeps its original orientation) and the fixes left
 open after v2.25.3 (round 76, #630–#635); most close rare cases. What changes
-on an existing command line: [upgrading.md](upgrading.md).
+on an existing command line: [upgrading.md](../upgrading.md).
 
 - **New — a JPEG decoded from the JXL of a rotated JPEG comes back as the camera wrote it (transcoder).** cjxl keeps a JPEG's pixels in the order the camera stored them and puts the EXIF Orientation (2–8) in the JXL's codestream; djxl turns the pixels upright, so v2.25.3 wrote such a JPEG upright with Orientation 1 (#623). With `JPEG_ORIENTATION = "original"` (the default; `--jpeg-orientation`, the settings overlay, the wizard's `[a]` screen) the JPEG gets its stored pixel order and its original EXIF Orientation back: ImageMagick applies the exact inverse permutation (`_UNROTATE_MAGICK`, checked against `-auto-orient` for the 8 values) on a 16-bit intermediate, and forces 4:4:4 when that route was taken only for the turn (ImageMagick drops to 4:2:0 below quality 90; djxl stays at 4:4:4 — measured −2 ssimulacra2 points otherwise). Measured on 21 real JPEGs turned back, quality 95: on average within 0.1 ssimulacra2 point of the upright JPEG (−0.56 to +0.52), size within 2 %. `"upright"` is what v2.25.3 wrote. A PNG and the decoder's TIFF stay upright. Without ImageMagick the JPEG comes out upright with a warning. A resized derivative swaps its width and height for the quarter turns.
 - **New token `jxlphoto-orientation:<n>` (recompressor).** A re-encode turns the pixels upright and its codestream says 1, so the recompressor records the JPEG's orientation once in `dc:Relation` (re-encodes and derivatives; never in a jbrd container or a verbatim copy). The decoder and the encoder carry it like any other value; the transcoder reads it for `JPEG_ORIENTATION` and never leaves it in a JPEG or PNG. `docs/metadata_written.md` lists it.
@@ -3920,7 +3920,7 @@ on an existing command line: [upgrading.md](upgrading.md).
 **Released 2026-11-10.** Superseded by v2.26.0. Supersedes v2.25.2. Fixes from a bug sweep of
 v2.25.2 (round 75, #620–#629); most close rare cases. A few existing command
 lines now keep a source, or end with exit code 1, where they used to delete or
-report success ([upgrading.md](upgrading.md)).
+report success ([upgrading.md](../upgrading.md)).
 
 - **#620 — a TIFF with Photoshop layers (tag 37724), or with a private tag too large to carry, is never deleted (TIFF encoder).** A JXL has no place for layers, and exiftool does not copy that tag: the master holds the flattened image only. Both tags were skipped before the "private tags are not kept" warning, and no delete gate looked at them, so `--delete-source` removed the only copy of the layers without a word. The JXL is still written; the TIFF is now kept (`KEEP source (Photoshop layers …)`, also under `--delete-skipped`, and listed by a `--dry-run` with `--delete-skipped`). The same goes for a private tag over `PRIVATE_TAG_MAX_BYTES` (Affinity Photo stores its whole document in one). Tag 34377 (Photoshop paths and resources) on its own does not block. There is no flag to release such a TIFF.
 - **#621 — a 10/12-bit (or 1/2/4-bit) TIFF is refused (TIFF encoder).** tifffile hands those samples over unscaled in a 16-bit (8-bit) array, so the master was 16 times darker than the photo, and `--verify-roundtrip` passed because both sides held the same numbers. Such a file is now an error (`Unsupported TIFF bit depth: 12 bits per sample`), like the photometrics the encoder already refuses; the TIFF stays. A master an earlier version wrote from such a TIFF is never taken as its archive: `--delete-skipped` keeps the TIFF (the review of the fix found that path still deleting).
@@ -3939,7 +3939,7 @@ report success ([upgrading.md](upgrading.md)).
 
 **Released 2026-11-10.** Superseded by v2.25.3. Supersedes v2.25.1. Fixes that close edge cases; one
 existing command line stops instead of replacing a file (#616, see
-[upgrading.md](upgrading.md)).
+[upgrading.md](../upgrading.md)).
 
 - **#615 — two runs at once writing one output file (JPEG transcoder, TIFF encoder, recompressor).** The overwrite guards judged an output once, when the run planned it, and the swap came later. Two runs started together whose different sources map to one output file (two sibling folders of one `_EXPORT` in mode 6, two folders flattened into one in mode 2) both found the path free; the second replaced the first one's archive after that run had verified it and, with `--delete-source`, deleted its source. Each run now records what every planned output looked like (absent, or its size and time) right before judging it, and checks again right before the final rename: a file that appeared or changed meanwhile is left alone, the file is an error, its source is kept and the run ends with exit code 1. An output planned as absent is renamed without replacing on Windows, so nothing that appears in the last instant is replaced either. Out of staging, the move still takes one file's copy time after the check (as the decoder's #560 guard). Helpers `_record_planned_outputs`, `_output_changed_since_planned`, `_swap_into_place`, identical in the three scripts (a test compares them); the encoder's in-place record rewrite (`--restamp-then-sync`, the adopt stamp) refreshes the record so the same run can still re-encode that master.
 - **#616 — a lossy JXL → JPEG/PNG decode with `--sync` replaced a same-named JPEG/PNG without a `jxlphoto-src` marker** (the camera's own JPEG beside the master: always older, so `--sync` always fired). Every JPEG/PNG this decode writes carries the marker, so a marker-less one is not a file the tool converted. It is now refused, like the decoder's original TIFF masters: listed as a failure, exit 1, the file untouched. `--overwrite` replaces it; `--no-overwrite-guard` does not lift the refusal. Derivatives (`--resize-*`, `--sharpen`) keep their own rule, and deleting runs in a folder-collapsing mode already refused such a file.
@@ -3961,7 +3961,7 @@ existing command line stops instead of replacing a file (#616, see
 ## v2.25.0
 
 **Released 2026-11-06.** Superseded by v2.25.1. Supersedes v2.24.0. Two things change in what the
-scripts write ([Upgrading](upgrading.md#v2250-the-tiffs-byte-order-is-kept-a-new-jpeg-quality-redoes-the-jpeg-copies)):
+scripts write ([Upgrading](../upgrading.md#v2250-the-tiffs-byte-order-is-kept-a-new-jpeg-quality-redoes-the-jpeg-copies)):
 
 - **The TIFF's byte order is kept end to end.** Until v2.24.x the encoder
   forced every master's EXIF to little-endian (`-ExifByteOrder=Little-endian`,
@@ -4005,7 +4005,7 @@ scripts write ([Upgrading](upgrading.md#v2250-the-tiffs-byte-order-is-kept-a-new
 
 **Released 2026-11-06.** Superseded by v2.25.0. Supersedes v2.24.0_beta1 and v2.23.0. Two defaults
 change: where the encode record is shown, and 8-bit TIFFs at low distances
-([Upgrading](upgrading.md#v2240-8-bit-tiffs-are-archived-lossless-at-d01-and-below-the-encode-record-leaves-the-title)).
+([Upgrading](../upgrading.md#v2240-8-bit-tiffs-are-archived-lossless-at-d01-and-below-the-encode-record-leaves-the-title)).
 Everything in [v2.24.0_beta1](#v2240_beta1), and:
 
 - **The encode record leaves the Title.** Windows Explorer shows XMP
@@ -4175,7 +4175,7 @@ changed in Settings), and the command lines are the same.
   your default distance), 1.0 is `5`, custom is `6`.
 - A tip with the list: 8-bit TIFFs gain little from d=0.05/0.1 over
   lossless (8-bit gray comes out larger), 16-bit TIFFs get much smaller
-  lossy — measured in [file_sizes.md](file_sizes.md).
+  lossy — measured in [file_sizes.md](../file_sizes.md).
 - **The review names the distance** (`0.1 — near-lossless`) and adds a
   **Film scans** row right below it: the distance film scans get
   (`SCAN_DISTANCE`, lossless by default), editable there (`--scan-distance`).
@@ -4213,7 +4213,7 @@ unchanged). 3393 tests; the real-photo battery passes (132 checks, all optional 
 renamed folders, the ICC cache and the scripts' own settings, round 71), plus
 the third part of the wrapper redesign. Three command lines behave
 differently and the menu numbers changed — see
-[Upgrading](upgrading.md#v2220-a-jxl--jpeg-never-deletes-the-jxl-modes-67-anchor-below-the-input-and-leave-derivatives-out).
+[Upgrading](../upgrading.md#v2220-a-jxl--jpeg-never-deletes-the-jxl-modes-67-anchor-below-the-input-and-leave-derivatives-out).
 
 - **The wizard by task.** The main menu is grouped (convert, maintain,
   settings): 1 New job, 2 Repeat last job, 3 Presets, 4 Folder list
@@ -4256,7 +4256,7 @@ passes (132 checks, all optional fixture folders).
 of the wrapper redesign (every option reachable from the wizard, the scripts'
 settings without editing them) and the rest of the 2026-11-03 audit. Three
 command lines behave differently — see
-[Upgrading](upgrading.md#v2220-a-jxl--jpeg-never-deletes-the-jxl-modes-67-anchor-below-the-input-and-leave-derivatives-out).
+[Upgrading](../upgrading.md#v2220-a-jxl--jpeg-never-deletes-the-jxl-modes-67-anchor-below-the-input-and-leave-derivatives-out).
 
 - **Every script option from the wizard.** The Step 7 summary has an `O` key:
   all the options of the job's direction, grouped, with their values; `/text`
@@ -4307,7 +4307,7 @@ folders), with no overlay and with one that changes the encoder's
 
 **Released 2026-11-04.** Supersedes v2.20.0. The rest of the 2026-11-03 audit.
 Most fixes close rare combinations; three of them are things you may notice —
-see [Upgrading](upgrading.md#v2210-lossy-jxl--jpegpng-keeps-the-masters-profile-metadata-failures-keep-the-source).
+see [Upgrading](../upgrading.md#v2210-lossy-jxl--jpegpng-keeps-the-masters-profile-metadata-failures-keep-the-source).
 
 - **JPEG/PNG from some lossy masters carry their real colour profile (#568).**
   A master whose encode kept its profile only in XMP — the cautious ICC
@@ -4365,7 +4365,7 @@ passes (132 checks, all optional fixture folders).
 **Released 2026-11-03.** Superseded by v2.21.0. Supersedes v2.19.2. Hardening from a full read of
 the five scripts; most fixes close rare combinations. Two command lines
 behave differently — see
-[Upgrading](upgrading.md#v2200-unreadable-provenance-records-are-refused-modes-67-skip-other-scripts-folders).
+[Upgrading](../upgrading.md#v2200-unreadable-provenance-records-are-refused-modes-67-skip-other-scripts-folders).
 
 - **An output whose provenance record could not be read is refused (#563).**
   When the planning-time exiftool read failed or stalled (a very busy disk,
@@ -4410,7 +4410,7 @@ battery passes (132 checks, all optional fixture folders).
 
 **Released 2026-11-03.** Supersedes v2.19.1. IrfanView shows the EXIF of
 JPEG → JXL files; older ones can be repaired in place. See
-[Upgrading](upgrading.md#v2192-irfanview-shows-the-exif-of-jpeg--jxl-files-repair-older-ones-in-place).
+[Upgrading](../upgrading.md#v2192-irfanview-shows-the-exif-of-jpeg--jxl-files-repair-older-ones-in-place).
 
 **IrfanView never showed the EXIF of a JPEG → JXL file (#562).** cjxl
 Brotli-compresses the Exif and XMP boxes it copies from a JPEG (`brob`
@@ -4454,7 +4454,7 @@ still rebuild bit for bit).
 
 **Released 2026-11-02.** Superseded by v2.19.2. Supersedes v2.19.0. IrfanView shows the EXIF of
 new JXLs again; files written by v2.17.0 to v2.19.0 can be repaired in place.
-See [Upgrading](upgrading.md#v2191-irfanview-shows-the-exif-again-repair-older-files-in-place).
+See [Upgrading](../upgrading.md#v2191-irfanview-shows-the-exif-again-repair-older-files-in-place).
 
 **IrfanView showed no EXIF in JXLs written since v2.17.0 (#561).** IrfanView
 reads the EXIF only when the `Exif` box comes before the `xml ` (XMP) box.
@@ -4495,7 +4495,7 @@ the XMP).
 **Released 2026-11-02, superseded by v2.19.1.** Supersedes v2.18.1. The copy of the original ICC
 profile moves to where the toolkit keeps its other markers. Nothing to do
 for files you already have; read the note on older versions in
-[Upgrading](upgrading.md#v2190-the-icc-copy-moves-to-a-jxlphoto-iccprofile-marker)
+[Upgrading](../upgrading.md#v2190-the-icc-copy-moves-to-a-jxlphoto-iccprofile-marker)
 if another computer still runs an older one.
 
 **Why.** Since v1.x the encoder appended the original profile, base64, to the
@@ -4605,7 +4605,7 @@ SRGB and MOBILE presets again and checks that they plan nothing).
 **Released 2026-10-29, superseded by v2.18.1.** Supersedes v2.17.0 and the v2.18.0_beta1
 pre-release, and ships all of it (below) with no change since: runs that delete
 TIFFs check every JXL's pixels first, plus the round-66 hardening (#551–#560).
-See [Upgrading](upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pages-are-removed-derivatives-skip-them).
+See [Upgrading](../upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pages-are-removed-derivatives-skip-them).
 2835 tests; the real-photo battery passes (125 checks).
 
 ## v2.18.0_beta1
@@ -4614,7 +4614,7 @@ See [Upgrading](upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pa
 all of it). One safer default and the
 fixes from an audit of what changed since v2.15.2 (round 66, #551–#560); none
 of those looked for had a case on the owner's archive. See
-[Upgrading](upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pages-are-removed-derivatives-skip-them).
+[Upgrading](../upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pages-are-removed-derivatives-skip-them).
 
 - **A TIFF re-encoded with fewer pages no longer leaves its old pages behind
   (#551).** The group id of a split hashes its page set, and nothing removed
@@ -4681,7 +4681,7 @@ of those looked for had a case on the owner's archive. See
   passes every structural check. Deleting runs take about twice as long;
   other runs are unchanged. `VERIFY_ROUNDTRIP = False` restores the old gate;
   the menu says it is on instead of asking. See
-  [Upgrading](upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pages-are-removed-derivatives-skip-them).
+  [Upgrading](../upgrading.md#v2180-deleting-tiffs-checks-pixels-old-thumbnail-pages-are-removed-derivatives-skip-them).
 - **The decoder never writes over a TIFF edited during the decode (#560).**
   It checks that an existing TIFF is its own unedited decode when a decode
   starts and swaps the new one in when it ends (with staging, when the whole
@@ -4699,7 +4699,7 @@ case) and one in `tests/test_delete_skipped_children.py`.
 **Released 2026-10-24.** Supersedes v2.16.2 and the v2.17.0_beta1
 pre-release, and ships all of it (below). Film scans are archived lossless and
 come back the way their scanner software expects them. Two defaults change:
-see [Upgrading](upgrading.md#v2170-thumbnail-pages-are-kept-by-default-film-scans-are-lossless).
+see [Upgrading](../upgrading.md#v2170-thumbnail-pages-are-kept-by-default-film-scans-are-lossless).
 
 - **Film scans are archived lossless by default.** A film scan (its Software
   tag names a program in `SCANNER_SOFTWARE`, it has an IR channel, or it has
@@ -4751,7 +4751,7 @@ see [Upgrading](upgrading.md#v2170-thumbnail-pages-are-kept-by-default-film-scan
 **Released 2026-10-23 as a pre-release, superseded by v2.17.0** (which ships
 all of it). Film scans come back the way their scanner software
 expects them (round 64). One default changes: see
-[Upgrading](upgrading.md#v2170-thumbnail-pages-are-kept-by-default-film-scans-are-lossless).
+[Upgrading](../upgrading.md#v2170-thumbnail-pages-are-kept-by-default-film-scans-are-lossless).
 
 - **The XMP is copied as one block (#548).** The encoder, the decoder and the
   recompressor copied the XMP field by field, which keeps only what exiftool
@@ -4826,7 +4826,7 @@ nothing to do when upgrading.
 **Released 2026-10-22, superseded by v2.16.1.** Supersedes v2.15.2. Fast Explorer thumbnails for
 lossless JXLs, a menu tip about thumbnails, and two display fixes found by
 driving the wizard in a real console (round 61). One default changes (see
-[Upgrading](upgrading.md#v2160-lossless-outputs-carry-a-small-explorer-thumbnail));
+[Upgrading](../upgrading.md#v2160-lossless-outputs-carry-a-small-explorer-thumbnail));
 otherwise nothing to do.
 
 ### Explorer thumbnails (`EXPLORER_THUMBNAIL`, `--explorer-thumbnail`, menu option 9)
@@ -4906,7 +4906,7 @@ section for the Explorer thumbnails on a real photo).
 **Released 2026-10-22, superseded by v2.16.0.** Supersedes v2.15.1. Rounds 59–60, 3 fixes, from two
 audits that ran the real files through every script inside a hostile folder,
 then the presets end to end and runs killed mid-write. One command line changes
-(see [Upgrading](upgrading.md#v2152-a-deleting-transcoder-run-leaves-jxls-alone-unless-told-to-decode));
+(see [Upgrading](../upgrading.md#v2152-a-deleting-transcoder-run-leaves-jxls-alone-unless-told-to-decode));
 otherwise nothing to do when you upgrade.
 
 ### Paths of 260 characters or more (#541)
@@ -5049,7 +5049,7 @@ profiles installed on the owner's machine: 338 exact, ProPhoto.icm the only
 near miss. A profile far from D50 (Capture One's
 `PhaseOne RGB(Trinitron G18 D50).icm`) is left as it is and counted as "other
 illuminant". `D50_PATCH_SOFTWARE_LIST` is removed. See
-[upgrading](upgrading.md#v2150-the-d50-patch-decides-by-the-profile).
+[upgrading](../upgrading.md#v2150-the-d50-patch-decides-by-the-profile).
 
 ### The space preflight counts only what the run writes (encoder, recompressor)
 
@@ -5104,7 +5104,7 @@ refused (exit 2) — that is the combination that could lose a photo.
 
 The refusal message now says what happened, the two likely causes (a renamed
 folder, or another photo with the same name), what to do about each, and links
-to [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard).
+to [Renamed folders and the overwrite guard](../behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard).
 
 ### `--restamp-moved` (encoder)
 
@@ -5163,7 +5163,7 @@ per file — and nothing in the toolkit reads it back: no gate, policy or `gen=`
 calculation depends on it. Not written: the `jbrd` container and the
 bit-exact JPEG reconstruction (XMP would break them), verbatim copies,
 `--strip`, and the decoder's ICC strategy `none`. Details:
-[What jxl-photo writes into your photos](metadata_written.md#processing-history-xmpmmhistory).
+[What jxl-photo writes into your photos](../metadata_written.md#processing-history-xmpmmhistory).
 
 A side effect worth knowing: since each write carries its own timestamp, two
 runs over the same source no longer produce byte-identical files. A backup
@@ -5231,7 +5231,7 @@ and `jxl-lossless` sources are unaffected. The origin is read in the planning
 batch (the same exiftool call as the encode record), and the skip names it:
 `already at generation 1 (+1 before this toolkit: the first master came from
 'jxl-lossy')`. An unattended run resolves the default `ask` as skip — see
-[upgrading](upgrading.md#v2110-the-regeneration-guard-can-fire-one-generation-earlier).
+[upgrading](../upgrading.md#v2110-the-regeneration-guard-can-fire-one-generation-earlier).
 
 Proved against v2.10.0 with the same input: a third-party `cjxl -d 1` JXL
 recompressed once (`gen=1`, origin `jxl-lossy`), then again with
@@ -5302,7 +5302,7 @@ Rules:
 - **Nothing decides from it yet** — no delete gate, `--on-regeneration`,
   `--on-unknown` or `gen` count reads it.
 
-Details: [the encoder README](README_jxl_tiff_encoder.md#where-the-first-master-came-from-jxlphoto-origin).
+Details: [the encoder README](../README_jxl_tiff_encoder.md#where-the-first-master-came-from-jxlphoto-origin).
 The read/decision helpers (`_read_origin_inputs`, `_origin_for_output`) are
 parity-pinned in the encoder, transcoder and recompressor; one extra exiftool
 read per output (~0.2 s, negligible next to cjxl).
@@ -5340,7 +5340,7 @@ cjxl (...), ~M GB per file being prepared | ... | workers W, cjxl at a time S`.
 Streaming encodes are unchanged (the side steps cost as much as the encode, so
 there is no difference to exploit), and `--verify-roundtrip` never adds extra
 workers. The TIFF encoder keeps its cap as it was. See
-[Memory and --workers](README_jxl_recompressor.md#memory-and---workers).
+[Memory and --workers](../README_jxl_recompressor.md#memory-and---workers).
 
 `WORKER_MEMORY_FRACTION` in `jxl_recompressor.py` goes from 0.8 to **1.0**:
 the per-cjxl estimate (320 B/px at effort 8+) already sits ~10 % above the
@@ -5366,7 +5366,7 @@ they fail against v2.8.2, where the same budget gave a single worker) and
 
 ### The wizard's defaults are the scripts' settings (#528)
 
-The wizard passes a dozen options on each script's command line: the multi-page and thumbnail mode, the thumbnail suffix, the D50 patch, the encode tag, RAM for the PNG intermediate, TIFF compression, bit depth, the JPEG preview, the depth policy, multi-page reconstruction, the provenance check and the recompressor's distance. When it had no remembered answer, it used a copy of the script's shipped value, so an edit at the top of a script was overridden: with `MULTIPAGE_TIFF_MODE = "split_all"`, the wizard still passed `split`, and a film scan's thumbnail page was left out. Each of these defaults now reads the script's own setting. An answer the wizard remembers from an earlier run, or a preset's stored value, still comes first; the wrapper's own settings (workers, quality, effort, the TIFF → JXL distance, the export marker) stay in menu option 4. See [the wrapper's settings](README_jxl_tools.md).
+The wizard passes a dozen options on each script's command line: the multi-page and thumbnail mode, the thumbnail suffix, the D50 patch, the encode tag, RAM for the PNG intermediate, TIFF compression, bit depth, the JPEG preview, the depth policy, multi-page reconstruction, the provenance check and the recompressor's distance. When it had no remembered answer, it used a copy of the script's shipped value, so an edit at the top of a script was overridden: with `MULTIPAGE_TIFF_MODE = "split_all"`, the wizard still passed `split`, and a film scan's thumbnail page was left out. Each of these defaults now reads the script's own setting. An answer the wizard remembers from an earlier run, or a preset's stored value, still comes first; the wrapper's own settings (workers, quality, effort, the TIFF → JXL distance, the export marker) stay in menu option 4. See [the wrapper's settings](../README_jxl_tools.md).
 
 Every scenario has a regression test that fails against v2.8.1, and a run of the real encoder on a copy of a film scan confirmed the fix. **2278 tests**; battery 41/41.
 
@@ -5382,7 +5382,7 @@ JPEG XL stores a TIFF's 2nd/4th channel as alpha and keeps no TIFF role for it, 
 
 ### An edited decode is left alone (#522)
 
-Photoshop keeps a file's XMP when it saves, so a decode you retouched still carried the marker naming its JXL: when the JXL later became newer, a sync decoded over the edit, and `--delete-skipped` could delete the JXL on the strength of the edited TIFF. Each decode now records its pixels (`jxlphoto-pixsum:`); before overwriting one of its own TIFFs, or letting one vouch for a deletion, the decoder compares. An edited TIFF is refused like an original master — `--overwrite` still replaces it. See [An edited decode is not decoded over](README_jxl_tiff_decoder.md#a-decode-you-edited-afterwards-is-not-decoded-over).
+Photoshop keeps a file's XMP when it saves, so a decode you retouched still carried the marker naming its JXL: when the JXL later became newer, a sync decoded over the edit, and `--delete-skipped` could delete the JXL on the strength of the edited TIFF. Each decode now records its pixels (`jxlphoto-pixsum:`); before overwriting one of its own TIFFs, or letting one vouch for a deletion, the decoder compares. An edited TIFF is refused like an original master — `--overwrite` still replaces it. See [An edited decode is not decoded over](../README_jxl_tiff_decoder.md#a-decode-you-edited-afterwards-is-not-decoded-over).
 
 ### Smaller items
 
@@ -5392,7 +5392,7 @@ Photoshop keeps a file's XMP when it saves, so a decode you retouched still carr
 - **Wizard (#526):** with `[D]` (delete originals) chosen, Step 6 no longer offers a colour conversion, resize or sharpening — a derivative never deletes, so the run would only have been refused after the Step 7 YES.
 - **Manifest collision scan (#527):** for TIFF → JXL it now sees split pages: `foto.tif`'s second page writes `foto_page1.jxl`, the same file another row's `foto_page1.tif` writes.
 
-Docs: the upgrade notes, the behaviour and limitations notes and the full changelog moved out of the README, into [upgrading.md](upgrading.md), [behavior_and_limitations.md](behavior_and_limitations.md) and this page.
+Docs: the upgrade notes, the behaviour and limitations notes and the full changelog moved out of the README, into [upgrading.md](../upgrading.md), [behavior_and_limitations.md](../behavior_and_limitations.md) and this page.
 
 Every fix has a regression test that fails against v2.8.0, using the real codecs where the fix touches what they write. The real-photo battery gained two checks on a real 16-bit decode (an edited TIFF is refused, an untouched one is refreshed). **2261 tests**; battery 41/41.
 
@@ -5449,7 +5449,7 @@ A recompressor derivative (`--output-icc`, `--resize-*`, `--sharpen`) records it
 - A distance below cjxl's floor is recorded as the floor, so 0.01 and 0.05 are not "a change".
 - **Derivatives written before v2.7.0 carry no distance/effort and are never re-derived for it.** The run says how many it saw; one `--overwrite` run refreshes them.
 
-See [Derivatives: colour conversion, resize and sharpening](README_jxl_recompressor.md#derivatives-colour-conversion-resize-and-sharpening).
+See [Derivatives: colour conversion, resize and sharpening](../README_jxl_recompressor.md#derivatives-colour-conversion-resize-and-sharpening).
 
 ### Fixed: a stalled exiftool turned good files into errors, reported as a codec timeout (#478)
 
@@ -5489,7 +5489,7 @@ Planning 1355 file(s): reading each one's encode record and checking for a jbrd 
 Planned in 3m58s (encode records 3m58s, jbrd check 0s, output checks 0s)
 ```
 
-Practically all of it is the exiftool read of each file's record. See [Planning takes a while on a hard disk](README_jxl_recompressor.md#planning-takes-a-while-on-a-hard-disk). The encoder's and decoder's real logs showed no such gap, so they are unchanged.
+Practically all of it is the exiftool read of each file's record. See [Planning takes a while on a hard disk](../README_jxl_recompressor.md#planning-takes-a-while-on-a-hard-disk). The encoder's and decoder's real logs showed no such gap, so they are unchanged.
 
 The fix has a real-codec regression test proven to fail against the pre-fix code. The real-photo battery (33 checks) passes. Full list: [bug tracking](bug_tracking_since_v1.0.md) (round 46, #477). **1998 tests.**
 
@@ -5517,7 +5517,7 @@ Set the environment variable `JXLPHOTO_LOG_DIR` to move every log folder (the wr
 
 ### Docs: what a blank *Start in* really does (#476)
 
-The scheduling guide said a blank *Start in* field puts the logs in `C:\Windows\System32`. It doesn't: the logs always land next to the scripts. What happens is that the task cannot find `jxl_photo.py` and every run fails at once with exit code 2, the same code as "no such preset". The [guide](README_jxl_tools.md#running-a-preset-unattended-task-scheduler--cron) now says so.
+The scheduling guide said a blank *Start in* field puts the logs in `C:\Windows\System32`. It doesn't: the logs always land next to the scripts. What happens is that the task cannot find `jxl_photo.py` and every run fails at once with exit code 2, the same code as "no such preset". The [guide](../README_jxl_tools.md#running-a-preset-unattended-task-scheduler--cron) now says so.
 
 The test suite was also cleaned up:
 
@@ -5540,7 +5540,7 @@ Every fix has a regression test proven to fail against the pre-fix code, includi
 
 `cjxl` (libjxl 0.12) normally **streams**, about 1.5 GB per worker on a 45 MP photo. At **effort 7 with distance ≥ 3**, **effort 8–9 with distance > 0.5**, **effort 10** or **`--buffering 0`** it encodes the whole image at once: 3.6 GB per worker at effort 7, 12.4 GB at effort 8+. A scheduled recompressor preset at d=3 e=7 with 30 workers asked for ~107 GB on a 64 GB machine; 314 of 681 files failed.
 
-The TIFF encoder and the recompressor now estimate each worker's peak from the **largest image in the batch** and the encode settings, and lower `--workers` so the jobs fit in `WORKER_MEMORY_FRACTION` (0.8) of the memory the system can still commit (RAM + pagefile). The log shows the estimate (`Memory: ~3.8 GB per worker (whole-image encode, 45 MP, d=3.0 e=7) | 40.0 GB available | workers 8`) and warns when it lowered the count, with the remedy: `--buffering 1` keeps any setting on the streaming path for files ~2 % larger. Throughput barely grows past ~8 workers anyway (0.61 files/s at 8, 0.73 at 16). `WORKER_MEMORY_FRACTION = 0` turns the cap off. See [Memory and --workers](README_jxl_recompressor.md#memory-and---workers).
+The TIFF encoder and the recompressor now estimate each worker's peak from the **largest image in the batch** and the encode settings, and lower `--workers` so the jobs fit in `WORKER_MEMORY_FRACTION` (0.8) of the memory the system can still commit (RAM + pagefile). The log shows the estimate (`Memory: ~3.8 GB per worker (whole-image encode, 45 MP, d=3.0 e=7) | 40.0 GB available | workers 8`) and warns when it lowered the count, with the remedy: `--buffering 1` keeps any setting on the streaming path for files ~2 % larger. Throughput barely grows past ~8 workers anyway (0.61 files/s at 8, 0.73 at 16). `WORKER_MEMORY_FRACTION = 0` turns the cap off. See [Memory and --workers](../README_jxl_recompressor.md#memory-and---workers).
 
 ### Fixed: a worker could hang forever, before its subprocess timeout (#471)
 
@@ -5552,7 +5552,7 @@ The recompressor's error messages kept the first 200 characters of a tool's outp
 
 ### Docs: keep a scheduled run's window open
 
-A scheduled task run with `cmd /c` closes its window the moment it ends, failures included, so a preset that starts failing goes unnoticed until someone opens the logs. Every scheduling example now uses `cmd /k`: the window stays open with the summary and any error until you close it. See [Keep the window open](README_jxl_tools.md#keep-the-window-open--or-a-failed-run-goes-unseen), including why an open window makes Task Scheduler skip the next run until you close it.
+A scheduled task run with `cmd /c` closes its window the moment it ends, failures included, so a preset that starts failing goes unnoticed until someone opens the logs. Every scheduling example now uses `cmd /k`: the window stays open with the summary and any error until you close it. See [Keep the window open](../README_jxl_tools.md#keep-the-window-open--or-a-failed-run-goes-unseen), including why an open window makes Task Scheduler skip the next run until you close it.
 
 Every fix has a regression test proven to fail against the pre-fix code, including a real-codec check of libjxl's whole-image threshold and a test that fails if any exiftool call starts a thread. The real-photo battery (30 checks) passes. Full list: [bug tracking](bug_tracking_since_v1.0.md) (round 44, #470–#472). **1977 tests.**
 
@@ -5568,7 +5568,7 @@ Every fix has a regression test proven to fail against the pre-fix code, includi
 
 ### Fixed: `--delete-skipped` could delete a master on the strength of another photo's archive (#439)
 
-The skipped path of the delete gate now requires the existing output's provenance marker to **match** the source — the encoder never read one there, the decoder only checked that one existed. The dry-run preview runs the same check. See [upgrading.md](upgrading.md#v250---delete-skipped-needs-a-matching-provenance-marker-in-every-mode) for archives without markers.
+The skipped path of the delete gate now requires the existing output's provenance marker to **match** the source — the encoder never read one there, the decoder only checked that one existed. The dry-run preview runs the same check. See [upgrading.md](../upgrading.md#v250---delete-skipped-needs-a-matching-provenance-marker-in-every-mode) for archives without markers.
 
 ### Changed
 
@@ -5634,7 +5634,7 @@ The same built-in Adobe RGB (1998)-compatible profile as the recompressor. Built
 
 ### Fixed: table-curve ICC profiles decoded with wrong colours (#437, #438)
 
-A profile whose tone curve is a **table** has no native JPEG XL form, so a lossy cjxl stores the whole ICC and djxl returns the pixels in **linear sRGB**. The decoder pasted the original ICC on them (15.4 dB, colours completely off, logged as OK), and the derivative paths did the same. Now the case is detected from djxl itself, and the pixels are decoded to 32-bit float — which keeps the colours outside sRGB that an integer PNG would clip — and **converted** to the original profile: **51.9 dB**, the same as a native-profile file. Grey masters are covered too. The encoder's cautious test now refuses to embed such a profile in a lossy JXL. The plain explanation: [why the fix goes through a float decode](jxl_color_internals.md#why-the-fix-goes-through-a-float-decode-the-plain-version).
+A profile whose tone curve is a **table** has no native JPEG XL form, so a lossy cjxl stores the whole ICC and djxl returns the pixels in **linear sRGB**. The decoder pasted the original ICC on them (15.4 dB, colours completely off, logged as OK), and the derivative paths did the same. Now the case is detected from djxl itself, and the pixels are decoded to 32-bit float — which keeps the colours outside sRGB that an integer PNG would clip — and **converted** to the original profile: **51.9 dB**, the same as a native-profile file. Grey masters are covered too. The encoder's cautious test now refuses to embed such a profile in a lossy JXL. The plain explanation: [why the fix goes through a float decode](../jxl_color_internals.md#why-the-fix-goes-through-a-float-decode-the-plain-version).
 
 ### Also fixed
 
@@ -6033,6 +6033,6 @@ Adds ~20KB per file.
 
 For reliable EXIF viewing regardless of source, use **XnView MP** or **digiKam**.
 
-**Wide-gamut Note:** On an Adobe RGB calibrated monitor, IrfanView and XnView MP may display wide-gamut JXL files (e.g. ProPhoto RGB) with a slightly muted appearance — comparable to the difference between an original Adobe RGB file and the same file properly converted to sRGB. The most vibrant colors that extend beyond sRGB may appear dulled. This is a **subtle viewer rendering limitation**, not data loss — the JXL file still holds the full gamut intact. If the image looks *heavily* desaturated, that is a real bug. You can verify preservation by decoding the JXL back to TIFF: the round-trip TIFF will show the original vibrant colors again in any color-managed editor. See [docs/jxl_color_internals.md](jxl_color_internals.md) for details.
+**Wide-gamut Note:** On an Adobe RGB calibrated monitor, IrfanView and XnView MP may display wide-gamut JXL files (e.g. ProPhoto RGB) with a slightly muted appearance — comparable to the difference between an original Adobe RGB file and the same file properly converted to sRGB. The most vibrant colors that extend beyond sRGB may appear dulled. This is a **subtle viewer rendering limitation**, not data loss — the JXL file still holds the full gamut intact. If the image looks *heavily* desaturated, that is a real bug. You can verify preservation by decoding the JXL back to TIFF: the round-trip TIFF will show the original vibrant colors again in any color-managed editor. See [docs/jxl_color_internals.md](../jxl_color_internals.md) for details.
 
 ---

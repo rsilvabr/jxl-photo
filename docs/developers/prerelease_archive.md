@@ -1,6 +1,6 @@
 # Pre-release notes (archive)
 
-*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 The test releases of jxl-photo (`vX.Y.Z_betaN`, since v2.30.1-rc1
 `vX.Y.Z-rcN`) were published as GitHub pre-releases. To keep the
@@ -535,11 +535,11 @@ Film scans now come back the way their scanner software expects them.
 
 ### Upgrading
 
-Archives you already have keep their layout on a sync run. To add the thumbnail and the scanner settings to scans archived earlier, re-archive those folders once with `--overwrite`. A preset that chose `exclude` keeps it. Details: [Upgrading](https://github.com/rsilvabr/jxl-photo/blob/main/docs/upgrading.md#v2170-thumbnail-pages-are-kept-by-default).
+Archives you already have keep their layout on a sync run. To add the thumbnail and the scanner settings to scans archived earlier, re-archive those folders once with `--overwrite`. A preset that chose `exclude` keeps it. Details: [Upgrading](../upgrading.md#v2170-thumbnail-pages-are-kept-by-default-film-scans-are-lossless).
 
 Other scanner programs were not tested; test one file first.
 
-Full notes: [version history](https://github.com/rsilvabr/jxl-photo/blob/main/docs/version_history.md#v2170_beta1). 2731 tests; the real-photo battery passes.
+Full notes: [version history](version_history.md#v2170_beta1). 2731 tests; the real-photo battery passes.
 
 ---
 

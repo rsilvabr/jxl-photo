@@ -39,7 +39,7 @@ Each entry trades a check or an extra for time.
 
 **Explorer thumbnail** (E R): `EXPLORER_THUMBNAIL` (`"auto"`), `--explorer-thumbnail off`.
 - Gain: the encoder, about 0.2 s per 24 MP photo, a quarter of a lossy encode (9.6, 7.1 and 9.9 s with it against 6.7, 7.7 and 6.9 s without, for 8 TIFFs). The recompressor: not measured.
-- Risk: none for the data. A viewer then has to decode a whole lossless JXL to draw its icon: 100 lossless 45 MP files in Explorer took 176 s, against under 2 s with the thumbnail ([details](performance_details.md#a-thumbnail-a-viewer-can-show-without-decoding)).
+- Risk: none for the data. A viewer then has to decode a whole lossless JXL to draw its icon: 100 lossless 45 MP files in Explorer took 176 s, against under 2 s with the thumbnail ([details](developers/performance_details.md#a-thumbnail-a-viewer-can-show-without-decoding)).
 - Still protected: every check.
 
 **JPEG preview in a decoded TIFF** (D): `ADD_JPEG_PREVIEW` (`True`), `--no-preview`.
@@ -128,6 +128,6 @@ These are the settings marked **safety** in [settings and options](settings.md#s
 ## Do not turn these off
 
 - `EXIFTOOL_STAY_OPEN` (E D T R): ExifTool stays open between commands, about 15 ms a command against about 200 ms for a new process.
-- `FAST_COLOR_CONVERSION` (R): converts plain matrix and curve profiles in Python, with no ImageMagick and no temporary PNG ([how it was measured](performance_details.md#the-srgb-copys-colour-conversion-in-python)).
+- `FAST_COLOR_CONVERSION` (R): converts plain matrix and curve profiles in Python, with no ImageMagick and no temporary PNG ([how it was measured](developers/performance_details.md#the-srgb-copys-colour-conversion-in-python)).
 
-What was measured and left out on purpose: [not done, on purpose](performance_details.md#not-done-on-purpose). What the checks prove before a delete: [what the checks cost](guide_delete_safely.md#what-the-checks-cost).
+What was measured and left out on purpose: [not done, on purpose](developers/performance_details.md#not-done-on-purpose). What the checks prove before a delete: [what the checks cost](guide_delete_safely.md#what-the-checks-cost).

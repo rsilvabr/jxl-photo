@@ -67,10 +67,10 @@ def test_v2_the_version_is_a_release_version():
 
 
 def test_v3_the_version_matches_the_newest_version_history_section():
-    text = (REPO / "docs" / "version_history.md").read_text(
+    text = (REPO / "docs" / "developers" / "version_history.md").read_text(
         encoding="utf-8", errors="replace")
     m = re.search(r"^## v(\S+)\s*$", text, re.MULTILINE)
-    assert m, "docs/version_history.md has no '## vX.Y.Z' section"
+    assert m, "docs/developers/version_history.md has no '## vX.Y.Z' section"
     version = _value("TOOLKIT_VERSION", "jxl_photo.py")
     assert version == m.group(1), (
         "bump TOOLKIT_VERSION in all five scripts to match the newest "

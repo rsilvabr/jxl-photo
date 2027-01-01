@@ -211,7 +211,7 @@ Nothing is deleted without `--delete-source`; it works in every mode. What each 
 |---|---|---|
 | `--workers` | CPU threads, at most 16 | Parallel workers; 0 or less is a usage error (exit 2) |
 | `--dry-run` | off | Show what would happen; writes nothing and starts no subprocess. With a delete armed it says `Dry run: --delete-source is ARMED. Up to N source(s) would be deleted` and which gates stand in front of it |
-| `--ram`, `--no-ram` | accepted | Accepted for compatibility; no effect. The script picks the route itself ([how](performance_details.md#decodes-that-stay-in-memory)) |
+| `--ram`, `--no-ram` | accepted | Accepted for compatibility; no effect. The script picks the route itself ([how](developers/performance_details.md#decodes-that-stay-in-memory)) |
 | `--summary-json` | off | Print one `##JXLSUM##` line at the end for a program to read ([summary for programs](automation.md#summary-for-programs)) |
 | `--serve` | off | Serve mode, for a program that converts many files one call at a time ([below](#serve-mode)) |
 | `--version` | | Print the version and exit |

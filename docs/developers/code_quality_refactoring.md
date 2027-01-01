@@ -1,6 +1,6 @@
 # Code Quality & Refactoring Log
 
-*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 > **Frozen at v1.8.1.** Since then every internal change is filed as a
 > numbered entry in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md)
@@ -44,7 +44,7 @@ This document tracks changes that improve code maintainability, compatibility, a
 - Replaced `Path.is_relative_to()` with a `_is_relative_to()` backport function (Python 3.8 compatible).
 - Replaced `str | None` type-hint syntax with `Optional[str]` (Python 3.8 compatible).
 
-**Why:** The project supported Python 3.8+ at the time (the minimum is now 3.9, see [install.md](install.md)), but some modern syntax was introduced inadvertently. These backports ensure compatibility without changing runtime behavior.
+**Why:** The project supported Python 3.8+ at the time (the minimum is now 3.9, see [install.md](../install.md)), but some modern syntax was introduced inadvertently. These backports ensure compatibility without changing runtime behavior.
 
 ---
 

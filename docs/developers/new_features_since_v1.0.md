@@ -1,9 +1,9 @@
 # New Features Since v1.0
 
-*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 > This page has not been updated since v2.25.0. For later releases see
-> [whats_new.md](whats_new.md) and [version_history.md](version_history.md).
+> [whats_new.md](../whats_new.md) and [version_history.md](version_history.md).
 
 ## v2.25.0 (2026-11-06)
 
@@ -26,7 +26,7 @@ The `gen=N | cjxl d= e=` record ends the parameters of each write's
 `xmpMM:History` entry instead of `dc:description` (Explorer's Title);
 `--encode-tag history|comment|title|software|off` only chooses a visible
 copy (`xmp` = `history`). Older files are still read. See
-[metadata_written.md](metadata_written.md#the-encode-record).
+[metadata_written.md](../metadata_written.md#the-encode-record).
 
 ## v2.24.0_beta1 (2026-11-06, pre-release)
 
@@ -36,7 +36,7 @@ copy (`xmp` = `history`). Older files are still read. See
 that is not a film scan lossless when the run's distance is
 `EIGHT_BIT_LOSSLESS_UP_TO` (0.1) or less; `same` follows the run, a number
 gives them their own distance. See the
-[encoder README](README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance).
+[encoder README](../README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance).
 
 ## v2.17.0 (2026-10-24)
 
@@ -46,7 +46,7 @@ gives them their own distance. See the
 the same run, `--scan-scope raw` narrows it to raw scans, and the
 recompressor's `--on-scan` (default `copy`) never re-encodes a scan lossy
 unless asked. Scans are marked `jxlphoto-scan:raw|final`. See the
-[encoder README](README_jxl_tiff_encoder.md#film-scans-are-archived-lossless-scan_distance).
+[encoder README](../README_jxl_tiff_encoder.md#film-scans-are-archived-lossless-scan_distance).
 
 ## v2.17.0_beta1 (2026-10-23, pre-release)
 
@@ -56,7 +56,7 @@ Thumbnail pages of multi-page TIFFs are archived by default, except those of
 the programs in `THUMBNAIL_DROP_SOFTWARE` (Capture One). `scans` keeps them
 only for the programs in `SCANNER_SOFTWARE` or a TIFF with an IR page. Both
 lists are settings at the top of the encoder. See the
-[encoder README](README_jxl_tiff_encoder.md#thumbnail-pages---thumbnail-mode).
+[encoder README](../README_jxl_tiff_encoder.md#thumbnail-pages---thumbnail-mode).
 
 ## v2.15.0 (2026-10-16)
 
@@ -65,14 +65,14 @@ lists are settings at the top of the encoder. See the
 `--d50-patch auto` decides from the ICC profile itself: it patches a
 near-miss illuminant (Kodak's ProPhoto.icm) and leaves every other profile
 alone, with no exiftool call per TIFF. See the
-[encoder README](README_jxl_tiff_encoder.md#d50-illuminant-patch).
+[encoder README](../README_jxl_tiff_encoder.md#d50-illuminant-patch).
 
 ### `--restamp-then-sync`: fix moved records and sync in one run (encoder)
 
 `--restamp-then-sync` runs the `--restamp-moved` rewrite of renamed or moved
 folders, then continues as `--sync` in the same pass, so a scheduled sync needs
 one command. Opt-in; see the
-[encoder README](README_jxl_tiff_encoder.md).
+[encoder README](../README_jxl_tiff_encoder.md).
 
 ### The space preflight counts only what the run writes (encoder, recompressor)
 
@@ -91,7 +91,7 @@ one hidden generation for `--on-regeneration`: such a file at `gen=1` meets the
 guard, so a third lossy generation is asked about (skipped on an unattended
 run) instead of happening silently. The stored `gen=` never changes. See the
 `--on-regeneration` section of the
-[recompressor README](README_jxl_recompressor.md).
+[recompressor README](../README_jxl_recompressor.md).
 
 ### `jxl-lossy` / `jxl-lossless` origins (recompressor)
 
@@ -112,7 +112,7 @@ forward — through the decoder's TIFF, derivatives and JPEG/PNG decodes — so 
 master re-encoded from its own decode keeps the original value. A file an
 older version wrote stays unknown (never guessed), and a `jbrd` container never
 gets it. Nothing decides from it yet. See
-[the encoder README](README_jxl_tiff_encoder.md#where-the-first-master-came-from-jxlphoto-origin).
+[the encoder README](../README_jxl_tiff_encoder.md#where-the-first-master-came-from-jxlphoto-origin).
 
 ## v2.9.0 (2026-10-10)
 
@@ -124,7 +124,7 @@ workers that decode and convert the next files meanwhile. On a whole-image
 setting (45 MP at d=3 e=9, ~53 GB free) a run goes from 3 workers to 3 encodes
 + 3 workers preparing. `WORKER_MEMORY_FRACTION` in the recompressor is now 1.0
 (the encoder keeps 0.8). The `Memory:` line reads `workers W, cjxl at a time
-S`. See [Memory and --workers](README_jxl_recompressor.md#memory-and---workers).
+S`. See [Memory and --workers](../README_jxl_recompressor.md#memory-and---workers).
 
 ## v2.8.0 (2026-10-08)
 

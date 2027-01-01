@@ -6,7 +6,7 @@ existing command line does, or that found something worth checking in
 archives an earlier version wrote. Newest first; skip everything older than
 the version you are coming from.
 
-Per-release notes: [version_history.md](version_history.md) and the
+Per-release notes: [version_history.md](developers/version_history.md) and the
 [GitHub releases](https://github.com/rsilvabr/jxl-photo/releases).
 
 ---
@@ -1295,4 +1295,4 @@ A repaired file reconstructs a JPEG with **identical image data**; only its meta
 
 **2. An archive made before this release can be refused.** Runs that delete sources in a folder-collapsing mode (2/4/5/6/7, and mode 0 with an output folder) now check that the existing output really came from the source about to replace it. Outputs written before v2.0.0 carry no such record, so they are refused rather than overwritten. For TIFF → JXL, `--provenance adopt` verifies and stamps them in a single pass; the decoder and the transcoder have no equivalent yet — use a structure-preserving mode (0/1/3/8) for those folders.
 
-Read [Upgrading from v1.9.1](version_history.md#upgrading-from-v191) before running anything destructive. Nothing about ordinary conversion changed: same pixels, same ICC, same metadata.
+Read [Upgrading from v1.9.1](developers/version_history.md#upgrading-from-v191) before running anything destructive. Nothing about ordinary conversion changed: same pixels, same ICC, same metadata.

@@ -1,8 +1,8 @@
 # Performance in detail
 
-*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](window.md) is enough.*
+*A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
-> **This is the long version.** The summary, the life of one photo and the settings that matter for speed: [Performance](performance.md).
+> **This is the long version.** The summary, the life of one photo and the settings that matter for speed: [Performance](../performance.md).
 
 Every change made for speed or memory since v1.0, by theme, with the release
 that made it and what it measured.
@@ -117,14 +117,14 @@ Effort 7 has been the default since the first version, and every measurement
 since has kept it there: on 45 MP photos effort 9 gives the same size and
 quality from `d=0.05` to `d=0.5`, a slightly larger lossless file, and a small
 gain at `d=1.0`, for up to 16× the time
-([file_sizes.md](file_sizes.md#effort-7-or-9)).
+([file_sizes.md](../file_sizes.md#effort-7-or-9)).
 
 libjxl 0.12 brought a streaming encode that works through a large image in
 chunks. v1.8.0 measured it and left the choice to cjxl
 (`CJXL_BUFFERING = None`): `--buffering 0`, the whole image at once, made a
 45 MP lossless file about 1.2 % smaller for about 7× the time (85.7 s against
 12.6 s). Memory and time per worker, per image size and effort:
-[RAM per worker](README_jxl_tiff_encoder.md#ram-per-worker). v2.1.0 measured
+[RAM per worker](../README_jxl_tiff_encoder.md#ram-per-worker). v2.1.0 measured
 lossy modular encoding the same way — no better for photos, larger files, and
 VarDCT encodes 20–100× faster — so it stays off.
 
@@ -175,7 +175,7 @@ truth release by release:
   (RGB plus infrared, RGBA) get a true estimate.
 
 The rules and the measurements behind them:
-[Memory and --workers](README_jxl_recompressor.md#memory-and---workers).
+[Memory and --workers](../README_jxl_recompressor.md#memory-and---workers).
 
 ### The next photo prepared while the big encodes run
 
@@ -291,7 +291,7 @@ a photo passes through several of them. The toolkit starts as few as it can:
 ### The metadata check
 
 An output is read back and compared with its source (the conversions that
-run no check are listed in [messages.md](messages.md#metadata-check-n-differences-in-the-log)).
+run no check are listed in [messages.md](../messages.md#metadata-check-n-differences-in-the-log)).
 It costs one ExifTool reading of both files per output, on the kept-open
 ExifTool, and a read of the EXIF directories in Python (the IFDs only, never
 the pixel data). Measured 2026-12-08, at v2.31.1-dev18: 0.035 s for a 77 MB TIFF and its
@@ -400,7 +400,7 @@ writes the XMP as a block (the way it keeps a namespace ExifTool can only read,
 such as SilverFast's) ignores every XMP field it also edits. Now the block goes
 into a small file of its own first, the edits (the markers, the history, the
 orientation) are made there, and one command writes the maker note, that block and
-the IPTC into the TIFF (since v2.31.1 the EXIF directories themselves are written by the decoder right after tifffile, [as stored](design_notes.md#the-decoded-tiffs-tags-are-written-as-stored): a small appended write, not a rewrite of the file). On 19 real TIFFs decoded by the code before and after,
+the IPTC into the TIFF (since v2.31.1 the EXIF directories themselves are written by the decoder right after tifffile, [as stored](../design_notes.md#the-decoded-tiffs-tags-are-written-as-stored): a small appended write, not a rewrite of the file). On 19 real TIFFs decoded by the code before and after,
 every page's pixels and every tag are the same (only the preview's offset in
 the file moved); with ExifTool kept open, the 19 took 23.3 s instead of 34.3
 (4 workers), and six masters with 6 workers 5.1 → 4.2 s.

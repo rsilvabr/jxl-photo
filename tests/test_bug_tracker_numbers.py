@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The bug tracker's numbering stays usable.
 
-docs/bug_tracking_since_v1.0.md and docs/bug_tracking_archive.md share ONE
+docs/developers/bug_tracking_since_v1.0.md and bug_tracking_archive.md beside it share ONE
 sequence of bug numbers. On 2026-10-07 fifteen numbers (#195-#209) turned out
 to be used twice — three sections had restarted the count at #195 — and the
 rounds were out of date order. These tests pin the rules the tracker's header
@@ -17,7 +17,7 @@ states:
 import re
 from pathlib import Path
 
-DOCS = Path(__file__).resolve().parent.parent / "docs"
+DOCS = Path(__file__).resolve().parent.parent / "docs" / "developers"
 MAIN = DOCS / "bug_tracking_since_v1.0.md"
 ARCHIVE = DOCS / "bug_tracking_archive.md"
 

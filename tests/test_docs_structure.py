@@ -40,23 +40,55 @@ def test_guides_stay_short():
     assert not long_, f"guides over {GUIDE_LIMIT} lines: {long_}"
 
 
+# Two pages that moved to docs/developers/ on 2027-01-01: other repositories link to their old addresses.
+LEAD_ON = ("version_history.md", "bug_tracking_since_v1.0.md")
+
+
 def test_every_page_is_in_one_of_the_three_tables():
     """The window's pages in the README's table, the scripts' in python.md's, how it
-    works inside and the history in the map of the folder, docs/README.md."""
+    works inside in the map of the folder, docs/README.md; the developers' in their own index."""
     root = Path(__file__).resolve().parents[1]
     main = (root / "README.md").read_text(encoding="utf-8").split("## Documentation\n")[1]
     scripts = (root / "docs" / "python.md").read_text(encoding="utf-8").split("## Documentation\n")[1]
     inside = (root / "docs" / "README.md").read_text(encoding="utf-8").split("## You want to know how it works, or what happened\n")[1]
     rows = [[x for x in part.splitlines() if x.startswith("| ")] for part in (main, scripts, inside)]
     for p in (root / "docs").glob("*.md"):
-        if p.name in ("README.md", "python.md", "performance_details.md"):      # the last: from the top of performance.md
+        if p.name in ("README.md", "python.md", *LEAD_ON):
             continue
         if p.name.endswith(tuple(f".{lang}.md" for lang, _ in OTHER_LANGUAGES)):      # from the head of its English page
             continue
         found = [any(f"({pre}{p.name})" in x for x in r) for pre, r in zip(("docs/", "", ""), rows)]
         assert sum(found) == 1, (p.name, found)
     assert "docs/python.md#documentation" in main and "../README.md#documentation" in scripts
+    assert "(developers/README.md)" in inside
     assert len(rows[0]) - 1 <= 8, "the README's table: eight pages at most (the owner, 2026-12-28)"      # one row is its head
+
+
+
+@pytest.mark.parametrize("name", LEAD_ON)
+def test_the_short_page_at_an_old_address_leads_on(name):
+    """It says where its page is now, and nothing else: no other page leads to it."""
+    docs = REPO / "docs"
+    text = (docs / name).read_text(encoding="utf-8")
+    assert f"(developers/{name})" in text and (docs / "developers" / name).is_file()
+    assert len(text.split()) <= 40 and not re.search(r"^\||^## ", text, re.MULTILINE), "the page itself is in docs/developers/"
+    others = [REPO / "AGENTS.md", *REPO.glob("README*.md"), *docs.glob("*.md")]
+    assert not [p.name for p in others if re.search(rf"\]\((docs/)?{re.escape(name)}[#)]", p.read_text(encoding="utf-8"))]
+    assert not [p.name for p in (docs / "developers").glob("*.md") if f"](../{name}" in p.read_text(encoding="utf-8")]
+
+
+def test_every_page_of_the_developers_folder_is_in_its_index():
+    """docs/developers/README.md names each page of its folder once, in a table; the README and
+    the map of the folder above lead to it (the owner, 2027-01-01: what only helps whoever changes
+    the program lies apart)."""
+    folder = REPO / "docs" / "developers"
+    rows = [x for x in (folder / "README.md").read_text(encoding="utf-8").splitlines() if x.startswith("| ")]
+    pages = [p.name for p in folder.glob("*.md") if p.name != "README.md"]
+    assert len(pages) >= 7
+    for name in pages:
+        assert sum(x.count(f"({name})") for x in rows) == 1, name
+    for doc in ("README.md", "README.pt-BR.md", "README.ja.md"):
+        assert "(docs/developers/README.md)" in (REPO / doc).read_text(encoding="utf-8"), doc
 
 
 # What a new user reads (the owner, 2026-12-28: "um usuario, mesmo avancado, precisa ler
@@ -278,7 +310,8 @@ def test_what_a_new_user_reads_leads_to_no_page_about_the_inside(doc):
 
 def test_on_this_page_names_every_part_in_order():
     seen = 0
-    for p in (Path(__file__).resolve().parents[1] / "docs").glob("*.md"):
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    for p in [*docs.glob("*.md"), *(docs / "developers").glob("*.md")]:
         text = p.read_text(encoding="utf-8")
         line = [x for x in text.splitlines() if x.startswith("**On this page:**")]
         if not line:
