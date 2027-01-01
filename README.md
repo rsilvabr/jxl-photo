@@ -21,6 +21,14 @@
 | Installation | None: unzip and start |
 | Languages | English, Portuguese, Japanese |
 
+## Is it for you?
+
+- **Yes**, if you export TIFFs from Capture One, Lightroom or another editor, scan film, or keep JPEGs, and want them to take less room.
+- **Yes**, if you want light copies for the web and the phone as well.
+- **Only JPEGs?** Without any loss they get 12 to 20 % smaller, and the same JPEG can come back at any time. [Where they open](#where-the-files-open)
+- **Nothing runs by itself.** *Sync* looks and converts when you press its button.
+- **No**, if you look for a RAW converter or a viewer. It takes no RAW files: it starts from what your editor exports.
+
 ## Your originals
 
 **Converting, comparing and syncing only read your originals.** The new files go into a new folder beside yours, and a name that is already there is skipped, not replaced. When you export a TIFF again, *Sync* replaces its old JPEG XL file and the copies made from it. One tab, *Free up space*, can take originals out of your folders, only when you press its button: you can put them back, and deleting them is a second step, a week later. Everything runs on your computer; your photos are not sent anywhere.
@@ -63,14 +71,6 @@ Typical sizes of 16-bit photos (MB):
 ![Compare at 200 %: the eye of a tree frog, the original on the left, distance 0.1 on the right, 254 MB against 22 MB](docs/images/split.jpg)
 
 *Compare* at 200 %: the original, 254 MB, and distance 0.1, 22 MB.
-
-## Is it for you?
-
-- **Yes**, if you export TIFFs from Capture One, Lightroom or another editor, scan film, or keep JPEGs, and want them to take less room.
-- **Yes**, if you want light copies for the web and the phone as well.
-- **Only JPEGs?** Without any loss they get 12 to 20 % smaller, and the same JPEG can come back at any time. [Where they open](#where-the-files-open)
-- **Nothing runs by itself.** *Sync* looks and converts when you press its button.
-- **No**, if you look for a RAW converter or a viewer. It takes no RAW files: it starts from what your editor exports.
 
 ## Download and first start
 
