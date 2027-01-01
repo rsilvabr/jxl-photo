@@ -20,8 +20,12 @@ const Blind = {
 
   start() {
     const c = Compare, v = c.view, r = c.r;
+    if (Several.on) c.mode("hold");
     if (this.on || !c.photo || !r?.full || r.score == null || r.identical || !c.d) return;
-    const w = r.worst || [], at = c.worst >= 0 ? w[c.worst] : w.length ? w.reduce((a, b) => (b[2] < a[2] ? b : a)) : null;
+    // After a push the verdict's worst part may be all white: then it is held where the push shows a loss first.
+    const how = c.pushing, hard = how ? c.photo.hard?.[how] : null;
+    if (how && !hard) { c.hunt().then(x => x && this.start()); return; }
+    const w = r.worst || [], at = hard?.length ? hard[c.hard?.how === how && c.hard.of === c.photo.id ? c.hard.i : 0] : c.worst >= 0 ? w[c.worst] : w.length ? w.reduce((a, b) => (b[2] < a[2] ? b : a)) : null;
     if (!at) return;
     if (v.mode !== "hold") c.mode("hold");
     c.setBare(false);
@@ -87,7 +91,7 @@ const Blind = {
         box.dataset.at = "done";
         box.replaceChildren(
           el("h2", {}, t("blind.score", { i: this.right, n: this.N })),
-          el("p", {}, t("blind." + k, { d: (this.how ? `${d} (${t("push.on." + this.how).toLowerCase()})` : d) })),
+          el("p", {}, t("blind." + k, { d: (this.how ? `${d} (${pushSays(this.how).toLowerCase()})` : d) })),
           el("p", { class: "sub" }, t("blind.kept")),
           el("div", { class: "row" }, el("button", { class: "primary", onclick: () => this.leave() }, t("blind.close")), el("button", { class: "plain", onclick: () => this.again() }, t("blind.again")), el("button", { class: "link", onclick: () => this.forget() }, t("blind.drop"))));
         $("button", box).focus();

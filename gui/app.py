@@ -15,7 +15,7 @@ def main(argv=None):
         threading.Thread(target=sh.prepare, daemon=True).start()
     from . import begun, jxl_places, server, work
     work.takes_temp = True                           # this program's own passing files go to that folder too
-    app = server.App(sh, picked)
+    app = server.App(sh, picked, "sync" if "--page=sync" in argv else "")      # (only behind the folder: a first word with "-" is the menu's)
     work.clean(app.work_places())                    # what a crash left
     threading.Thread(target=lambda: (begun.sweep(), app.tell_past(), jxl_places.tidy()), daemon=True).start()        # and in the folders of results: a drive may take its time to answer
     srv, url = server.serve(app)
@@ -57,7 +57,7 @@ def tell(app, key, detail=""):
     """Something to say before there is a page to say it in."""
     from .server import system_language
     words = parts.words()["win." + key]
-    text = words[app.settings["lang"] or system_language()]
+    text = words.get(app.settings["lang"] or system_language()) or words["en"]
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, text + (f"\n\n{detail}" if detail else ""),

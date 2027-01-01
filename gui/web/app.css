@@ -61,7 +61,7 @@ details summary { color: var(--ink2); padding: 6px 0; list-style: none; display:
 @keyframes spin { to { transform: rotate(1turn); } }
 .big { font-size: calc(14px * var(--t)); color: var(--ink2); margin-top: 8px; } .big span { font-size: calc(13px * var(--t)); } .big b { font: 600 calc(34px * var(--t))/1.15 "Segoe UI Variable Display", "Segoe UI", sans-serif; color: var(--ink); letter-spacing: -.02em; margin-right: 4px; }
 .sub { color: var(--ink2); }
-.note { color: var(--ink2); margin-top: 10px; } .note.bad, #about.bad { color: var(--bad); } .note.busy { display: flex; gap: 8px; align-items: center; }
+.note { color: var(--ink2); margin-top: 10px; } .said, .said p, .said li { font-size: calc(13px * var(--t)); line-height: 1.45; } .said ul { margin: 3px 0 5px; padding-left: 17px; } .said li + li { margin-top: 3px; } .note.bad, #about.bad { color: var(--bad); } .note.busy { display: flex; gap: 8px; align-items: center; }
 .out { user-select: text; overflow-wrap: anywhere; }
 .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dl { display: grid; gap: 5px; } h2 + dl { margin-top: 12px; } dl + .out, .big + .out { margin-top: 14px; } .out + .safe { margin-top: 10px; } dl div { display: flex; justify-content: space-between; } dt { color: var(--ink2); } dd { font-weight: 600; }

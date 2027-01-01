@@ -6,7 +6,7 @@
 // last step, and the only red button here: the person types how many, no key but
 // a press on the button sends it, and leaving the page forgets the question.
 const Aside = {
-  s: null, ticks: new Map(), sums: new Map(), open: new Set(), lists: new Map(), chosen: false,
+  s: null, leads: null, ticks: new Map(), sums: new Map(), open: new Set(), lists: new Map(), chosen: false,
 
   get job() { return this.s?.job; },
   get writes() { return !!this.job && !this.job.looks; },
@@ -19,6 +19,13 @@ const Aside = {
     if (this.s.look?.id !== was?.look?.id || this.s.erase?.id !== was?.erase?.id || this.s.end?.at !== was?.end?.at) for (const k of ["stay", "end", "kept"]) { this.open.delete(k); this.lists.delete(k); }
     if (this.s.erase?.id !== was?.erase?.id) $("#as-question")?.remove();        // another question: nothing typed for the last one stays
     for (const o of this.s.offers || []) { const now = JSON.stringify([o.kind, o.d, o.rows.map(r => r.src)]); if (this.sums.get(o.name) !== now) { this.sums.set(o.name, now); this.ticks.delete(o.name); } }      // its folders are others now
+    // Somebody came from the end of a conversion: its folders are ticked, and no others.
+    const to = this.leads && this.s.offers?.find(o => o.name === this.leads.name);
+    if (to) {
+      this.ticks.clear(); this.chosen = true;
+      this.ticks.set(to.name, new Set(to.rows.flatMap((r, n) => (this.leads.src.includes(r.src) && !r.why ? [n] : []))));
+      this.leads = null;
+    }
     // One folder is ticked to begin with, never all of them.
     if (!this.chosen && this.s.offers?.length) {
       for (const o of this.s.offers) { const n = o.rows.findIndex(r => !r.why && !r.off); if (n >= 0) { this.ticks.set(o.name, new Set([n])); this.chosen = true; break; } }
@@ -28,6 +35,7 @@ const Aside = {
     if (App.screen === "history" && !this.job && was?.job) History.render();
     runbar();
   },
+  lead(to) { this.leads = to; if (this.s?.look) this.send({ do: "look_no" })(); go("aside"); },
   ask: attempt(async () => Aside.set(await post("aside", { do: "state" }))),
   // One press is one request: a second click, or the key once more, before the first is answered asks for nothing.
   send: b => attempt(async () => {
@@ -107,22 +115,22 @@ const Aside = {
     const l = this.s.look;
     if (!l || !this.same(l)) return null;                    // of other folders than those that are ticked: nothing is offered from it
     const guard = r => r.why === "rejected" && r.words.includes("--no-overwrite-guard"), x = this.many(l.kinds);
-    const at = l.of.flatMap(x => x.folders);
+    const at = [...new Set(l.of.flatMap(x => x.folders))];
     return el("section", { id: "as-found" }, el("p", { class: "sub out", id: "as-looked" }, t("aside.looked", { a: listed([...at.slice(0, 4), ...(at.length > 4 ? [t("aside.names.more", { n: at.length - 4 }).replace(/^(and|e) /, "")] : [])]) })),
       l.n ? el("div", { class: "as-part" }, el("h2", {}, t("aside.may")), el("div", {}, el("p", { class: "sum" }, el("b", {}, x), el("span", {}, bytes(l.size))),
-        el("ul", { class: "as-ways" }, l.ways.map(w => el("li", {}, el("b", {}, num(w.n)), el("span", {}, t("aside.way." + (w.proof || "other"), { d: w.d == null ? "?" : exactly(w.d) }), w.proof === "same_picture" && el("button", { class: "link as-hard", onclick: () => this.hard(w.d) }, t("aside.hard"))))))))
+        el("ul", { class: "as-ways" }, l.ways.map(w => el("li", {}, el("b", {}, t("aside.way.n", { n: w.n })), el("span", {}, t("aside.way." + (w.proof || "other"), { d: w.d == null ? "?" : exactly(w.d) }), w.proof === "same_picture" && el("button", { class: "link as-hard", onclick: () => this.hard(w.d) }, t("aside.hard"))))))))
         : el("p", { class: "none", id: "as-none" }, t(l.stay ? "aside.nothing" : l.refused.length ? "aside.nothing1" : "aside.nothing0", { n: l.stay })),
-      l.stay ? el("div", { class: "as-part" }, el("h2", {}, t("aside.stay")), this.stays("stay", l.stay, l.why)) : null,
-      l.refused.map(r => el("div", { class: "note mine refused" }, el("p", {}, el("b", {}, t("aside.refused", { a: r.src }))), el("p", {}, r.why === "cloud" ? t("aside.cloud") : guard(r) ? t("aside.guard") : upper(this.why(r.why))), r.n > 0 && r.why === "two_for_one" && el("p", { class: "sub" }, r.names.slice(0, 12).join(", ") + (r.n > 12 ? " " + t("aside.names.more", { n: r.n - 12 }) : "")), r.words && (r.why === "rejected" ? !guard(r) : !App.words["aside.why." + r.why]) && el("p", { class: "out" }, r.words))),
-      l.n ? [el("div", { class: "as-part" }, el("h2", {}, t("aside.goes")), el("div", {}, l.folders.map(f => el("p", { class: "out where" }, f)), el("p", { class: "sub" }, t("aside.free_when") + " " + t("aside.before")))),
+      l.stay ? el("div", { class: "as-part" }, el("h2", {}, t("aside.stay")), this.stays("stay", l.stay, l.why, true, l.renamed && Today.s?.mends ? { other_place: Renamed.link({ of: "aside", id: l.id, n: l.renamed }) } : {})) : null,
+      l.refused.map(r => el("div", { class: "note mine refused" }, el("p", {}, el("b", {}, t("aside.refused", { a: r.src }))), el("p", {}, r.why === "cloud" ? t("aside.cloud") : guard(r) ? t("aside.guard") : upper(this.why(r.why))), r.n > 0 && r.why === "two_for_one" && el("p", { class: "sub" }, r.names.slice(0, 12).join(comma()) + (r.n > 12 ? " " + t("aside.names.more", { n: r.n - 12 }) : "")), r.words && (r.why === "rejected" ? !guard(r) : !App.words["aside.why." + r.why]) && el("p", { class: "out" }, r.words))),
+      l.n ? [el("div", { class: "as-part" }, el("h2", {}, t("aside.goes")), el("div", {}, l.folders.map(f => el("p", { class: "out where" }, f)), el("p", { class: "sub" }, t("aside.free_when") + gap() + t("aside.before")))),
         el("div", { class: "act" }, el("button", { class: "primary", id: "as-go", disabled: Convert.busy || Today.s?.busy, onclick: () => this.send({ do: "set", look: l.id, n: l.n, of: l.of.map(({ name, sum, rows }) => ({ name, sum, rows })) })() }, t("aside.go", { x })), el("div", { class: "first" }, el("p", { id: "as-first" }, t("aside.first")), el("small", {}, l.secs ? t("aside.takes", { t: Now.about(l.secs) }) : t("aside.takes0"))))] : null);
   },
   // How many stay and why; the names on demand, and the way to the photos.
-  stays(what, n, why, photos = true) {
+  stays(what, n, why, photos = true, ways = {}) {
     const open = this.open.has(what), list = this.lists.get(what);
     const more = attempt(async () => { if (open) this.open.delete(what); else { this.lists.set(what, await post("aside", { do: "names", which: what })); this.open.add(what); } this.render(); });
     const rows = k => (list?.photos || []).filter(p => p.why === k);
-    return el("div", {}, el("ul", { class: "as-ways" }, why.map(([k, m]) => el("li", { "data-line": k }, el("b", {}, num(m)), el("span", {}, this.why(k)),
+    return el("div", {}, el("ul", { class: "as-ways" }, why.map(([k, m]) => el("li", { "data-line": k }, el("b", {}, num(m)), el("span", {}, this.why(k), ways[k] && [" ", ways[k]]),
       open && el("ul", { class: "names" }, rows(k).map(p => el("li", {}, el("b", {}, p.name), el("small", { class: "out" }, p.folder))), rows(k).length < m && el("li", {}, t("aside.names.more", { n: m - rows(k).length })))))),
       el("div", { class: "links" }, el("button", { class: "link", id: "as-see-" + what, "aria-expanded": open, onclick: more }, t(open ? "aside.names_not" : "aside.names")), photos && el("button", { class: "link", onclick: () => this.photos(what)() }, t("aside.see_photos"))));
   },
@@ -160,7 +168,7 @@ const Aside = {
       j.priority && this.pace(j)));
   },
   // How long it may take, and from when on nobody needs it.
-  reads: b => t("aside.at.backup_why", { s: bytes(b.size) }) + " " + (!b.day ? "" : Date.now() / 1000 >= b.day ? t("aside.at.backup_over") : t("aside.at.backup_until", { d: moment(b.day) })) + " " + t("aside.erase_look_why"),
+  reads: b => t("aside.at.backup_why", { s: bytes(b.size) }) + gap() + (!b.day ? "" : Date.now() / 1000 >= b.day ? t("aside.at.backup_over") : t("aside.at.backup_until", { d: moment(b.day) })) + gap() + t("aside.erase_look_why"),
   pace(j) {
     const how = { low: "light", normal: "normal" }[j.priority] || "own";
     return el("div", { class: "pace", id: "as-pace" }, el("h2", {}, t("pace")), Pace.seg({ how }, ["light", "normal"], b => this.send({ do: "pace", priority: b.how === "light" ? "low" : "normal" })()), el("small", {}, t("pace.sync." + j.priority)));
@@ -177,8 +185,8 @@ const Aside = {
       says.push(el("p", { class: "warn" }, t(k, { a: e.said || "" })), !key.includes(".") && e.said && el("details", {}, el("summary", {}, t("res.details")), el("small", { class: "out" }, e.said)));
     }
     if (e.n != null) {
-      says.unshift(el("h2", { role: "status" }, [e.stopped && t("aside.end.stopped"), t("aside.end." + e.head, { x, n: e.n, s: bytes(e.size) })].filter(Boolean).join(" ")));
-      if (e.changed_n) says.push(el("p", { class: "warn" }, t("aside.end.changed", { n: e.changed_n, a: e.changed.slice(0, 5).join(", ") + (e.changed_n > 5 ? "…" : "") })));
+      says.unshift(el("h2", { role: "status" }, [e.stopped && t("aside.end.stopped"), t("aside.end." + e.head, { x, n: e.n, s: bytes(e.size) })].filter(Boolean).join(gap())));
+      if (e.changed_n) says.push(el("p", { class: "warn" }, t("aside.end.changed", { n: e.changed_n, a: e.changed.slice(0, 5).join(comma()) + (e.changed_n > 5 ? "…" : "") })));
       for (const [k, n] of e.says) says.push(...this.line(e, k, n), k === "stay" && this.stays("end", n, e.why_stay || []));
     }
     const here = (e.ids || []).filter(i => this.state(i) === "here");
@@ -203,23 +211,24 @@ const Aside = {
 
   done() {
     const s = this.s, all = s.folders.filter(f => f.state !== "empty"), here = all.some(f => f.state === "here");
-    if (!all.length) return null;
+    const older = s.older ? el("p", { class: "sub", id: "as-older" }, t("exp.aside", { n: s.older.n, a: bytes(s.older.size) }), " ", el("button", { class: "link", onclick: reveal("aside_older") }, t("aside.show"))) : null;
+    if (!all.length) return older && el("section", { id: "as-done" }, el("h2", {}, t("aside.done")), older);
     const said = !this.job && (s.end?.do === "set" && s.end.n > 0 || s.look?.n > 0 && this.same(s.look));       // the space is not free yet: said once on a page
-    const label = (key, f) => [t(key), this.many(f.kinds), f.path].join(", ");
-    return el("section", { id: "as-done" }, el("h2", {}, t("aside.done")), el("p", { class: "sub" }, [!all.some(f => f.lost > 0) && t("aside.done_why"), !said && t("aside.free_when")].filter(Boolean).join(" ")),
+    const label = (key, f) => [t(key), this.many(f.kinds), f.path].join(comma());
+    return el("section", { id: "as-done" }, el("h2", {}, t("aside.done")), el("p", { class: "sub" }, [!all.some(f => f.lost > 0) && t("aside.done_why"), !said && t("aside.free_when")].filter(Boolean).join(gap())),
       el("ul", {}, all.map(f => el("li", { "data-line": "f" + f.id }, el("time", {}, upper(when(f.at))),
-        el("div", {}, f.state === "here" || f.state === "no_list" ? [el("b", {}, this.many(f.kinds)), el("span", {}, "  ·  " + bytes(f.size) + (f.part ? ", " + t("aside.part") : ""))] : el("span", { class: "warn" }, t("aside.state." + f.state, { a: f.drive })), el("small", { class: "out" }, f.path),
+        el("div", {}, f.state === "here" || f.state === "no_list" ? [el("b", {}, this.many(f.kinds)), el("span", {}, "  ·  " + bytes(f.size) + (f.part ? comma() + t("aside.part") : ""))] : el("span", { class: "warn" }, t("aside.state." + f.state, { a: f.drive })), el("small", { class: "out" }, f.path),
           f.state === "no_list" ? el("small", { class: "warn" }, t("aside.no_list")) : f.lost > 0 && el("small", { class: "warn" }, t("aside.lost", { n: f.lost })),
           f.state === "here" && !this.may(f) && el("small", { class: "later" }, f.opens ? t("aside.from_day", { d: moment(f.opens) }) : t("aside.no_day")),
-          f.state === "here" && this.may(f) && !past(f.opens) && el("small", { class: "later" }, t("aside.by_backup") + (f.opens ? " " + t("aside.by_backup_until", { d: moment(f.opens) }) : ""))),
+          f.state === "here" && this.may(f) && !past(f.opens) && el("small", { class: "later" }, t("aside.by_backup") + (f.opens ? gap() + t("aside.by_backup_until", { d: moment(f.opens) }) : ""))),
         el("div", { class: "links" }, f.state === "here" && [el("button", { class: "link", disabled: !!this.job, "aria-label": label("aside.back", f), onclick: () => this.send({ do: "back", folders: [f.id] })() }, t("aside.back")), this.show(f.id, f), this.may(f) && this.erases(f)], f.state === "no_list" && this.show(f.id, f), f.state === "gone" && el("button", { class: "link", onclick: () => this.send({ do: "forget", folder: f.id })() }, t("aside.forget"))))),
-      ), here && !this.job && this.backup());
+      ), older, here && !this.job && this.backup());
   },
   // The seven days are over, or there is a backup that can be asked; what may go then the look says.
   may: f => past(f.opens) || !Aside.s.backup.why,
   erases(f) {
     const some = ["tiff", "jpeg"].filter(k => f.kinds[k]);
-    return some.map(kind => el("button", { class: "link", "data-line": "erase-" + kind, "aria-label": [t(some.length > 1 ? "aside.erase." + kind : "aside.erase"), f.path].join(", "), disabled: !!this.job, onclick: () => this.send({ do: "erase_look", folder: f.id, kind })() }, t(some.length > 1 ? "aside.erase." + kind : "aside.erase")));
+    return some.map(kind => el("button", { class: "link", "data-line": "erase-" + kind, "aria-label": [t(some.length > 1 ? "aside.erase." + kind : "aside.erase"), f.path].join(comma()), disabled: !!this.job, onclick: () => this.send({ do: "erase_look", folder: f.id, kind })() }, t(some.length > 1 ? "aside.erase." + kind : "aside.erase")));
   },
   backup() {
     const b = this.s.backup, pick = key => el("button", { class: "link", id: "as-backup", onclick: () => this.send({ do: "backup", title: t("aside.backup.title") })() }, t(key));
@@ -231,7 +240,7 @@ const Aside = {
   question(q) {
     const x = this.many({ [q.kind]: q.n }), b = q.backup, no = () => this.send({ do: "erase_no" })();
     const cancel = key => el("button", { class: "plain", id: "as-cancel", onclick: no }, t(key)), more = [
-      q.waits > 0 && el("p", { class: "sub" }, t(b.day ? "aside.er.waits" : "aside.er.waits_no_day", { n: q.waits, d: b.day && moment(b.day) }), b.why && b.why !== "none" ? " " + this.untellable(b.why) : ""),
+      q.waits > 0 && el("p", { class: "sub" }, t(b.day ? "aside.er.waits" : "aside.er.waits_no_day", { n: q.waits, d: b.day && moment(b.day) }), b.why && b.why !== "none" ? gap() + this.untellable(b.why) : ""),
       q.stay > 0 && el("div", { class: "as-part" }, el("h2", {}, t("aside.stay")), this.stays("kept", q.stay, q.why, false)),
       q.deleted > 0 && el("p", { class: "sub" }, t("aside.er.deleted", { n: q.deleted })), q.untold > 0 && el("p", { class: "warn", id: "as-untold" }, t("aside.er.untold", { n: q.untold })), q.shut > 0 && el("p", { class: "warn" }, t("aside.er.shut", { n: q.shut }))];
     const box = { class: "question", id: "as-question", role: "group", "aria-labelledby": "as-q" }, title = s => el("h2", { id: "as-q", tabindex: -1 }, s);
@@ -247,19 +256,19 @@ const Aside = {
   },
   // What is known of the backup, for the photos that would go. "In it" is said only of copies that were read just now.
   held(q) {
-    const b = q.backup, all = b.over ? b.yes + b.no + b.unknown : q.n, yes = b.over ? b.yes : q.n, why = b.why && b.why !== "none" ? " " + this.untellable(b.why) : "";
+    const b = q.backup, all = b.over ? b.yes + b.no + b.unknown : q.n, yes = b.over ? b.yes : q.n, why = b.why && b.why !== "none" ? gap() + this.untellable(b.why) : "";
     if (!b.asked) return b.why ? t("aside.er.unknown") + why : t("aside.er.not_read");
     if (yes === all) return t("aside.er.all_in", { d: day(Date.parse(b.last) / 1000) });
     if (b.unknown === all) return t("aside.er.unknown") + why;
     if (!b.unknown) return b.yes ? t("aside.er.some_in", { a: num(b.yes), b: num(b.no) }) : t("aside.er.none_in");
-    return [b.yes && t("aside.er.in_n", { n: b.yes }), b.no && t("aside.er.not_in_n", { n: b.no }), t("aside.er.untold_n", { n: b.unknown })].filter(Boolean).join(" ") + why;
+    return [b.yes && t("aside.er.in_n", { n: b.yes }), b.no && t("aside.er.not_in_n", { n: b.no }), t("aside.er.untold_n", { n: b.unknown })].filter(Boolean).join(gap()) + why;
   },
-  untellable: why => (["same_disk", "which_disk", "copy_unread"].includes(why) ? t("aside.er." + why) : upper(t("aside.backup." + why)) + "."),
+  untellable: why => (["same_disk", "which_disk", "copy_unread"].includes(why) ? t("aside.er." + why) : upper(t("aside.backup." + why)) + period()),
 
   // --- in History, and in the line at the bottom of the other pages
 
   past: { name: r => (r?.head ? t("aside.hist." + r.head, { x: Aside.many(r.kinds) }) : t("aside.title")),
-    result: r => [r.n ? bytes(r.size) : "", r.cut ? t("aside.hist.cut") : r.stopped ? t("aside.hist.stopped") : "", ...(r.says || []).filter(([k]) => k !== "already").map(([k, n]) => t("aside.hist." + k, { n })), r.why_not && t("aside.not." + r.why_not)].filter(Boolean).join(", "),
+    result: r => [r.n ? bytes(r.size) : "", r.cut ? t("aside.hist.cut") : r.stopped ? t("aside.hist.stopped") : "", ...(r.says || []).filter(([k]) => k !== "already").map(([k, n]) => t("aside.hist." + k, { n })), r.why_not && t("aside.not." + r.why_not)].filter(Boolean).join(comma()),
     // The number and the place: a number alone could be another folder's after the window's notes were lost.
     links: r => (r.do === "set" ? (r.where || []).filter(([i, path]) => { const f = Aside.s?.folders.find(f => f.id === i), rest = p => p.slice(p.indexOf(":") + 1).toLowerCase(); return f?.state === "here" && rest(f.path) === rest(path); }).map(([i]) => i) : []) },
   short() {

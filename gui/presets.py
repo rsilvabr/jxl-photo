@@ -20,11 +20,11 @@ def main():
     sys.dont_write_bytecode = True
     sys.path.insert(0, folder)
     if __package__:
-        from . import lines, reach, toolkit
+        from . import lines, options, reach, toolkit
         from .engine import FORBIDDEN
     else:
         sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from gui import lines, reach, toolkit
+        from gui import lines, options, reach, toolkit
         from gui.engine import FORBIDDEN
     try:
         import jxl_photo as wizard
@@ -37,7 +37,12 @@ def main():
         after = lines.chain(r["presets"])            # which reads what another one makes
         for p in r["presets"]:
             p["after"] = after[p["name"]]
-        reach.add(wizard, r["presets"], found)       # where each line reads and writes: what may change its place (lines.ties)
+        with contextlib.suppress(Exception):         # (an old one, or one that can't say it: then nothing is said of them)
+            r["menu"] = options.standing([importlib.import_module(m) for m in options.SCRIPTS])
+        reach.add(wizard, r["presets"], found, r.get("menu"))       # where each line reads and writes: what may change its place (lines.ties)
+        for p in r["presets"]:
+            if not p["why"] and (p.get("also") or {}).get("door"):      # an option newer than this window, which that jxl-photo itself calls dangerous
+                p["why"], p["bad_flags"] = ["today.why.flags"], p["also"]["door"]
         r["some"] = hasattr(wizard, "_rows_to_run")  # can it run some lines of a list? (--rows, from 3.0.0 on)
     except Exception as e:
         r = {"error": f"{type(e).__name__}: {e}"[:400]}
@@ -77,6 +82,7 @@ def whole(name, saved):
 
 
 def _read(w, folder, config, s, r, forbidden):
+    from gui import options
     adv = s.get("last_advanced_options") or {}
     extra = s.get("last_extra_options") or {}
     mc = dict(s.get("last_mode_config") or {})
@@ -102,12 +108,20 @@ def _read(w, folder, config, s, r, forbidden):
 
     # -- what the window never starts
     why = r["why"]
+    r["guard"] = r["guard"] and getattr(script, "OVERWRITE_GUARD", True) is not False      # (off at the top of the script, no preset turns it on)
+    by_hand = [n for n, v in options.BY_HAND.items() if getattr(script, n, None) == v]
+    if by_hand:
+        why.append("today.why.script")
+        r["bad_flags"] = by_hand
     if adv.get("delete_source") or adv.get("delete_skipped") or s.get("last_delete_skipped") or \
             w._flags_request_delete(flags, origin, dest) or w._script_deletes(origin, dest)[0]:
         why.append("today.why.deletes")
     if adv.get("move_originals") or adv.get("on_imperfect") not in (None, "", "list"):
         why.append("today.why.moves")
     typed = list(w._split_expert_flags(flags)) if flags else []
+    # Does it keep the older JXL of a JPEG exported again apart, and make a new one?
+    last = [b if a == "--new-export" else a.split("=", 1)[1] for a, b in zip(typed, [*typed[1:], ""]) if a.split("=", 1)[0] == "--new-export"]
+    r["apart"] = origin == "jpeg" and dest == "jxl" and r["how"] != "convert_lossy" and (last[-1] if last else extra.get("new_export") or getattr(script, "NEW_EXPORT", "")) == "replace"
     # An option by another spelling: argparse takes --delete_source and --del.
     plain = [t.split("=", 1)[0].replace("_", "-").lower() for t in typed if t.startswith("--")]
     bad = [t for t in plain if any(t.startswith(f) or (len(t) > 3 and f.startswith(t)) for f in forbidden)]
@@ -115,7 +129,7 @@ def _read(w, folder, config, s, r, forbidden):
         ("--" + str(k).replace("_", "-").lower()).startswith(f) for f in forbidden)]
     if bad:
         why.append("today.why.flags")
-        r["bad_flags"] = bad
+        r["bad_flags"] = r.get("bad_flags", []) + bad
 
     # -- its folders
     mode = w._session_int(s, "last_output_mode", 0)

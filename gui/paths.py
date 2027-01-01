@@ -308,6 +308,33 @@ def aside_dir() -> Path:
     return data_dir() / "aside"
 
 
+def renamed_dir() -> Path:
+    """Where the lists and answers of renamed.py lie while it is at work."""
+    return data_dir() / "renamed"
+
+
+def in_order_dir() -> Path:
+    """One folder for each press of "Care of the archive": what was asked, and what became of each file (in_order.py)."""
+    return data_dir() / "in_order"
+
+
+def events_file() -> Path:
+    """What event_name.py keeps: which two folders are not one event, and the press that is at work."""
+    return data_dir() / "events.json"
+
+
+# What tiff-workflow keeps or left unfinished: in there or named so, a TIFF is no photo, nor is
+# the JXL that was made of it (jxl_photo_common.py: TIFF_WORKFLOW_KEEPS, _unfinished_by_tiff_workflow;
+# tests/test_gui_tiff_workflow.py).
+KEEPS = frozenset({"old_tiffs", "old_tiff", "old_padded"})
+_UNFINISHED = re.compile(r"\.([0-9a-f]{8}_[0-9a-f]{12})\.(?:tiff?|jxl)$", re.I), re.compile(r"^([0-9a-f]{8}_[0-9a-f]{12})_.+\.(?:tiff?|jxl)$", re.I)
+
+
+def of_tiff_workflow(name, rel="") -> bool:
+    """name: of a TIFF or JXL; rel: its folder below the one that was given."""
+    return not KEEPS.isdisjoint(rel.lower().split(os.sep)) or any(m and not m[1].replace("_", "").isdigit() for m in (_UNFINISHED[0].search(name), _UNFINISHED[1].match(name)))
+
+
 def is_aside(folder) -> bool:
     """Is this such a folder? For a search on its way down, so only this folder
     and the one above it are asked. By the journal: a folder of somebody's with

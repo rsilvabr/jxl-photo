@@ -24,20 +24,33 @@ async function post(path, body = {}) {
 const get = async path => (await fetch("/api/" + path, { headers: { "X-Token": TOKEN } })).json();
 const thumb = id => `/api/thumb?id=${encodeURIComponent(id)}&t=${TOKEN}`;
 
+// Where a line of Japanese may not end: between a number and its counter, in "4〜5", in the middle of 切り替え or 書き出し.
+// And where it may, though Latin follows: after 、 (\u200b).
+const KEPT = /もう一度|はい、|だけ|そのため|そのもの|その間|として|方法/g;                    // (words the browser breaks in two)
+const whole = s => s.replace(KEPT, w => [...w].join("\u2060")).replace(/(\d|\}) (?=[\u3040-\u9fff])/g, "$1\u00a0").replace(/([A-Za-z]) (?=[はがをにのでともへや])/g, "$1\u00a0").replace(/ \/ /g, "\u00a0/\u00a0").replace(/(\d)〜(?=\d)/g, "$1\u2060〜\u2060").replace(/([\u4e00-\u9fff][いえきけしちびみめり])(?=[込出分切合始戻換替残比直終返違])/g, "$1\u2060").replace(/、(?=[\w{])/g, "、\u200b");
 // --- words by key, with {n: 3} for the numbers in them; key + ".one" is used for n = 1 when it exists
 function t(key, v = {}) {
   const w = App.words, k = App.made && w[key + ".plain"] ? key + ".plain" : key;       // all of Sync was made in this window (today.js): then no word of the scripts is said
   let s = (v.n === 1 && w[k + ".one"]) || w[k];
   if (s === undefined) return key;
-  s = s[App.lang] ?? s.en;
-  return s.replace(/\{(\w+)\}/g, (_, k) => (typeof v[k] === "number" ? num(v[k]) : v[k] ?? ""));
+  if (App.lang === "ja" && !s.ja && s === w[k + ".one"]) s = w[k] || s;      // Japanese has no word of its own for a single one
+  s = App.lang === "ja" && s.ja ? whole(s.ja) : s[App.lang] || s.en;
+  // (in Japanese the space after a {t} is for Latin: "15 秒かかりました", "Masters は")
+  return s.replace(/\{(\w+)\}(\u00a0?)/g, (_, k, gap) => { const x = typeof v[k] === "number" ? num(v[k]) : String(v[k] ?? ""); return x + (/[\u3040-\u9fff]$/.test(x) ? "" : gap); });
 }
 // What is said of the TIFFs the encoder takes for film scans. d: the distance it gives them, whatever is chosen here: 0,
 // a number of the user's own jxl-photo settings, or null, not known; then nothing is promised. guess: one of them has no
 // sign of a scan but only none of a camera (gui/probe.py: kinds), so it is "treated as", never "is".
 // chosen: that distance was chosen in Convert, for this window (more.js).
 const scansOf = items => { const mine = Convert.opts.masters?.scan ?? null, l = items.filter(i => i.treat === "scan"), d = new Set(l.map(i => mine ?? i.scan_d ?? null)); return { n: l.length, guess: l.some(i => i.guess), d: d.size === 1 ? [...d][0] : null, chosen: mine != null }; };
-const scanSays = (key, { n, guess, d, chosen }) => t(key + (guess ? "_q" : ""), { n, e: d == null ? "." : t(key + (d ? (chosen ? ".mine" : ".at") : ".free"), { n, d: exactly(d) }) });
+// Up to MASTER the JXL of a TIFF is called a master, above it a copy; only up to FREES does Free up space take the TIFF (gui/convert.py: MASTERS, FREES).
+const MASTER = 0.3, FREES = 0.1;
+const keepsSays = d => t(d > MASTER ? "cv.not_archive" : d > FREES ? "cv.archive_near" : d ? "cv.archive" : "cv.lossless");
+// The name of a conversion (gui/convert.py: above_any).
+const taskName = r => t(r.task === "masters" && r.above_any ? "mk.copies" : "task." + r.task);
+// When several photos fail for no fault of their own (gui/faulty.py).
+const faulty = x => (x ? el("p", { class: "note mine faulty" }, t(x.n ? "res.faulty" : "res.faulty_twice", x)) : null);
+const scanSays = (key, { n, guess, d, chosen }) => t(key + (guess ? "_q" : ""), { n, e: d == null ? period() : t(key + (d ? (chosen ? ".mine" : ".at") : ".free"), { n, d: exactly(d) }) });
 // The colours of photos (gui/colours.py): counted as the server counts them, the greys apart, whatever their profile is called.
 function coloursOf(items) {
   const names = new Map(), c = { none: 0, grey: 0, unknown: 0, reading: 0 };
@@ -52,9 +65,12 @@ const REST = ["grey", "none", "unknown", "reading"];
 function coloursSay(c, rest = REST) {
   const more = rest.filter(k => c[k]), few = c.names.slice(0, 3), others = c.names.slice(3).reduce((a, x) => a + x[1], 0);
   if (c.names.length + more.length === 1) return c.names.length ? c.names[0][0] : t(`col.all.${more[0]}`);
-  return [...few.map(([a, n]) => `${num(n)} ${a}`), others && t("col.others", { n: others }), ...more.map(k => t("col." + k, { n: c[k] }))].filter(Boolean).join(", ");
+  return [...few.map(([a, n]) => t("col.count", { a, n })), others && t("col.others", { n: others }), ...more.map(k => t("col." + k, { n: c[k] }))].filter(Boolean).join(comma());
 }
-const locale = () => (App.lang === "pt" ? "pt-BR" : "en-US");
+const LOCALES = { en: "en-US", pt: "pt-BR", ja: "ja-JP" }, locale = () => LOCALES[App.lang] || LOCALES.en;
+// What stands between two pieces of a sentence, and between two sentences: Japanese has its own, and no space after a full stop. (A colon is ": " there too.)
+const marks = (ja, other) => () => (App.lang === "ja" ? ja : other);
+const comma = marks("、\u200b", ", "), gap = marks("", " "), period = marks("。", "."), periods = marks("。", ". "), ended = s => (App.lang === "ja" ? s : s + ".");      // ended: a few words that are no sentence
 const exactly = d => d.toLocaleString(locale(), { maximumFractionDigits: 4 });      // (a distance as it was given)
 const shapes = {};                                           // making one takes longer than using it a thousand times
 const num = (x, d = 0) => (shapes[locale() + d] ??= new Intl.NumberFormat(locale(), { maximumFractionDigits: d, minimumFractionDigits: d })).format(x);
@@ -77,7 +93,11 @@ const MAX_D = 25, LONG = [320, 20000];
 // fine: a master of a TIFF, by a libjxl that goes down to 0.01 (programs.js). A small distance never becomes 0: "without loss" is another wish.
 const cleanDistance = (x, fine = false) => { const d = Math.round(x * 100) / 100, least = fine ? 0.01 : 0.05; return d < 0.01 ? 0 : Math.min(MAX_D, Math.max(least, d)); };
 const cleanLong = n => Math.min(LONG[1], Math.max(LONG[0], Math.round(n)));
-const typed = s => { const x = String(s).trim().replace(",", "."); return /^\d*\.?\d+$|^\d+\.$/.test(x) ? +x : NaN; };
+// Somebody's own sharpening is one value with its three numbers, "own_RADIUS_AMOUNT_THRESHOLD" (gui/engine.py: sharpening, SHARP).
+const SHARP = [[0.3, 10, 2], [1, 300, 0], [0, 50, 0]], SHARP_IS = { screen: [0.8, 60, 0], print: [3.24, 77, 0] };      // what the other two are, to begin with (the scripts' SHARPEN_PRESETS)
+const ownSharp = l => "own_" + l.map((x, n) => { const [least, most, k] = SHARP[n]; return Math.min(most, Math.max(least, Math.round(x * 10 ** k) / 10 ** k)); }).join("_");
+const sharpOf = v => (v?.startsWith("own_") ? v.split("_").slice(1).map(Number) : null);
+const typed = s => { const x = String(s).normalize("NFKC").trim().replace(/[,。、]/, "."); return /^\d*\.?\d+$|^\d+\.$/.test(x) ? +x : NaN; };
 
 // "today at 15:12", "yesterday at 9:05", "12 Dec at 22:14"; seconds since 1970
 function when(s) {
@@ -153,10 +173,10 @@ function fill(box, ...kids) {
 }
 // The folders in which lies what was made from other photos here (gui/results.py: names).
 const madeIn = x => listed([...x.a, ...(x.beside ? [t("says.made.beside")] : [])]);
-const listed = a => new Intl.ListFormat(locale(), { type: "conjunction" }).format(a);
+const listed = a => (App.lang === "ja" ? a.join(comma()) : new Intl.ListFormat(locale(), { type: "conjunction" }).format(a));
 
 function applyWords() {
-  document.documentElement.lang = App.lang === "pt" ? "pt-BR" : "en";
+  document.documentElement.lang = { pt: "pt-BR", ja: "ja" }[App.lang] || "en";
   for (const e of $$("[data-s]")) e.textContent = t(e.dataset.s);
 }
 
@@ -186,6 +206,9 @@ function hear() {
   const all = early; early = null;
   for (const ev of all) try { emit(ev.t, ev); } catch (e) { console.error(e); }
 }
+
+// Enter that only takes what the Japanese input proposes is not yet the end of typing.
+addEventListener("keydown", e => { if (e.isComposing) e.stopImmediatePropagation(); }, true);
 
 // The pages. Each one says of itself what main.js has to know, all of it optional:
 //   start()       once, before anything is known   begin(state)  once, with the server's first answer

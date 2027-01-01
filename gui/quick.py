@@ -27,6 +27,7 @@ PHOTOS = {".tif", ".tiff", ".jxl", ".jpg", ".jpeg", ".jfif", ".jpe", ".png"}
 # originals set aside are passed over (paths.is_aside).
 QUIET = re.compile(r"cache|settings\d*", re.I)
 MOST = 200                                           # paths that are named
+LINK = 0x20000000                                    # the bit of a reparse tag that says: this name stands for another place
 _stat = os.stat                                      # the disk's own answer, also while as_listed() is at it
 
 
@@ -87,6 +88,8 @@ class Tree:
         self.files, self.dirs = {}, {}               # {photo: its stat}, {folder: (photos, folders)}; keys as norm()
         self.bad, self.quiet, self.links, self.promised, self.absent = {}, set(), set(), set(), set()
         self.real, self.want, self.news = {}, PHOTOS, news
+        self.linked = set()                          # the folders that are links themselves, as norm(): modes 6 and 7 enter none
+        self.signs = {}                              # {folder: the symbolic links in it that are no photos}: no mode enters one, and the modes 6 and 7 name them
 
     def add(self, root):
         """A folder and all below it, or the folder of one photo: "" when it is
@@ -126,9 +129,9 @@ class Tree:
 
     def _list(self, d, real):
         """The folders below d: [(path, real path)]; no real path where one is not entered."""
-        k, here, below, inside = norm(d), [], [], os.path.basename(d).lower() == "captureone"
+        k, here, below, signs, inside = norm(d), [], [], [], os.path.basename(d).lower() == "captureone"
         try:
-            with os.scandir(d) as it:
+            with os.scandir(os.path.join(d, "")) as it:      # (as the scripts do: jxl_photo_common.py, _listed_below)
                 for e in it:
                     if e.is_dir(follow_symlinks=False):
                         if inside and QUIET.fullmatch(e.name):
@@ -137,6 +140,8 @@ class Tree:
                         if _paths().is_aside(e.path):
                             continue
                         r = os.path.join(real, e.name)
+                        if e.stat(follow_symlinks=False).st_reparse_tag & LINK:
+                            self.linked.add(norm(e.path))
                         if e.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                             r = os.path.realpath(e.path)                             # a junction; one to a folder around it is a circle
                             r = "" if _paths().in_aside(r) or (norm(real) + os.sep).startswith(norm(r).rstrip(os.sep) + os.sep) else r
@@ -144,18 +149,23 @@ class Tree:
                     elif os.path.splitext(e.name)[1].lower() in PHOTOS:
                         link = e.is_symlink()
                         if link and not e.is_file():
+                            signs.append(e.path)
                             continue
                         f = os.path.normcase(e.path)
                         self.files[f] = e.stat(follow_symlinks=link)
                         here.append(e.path)
                         if link:
                             self.links.add(f)
+                    elif e.is_symlink():
+                        signs.append(e.path)
         except OSError:                              # also half a listing is none
             for f in here:
                 self.files.pop(os.path.normcase(f), None)
             self.bad[k] = d
             return []
         self.dirs[k], self.real[k] = (here, [b for b, r in below if r]), real
+        if signs:
+            self.signs[k] = signs
         self.news()
         return below
 
@@ -196,6 +206,16 @@ class Listed(type(Path())):
         if pattern != "*":
             return super().glob(pattern, **k)
         return (Listed(f) for f in TREE.dirs.get(norm(str(self)), ((), ()))[0] if os.path.splitext(f)[1].lower() in TREE.want)
+
+    def listed_below(self):
+        """(folders, photos, links) right in it: what the scripts' search asks in modes 6 and 7."""
+        k = norm(str(self))
+        if k in TREE.bad:
+            raise PermissionError(13, "not in the listing", str(self))      # (behind a link that counts: _RunLinks._look)
+        here, below = TREE.dirs.get(k, ((), ()))
+        some = [f for f in here if os.path.splitext(f)[1].lower() in TREE.want]
+        return ([b for b in below if norm(b) not in TREE.linked], [f for f in some if os.path.normcase(f) not in TREE.links],
+                [b for b in below if norm(b) in TREE.linked] + [f for f in some if os.path.normcase(f) in TREE.links] + TREE.signs.get(k, []))
 
     def is_file(self):
         return os.path.normcase(str(self)) in TREE.files
@@ -281,8 +301,9 @@ def pairs(w, child, ns, direction):
         return [(str(a), str(b)) for a, b in child._planned_pairs(ns, read_markers=True)]
 
 
-def line(w, folder, menu, o, d, job, seen):
-    """What the dates say of one line. seen: {folder of results: (from, to, {results})}, for lone()."""
+def line(w, folder, menu, o, d, job, seen, kept):
+    """What the dates say of one line. seen: {folder of results: (from, to, {results})}, for lone().
+    kept: of each line that keeps the folders below one, [(from, that folder, where they are kept)], for left()."""
     src, dst, mode, wf, adv = job
     child = importlib.import_module(w._child_module(o, d))
     if d == "tiff":                                  # the pages of one scan are known by their marks
@@ -294,14 +315,17 @@ def line(w, folder, menu, o, d, job, seen):
         return FULL
     if ns.mode in (6, 7) and Listed(ns.input).is_file():         # these want a folder: the run refuses the line, and its plan is only empty
         return FULL
+    if d == "jxl" and ns.mode == 2 and getattr(ns, "keep_folders", False) and Listed(ns.input).is_dir():
+        kept.append((o, norm(src), norm(dst)))
     n, was = len(DOOR.refused), getattr(child, "OVERWRITE", None)
     try:
         with as_listed():
             all_ = pairs(w, child, ns, w._direction(o, d))
+        waits = getattr(child, "_LINKS", None) and child._LINKS.waiting().get("links")      # the run ends with code 1 for these
         if was is not None:
             child.OVERWRITE = "smart"                # as its main() takes --sync
         with as_listed(dates=True):
-            return FULL if len(DOOR.refused) > n else _judge(child, ns, all_, seen, o, d)
+            return FULL if len(DOOR.refused) > n else {**_judge(child, ns, all_, seen, o, d), **({"links": len(waits)} if waits else {})}
     except Closed:
         return FULL
     finally:
@@ -337,12 +361,14 @@ def _judge(child, ns, all_, seen, o, d):
                 TREE.files[os.path.normcase(a)] = now
                 r["again"] += not all(fresh(Path(a), Path(x)) for x in there)
             old += [(a, x) for x in there]
-    # Another file under the name of an original that was set aside, or deleted for good: with an older date it is not in
-    # the JXL there either. (A jxl-photo of the user's own may not know how to say it.)
+    # Another file under the name of an original that was set aside, or deleted for good: with an older date it is perhaps
+    # not in the JXL there either: only a look into that one tells. (A jxl-photo of the user's own may not know how to say it.)
     ask = getattr(sys.modules.get("jxl_photo_common"), "_aside_not_by_date", None)
     for b in new:
         TREE.promise(b)
-    return FULL if old and ask and ask(old) else r
+    if old and ask:
+        r["dim"] += len(ask(old))                    # (that photo alone: the rest of the line is told)
+    return r
 
 
 def _stem(f):
@@ -376,9 +402,28 @@ def lone(w, seen):
         stems = {_stem(f) for f in outs}
         for p in TREE.dirs.get(k, ((), ()))[0] if d == "jxl" else ():
             f = os.path.normcase(p)
-            if f.endswith(".jxl") and f not in outs and f not in TREE.promised and not _stem(f).endswith(error.lower()) and \
+            if f.endswith(".jxl") and f not in outs and f not in TREE.promised and not _stem(f).endswith(error.lower()) and not _paths().of_tiff_workflow(os.path.basename(f)) and \
                     not (o == "tiff" and enc._parse_output_page_suffix(_stem(f))[0] in stems):
                 out.append([o, p])
+    return out
+
+
+def left(seen, kept, sources=()):
+    """The same of whole folders of JXLs: no photo goes there any more, for the folder their
+    photos lay in is gone (it got another name, or went). Only below a folder that could be
+    listed: what can't be read now is not gone. The format is "" where two kinds lay there.
+    sources: the folders photos come from; one that lies among the results holds originals, not results."""
+    error, out = getattr(sys.modules.get("jxl_photo_common"), "ERROR_SUFFIX", "_jxlphoto-error").lower(), []
+    below = lambda d, top: d.startswith(top.rstrip(os.sep) + os.sep)
+    for k, (here, _) in TREE.dirs.items():
+        was = [(o, os.path.normpath(os.path.join(src, os.path.relpath(k, dst)))) for o, src, dst in kept if below(k, dst) and not any((k == s or below(k, s)) and below(s, dst) for s in sources)]
+        if not was or k in seen or any(d in TREE.dirs or any(d == b or below(d, b) for b in TREE.bad) for _, d in was):
+            continue
+        # JXLs an earlier version made of what tiff-workflow keeps: that it deleted these since makes no photo gone.
+        if all(o != "jpeg" for o, _ in was) and any(below(k, dst) and _paths().of_tiff_workflow("", os.path.relpath(k, dst)) for _, _, dst in kept):
+            continue
+        o = was[0][0] if len({o for o, _ in was}) == 1 else ""
+        out += [[o, p] for p in here if p.lower().endswith(".jxl") and os.path.normcase(p) not in TREE.promised and not _stem(p).lower().endswith(error)]
     return out
 
 
@@ -422,7 +467,7 @@ def run(folder, names, say):
         for j in x[2]:
             for root in [j[0]] + ([j[1]] if j[1] and j[2] in (0, 2) else []):
                 state[root] = state.get(root) or TREE.add(root)
-    seen = {}
+    seen, kept = {}, []
     for n, x in plan.items():
         if not x:
             blind.append(facts[n].get("dest"))
@@ -434,7 +479,7 @@ def run(folder, names, say):
                 r = {"s": state[j[0]]}
             else:
                 try:
-                    r = line(w, folder, menu, o, d, j, seen)
+                    r = line(w, folder, menu, o, d, j, seen, kept)
                 except Exception as e:
                     r = dict(FULL, why=f"{type(e).__name__}: {e}"[:200])
                 below = norm(j[0]).rstrip(os.sep) + os.sep
@@ -443,8 +488,8 @@ def run(folder, names, say):
             if r["s"] in ("full", "unread") or r.get("dim") or r["s"] == "gone" and j[2] in (0, 2):
                 blind.append(d)
             out[n]["lines"][k] = r
-    left = lone(w, seen) if "jxl" not in blind else None
-    return {"presets": out, "lone": left and left[:MOST], "lones": None if left is None else len(left), "quiet": len(TREE.quiet),
+    alone = lone(w, seen) + left(seen, kept, {norm(j[0]) for x in plan.values() if x for j in x[2]}) if "jxl" not in blind else None
+    return {"presets": out, "lone": alone and alone[:MOST], "lones": None if alone is None else len(alone), "quiet": len(TREE.quiet),
             "bad": sorted(TREE.bad.values())[:MOST], "bads": len(TREE.bad), "folders": len(TREE.dirs), "photos": len(TREE.files) - len(TREE.promised),
             "refused": DOOR.refused[:5]}
 

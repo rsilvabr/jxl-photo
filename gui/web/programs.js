@@ -137,7 +137,7 @@ const Programs = {
     const go = x => this.act({ do: "add", program: this.adding, ...x }), name = this.ver({ program: this.adding });
     return this.fold("prog-add", t("prog.add"), el("p", { class: "intro" }, t("prog.add.why")),
       el("div", { class: "typed" }, el("small", {}, t("prog.add.which")), Convert.seg([["libjxl", "libjxl"], ["exiftool", "ExifTool"], ["magick", "ImageMagick"]], this.adding, k => { this.adding = k; this.render(); })),
-      this.adding === "libjxl" && el("p", { class: "note" }, "0.11.2: ", t("prog.masters_only"), " ", this.coarse("libjxl 0.11.2")),
+      this.adding === "libjxl" && el("p", { class: "note" }, "0.11.2: ", t("prog.masters_only"), gap(), this.coarse("libjxl 0.11.2")),
       el("div", { class: "links" }, el("button", { class: "plain", "data-add": "folder", disabled: off, onclick: () => go({ how: "folder", title: t("prog.pick_folder", { a: name }) }) }, t("prog.folder")), el("button", { class: "plain", "data-add": "file", disabled: off, onclick: () => go({ how: "file", title: t("prog.pick_file", { a: name }) }) }, t("prog.file")),
         el("button", { class: "plain", "data-add": "link", disabled: off, onclick: () => { this.linking = !this.linking; this.render(); $("#prog-link")?.focus(); } }, t("prog.linked"))),
       this.linking && !this.busy && this.link(x => go({ how: "link", link: x })));

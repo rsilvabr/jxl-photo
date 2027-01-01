@@ -332,6 +332,16 @@ def make_png(a, icc) -> bytes:
 
 # --- what the screen shows ----------------------------------------------------
 
+def pages_of(path):
+    """How many pages a TIFF has, 0 when that can't be read."""
+    import tifffile
+    try:
+        with tifffile.TiffFile(str(path)) as t:
+            return len(t.pages)
+    except (OSError, ValueError, LookupError):       # (a TIFF that is none is a ValueError there)
+        return 0
+
+
 def orient(a, o):
     """Turn stored pixels the way the EXIF Orientation says."""
     if o == 2:
@@ -381,25 +391,28 @@ def to8(s16):
 
 class Shown:
     """An image ready for the screen: 8-bit sRGB in halving sizes, cut in
-    tiles of TILE pixels. (x0, y0) is where it sits in the whole photo."""
+    tiles of TILE pixels. (x0, y0) is where it sits in the whole photo.
+    s16: 16-bit sRGB, or the 8 bits it comes to. least: those are of this
+    level already, and the larger ones are left out."""
 
-    def __init__(self, s16, x0=0, y0=0, full=None):
+    def __init__(self, s16, x0=0, y0=0, full=None, least=0):
         self.x0, self.y0 = x0, y0
         self.full_h, self.full_w = full or s16.shape[:2]
         h, w = s16.shape[:2]
-        base = np.empty((h, w, 3), np.uint8)
+        base = s16 if s16.dtype == np.uint8 else np.empty((h, w, 3), np.uint8)
 
         def one(b):
             base[b[0]:b[1]] = to8(s16[b[0]:b[1]])
-        list(_pool.map(one, _strips(h)))
-        self.levels = [base]
+        if base is not s16:
+            list(_pool.map(one, _strips(h)))
+        self.levels = [None] * least + [base]
         while max(self.full_w, self.full_h) >> (len(self.levels) - 1) > TILE and \
                 min(self.levels[-1].shape[:2]) >= 2:
             self.levels.append(_half(self.levels[-1]))
 
     @property
     def nbytes(self):
-        return sum(x.nbytes for x in self.levels)
+        return sum(x.nbytes for x in self.levels if x is not None)
 
     def tile(self, l, tx, ty):
         """The tile's bytes padded to TILE x TILE, or None when this image

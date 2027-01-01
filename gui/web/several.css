@@ -1,0 +1,30 @@
+/* "Several": the pictures lie in one canvas, their names and frames over it. The names stand on black whatever surrounds the
+   photo: JXL in amber, everything else in white. */
+#several { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; background: var(--surround); overflow: hidden; }
+#several[hidden] { display: none; } #several .room { flex: 1; min-height: 0; position: relative; } #gl2:focus-visible { outline: none; } #gl2 { position: absolute; display: block; cursor: grab; touch-action: none; } #gl2.panning { cursor: grabbing; }
+#several-caps { position: absolute; inset: 0; pointer-events: none; }
+#several .cell { position: absolute; pointer-events: none; }
+#several .cell button { pointer-events: auto; display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 10px; border-radius: 0; background: #141414; color: #fff; text-align: left; white-space: nowrap; overflow: hidden; font-size: calc(16px * var(--t)); line-height: 1; }
+#several .cell button:hover { background: #262626; } #several .cell button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+#several .cell b { font-weight: 700; flex: none; } #several .cell span { overflow: hidden; text-overflow: ellipsis; } #several .cell.jxl button { color: #f7ab45; } #several .cell.about span { opacity: .78; font-size: calc(13px * var(--t)); letter-spacing: -.03em; }
+#several .cell em { flex: none; font-style: normal; font-weight: 600; font-size: calc(13px * var(--t)); padding: 3px 7px; border-radius: 99px; color: #fff; box-shadow: inset 0 0 0 1.5px #b9b9b9; } #several .cell em:empty { display: none; } #several .cell.up em { background: #efa53a; color: #1d1300; box-shadow: none; }
+#several .cell .spin { position: absolute; right: 12px; top: 43px; color: #fff; background: rgb(0 0 0 / .72); box-shadow: 0 0 0 5px rgb(0 0 0 / .72); }       /* on the picture that is still made: in the line of the name it cut the end of the size off */
+#several .cell.now::before { content: ""; position: absolute; inset: -4px; border: 3px solid var(--accent); }
+#several .cell.orig::after { content: ""; position: absolute; inset: 32px 0 auto; height: 4px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .45); }
+#several .cell p { position: absolute; left: 8px; bottom: 8px; padding: 3px 9px; border-radius: 4px; background: rgb(0 0 0 / .72); color: #ffb3a8; font-size: calc(13px * var(--t)); pointer-events: auto; } #several .cell p:empty { display: none; }
+#several .cell.tight button { padding: 0 5px; gap: 5px; font-size: calc(14px * var(--t)); } #several .cell.tight em { font-size: calc(12px * var(--t)); padding: 2px 5px; } #several .cell.tight.about span { font-size: calc(12px * var(--t)); }
+#several-note { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 12px; padding: 8px 16px; border-radius: 8px; background: rgb(0 0 0 / .86); color: #f4f4f4; box-shadow: 0 0 0 1px rgb(255 255 255 / .18); } #several-note[hidden] { display: none; } #several-note .link { color: #f2b45c; }
+.several #view, .several #strip, .several #fold, .several #mark { display: none !important; } .folder #several { display: none !important; }
+#several #nav { z-index: 1; right: 12px; bottom: 54px; }
+#several-bar { min-height: 42px; display: flex; align-items: center; gap: 4px; padding: 0 10px; background: var(--panel); border-top: 1px solid var(--line); } #several-bar button { flex: none; white-space: nowrap; } #several-bar p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); padding: 0 6px; }
+#several-bar.nameless { flex-wrap: wrap; justify-content: flex-end; gap: 14px; padding: 6px 14px; } #several-bar.nameless p { flex: 1 1 190px; white-space: normal; color: var(--ink); font-size: calc(14px * var(--t)); }
+#several .cell u { margin-left: auto; flex: none; width: 7px; height: 7px; margin-bottom: 4px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); opacity: .6; } #several .cell.tight u { display: none; } #several .cell button:hover u { opacity: 1; }
+#several .cell.away::before { content: ""; position: absolute; inset: 32px 0 0; background: rgb(20 20 20 / .78); } #several .cell.away button { color: #9b9b9b; }
+#several-menu { position: absolute; z-index: 3; width: 292px; padding: 12px 14px; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 1px var(--line2), 0 8px 28px rgb(0 0 0 / .45); display: grid; gap: 10px; } #several-menu[hidden] { display: none; } #several-menu h2 { font-size: calc(14px * var(--t)); }
+#several-menu .picks { display: flex; flex-wrap: wrap; gap: 5px; } #several-menu .picks button { min-width: 42px; min-height: 28px; padding: 3px 9px; border-radius: 5px; background: var(--raise); } #several-menu .picks button:hover:enabled { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); } #several-menu .picks :disabled { opacity: .38; } #several-menu .picks .on { opacity: 1; color: var(--accent-text); box-shadow: inset 0 0 0 1.5px var(--accent); }
+#several-menu .typed { display: flex; align-items: center; gap: 8px; } #several-menu .typed label { flex: 1; color: var(--ink2); } #several-menu input { width: 58px; text-align: right; } #several-menu .low { display: flex; justify-content: space-between; gap: 12px; } #several-menu .low:empty { display: none; } #several-menu .low :disabled { opacity: .4; }
+.testing #several-bar { opacity: 1; }
+#several-bar .saved { color: var(--ink); } #several-bar .saved .link { padding: 0; } #several-menu .primary { justify-self: start; } #several-menu .check { margin: 0; }
+@media (max-width: 1000px) { #several-bar .saved { display: block !important; flex-basis: 100%; }  #several-bar { flex-wrap: wrap; gap: 0 4px; } #several-bar:not(.nameless) p { display: none; } }
+/* a fourth way to look: from here down the tools take two lines */
+@media (max-width: 1200px) { #bar { flex-wrap: wrap; row-gap: 6px; } #hint { display: none; } }

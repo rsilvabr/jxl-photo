@@ -8,3 +8,8 @@
 /* very large text: the label over its control, and nothing wider than the column */
 #cv > .lines { container: rows / inline-size; }
 @container rows (max-width: 24em) { .line { grid-template-columns: minmax(0, 1fr); gap: 6px; } .ctl { grid-template-columns: minmax(0, 1fr); } .ctl .pick, .ctl .typed, .ctl .seg { flex-wrap: wrap; } .ctl > *, .ctl select, .ctl .slide { max-width: 100%; min-width: 0; } .ctl .slide input { min-width: 0; } }
+/* how many of them are other than usual, beside the name of the fold; one's own sharpening; what the export folders are called */
+#more-odd { display: inline-flex; flex-wrap: wrap; gap: 0 14px; } #more-odd .link { padding: 0; } #more-n { color: var(--ink); }
+.own-sharp { display: flex; flex-wrap: wrap; gap: 8px 18px; flex-basis: 100%; } .own-sharp label { display: inline-flex; align-items: center; gap: 7px; color: var(--ink2); } .own-sharp input { width: 60px; }
+.mark-name { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; min-width: 0; flex-basis: 100%; } .mark-name small { flex-basis: auto; } .mark-name select, .mark-name input { max-width: 100%; min-width: 0; }
+.sharp .seg { flex-wrap: wrap; } #resize .sharp .seg { display: flex; } #resize .sharp .seg button { flex: 1 1 auto; }

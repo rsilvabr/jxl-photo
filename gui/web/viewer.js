@@ -180,7 +180,7 @@ class Viewer {
   // --- drawing --------------------------------------------------------------------
 
   draw() {
-    if (this.pending || this.broken) return;
+    if (this.pending || this.broken || this.asleep) return;   // (asleep: the grid stands in its place, several.js)
     this.pending = true;
     requestAnimationFrame(now => { this.pending = false; this._step(now); this._render(); if (this.anim) this.draw(); else this._settle(); });
   }
@@ -283,7 +283,9 @@ class Viewer {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, T, T, 0, gl.RGB, gl.UNSIGNED_BYTE, buf, at);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         at += size;
-        this.tiles.set(k, { tex, kind, used: this.tick, filter: 0 });
+        const v = { tex, kind, used: this.tick, filter: 0 };
+        if (d === "o" && how) { let n = 0, all = 0; for (let j = at - size; j < at; j += 183, all++) n += buf[j] + buf[j + 1] + buf[j + 2] >= 762; v.white = n / all; }      // how much of it the push has burnt out
+        this.tiles.set(k, v);
       });
       this._forget();
       this.draw();
@@ -297,6 +299,12 @@ class Viewer {
     const old = [...this.tiles].filter(([, v]) => v.used < this.tick - 2).sort((a, b) => a[1].used - b[1].used).slice(0, this.tiles.size - max);
     const gone = new Set(old.map(o => o[0]));
     this._drop(k => gone.has(k));
+  }
+
+  // How much of what is on the screen the push has burnt out, 0 to 1.
+  get burnt() {
+    const o = this._o(this.shown), l = this.photo ? this.level() : 0, all = o === "o" || !this.photo ? [] : this._cells(l).map(([x, y]) => this.tiles.get(this._key(o, l, x, y))?.white).filter(x => x != null);
+    return all.length ? all.reduce((a, b) => a + b, 0) / all.length : 0;
   }
 
   get ready() { const l = this.level(); return !!this.shown && this._cells(l).every(([x, y]) => this._tile(this.shown, l, x, y) && this._tile(this._o(this.shown), l, x, y)); }

@@ -2,7 +2,7 @@
 // The choices of Convert that a newcomer never needs, most of them under "More options", with the
 // usual one chosen; "Show the command"; and the way back from History ("Do it again").
 // The distance of film scans is chosen for the photos that are open: with others it is what the settings say again.
-const SCANS = [0, 0.05, 0.1, 0.2, 0.5, 1];
+const SCANS = [0, 0.05, 0.1, 0.3, 0.5, 1];
 
 const More = {
   names: {},                                                 // of the profile files that were chosen: "file:SUM" -> as the user knows it
@@ -23,7 +23,7 @@ const More = {
     const own = o.format !== "jpeg", other = this.other(o);
     if (!own && !other) return null;
     const list = [["srgb", "sRGB"], ...(own ? [["own", t("cv.own")]] : []), ...(other ? [[o.icc, this.icc(o)]] : [])];
-    return row(t("cv.colours"), this.seg(list, o.icc, v => Convert.set("icc", v)), other ? t("mo.dull") + (o.format === "jxl" ? " " + t("mo.no_compare") : "") : t(o.icc === "own" ? "cv.own_sub" : "cv.srgb_sub") + (o.icc === "own" && o.format === "jxl" ? " " + t("mo.no_compare") : ""));
+    return row(t("cv.colours"), this.seg(list, o.icc, v => Convert.set("icc", v)), other ? t("mo.dull") + (o.format === "jxl" ? gap() + t("mo.no_compare") : "") : t(o.icc === "own" ? "cv.own_sub" : "cv.srgb_sub") + (o.icc === "own" && o.format === "jxl" ? gap() + t("mo.no_compare") : ""));
   },
   otherColours(o, row) {
     const file = !!o.icc?.startsWith("file:");
@@ -38,11 +38,47 @@ const More = {
     Convert.set("icc", r.icc);
   },
 
+  // --- what is chosen in the fold, and the way back from it
+
+  // The names of the choices under "More options" that are other than usual. What was left to the settings counts by what they say.
+  odd() {
+    const o = Convert.opts[Convert.task], usual = App.state.defaults[Convert.task], a = App.about || {}, set = { bits: a.tiff?.bits || 16, pack: a.tiff?.pack || "zip", preview: a.tiff?.preview || "yes", turned: a.turned || "original" };
+    const is = { icc: () => this.other(o) && !this.other(usual), scan: () => o.scan != null && o.scan !== a.scan_distance, beside: () => o.beside && !this.no_beside() };
+    return (this.fold || []).filter(k => (is[k] ? is[k]() : k in set ? (o[k] || set[k]) !== set[k] : o[k] !== usual[k]));
+  },
+  usual() {
+    const o = Convert.opts[Convert.task], usual = App.state.defaults[Convert.task], had = this.odd();
+    for (const k of had) o[k] = usual[k];
+    if (had.includes("scan")) Compare.estimates = {};
+    Convert.other_now = null; Convert.render();
+    $("#cv details summary")?.focus({ preventScroll: true });
+  },
+  // Beside the name of the fold, open or closed.
+  tally() {
+    const box = $("#more-odd"), n = this.odd().length;
+    if (!box) return;
+    if (!n) return box.replaceChildren();
+    renew(box, el("span", { id: "more-n" }, t("mo.odd", { n })), el("button", { class: "link", id: "more-usual", onclick: e => { e.preventDefault(); e.stopPropagation(); this.usual(); } }, t("mo.usual")));
+  },
+
+  // A photo that was turned in the camera, as JPEG. Only of photos that were JPEGs; every other copy is upright.
+  turned(o, row) {
+    if (o.format !== "jpeg" || !["jpeg", "jxl"].some(k => Convert.kinds.has(k))) return null;
+    const set = App.about?.turned || "original";
+    return row(t("mo.turned"), this.seg(["original", "upright"].map(k => [k, t("mo.turned." + k)]), o.turned || set, v => Convert.set("turned", v === set ? "" : v)), t("mo.turned.sub"));
+  },
+
   // The TIFF that comes back. Until something is chosen it is what jxl-photo's settings say, and that is shown as chosen.
   tiff(o, row) {
     const set = App.about?.tiff || {}, bits = o.bits || set.bits || 16, pack = o.pack || set.pack || "zip";
     return [row(t("mo.bits"), this.seg([16, 8].map(n => [n, t("mo.bits.n", { n })]), bits, v => Convert.set("bits", v)), t("mo.tiff" + bits)),
-      row(t("mo.pack"), this.seg([["zip", "ZIP"], ["lzw", "LZW"], ["none", t("mo.pack.none")]], pack, v => Convert.set("pack", v)), t(`mo.pack.${pack}.why`))];
+      row(t("mo.pack"), this.seg([["zip", "ZIP"], ["lzw", "LZW"], ["none", t("mo.pack.none")]], pack, v => Convert.set("pack", v)), t(`mo.pack.${pack}.why`)), this.preview(o, row, set.preview || "yes")];
+  },
+  // Its small preview. Where the menu took it away only the menu brings it back: the scripts have no word for that.
+  preview(o, row, set) {
+    const seg = this.seg([["yes", t("yes")], ["no", t("no")]], o.preview || set, v => Convert.set("preview", v === "no" ? v : ""));
+    if (set === "no") $("button", seg).disabled = true;
+    return row(t("mo.preview"), seg, t(set === "no" ? "mo.preview.menu" : "mo.preview.sub"));
   },
   eight: o => (o.bits || App.about?.tiff?.bits) === 8,
 
@@ -57,13 +93,14 @@ const More = {
   // The same sentence in the panel, when some of the photos are scans.
   scanWarn(p) {
     if (p.task !== "masters" || !p.kinds.tiff) return null;
-    if (App.about && App.about.scan_distance == null && p.opts.scan == null) return p.opts.d > 0 ? t("says.scan_same") + " " + t("mo.scan_warn") : null;
+    if (App.about && App.about.scan_distance == null && p.opts.scan == null) return p.opts.d > 0 ? t("says.scan_same") + gap() + t("mo.scan_warn") : null;
     return (p.scans?.n || p.looking) && (p.opts.scan ?? p.scans?.d ?? App.about?.scan_distance) > 0 ? t("mo.scan_warn") : null;
   },
 
   // The original beside a JXL that could not keep everything.
+  no_beside() { const way = Ways.way?.n; return way === 0 || way === 8 ? "mo.beside_there" : way === 3 || way === 4 ? "mo.beside_again" : ""; },
   beside(o, row) {
-    const way = Ways.way?.n, no = way === 0 || way === 8 ? "mo.beside_there" : way === 3 || way === 4 ? "mo.beside_again" : "";
+    const no = this.no_beside();
     const seg = this.seg([[false, t("mo.beside.off")], [true, t("mo.beside.on")]], o.beside && !no, v => Convert.set("beside", v));
     if (no) for (const b of $$("button", seg)) b.disabled = true;
     return row(t("mo.beside"), seg, t(no || "mo.beside_sub"));
@@ -71,10 +108,16 @@ const More = {
   // The way was changed: that row says something else now.
   placed() {
     const box = $("#mo-beside"), o = Convert.opts[Convert.task];
-    if (box && "beside" in o) renew(box, ...this.beside(o, Convert.row).childNodes);
+    if (box && "beside" in o) { renew(box, ...this.beside(o, Convert.row).childNodes); this.tally(); }
   },
 
   // --- the words of the panel
+
+  // What the run does to the copies besides, where the page has it only in a row that may be closed.
+  shapes(p) {
+    const l = sharpOf(p.opts.sharpen);
+    return [l && t("says.sharp_own", { a: exactly(l[0]), b: exactly(l[1]), c: exactly(l[2]) }), p.opts.turned && (p.kinds.jpeg || p.kinds.jxl) && t("says.turned." + p.opts.turned)];
+  },
 
   // Copies as PNG, or in colours of one's own choice. Null: the usual sentences say it.
   says(p, what) {
@@ -91,7 +134,7 @@ const More = {
     return line(t("says.col." + say, { a, b }), c.none && t("says.col.none_too", { n: c.none }), grey);
   },
   // What is there already is not looked at again: a run that was ended by force, or one from before this was chosen, may have left it without its original.
-  besideSays: p => (p.opts.beside ? [p.todo && t("says.beside", { a: bytes(p.in_size) }), (p.exists_n || p.prove) && t("says.beside_there")].filter(Boolean).join(" ") : null),
+  besideSays: p => (p.opts.beside ? [p.todo && t("says.beside", { a: bytes(p.in_size) }), (p.exists_n || p.prove) && t("says.beside_there")].filter(Boolean).join(gap()) : null),
 
   // --- the end
 
@@ -141,12 +184,11 @@ const More = {
     if (a.kinds.length) { App.kinds = new Set(a.kinds); App.byHand = new Set(a.made); App.kindsTouched = true; }
     Convert.task = a.task; Convert.touched = true; Convert.showSetup = true; Convert.typing = Convert.other = false;
     Convert.opts[a.task] = { ...App.state.defaults[a.task], ...a.opts };
-    Ways.way = a.way; Ways.touched = true;
+    Ways.way = a.way; Ways.mark = a.way?.mark || ""; Ways.touched = true;
     this.again = { at: a.at, said: a.said, task: a.task, kinds: a.kinds, id: a.photos.id };
     Photos.render();
     App.screen === "convert" ? Convert.render() : go("convert");
-    const usual = App.state.defaults[a.task];                // what was chosen under "More options" is seen
-    if (this.other(a.opts) || ["scan", "beside", "pack"].some(k => k in usual && a.opts[k] !== usual[k]) || a.task === "tiff" && a.opts.bits) $("#cv details").open = true;
+    if (this.odd().length) $("#cv details").open = true;     // what was chosen under "More options" is seen
   },
   // Its card stays chosen until it is known what lies there; then it is said when that work is not possible.
   waits() { return this.again?.id === App.photos?.id && !App.photos?.done; },
@@ -165,7 +207,11 @@ const More = {
     return el("div", { class: "note mine", id: "cv-again" }, el("p", {}, t("again.is", { a: when(a.at) })), a.said.map(([k, v]) => el("p", {}, t(k, show(v)))));
   },
 };
-on("collection", () => { More.again = More.cmd = null; if (Convert.opts.masters) Convert.opts.masters.scan = App.state.defaults.masters.scan; });
+// What leaves something out of the files, or turns them, is chosen for the photos that are open too.
+on("collection", () => {
+  More.again = More.cmd = null;
+  for (const [task, k] of [["masters", "scan"], ["tiff", "preview"], ...COPY_TASKS.map(c => [c, "turned"])]) if (Convert.opts[task]) Convert.opts[task][k] = App.state.defaults[task][k];
+});
 // What the settings say of film scans and TIFFs is known a moment after the start, or anew when they were changed: then the panel says it.
-on("about", a => { App.about = a; if (App.screen === "convert" && Convert.showSetup && !Convert.busy) Convert.render(); });
+on("about", a => { if (App.about?.menu?.set !== a.menu?.set) Compare.estimates = {}; App.about = a; if (App.screen === "convert" && Convert.showSetup && !Convert.busy) Convert.render(); });
 on("run", r => { if (r.state !== "done") More.again = null; });

@@ -69,7 +69,7 @@ const Pace = {
     const all = x.cores > x.usual, now = this.typing ? "other" : x.most_is === "all" || !all && x.most === x.cores ? "all" : x.most_is || "usual", off = m.limit !== true;
     const pick = (key, list, value, send) => el("select", { "aria-label": t(key), disabled: off, onchange: e => send(e.target.value) }, list.map(([v, w]) => el("option", { value: v, selected: v === value }, w)));
     const shares = [...new Set([0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.2, 1.5, 2, m.share || 1])].sort((a, b) => a - b), percent = v => num(v * 100) + "%";
-    const known = App.about && !App.about.broken, theirs = m.copies && el("p", { class: "note", id: "pace-copies" }, t("pace.copies", { a: m.copies.share ? [percent(m.copies.share), t("pace.which." + m.copies.which)].join(", ") : t("pace.no_limit") }), " ",
+    const known = App.about && !App.about.broken, theirs = m.copies && el("p", { class: "note", id: "pace-copies" }, t("pace.copies", { a: m.copies.share ? [percent(m.copies.share), t("pace.which." + m.copies.which)].join(comma()) : t("pace.no_limit") }), " ",
       el("button", { class: "link", id: "pace-both", onclick: () => this.choose(m.limit ? { share: m.share, which: m.which } : { limit: false }) }, t("pace.both")));
     this.put(box,
       el("div", { class: "line" }, el("div", { class: "label" }, el("b", {}, t("pace")), el("small", {}, t("pace.why"))), el("div", { class: "ctl pace" }, this.control(x, b => this.choose(b), () => this.draw()))),
@@ -86,7 +86,7 @@ const Pace = {
 
   // The sentence: first what is true from now on and what is still to come, then the numbers.
   running(x) {
-    const from = x.turned && t("pace.from." + x.priority), more = k => [from, k].filter(Boolean).join(" ");
+    const from = x.turned && t("pace.from." + x.priority), more = k => [from, k].filter(Boolean).join(gap());
     switch (x.phase) {
       case "ending": return more(t("pace.ending", { a: x.at, n: x.n }));
       case "more": return more(t("pace.asking", { n: x.n }));
@@ -119,7 +119,7 @@ const Pace = {
     if (!r.priority || r.done) return null;
     const how = { low: "light", normal: "normal" }[r.priority] || "own", x = { how };
     const send = b => attempt(async () => Today.set(await post("routine", { do: "pace", priority: b.how === "light" ? "low" : "normal" })))();
-    return el("div", { class: "pace", id: "sync-pace" }, el("h2", {}, t("pace")), this.seg(x, ["light", "normal"], send), el("small", {}, t("pace.sync." + r.priority) + " " + t("pace.sync")));
+    return el("div", { class: "pace", id: "sync-pace" }, el("h2", {}, t("pace")), this.seg(x, ["light", "normal"], send), el("small", {}, t("pace.sync." + r.priority) + gap() + t("pace.sync")));
   },
 };
 // What the scripts' settings say of the memory is known a moment after the start.

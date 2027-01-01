@@ -92,7 +92,7 @@
  "ver.sync": {"en": "Your own JXL Photo folder, for Sync", "pt": "A sua pasta do JXL Photo, para Sincronizar"},
  "ver.differ": {"en": "The two are not the same version. Compare and Convert work with the one inside the window, Sync with yours.", "pt": "Os dois não são da mesma versão. Comparar e Converter usam o que está dentro da janela, e Sincronizar usa o seu."},
  "set.ahead": {"en": "Work out the other distances while you look at one", "pt": "Calcular as outras distâncias enquanto você olha uma"},
- "set.ahead.why": {"en": "Then their sizes are there when you want to compare them. The one you look at is always made, whatever you choose here.", "pt": "Assim os tamanhos já estão lá quando você quiser comparar. A distância que você olha é sempre feita, seja qual for a escolha aqui."},
+ "set.ahead.why": {"en": "Then their sizes are there when you want to compare them; until then an estimate is shown, except with Never. The one you look at is always made, whatever you choose here.", "pt": "Assim os tamanhos já estão lá quando você quiser comparar; até lá aparece uma estimativa, menos com Nunca. A distância que você olha é sempre feita, seja qual for a escolha aqui."},
  "ahead.auto": {"en": "Automatic", "pt": "Automático"},
  "ahead.always": {"en": "Always", "pt": "Sempre"},
  "ahead.never": {"en": "Never", "pt": "Nunca"},

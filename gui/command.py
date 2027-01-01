@@ -96,7 +96,7 @@ class Lines:
             return None
         n, out = (way["n"], p.out if way["n"] == 2 else "") if way else (2, p.out if self.col.is_folder else os.path.join(p.out, os.path.basename(root)))
         try:
-            at = self.app.ways.takes(p.task, p.opts, kinds, n, out, way["sub"] if way else "")
+            at = self.app.ways.takes(p.task, p.opts, kinds, n, out, way["sub"] if way else "", (way or {}).get("mark", ""))
         except (Problem, KeyError):
             return None
         at = {k: v for k, v in at.items() if k.startswith(top)}
@@ -105,7 +105,8 @@ class Lines:
             return None
         if way and n != 2 and any(norm(at[k]) != norm(v) for k, v in mine.items()):
             return None
-        return n, out, ([] if n != 7 else ["--export-subfolder", way["sub"]])
+        mark = n in (6, 7) and (way.get("mark") or ways.usual_mark(self.app.ways.folder()))
+        return n, out, ([] if n != 7 else ["--export-subfolder", way["sub"]]) + ([f"--export-marker={mark}"] if mark else [])
 
     def _harmless(self, script, opts, path):
         """Would the script pass over this one, for its file is there? One that is no older it

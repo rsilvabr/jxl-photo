@@ -2,7 +2,7 @@
 
 The program's own window calls choose() on a thread of its own. For the Edge
 window it is a small program, `dialogs.py files|folder|folders TITLE [START]`, that
-prints the chosen paths as a JSON list; without a parent the dialog would open
+prints the chosen paths as a JSON list (`dialogs.py save TITLE START NAME`: where a file goes); without a parent the dialog would open
 behind the window, so it then belongs to whatever window is in front."""
 import ctypes
 import json
@@ -89,12 +89,48 @@ def choose(kind, title, start="", parent=None):
     return out
 
 
+def _save_dialog(title, start, name):
+    """IFileSaveDialog, ready to be shown: a PNG, and Windows asks before it takes the name of a file that is there."""
+    d = c_void_p()
+    ole32.CoCreateInstance(byref(GUID("C0B4E2F3-BA21-4773-8DBA-335EC946EB8B")), None, 1,
+                           byref(GUID("84BCCD23-5FDE-4CDB-AEA4-AF64B83D78AB")), byref(d))
+    call(d, 24, byref(GUID("2F0A7C1E-93B5-4D0C-8A6E-61C7D5B0E4A2")), types=(c_void_p,))
+    opts = wintypes.DWORD()
+    call(d, 10, byref(opts), types=(POINTER(wintypes.DWORD),))
+    call(d, 9, opts.value | 0x40 | 0x800 | 0x8 | 0x2 | 0x8000, types=(wintypes.DWORD,))      # + OVERWRITEPROMPT, NOREADONLYRETURN
+    call(d, 17, title, types=(c_wchar_p,))
+    arr = (Spec * 1)(Spec("PNG", "*.png"))
+    call(d, 4, 1, arr, types=(wintypes.UINT, c_void_p))
+    call(d, 22, "png", types=(c_wchar_p,))
+    call(d, 15, name, types=(c_wchar_p,))
+    folder = c_void_p()
+    try:
+        shell32.SHCreateItemFromParsingName(c_wchar_p(start), None, byref(GUID("43826D1E-E718-42EE-BC55-A1E261C37BFE")), byref(folder))
+        call(d, 12, folder, types=(c_void_p,))
+    except OSError:                                  # it is gone: Windows' own choice then
+        pass
+    return d
+
+
+def save_as(title, start, name, parent=None):
+    """[the path that was chosen], [] when cancelled. As choose(): on a thread that is nobody else's."""
+    ole32.CoInitializeEx(None, 2)
+    d = _save_dialog(title, start, name)
+    try:
+        call(d, 3, parent or user32.GetForegroundWindow(), types=(wintypes.HWND,))
+    except OSError:
+        return []                                  # cancelled
+    item = c_void_p()
+    call(d, 20, byref(item), types=(POINTER(c_void_p),))
+    return [item_path(item)]
+
+
 def main():
     try:
         ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
     except OSError:
         pass
-    r = choose(sys.argv[1], *sys.argv[2:4])
+    r = save_as(*sys.argv[2:5]) if sys.argv[1] == "save" else choose(sys.argv[1], *sys.argv[2:4])
     sys.stdout.buffer.write(json.dumps(r).encode("utf-8"))
     sys.stdout.buffer.flush()
 

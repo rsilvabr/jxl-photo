@@ -16,6 +16,11 @@ its folder, below it, and in an export folder below it. From the answers follow 
 A folder stands there as the list has it, and, where that is another one, by its real
 place as the wizard tells it (`_place`: a junction, subst, a share of this computer).
 A line that can't be asked has None, and nobody may say anything of it.
+
+Beside it stands of each line of each preset, also of one that is only for the menu, what the
+offer of a new name goes by (event_name.py): "trees", [{"tree", "out"} or None]. tree: the
+folder into which every photo goes in the same folders below it as in the source, under its
+own name, else ""; out: the folders it writes into or below.
 """
 import contextlib
 import json
@@ -27,11 +32,12 @@ A, B, OTHER = "~a", "~b", "~other"                   # folders nobody has
 norm = lambda p: os.path.normcase(os.path.abspath(p))
 
 
-def add(w, presets_, saved):
+def add(w, presets_, saved, menu=None):
     """Gives each preset that can be used "reach" ([{"in", "out"} or None], a line
     each) and "marks" ({marker: [the names in all these folders that are export
-    folders by it]}). saved: {name: the preset as it is saved}."""
-    from gui import quick
+    folders by it]}), and "also": what each does besides what its card shows (options.py: of_run). saved:
+    {name: the preset as it is saved}; menu: what the settings file has set (standing)."""
+    from gui import options, quick
     marks, some = {}, []
     try:
         quick.DOOR.close()                           # from here on this process opens no photo and writes nothing
@@ -39,18 +45,57 @@ def add(w, presets_, saved):
     except (Exception, quick.Closed):
         return
     for p in presets_:
+        p["also"] = None
         if p["why"] or not p["rows"]:
+            if p["rows"]:                            # never run from here, but it writes where it writes
+                with contextlib.suppress(Exception, quick.Closed):
+                    jobs = quick.jobs(w, manager, w._preset_session(saved[p["name"]]))
+                    if _same_rows(jobs, p):
+                        p["trees"] = _trees(of(w, jobs, {}))
             continue
         with contextlib.suppress(Exception, quick.Closed):
             jobs = quick.jobs(w, manager, w._preset_session(saved[p["name"]]))
-            if jobs and [quick.norm(j[0]) for j in jobs[2]] == [quick.norm(r["src"]) for r in p["rows"]]:
+            with contextlib.suppress(Exception, quick.Closed):
+                p["also"] = also(w, jobs, options, menu)
+            if _same_rows(jobs, p):
                 p["reach"] = of(w, jobs, marks)
+                p["trees"] = _trees(p["reach"])
                 some.append(p)
     names = {x for p in some for r in p["reach"] if r for g in (*r["in"], *r["out"]) for x in g[0].split(os.sep)}
     for m in marks:
         marks[m] = sorted(x for x in names if w._common._marker_matches(x, m))
     for p in some:
         p["marks"] = marks
+
+
+def _same_rows(jobs, p):
+    from gui import quick
+    return bool(jobs) and [quick.norm(j[0]) for j in jobs[2]] == [quick.norm(r["src"]) for r in p["rows"]]
+
+
+def _trees(regions):
+    """What is said of each line for event_name.py, taken out of its regions."""
+    return [r and {"tree": r.pop("tree", ""), "out": list(dict.fromkeys(g[0] for g in r["out"]))} for r in regions]
+
+
+def also(w, jobs, options, menu):
+    """What the lines of a preset do besides, each asked with the command its wizard would start. None: one of
+    them can't be read so."""
+    import importlib
+    o, d, rows, wizard = jobs
+    child, direction, known = importlib.import_module(w._child_module(o, d)), w._direction(o, d), {}
+    risky = {f for x in w.REGISTRY if x.danger and direction in x.directions for f in (x.flag, x.neg_flag, *x.extra_flags) if f}
+    usual, typed = child.build_parser().parse_args(["x"]), None
+    if rows and rows[0][3].get("expert_flags"):
+        typed = w._child_plan_args(child, ["", "", "x", *w._split_expert_flags(rows[0][3]["expert_flags"])])
+    for src, dst, mode, wf, adv in rows:
+        key = json.dumps([mode, wf.get("mode_config"), adv], sort_keys=True, default=str)
+        if key not in known:                         # (hundreds of folders in the same way are asked once)
+            ns = w._child_plan_args(child, wizard.build_child_cmd(child.__name__ + ".py", o, d, src, dst, mode, 1, wf, adv, manifest=wf["mode"] == 99, quiet=True))
+            if ns is None:
+                return None
+            known[key] = options.of_run(child, ns, usual, direction, menu, risky, typed)
+    return options.union(known.values())
 
 
 def of(w, jobs, marks):
@@ -131,7 +176,10 @@ def ask(w, child, ns, direction, src, one, end, marks):
                 elif any(below.values()):
                     into.append((src, os.path.normcase(name), marker, ""))
                 written += [(src, n, marker, "") if n else (os.path.commonpath([os.path.dirname(f) for r in below.values() for f in r]), "", "", "") for n in sorted(named)]
-            return {"in": both(into), "out": both(written)}
+            tops = [{os.path.dirname(x) for x in plain[way]} for way in ((), (A,), (A, B))]
+            top = next(iter(tops[0]), "")
+            kept = bool(top) and tops == [{top}, {os.path.join(top, A)}, {os.path.join(top, A, B)}] and all(os.path.splitext(os.path.basename(x))[0] == "~x" for way in ((), (A,), (A, B)) for x in plain[way])
+            return {"in": both(into), "out": both(written), "tree": top if kept else ""}
     finally:
         quick.TREE = was
 

@@ -56,6 +56,7 @@ class Quick:
             if not t.folder or toolkit.release(t.folder)[1] or toolkit.config_problem(t.folder):
                 raise engine.Refused("today.nothing_to_look")
             self.on, self.stopped, self.error, self.phase, self.news = True, False, None, "begin", {}
+            t.anew()
             self.thread = threading.Thread(target=self._run, args=(t.folder,), daemon=True, name="quick look")
         self.thread.start()
 
@@ -95,6 +96,8 @@ class Quick:
                     paths.update_json(file(), lambda d: {**d, os.path.normcase(toolkit.known_as(folder)): a})
             self.on, self.phase = False, ""
             self._tell()
+            if self.folder == folder:                # (also one that came to nothing: what was asked before it still is)
+                self.today.looked(None)
 
     # -- the look
 
@@ -282,7 +285,7 @@ class Quick:
             past["removed"] = {"why": "removed", "n": gone}
         count, of = lambda k: sum(q.get(k, 0) for q in qs), {s: [y["n"] for y in lines if (y.get("quick") or {}).get("s") == s] for s in ("full", "gone", "unread")}
         part = any(q.get("part") for q in qs)
-        return {**_ROW, "name": name, "off": aside, "told": sum(q["s"] == "told" for q in qs), "n": count("n"), "new": count("new"), "again": count("again"), "dim": count("dim"), "part": part, **of,
+        return {**_ROW, "name": name, "off": aside, "told": sum(q["s"] == "told" for q in qs), "n": count("n"), "new": count("new"), "again": count("again"), "dim": count("dim"), "links": count("links"), "part": part, **of,
                 "after": next((q["after"] for q in qs if q.get("after")), ""), "rest": bool(part or count("dim") or any(of.values()) or name in a["old"]), "past": list(past.values()), "all": not qs}
 
     def _aside(self, lines):
@@ -298,14 +301,14 @@ class Quick:
                 "rest": len(some(lambda q: q.get("s") != "told" or q.get("part") or q.get("dim"))), "keys": some(found)}
 
 
-_ROW = {"told": 0, "n": 0, "new": 0, "again": 0, "dim": 0, "part": False, "after": "", "full": [], "gone": [], "unread": [], "idle": False, "why": "", "rest": False, "past": [], "all": False, "off": None, "all_off": False}
+_ROW = {"told": 0, "n": 0, "new": 0, "again": 0, "dim": 0, "links": 0, "part": False, "after": "", "full": [], "gone": [], "unread": [], "idle": False, "why": "", "rest": False, "past": [], "all": False, "off": None, "all_off": False}
 
 
 def _is_answer(a):
     """The file may be of another version, or edited."""
     number = lambda x: type(x) in (int, float)
     lines = lambda p: isinstance(p, dict) and isinstance(p.get("lines", {}), dict) and all(
-        isinstance(x, dict) and isinstance(x.get("s"), str) and all(type(x.get(k, 0)) is int for k in ("n", "new", "again", "dim")) for x in p.get("lines", {}).values())
+        isinstance(x, dict) and isinstance(x.get("s"), str) and all(type(x.get(k, 0)) is int for k in ("n", "new", "again", "dim", "links")) for x in p.get("lines", {}).values())
     return isinstance(a, dict) and number(a.get("at")) and number(a.get("spent")) and all(isinstance(a.get(k), dict) for k in ("presets", "of", "old")) and \
         all(map(lines, a["presets"].values())) and all(isinstance(x, dict) for x in [*a["of"].values(), *a["old"].values()]) and \
         all(k in a for k in ("lone", "lones", "quiet", "bad", "bads"))

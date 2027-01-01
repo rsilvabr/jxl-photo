@@ -21,12 +21,12 @@ import sys
 import threading
 import time
 
-from . import convert, engine, folders, library, lines, made, memory, paths, programs, results, routine, toolkit, whose, work
+from . import convert, engine, folders, library, lines, made, memory, paths, programs, results, routine, safe, toolkit, whose, work
 from .calls import Call, Place, Problem
 
 PARTS = ("masters", "pack", "phone")                 # in the order they run: the copies are made from what comes before
 TASK = {"masters": "archive_tiff", "pack": "archive_jpeg", "phone": "derive_jxl"}
-COPIES = "JXL copies"                                # what masters are called above 0.1: that is a copy, and no master
+COPIES = "JXL copies"                                # what masters are called above convert.MASTERS: that is a copy, and no master
 FROM = {"masters": (".tif", ".tiff", ".jpg", ".jpeg", ".png"), "pack": (".jpg", ".jpeg"), "phone": (".tif", ".tiff", ".jpg", ".jpeg", ".png")}
 BESIDE = ("desktop.ini", "thumbs.db", "checksums.md5", "jxlphoto_not_perfect.txt")      # Windows' own, in any folder, and what the scripts write beside JXLs: sums, and the list of what could not keep everything
 PATIENCE = 180
@@ -91,7 +91,7 @@ class Draft:
 
     def own(self, k):
         """The folder that has the name of this part."""
-        what = COPIES if k == "masters" and self.d > 0.1 else convert.FOLDERS[k]
+        what = COPIES if k == "masters" and self.d > convert.MASTERS else convert.FOLDERS[k]
         return self.taken.get(k) or os.path.join(self.place, f"{self.name} - {what}")
 
     def folder(self, k):
@@ -413,7 +413,7 @@ class Draft:
         scans = [i for i in self.col.items if i.treat == "scan"]
         d = {i.scan_d for i in scans}
         return {"source": self.source, "name": self.name, "place": self.place, "beside": lines.norm(self.place) == lines.norm(os.path.dirname(self.source)), "d": self.d,
-                "count": {**{k: c[k] for k in ("scanned", "done", "capped", "unread", "folders", "aside")}, **{k: (c["kinds"].get(k) or {}).get("n", 0) for k in ("tiff", "jpeg", "png", "jxl")}},
+                "count": {**{k: c[k] for k in ("scanned", "done", "capped", "unread", "folders", "aside", "kept", "kept_jxl")}, **{k: (c["kinds"].get(k) or {}).get("n", 0) for k in ("tiff", "jpeg", "png", "jxl")}},
                 "scans": {"n": len(scans), "guess": any(i.guess for i in scans), "d": d.pop() if len(d) == 1 else None},
                 "parts": [{"k": k, "on": on[k], "folder": self.folder(k), "name": os.path.basename(self.folder(k)), **({"s": "?"} if self.looking else self.states_of(k) or {"s": "?"}), **({"with": True} if k == "pack" and h["with"] else {})} for k in PARTS],
                 "twice": None if self.looking else self._told(), "copied": os.path.basename(self.copied()), "comparing": packs,
@@ -453,7 +453,7 @@ class Make:
 
     def public(self):
         d = self.draft
-        return {"draft": d and d.public(), "doing": self.doing, "trouble": self.trouble, "offer": offer(self.app)}
+        return {"draft": d and d.public(), "doing": self.doing, "trouble": self.trouble, "offer": offer(self.app), "frees": self.app.aside.after(self.app.run)}
 
     # -- jxl-photo's own command
 
@@ -761,10 +761,12 @@ def _id(e):
 def list_task(p):
     """The kind of work of a folder list that does again what this conversion did (lists.py), "" for none.
     Only the plain kinds, of which a list makes the very same: it knows no PNG of another depth, no profile out
-    of a file, no other depth or packing of TIFFs that come back; and which smaller copies as JXL are made
+    of a file, no other depth or packing of TIFFs that come back, none without its small preview, no sharpening by one's own
+    numbers, no turned photos set upright, and no other name of the export folders; and which smaller copies as JXL are made
     Convert decides photo by photo."""
     o = p.opts
-    if o.get("format") == "png" or o.get("icc") not in (None, "srgb", "own") or p.task == "jpeg" or p.task == "tiff" and (o.get("bits") or o.get("pack")) or o.get("format") == "jxl" and o.get("long"):
+    if o.get("format") == "png" or o.get("icc") not in (None, "srgb", "own") or p.task == "jpeg" or p.task == "tiff" and (o.get("bits") or o.get("pack") or o.get("preview")) or \
+            str(o.get("sharpen", "")).startswith("own_") or o.get("turned") or (getattr(p, "way", None) or {}).get("mark") or o.get("format") == "jxl" and o.get("long"):
         return ""
     kinds = {i.kind for i in p.items}
     task = {"masters": "archive_tiff", "pack": "archive_jpeg", "tiff": "restore_tiff"}.get(p.task) or ("derive_jxl" if p.opts.get("format") == "jxl" else "export_jpeg")
@@ -842,10 +844,12 @@ def call_make(app, b):
             d.set(b["part"], b["on"])
         elif "d" in b:
             d.d = convert.clean_distance(b["d"])
-            d.look()                                 # (above 0.1 its folder has another name)
+            d.look()                                 # (above convert.MASTERS its folder has another name)
         else:
             raise ValueError("set")
     elif do == "make":
+        if safe.look(app):                           # what the page says of film scans was by other settings
+            raise Problem("run.changed", "", 409)
         m.make(b.get("sign"))
     elif do == "from_run":
         m.begin(_from_run(app))

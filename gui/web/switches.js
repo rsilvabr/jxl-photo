@@ -40,7 +40,7 @@ const Switch = {
   },
   counted(names) {
     const c = this.count(names);
-    return c.steps ? [t("sw.n_off", { n: c.n }), c.steps > 1 && t("sw.in_steps", { n: c.steps })].filter(Boolean).join(", ") : "";
+    return c.steps ? [t("sw.n_off", { n: c.n }), c.steps > 1 && t("sw.in_steps", { n: c.steps })].filter(Boolean).join(comma()) : "";
   },
   note() {
     const says = this.counted(), u = this.last;
@@ -58,13 +58,13 @@ const Switch = {
     return t("sw.was", { a: a.join("\\") });
   },
   // What is off and gone, while something new came: [its folders, the new ones].
-  lost: (name, [gone, now], ran) => el("p", { class: "note mine lost" }, [t("sw.lost", { p: name, n: gone.length, a: Switch.some(gone.map(folder => Lines.called({ name, folder }))), b: t(ran ? "sw.came_ran" : "sw.came_new", { n: now.length, b: Switch.some(now.map(folder => Lines.called({ name, folder }))) }) }), t("sw.lost_do", { n: Math.max(gone.length, now.length) })].join(" ")),
+  lost: (name, [gone, now], ran) => el("p", { class: "note mine lost" }, [t("sw.lost", { p: name, n: gone.length, a: Switch.some(gone.map(folder => Lines.called({ name, folder }))), b: t(ran ? "sw.came_ran" : "sw.came_new", { n: now.length, b: Switch.some(now.map(folder => Lines.called({ name, folder }))) }) }), t("sw.lost_do", { n: Math.max(gone.length, now.length) })].join(gap())),
   // list: [{name, src: [folders], all, n, because}] of what was off: every one by its name,
   // the first lines at once and the others in a part that opens.
   names(list, title, id = "") {
     if (!list.length) return null;
     const rows = list.map(x => ({ head: x.name, all: !x.src.length || x.src.length >= x.n && x.all, src: x.src.map(s => Lines.called({ name: x.name, folder: s })), why: (x.because || []).map(([s, w]) => Lines.called({ name: x.name, folder: s }) + ": " + this.why(x.name, s, w)) }));
-    const line = r => el("li", {}, el("b", {}, r.head), " ", el("span", {}, r.src.length ? r.src.join(", ") : t("sw.whole")), r.all && r.src.length && !Today.by.get(r.head)?.made ? el("small", {}, " " + t("sw.to_come")) : null, (r.why || []).slice(0, 3).map(w => el("small", { class: "why" }, w)));
+    const line = r => el("li", {}, el("b", {}, r.head), " ", el("span", {}, r.src.length ? r.src.join(comma()) : t("sw.whole")), r.all && r.src.length && !Today.by.get(r.head)?.made ? el("small", {}, " " + t("sw.to_come")) : null, (r.why || []).slice(0, 3).map(w => el("small", { class: "why" }, w)));
     const some = rows.map(r => ({ ...r, src: r.src.slice(0, 6), more: r.src.length - 6 })), more = some.some(r => r.more > 0);
     return el("div", { class: "note mine offs", id: id || null }, el("p", {}, t(title)), el("ul", {}, (more ? some : rows).map(line)),
       more && el("details", { class: "names" }, el("summary", {}, t("sw.and_more", { n: some.reduce((a, r) => a + Math.max(0, r.more), 0) })), el("ul", {}, rows.filter(r => r.src.length > 6).map(r => line({ ...r, src: r.src.slice(6), all: false, why: r.why.slice(3) })))));
@@ -75,7 +75,7 @@ const Switch = {
   warns(list, names) {
     const of = (list || []).filter(w => !names || w.names.some(n => names.includes(n))), by = new Map();
     for (const w of of) {
-      const key = w.kind === "bare" ? "sw.bare" : Today.by.get(w.off[0])?.origin === "tiff" && !(Today.by.get(w.off[0]).made && Today.by.get(w.off[0]).distance > 0.1) ? "sw.dry_masters" : "sw.dry", k = JSON.stringify([key, w.names]);
+      const key = w.kind === "bare" ? "sw.bare" : Today.by.get(w.off[0])?.origin === "tiff" && !(Today.by.get(w.off[0]).made && Today.by.get(w.off[0]).distance > MASTER) ? "sw.dry_masters" : "sw.dry", k = JSON.stringify([key, w.names]);
       by.has(k) ? by.get(k).off.push(this.name(...w.off)) : by.set(k, { key, b: listed(w.names), off: [this.name(...w.off)] });
     }
     return [...by.values()].map(x => t(x.key, { a: this.some(x.off), b: x.b, n: x.off.length }));

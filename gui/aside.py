@@ -21,6 +21,7 @@ and a drive that is away is never "gone"; when it is back, History is put right.
 are at the top of tests/test_gui_aside_page.py and tests/test_gui_aside_erase.py.
 """
 import collections
+import contextlib
 import hashlib
 import json
 import os
@@ -38,10 +39,11 @@ from .calls import Call, Place, Problem
 
 KIND, FORMAT = "jxl-photo set aside look", 1        # of the scripts' answer to a look (ASIDE_LIST_KIND, ASIDE_FORMAT)
 ORIGINALS = "originals"                              # what a dated folder holds, by every "start" line of its journal
+EXPORTED = "replaced by a new export"                 # why an older JXL lies there, in its line of the journal (ASIDE_NEW_EXPORT)
 ERASE_KIND = "jxl-photo set aside delete look"        # of the answer to a look before a delete (ASIDE_ERASE_KIND)
 WAIT = 7 * 86400                                     # so long after the last press into a folder nothing in it can be deleted here, but for what is in the backup
 SCRIPTS = {"tiff": engine.ENCODER, "jpeg": engine.TRANSCODER}        # which one deletes which kind
-MASTER = 0.1                                         # a JXL up to this distance is a master; above it, a copy
+MASTER = 0.1                                         # up to this distance a JXL may stand for its TIFF here, whatever somebody wrote into the scripts (MASTER_MAX_DISTANCE; a lower one there counts: bounded); the word "master" goes further (convert.py: MASTERS)
 KINDS = {".tif": "tiff", ".tiff": "tiff", ".jpg": "jpeg", ".jpeg": "jpeg", ".jpe": "jpeg", ".jfif": "jpeg"}
 NO_PHOTO = {paths.ASIDE_JOURNAL, "checksums.md5", "checksums.md5.lock", "thumbs.db", "desktop.ini", ".ds_store"}
 SHOWN = 500                                          # names in one answer
@@ -307,7 +309,7 @@ class Erase:
         self.id, self.kit, self.folder, self.kind, self.backup, self.file, self.d = id_, kit, folder, kind, backup, str(file), d
         self.sum, self.refused = _sum(file), d["refused"]
         base = os.path.dirname(os.path.dirname(folder["path"]))
-        mine = [] if self.refused else [p for p in d["photos"] if p["why"] != "other_script"]      # (the other kind has a look of its own)
+        mine = [] if self.refused else [p for p in bounded(d["photos"], SCRIPTS[kind]) if p["why"] != "other_script"]      # (the other kind has a look of its own)
         self.photos = [{"src": os.path.join(base, p["file"]), "rel": p["file"], "size": p["size"], "kind": kind, "date": p.get("mtime_ns"), "folder": folder["path"], "base": base, "why": p["why"], "words": str(p.get("words") or ""),
                         "proof": p.get("proof") or "", "jxls": [(o["path"], o["size"], o["mtime_ns"]) for o in p["outputs"]]} for p in mine]
         self.go, self.said, self.held = [], {}, {}           # held: what judge() proved of the backup
@@ -368,6 +370,7 @@ class Look:
                 self.refuse(r["input"], r["refused"]["why"], r["refused"].get("words") or "", clash(r["photos"]) if r["refused"]["why"] == "two_for_one" else [])
                 continue
             script, go = r["script"], []
+            r = {**r, "photos": bounded(r["photos"], script)}
             base = os.path.dirname(os.path.dirname(plain(r["folder"])))
             for p in r["photos"]:
                 x = {"src": plain(p["source"]), "size": p["size"], "kind": p.get("kind") or KINDS.get(os.path.splitext(p["source"])[1].lower(), "tiff"), "why": p["why"], "words": str(p.get("words") or ""),
@@ -401,7 +404,7 @@ class Look:
             w[1] += p["size"]
         return {"id": self.id, "at": self.at, "of": [{**{k: a[k] for k in ("name", "sum", "rows", "kind", "made")}, "folders": [r["src"] for r in a["of"]]} for a in self.asked], "n": len(go), "size": sum(p["size"] for p in go), "kinds": kinds(go),
                 "ways": [{"proof": k, "d": d, "n": n, "size": s} for (k, d), (n, s) in sorted(ways.items(), key=lambda w: (w[0][0], w[0][1] or 0))],
-                "stay": len(stay), "why": reasons(stay), "refused": self.refused, "folders": sorted({p["folder"] for p in go}), "passed": self.passed}
+                "stay": len(stay), "why": reasons(stay), "renamed": sum(p["why"] == "other_place" and p["kind"] == "tiff" for p in stay), "refused": self.refused, "folders": sorted({p["folder"] for p in go}), "passed": self.passed}
 
 
 def clash(photos):
@@ -411,6 +414,30 @@ def clash(photos):
         for o in p["outputs"]:
             by.setdefault(norm(o.get("path") if isinstance(o, dict) else o), []).append(os.path.basename(p["source"]))
     return [n for some in by.values() if len(some) > 1 for n in some]
+
+
+def _why_above(d):
+    """The word for a JXL above the distance up to which its TIFF may go: a master, only not one for this page; else a smaller copy."""
+    from . import convert
+
+    return "above_free" if d is not None and MASTER < d <= convert.MASTERS else "above_limit"
+
+
+def bounded(photos, script):
+    """The photos of an answer as this page takes them: a TIFF whose JXL is above MASTER stays, also where somebody raised that
+    limit in the encoder; one of which nobody says the distance too. The scripts have judged them before by their own limit,
+    so fewer can go by this and never more. A JPEG that comes back byte for byte has no distance."""
+    out = []
+    for p in photos:
+        d = p.get("distance")
+        if script == engine.ENCODER and p["why"] == "above_limit":      # the scripts' own limit, which they say with the distance: up to MASTERS it is a master all the same
+            m = re.search(r"\(distance ([0-9.]+)\)", str(p.get("words") or ""))
+            p = {**p, "why": _why_above(float(m[1]) if m and m[1].replace(".", "", 1).isdigit() else None)}
+        if script == engine.ENCODER and not p["why"] and not (type(d) in (int, float) and d <= MASTER):      # (no number is above it, and so is what is none)
+            known = type(d) in (int, float) and d > MASTER
+            p = {**p, "why": _why_above(d) if known else "distance_unknown", "words": f"its JXL is a smaller copy, not an archive of it (distance {float(d):g})" if known else "its JXL does not say how it was encoded"}
+        out.append(p)
+    return out
 
 
 def kinds(photos):
@@ -666,6 +693,7 @@ class Aside:
         self.shut = threading.Event()                # nothing is at work
         self.shut.set()
         self.last_id, self.told, self.closed, self.seq = 0, 0.0, False, 0
+        self.older = None                            # what lies there of JPEGs exported again (older_jxls)
         self.offered, self.folders, self.looking = None, [], False       # offered: None until the page asks
         self.backup_why = "none"                     # why the user's backup can't be asked just now, "" when it can
         self.dropped = False                         # what was looked at is another now
@@ -703,6 +731,28 @@ class Aside:
                 rows.append({"src": src, "lines": some, "off": all(k in off for k in unit if unit[k] == u), "why": "cloud" if work.in_cloud(src, roots) else "away" if gone else ""})
             out.append({"name": p["name"], "made": bool(p.get("made")), "kind": kind, "d": p.get("distance") if kind == "tiff" else None, "sum": t.fingerprint(p), "rows": rows})
         return out
+
+    def after(self, r):
+        """Do the originals of this conversion qualify here now? {"name": a preset that is offered, "src": those of its
+        folders that hold them}, or None. Only where all that it made is a master or a packed JPEG that lies where
+        that very preset puts it: the scripts look for it there, and nowhere else."""
+        if not r or r.busy or r.away or r.plan.task not in ("masters", "pack") or r.past_free or not self.app.today.folder or self.kit_problem():
+            return None
+        for o in self.offers():
+            mine, lines = [(os.path.dirname(i.path), f) for i, f, _ in r.plan.todo if i.id in r.outputs and i.kind == o["kind"]], self.app.today.by_name(o["name"])["rows"]
+
+            def goes(x, at, to):
+                a, src = norm(at), norm(x["src"])
+                if a != src and (x["mode"] == 0 or not a.startswith(src + os.sep)):
+                    return False
+                return norm(to) == (norm(x["dst"]) + a[len(src):] if x["mode"] in (0, 2) and x["dst"] else a if x["mode"] == 8 else None)      # (of the other modes nobody says it here)
+
+            def takes(row, at, to, lines=lines):
+                return not row["why"] and not row["off"] and any(goes(lines[n - 1], at, to) for n in row["lines"])
+            at = [[k for k, row in enumerate(o["rows"]) if takes(row, *x)] for x in dict.fromkeys(mine)]
+            if at and all(at):
+                return {"name": o["name"], "src": [o["rows"][k]["src"] for k in sorted({k[0] for k in at})]}
+        return None
 
     def not_offered(self):
         """The presets that would keep an original whole and can't be used as they are, with
@@ -750,6 +800,10 @@ class Aside:
             raise Problem(why or "aside.none")
         if self.busy or self.closed:
             raise Problem("aside.on")
+        if app.renamed.busy:
+            raise Problem("rn.on", status=409)
+        if app.in_order.busy:
+            raise Problem("ord.on", status=409)
         if app.run and app.run.busy:
             raise Problem("err.run_on")
         if t.busy or t.quick.on or t.closed:
@@ -1313,20 +1367,37 @@ class Aside:
                         "opens": opens(x["path"], begun) if state == "here" else None, "doing": x.get("doing") or "", "cut": x.get("cut")})
         if any(known[i].get(k) != v for i, new in counted.items() for k, v in new.items() if not known[i].get("doing")):
             paths.update_json(notes_file(), lambda d: [d["folders"][str(i)].update(new) for i, new in counted.items() if str(i) in d.get("folders", {}) and not d["folders"][str(i)].get("doing")] and None)
+        older = self.older_jxls()
         with self.lock:
-            self.folders = out
+            self.folders, self.older = out, older
+
+    def _tops(self):
+        """Where the JXLs of Sync have their set-aside folder: the top of their drive, and the user's own folder."""
+        return {os.path.splitdrive(f)[0] + "\\" for p in self.app.today.presets if p.get("dest") == "jxl" for r in p["rows"] for f in (r["src"], r["dst"]) if f[1:2] == ":"} | {str(Path.home())}
+
+    def older_jxls(self):
+        """{"n", "size", "path"} of the older JXLs of JPEGs that were exported again (the scripts' --new-export), as far as they
+        lie there now; None: there are none. This page passes over them: nothing here moves or deletes them."""
+        n = size = 0
+        path = ""
+        for top in sorted(self._tops()):
+            for d in _dated(top):
+                try:
+                    some = {norm(e["source"]): e["source"] for e in lines_of(d) if e.get("reason") == EXPORTED and isinstance(e.get("source"), str)}
+                except OSError:
+                    continue
+                for f in some.values():
+                    with contextlib.suppress(OSError):
+                        size += os.stat(long(os.path.join(d, f))).st_size
+                        n, path = n + 1, path or os.path.dirname(d)
+        return {"n": n, "size": size, "path": path} if n else None
 
     def _found(self):
         """Dated folders of originals at the places where the offered folders' own would be."""
         tops = {os.path.splitdrive(r["src"])[0] + "\\" for o in self.offered or () for r in o["rows"] if not r["why"] and r["src"][1:2] == ":"}
         out = []
         for top in sorted(tops | {str(Path.home())}):
-            try:
-                with os.scandir(os.path.join(top, paths.ASIDE)) as it:
-                    days = [e.path for e in it if e.is_dir(follow_symlinks=False)]
-            except OSError:
-                continue
-            for d in days:
+            for d in _dated(top):
                 try:
                     s = told(d)[0]
                     if s and all(e.get("holds") == ORIGINALS for e in s):     # (older JXLs, kept there by a new export, are none)
@@ -1465,7 +1536,7 @@ class Aside:
             open_ = not self.job and any(x.get("doing") for x in self._saved().values())       # one was cut: the page asks, also when nobody opens it
             self.seq += 1                            # an answer can reach the page after the news that came later
             return {"seq": self.seq, "open": open_, "later": self.waits, "kit": {"folder": t.folder, "why": self.kit_problem(), "version": t.version, "mine": paths.version(), "reading": t.reading, "n": None if t.error else len(t.presets)}, "offers": self.offered, "looking": self.looking,
-                    "job": self.job and self.job.public(), "look": shown, "dropped": self.dropped, "others": self.not_offered(), "erase": self.erase and self.erase.public(), "backup": {"folder": self.app.settings["backup"], "why": self.backup_why}, "end": self.end, "folders": [f for f in self.folders if f["state"] != "empty" or f["cut"]]}
+                    "job": self.job and self.job.public(), "look": shown, "dropped": self.dropped, "others": self.not_offered(), "erase": self.erase and self.erase.public(), "backup": {"folder": self.app.settings["backup"], "why": self.backup_why}, "end": self.end, "older": self.older and {k: self.older[k] for k in ("n", "size")}, "folders": [f for f in self.folders if f["state"] != "empty" or f["cut"]]}
 
     def tell(self, always=True):
         """To the page. An error on the way there never touches what is running."""
@@ -1476,6 +1547,15 @@ class Aside:
             self.app.aside_event({"t": "aside", **self.public()})
         except Exception as e:
             print(f"aside: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def _dated(top):
+    """The folders in the set-aside folder of this place; [] also where nobody can look."""
+    try:
+        with os.scandir(os.path.join(top, paths.ASIDE)) as it:
+            return [e.path for e in it if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
 
 
 def kind_of(p):
@@ -1605,4 +1685,4 @@ def _folder(app, b):
 
 
 CALLS = (Call("aside", call_aside, beside=("state", "open", "look_no", "stop", "stop_now", "pace", "erase_no", "backup", "no_backup", "seen", "forget", "names", "photos")),)
-PLACES = (Place("aside", _folder), Place("aside_log", lambda app, b: getattr(app.aside, "log", ""), "log"))
+PLACES = (Place("aside", _folder), Place("aside_log", lambda app, b: getattr(app.aside, "log", ""), "log"), Place("aside_older", lambda app, b: (app.aside.older or {}).get("path", "")))

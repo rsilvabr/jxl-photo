@@ -21,12 +21,13 @@ import threading
 import time
 from pathlib import Path
 
-from . import engine, jxl_places, lines, made, order, origin, others, pace, paths, progress, programs, stopping, switches, tagging, toolkit, whose
-from .summary import COLUMNS, numbers, read_summary, say
+from . import engine, faulty, jxl_places, lines, made, order, origin, others, pace, paths, progress, programs, stopping, switches, tagging, toolkit, whose, work
+from .summary import COLUMNS, COUNTED, numbers, read_summary, say
 
 KEEP_LOOKS, KEEP_RUNS = 40, 200                      # folders of logs, the newest
 LIST = ("today.why.list_gone", "today.why.empty", "today.why.list")    # no reasons where a program writes the list first
 FIRST_LIMIT = 3600                                   # seconds for the user's own program
+WATCH = 1                                            # and between two looks whether the drives a step works on are still there
 BEAT = 30                                            # seconds between two notes of a run
 TICK = 5                                             # and between two words to the page when nothing else happens
 
@@ -53,7 +54,14 @@ _LOG = re.compile(r"^  (.+\.log)$")
 # The folder the wizard names at the start of a row, and, when some lines are off, the row's number in the whole list.
 _ROW = re.compile(r"^\[\d+/\d+\] (?:row (\d+) \| )?(?:Mode )?\S+ \| (.*)")
 _MOVED = re.compile(r"The folder list is not the one these rows were chosen from")
-_ONLY_COPY = re.compile(r"\b(can be the only copy of its photo|whether an original that lay here was set aside)\b")      # jxl_photo_common.py: _LEFT_WORDS
+_ONLY_COPY = re.compile(r"\b(can be the only copy of its photo|whether an original that lay here was set aside)\b")      # jxl_photo_common.py: _ONLY_WORDS, _LEFT_WORDS
+_OTHERS = re.compile(r"^refused: .+ is there, and ")             # jxl_photo_common.py: _say_other_photos
+# jxl_jpeg_transcoder.py: NEW_EXPORT_WHY, a JPEG that is not taken as its photo exported again; jxl_photo_common.py: ASIDE_CUT_WHY,
+# an older JXL that a stopped run left in the set-aside folder. Each code has a sentence of its own.
+_AGAIN = re.compile(r"Not taken as that photo exported again \[(\w+)\]"), re.compile(r"older JXL waits in the set-aside folder \[(\w+)\]")
+AGAIN = {"why.again_": ("own_copy", "no_archive", "other_line", "size_unread", "no_time", "other_time", "other_size", "other_scene", "not_compared", "not_movable", "cloud", "name_too_long", "unread", "changed", "damaged", "most", "only_data"),
+         "why.cut_": ("journal", "jpeg_unread", "folder_gone", "another_file", "busy", "refused", "landing", "shut")}
+_EXPORTED = re.compile(r"\bit is the lossless archive of a DIFFERENT JPEG \(")       # jxl_jpeg_transcoder.py: the JPEG was exported again, or is another photo (exported.py)
 _INPUT = re.compile(r"\| INFO \| Input:(.*)")                     # and the script of that row, its line perhaps broken into several
 _NEXT = re.compile(r"\s*\d\d:\d\d:\d\d \| |\[\d+/\d+\] ")            # where the next one begins
 # The wizard's own word about a row it does not go through.
@@ -93,16 +101,24 @@ def settings_path(folder):
     return f if f.exists() else Path(os.environ.get("USERPROFILE") or Path.home()) / toolkit.SETTINGS
 
 
+UNREAD = "unread"
+
+
+def settings_now(folder):
+    """(a sum of the scripts' settings file, "" when there is none; what the scripts of one step get in its
+    place, None where that stays as it is)."""
+    f = settings_path(folder)
+    try:
+        data = toolkit.settings_in(f)
+        return ("" if data is None else _sum(data)), b"{}" if data is None and f else data
+    except OSError as e:
+        return f"{UNREAD} {type(e).__name__}", None
+
+
 def surroundings(folder):
     """What besides the preset decides what comes out: the scripts, their
     settings, the tools they find."""
-    f = settings_path(folder)
-    try:
-        settings = _sum(f.read_bytes()) if f else ""
-    except FileNotFoundError:
-        settings = ""
-    except OSError as e:
-        settings = f"unread {type(e).__name__}"
+    settings = settings_now(folder)[0]
     scripts = hashlib.sha256()
     for n in toolkit.SCRIPTS:
         try:
@@ -110,8 +126,19 @@ def surroundings(folder):
         except OSError:
             scripts.update(b"?")
     path = paths.toolkit_env(paths.logs_dir(), folder)["PATH"]  # his own tools first
-    return {**_chosen(folder), "settings": settings, "release": toolkit.release(folder)[0], "scripts": scripts.hexdigest()[:16],
+    return {**_chosen(folder), **_links(folder), "settings": settings, "release": toolkit.release(folder)[0], "scripts": scripts.hexdigest()[:16],
             "tools": {n: os.path.normcase(shutil.which(n, path=path) or "") for n in ("cjxl", "djxl", "exiftool", "magick")}}
+
+
+def _links(folder):
+    """The answers for links (jxl_photo.py: _links_file), which the menu hands to every run in the modes 6 and 7.
+    Nothing at all when nobody gave any, as below."""
+    try:
+        return {"links": _sum(Path(toolkit.presets_file(folder)).with_name(".jxl_photo_links.json").read_bytes())}
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    except OSError as e:
+        return {"links": f"unread {type(e).__name__}"}
 
 
 def _chosen(folder):
@@ -168,7 +195,7 @@ def differences(old, new):
     a, b = old.get("disks") or {}, new.get("disks") or {}
     out += [{"k": "disk", "a": f"{d} {a[d]}".strip(), "b": f"{d} {b[d]}".strip()} for d in a if b.get(d) and a[d] != b[d]]
     out += [{"k": "gone", "a": d} for d in a if a[d] and b.get(d) == ""]
-    out += [{"k": k} for k in ("settings", "tools", "programs", "program") if old.get(k) != new.get(k)]
+    out += [{"k": k} for k in ("settings", "tools", "programs", "program", "links") if old.get(k) != new.get(k)]
     if old.get("release") != new.get("release"):
         out.append({"k": "release", "a": old.get("release"), "b": new.get("release")})
     elif old.get("scripts") != new.get("scripts"):
@@ -219,7 +246,8 @@ class Step:
     full = combined = ""
     tail, making, made, passed, finished = [], 0.0, 0, 0, False
     line, lost, was_lost, _not, _wrong, _path = 0, False, False, None, 0, None
-    run_, astray, units = None, "", {}
+    run_, astray, units, settings = None, "", {}, None         # settings: of the scripts, as they were when it was asked whether it may start (settings_now)
+    drives = ()                                      # those it works on, as far as they were there when it began
 
     def __init__(self, folder, preset, on_change, dry=True, of="", plan=None, run=None, crew=None, home=None):
         """crew: gives it its priority. home: the folder in which it makes the one for its logs. run: the numbers of the lines that are on, from 1, in the
@@ -250,6 +278,9 @@ class Step:
         """From its start to its end, on the thread of the routine."""
         env = paths.toolkit_env(self.logs, self.folder) if self.dry else run_env(self.folder, self.logs)
         env[stopping.NAME] = self.stop_.name
+        if self.settings is not None:                # each of its folders is a script of its own: the last one goes by the same as the first, whatever the menu saves meanwhile
+            (self.dir / "settings.json").write_bytes(self.settings)
+            env["JXLPHOTO_SETTINGS"] = str(self.dir / "settings.json")
         if self.state == "running":
             rows = None if self.run_ is None else engine.rows_file(self.dir, self.preset, self.run_)
             self.child = engine.Child(engine.preset_cmd(self.folder, self.name, self.dry, rows), env=env, crew=self.crew, cwd=self.folder,
@@ -436,11 +467,7 @@ class Step:
             r["state"] = "ok" if code == 0 else "partly"
         held = {os.path.basename(p).lower() for p in self.held if _writable(p)}
         for i in r["items"]:
-            m = re.search(r"([^|]+?) did not reach its folder", i["why"])
-            if m and re.sub(r"^.*(MOVE FAILED: |its JXL )", "", m[1]).strip().lower() in held:
-                i["key"] = "why.open"
-            elif _ONLY_COPY.search(i["why"]):
-                i["key"] = "why.only_copy"
+            keyed(i, held)
         r["say"] = say(r, len(self.rows))
         if r["state"] in ("said", "refused", "failed"):
             said = [x.split("| INFO |")[-1].strip() for x in self._lines() if "Dry run" in x or "DRY RUN:" in x]
@@ -478,6 +505,23 @@ class Step:
                 "folder": self.preset["rows"][self.line - 1]["src"] if self.line else "",
                 "found": self.found, "step": self.step, "photo": None if self.dry else self.photo,
                 "errors": self.errors, "need": len(self.wrong), "spent": time.monotonic() - self.t0}
+
+
+def keyed(i, held=()):
+    """A photo the scripts name, with the window's own sentence for the reason, where there is one. held: the
+    JXLs another program had open."""
+    m = re.search(r"([^|]+?) did not reach its folder", i["why"])
+    if m and re.sub(r"^.*(MOVE FAILED: |its JXL )", "", m[1]).strip().lower() in held:
+        i["key"] = "why.open"
+    elif c := next((k + x[1] for r, (k, codes) in zip(_AGAIN, AGAIN.items()) if (x := r.search(i["why"])) and x[1] in codes), ""):
+        i["key"] = c
+    elif _ONLY_COPY.search(i["why"]):
+        i["key"] = "why.only_copy"
+    elif _OTHERS.search(i["why"]):
+        i["key"] = "why.other_photo"
+    elif _EXPORTED.search(i["why"]):
+        i["key"] = "why.exported"
+    return i
 
 
 def _writable(path):
@@ -670,6 +714,7 @@ class Routine:
         self.tag, self.tagged, self.asks, self.answer, self.tag_docs = tag, None, None, threading.Event(), {}
         self.shown = shown or {}                     # name -> the recipe the page showed
         self.stopping = self.killed = self.done = False
+        self.faulty = None                           # does what failed speak against this computer? (faulty.py)
         self.over, self.at, self.t0, self.told, self.spent = None, time.time(), time.monotonic(), 0.0, 0.0
         self.lock, self.first_said, self._dirty, self._row = Lock(), [], threading.Event(), None
         # For another window, because this one may be closed already: "stop" and "stop now".
@@ -705,6 +750,8 @@ class Routine:
         threading.Thread(target=self._beat, daemon=True).start()
         threading.Thread(target=self._other_hand, daemon=True).start()
         threading.Thread(target=self._tick, daemon=True).start()
+        if not self.dry:
+            threading.Thread(target=self._drives, daemon=True).start()
         self.thread.start()
 
     def _run(self):
@@ -720,6 +767,13 @@ class Routine:
                 if c:
                     c.kill()                         # nothing goes on without its routine
             self.spent = time.monotonic() - self.t0
+            if not self.dry:
+                try:
+                    from . import memory
+                    failed = [i for s in self.steps if s["result"] for i in s["result"]["items"]]
+                    self.faulty = faulty.of(failed, [r for r in memory.runs() if r["at"] < self.at] if failed else ())
+                except (OSError, KeyError, TypeError, ValueError) as e:      # (the end of a run hangs on no sentence)
+                    print(f"faulty: {type(e).__name__}: {e}", file=sys.stderr)
             with self._pen:                          # after this no "running" can be written any more
                 self.phase, self.done = "", True
                 try:
@@ -775,6 +829,18 @@ class Routine:
             time.sleep(TICK)
             if self.step and not self.done:
                 self._tell(False)
+
+    def _drives(self):
+        """A drive that goes away in the middle of a step: each photo that is left would fail for it."""
+        while not self.done:
+            time.sleep(WATCH)
+            step = self.step
+            if step and step.state == "running" and not self.stopping and work.away(step.drives):
+                time.sleep(WATCH)                    # (a cable that was touched, a share that is back at once)
+                d = work.away(step.drives)
+                if d and step.state == "running" and not self.stopping:
+                    self.over = over("over.went", what=d, step=step.name)
+                    self.stop()
 
     def _beside(self):
         """Both at once lose no photo, but give false errors by the hundred: the
@@ -849,6 +915,10 @@ class Routine:
                 return
             if r.get("full"):
                 self.over = over("over.full", what=r["full"], replaced=self._replaced())
+                return
+            d = work.away(self.step.drives) if not self.dry and self.step and r["say"] not in ("good", "some", "left", "empty", "nothing", "off", "theirs", "held") else ""
+            if d:                                    # (it came to its end before anybody looked)
+                self.over = over("over.went", what=d, step=s["name"])
                 return
             if self.tour and r["say"] in BROKE:
                 self.over = over("over.leg", step=s["name"], what=self.tour[self.at_folder]["name"])
@@ -983,10 +1053,10 @@ class Routine:
                "slept": sum(x.get("slept", 0) for x in legs), "making": sum(x.get("making", 0) for x in legs), "rate": sum(a * b for a, b in rates) / sum(b for _, b in rates) if rates else None,
                "went": {k: at[k] for k in s["did"]}, "of": r["of"] if len({x["of"] for x in legs}) == 1 else "", "logs": [x["log"] for x in legs if x["log"]],
                "units": t.count(p, [n for n in run if n <= len(keys)]), "tour": f"{os.getpid()}-{self.at:.3f}"}
-        for k in ("noted", "rule", "dry", "lost"):   # (what the user's own program says of the photos it left out it says each time)
+        for k in ("noted", "rule", "dry", "lost", *COUNTED):   # (what the user's own program says of the photos it left out it says each time)
             some = [x[k] for x in legs if x.get(k)]
             if some:
-                out[k] = some[-1] if k in ("noted", "dry") and not r.get("rule") else sum(some, []) if k == "noted" else sum(some) if k == "rule" else True if k == "lost" else some[-1]
+                out[k] = some[-1] if k in ("noted", "dry") and not r.get("rule") else sum(some, []) if k == "noted" else sum(some) if k in ("rule", *COUNTED) else True if k == "lost" else some[-1]
         out["say"] = say(out, out["folders"])
         return out
 
@@ -1027,6 +1097,11 @@ class Routine:
                     return over("over.first", what=s["first"]["program"], why=why)
         return None
 
+    def _unheard(self, sum_):
+        """Could nobody read the settings file of the scripts, now (settings_now) or when they were asked for their presets?
+        Then what the page says of it is not what they would do."""
+        return sum_.startswith(UNREAD) or bool((self.today.menu or {}).get("unread"))
+
     def _gate(self, s, listed=False):
         """(the preset as it is now, why it does not start). listed: the user's
         program has just written its list, so the list counts too."""
@@ -1041,6 +1116,8 @@ class Routine:
         why = [w for w in p["why"] if listed or not s["first"] or w not in LIST]
         if why:
             return p, over("over.preset", why=why[0], step=s["name"], what=p.get("said", ""))
+        if self._unheard(t.around.get("settings", "")):
+            return p, over("over.menu_file", step=s["name"])
         if self.dry:
             return p, None
         if t.steps_problem:                          # found by reading the lists anew: a step before the one it reads from
@@ -1231,9 +1308,14 @@ class Routine:
     def _runs(self, s, p, run, seen):
         """The step itself, when all has been asked."""
         t = self.today
-        before = t.stamp(s["name"])
+        before, (sum_, settings) = t.stamp(s["name"]), settings_now(self.folder)
+        if self._unheard(sum_):
+            return over("over.menu_file", step=s["name"])
+        if sum_ != t.around["settings"]:             # saved since the presets were read for this step: nobody was told
+            return over("over.shown", step=s["name"])
         step = Step(self.folder, p, self._news, self.dry, t.fingerprint(p), self._plan(s, p, run), run, self.crew, self._home())
-        step.units = t.units(p)[0]
+        step.units, step.settings = t.units(p)[0], settings
+        step.drives = () if self.dry else [d for d in {work.drive(x) for n, r in enumerate(p["rows"], 1) if step._on(n) for x in (r["src"], r["dst"]) if os.path.isabs(x)} if not work.away([d])]
         self._told_off(s["name"])
         new = self._new(s["name"], p, seen, [k for n, k in enumerate(step.keys, 1) if step._on(n)])
         with self._hand:
@@ -1516,12 +1598,12 @@ class Routine:
         now = step.public() if step and step.state != "done" else None
         bar = {**step.bar.public(), "name": step.name} if step and step.name == self.steps[self.i]["name"] else None
         return {"bar": bar, "tour": self._tour(), "far": self.far, "dry": self.dry, "whole": self.whole, "done": self.done, "i": self.i, "phase": self.phase, "stopping": self.stopping,
-                "killed": self.killed, "at": self.at, "priority": None if self.dry else self.priority, "spent": self.spent if self.done else time.monotonic() - self.t0, "now": now, "over": self.over,
+                "killed": self.killed, "at": self.at, "priority": None if self.dry else self.priority, "spent": self.spent if self.done else time.monotonic() - self.t0, "now": now, "over": self.over, "faulty": self.faulty,
                 "word": tagging.word(self) if self.done else "", "tag": self.tag and self.tag.public(), "tagged": self.tagged if self.phase == "tag" else None, "asks": self.asks, "covers": self.covers, "gaps": self.gaps, "others": self.others,
                 "off": [self.off[s["name"]] for s in self.steps if s["name"] in self.off], "came": self.came, "lost": self.lost, "warns": self.warns,
                 "steps": [{"name": s["name"], "state": s["state"], "first": s["first"] and s["first"]["program"], "last": s["last"] or None,
                            "result": s["result"] and {**{k: s["result"].get(k) for k in (
-                               "state", "say", "total", "spent", "said", "why", "first_said", "noted", "rule", "slept", "full", "off", "of_rows", "dry", "units", "lost")}, "folders": s["result"]["folders"],
+                               "state", "say", "total", "spent", "said", "why", "first_said", "noted", "rule", "slept", "full", "off", "of_rows", "dry", "units", "lost", *COUNTED)}, "folders": s["result"]["folders"],
                                **({"after": s["result"]["after"]} if s["result"].get("after") else {}), **({"theirs": whose.shown(self.today.by_name(s["name"]), s["result"]["theirs"])} if s["result"].get("theirs") else {}),
                                "left_out": self.today.missed(s["name"], s["result"]) if s["result"]["say"] == "part" else []}}
                           for s in self.steps]}

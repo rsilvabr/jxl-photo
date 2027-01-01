@@ -8,8 +8,8 @@ import time
 import uuid
 
 from . import jxl_places, paths
-from .calls import Call, Place
-from .summary import left_out
+from .calls import Call, Place, Problem
+from .summary import COUNTED, left_out
 
 RUNS, ITEMS, SEEN, PICKED = 200, 200, 3000, 2000
 # What the user can do about it. The scripts' own classes (jxl_photo_common.py)
@@ -20,6 +20,23 @@ THROUGH = ("good", "some", "left", "look", "said", "nothing")                  #
 UNFIT = {"why.kind", "why.one_way", "why.marks", "why.mixed", "why.page_old", "why.page_other", "why.page_set", "why.pages_unread", "why.there_jpeg", "why.there_tiff", "why.there_damaged", "why.too_long", "why.name_too_long", "why.no_look"}
 
 
+def _copies(r):
+    """Were JXLs made that are copies and no masters? What Convert said then is in the record, with the border it went by. A
+    record of an older version does not say it, or says it by a border of 0.1 that it does not name: then the distances it
+    was made with decide, as far as it names them."""
+    from . import convert
+
+    o, said = r.get("opts") or {}, r.get("above_any")
+    if r.get("task") == "masters" and _number(r.get("border")) and isinstance(said, bool):
+        return said
+    if r.get("task") != "masters" or said is False or "tiff" not in ((r.get("asked") or {}).get("kinds") or ["tiff"]):
+        return False
+    d, scan = (x if _number(x) else None for x in (o.get("d"), o.get("scan")))
+    if d is None or max(d, scan or 0) > convert.MASTERS:
+        return bool(said) if d is None else True
+    return bool(said) and scan is None and d <= convert.FREES      # (then only its film scans were above it, by the settings of that day)
+
+
 def file():
     return paths.data_dir() / "history.json"
 
@@ -28,7 +45,7 @@ def _runs(d):
     """The entries that can be shown. One that is odd is passed over: it would keep the whole page from opening."""
     runs = d.get("runs")
     return [r for r in (runs if isinstance(runs, list) else []) if isinstance(r, dict) and _number(r.get("at")) and 0 <= r["at"] < 1e11
-            and isinstance(r.get("id"), str) and isinstance(r.get("task"), str) and r.get("kind") in ("convert", "look", "run", "aside")
+            and isinstance(r.get("id"), str) and isinstance(r.get("task"), str) and r.get("kind") in ("convert", "look", "run", "aside", "in_order", "event")
             and isinstance(r.get("items"), list) and all(isinstance(i, dict) and _fits(i, ITEM) for i in r["items"]) and _fits(r, RUN)
             and (r["kind"] != "convert" or isinstance(r.get("folder"), str) and isinstance(r.get("ok"), int))]
 
@@ -39,8 +56,8 @@ def _number(x):
 
 WORD, WORDS = (lambda x: isinstance(x, str)), (lambda x: isinstance(x, list) and all(isinstance(i, str) for i in x))
 ITEM = {**dict.fromkeys(("name", "folder", "why", "key", "class", "state", "log", "file", "out", "line"), WORD), "n": _number, "names": WORDS}
-RUN = {**dict.fromkeys(("folder", "state", "say", "full"), WORD), **dict.fromkeys(("logs", "folders", "said", "noted", "lines"), WORDS),
-       **dict.fromkeys(("spent", "end", "ok", "failed", "kept", "skipped", "left", "proven", "in", "out", "unread", "more", "folders_n", "of_rows"), _number), "opts": lambda x: isinstance(x, dict), "left_out": lambda x: isinstance(x, list)}
+RUN = {**dict.fromkeys(("folder", "state", "say", "full", "a", "b", "why"), WORD), **dict.fromkeys(("logs", "folders", "said", "noted", "lines"), WORDS),
+       **dict.fromkeys(("spent", "end", "ok", "failed", "kept", "skipped", "left", "proven", "in", "out", "unread", "more", "folders_n", "of_rows", *COUNTED), _number), "opts": lambda x: isinstance(x, dict), "left_out": lambda x: isinstance(x, list)}
 
 
 def _fits(d, kinds):
@@ -97,6 +114,12 @@ def of_convert(r):
         if it.id in p.apart:
             items.append({"state": "failed", "name": it.name, "folder": os.path.dirname(it.path), "why": "", "key": "why.same_name", "a": other, "class": "damaged",
                           "log": "", "file": it.path, "out": ""})
+    same = [(i, other) for i, other in p.clash if i.id not in p.apart]      # another form of the photo was made, a TIFF beside its JPEG: nothing to do, but it is said which
+    if len(same) > 3:
+        items.append({"state": "kept", "name": ", ".join(i.name for i, _ in same[:3]), "folder": os.path.dirname(same[0][0].path), "why": "", "key": "why.same_name_many", "a": len(same),
+                      "n": len(same), "names": [i.name for i, _ in same[:500]], "class": "", "log": "", "file": same[0][0].path, "out": ""})
+    else:
+        items += [{"state": "kept", "name": i.name, "folder": os.path.dirname(i.path), "why": "", "key": "why.same_name", "a": other, "class": "", "log": "", "file": i.path, "out": ""} for i, other in same]
     for state, rows in (("failed", r.failed), ("kept", r.kept), ("note", r.notes)):
         for f in rows:
             items.append({"state": state, "name": f["name"], "folder": os.path.dirname(f["path"]), "why": f["why"][:600],
@@ -105,12 +128,19 @@ def of_convert(r):
     for f in r.beside.public()["not"] if r.beside else ():
         items.append({"state": "note", "name": f["name"], "folder": next((os.path.dirname(x["path"]) for x in r.beside.rows if x["id"] == f["id"]), ""), "why": f["why"], "key": "res.beside_" + f["state"], "class": "safety_gate", "log": "",
                       "file": next((x["path"] for x in r.beside.rows if x["id"] == f["id"]), ""), "out": ""})
-    return {"kind": "convert", **_asked(p), "end": time.time(), **({"beside": r.beside.public()["n"]} if r.beside else {}), "task": p.task, "opts": {**p.opts, "lanes": r.n}, "at": time.time() - (r.finished - r.started),
+    return {"kind": "convert", **_asked(p), "end": time.time(), **({"beside": r.beside.public()["n"]} if r.beside else {}), "task": p.task, "above_any": r.above_any, **_border(), "opts": {**p.opts, "lanes": r.side()}, "at": time.time() - (r.finished - r.started),
             "spent": r.finished - r.started - r.paused_for, "from": p.source, "folder": p.out, **_places(r), "total": r.total,
             "ok": len(r.ok), "failed": sum(i.get("n", 1) for i in items if i["state"] == "failed"), "kept": len(r.kept), "skipped": len(r.skipped),
             "left": len(r.queue) + len(r.cut), "proven": len(r.proven), "cancelled": r.cancelled, "in": r.in_done,
             "out": r.out_done, "items": items, "logs": r.log_files()[:20], "unread": p.unread,
             "capped": p.capped, "put": getattr(p, "place", "")}
+
+
+def _border():
+    """Up to which distance a JXL was called a master when this was written (_copies)."""
+    from . import convert
+
+    return {"border": convert.MASTERS}
 
 
 def _asked(p):
@@ -123,7 +153,7 @@ def _asked(p):
 def begun(p, at):
     """What the note of a conversion says of it (begun.py), for the case that nobody sees its end. put: its
     word in the file of places (jxl_places.py: begin); "" for one that makes no JXLs of originals."""
-    return {"kind": "convert", **_asked(p), "task": p.task, "opts": p.opts, "at": at, "from": p.source, "folder": p.out, **({"way": p.way} if p.way else {}), "total": len(p.todo), "put": getattr(p, "place", "")}
+    return {"kind": "convert", **_asked(p), "task": p.task, "above_any": p.above_any, **_border(), "opts": p.opts, "at": at, "from": p.source, "folder": p.out, **({"way": p.way} if p.way else {}), "total": len(p.todo), "put": getattr(p, "place", "")}
 
 
 def of_killed(run, said, last):
@@ -152,7 +182,12 @@ def last_way(task):
     """The mode of the last conversion of this kind; None when it had none."""
     r = next((r for r in reversed(runs()) if r["kind"] == "convert" and r.get("task") == task), None)
     w = r and r.get("way")
-    return w if isinstance(w, dict) and type(w.get("n")) is int and 0 <= w["n"] <= 8 and isinstance(w.get("sub"), str) else None
+    from . import ways
+
+    try:
+        return ways.clean(w) if isinstance(w, dict) and isinstance(w.get("sub"), str) else None
+    except Problem:
+        return None
 
 
 def of_step(name, r, folder):
@@ -168,7 +203,7 @@ def of_step(name, r, folder):
             "kind": "run" if r["ran"] else "look", "task": name, "at": r["at"], "spent": r["spent"], "from": folder, "folder": "",
             "state": r["state"], "say": r["say"], "total": r["total"] if r["ran"] or r["state"] != "stopped" else None,
             **({"tour": r["tour"]} if r.get("tour") else {}), "logs": r.get("logs") or ([r["log"]] if r["log"] else []), "left_out": r.get("missed", left_out(r, r["folders"]))[:1000] if r["say"] == "part" else [],
-            **({"calm": True} if r.get("calm") else {}), "said": r["said"][-3:], "noted": (r.get("noted") or [])[:12], **({"rule": r["rule"]} if r.get("rule") else {}), "slept": r.get("slept", 0), "full": r.get("full", ""), "items": named}
+            **({"calm": True} if r.get("calm") else {}), "said": r["said"][-3:], "noted": (r.get("noted") or [])[:12], **({"rule": r["rule"]} if r.get("rule") else {}), **{k: r[k] for k in COUNTED if r["ran"] and r.get(k)}, "slept": r.get("slept", 0), "full": r.get("full", ""), "items": named}
 
 
 def of_cut(notes, cut):
@@ -183,9 +218,10 @@ def of_over(routine, folder):
     """A run that ended before a step: which, and why."""
     o = routine.over
     after = routine.i + (1 if routine.steps[routine.i]["result"] else 0)      # a full drive: the step ran, the next one did not
-    if not o.get("step") and after >= len(routine.steps):
+    named = "" if after > routine.i and o.get("step") == routine.steps[routine.i]["name"] else o.get("step")      # (it ran, and something came into its way: the next one did not start)
+    if not named and after >= len(routine.steps):
         return None
-    return {"kind": "run", "task": o.get("step") or routine.steps[after]["name"], "at": time.time(), "spent": 0.0, "from": folder, "folder": "",
+    return {"kind": "run", "task": named or routine.steps[after]["name"], "at": time.time(), "spent": 0.0, "from": folder, "folder": "",
             "state": "not_run", "say": "not_run", "total": None, "logs": [], "left_out": [], "said": [], "over": o, "items": []}
 
 
@@ -197,6 +233,21 @@ def of_aside(r, photos, folders, log, kit):
              for p in sorted(photos, key=lambda p: p["is"] == "stayed") if p["is"] in ("stayed", "missing", "untold")]
     return {**({"id": r["run"]} if r.get("run") else {}), "kind": "aside", "task": "aside", "at": r["at"], "spent": r["spent"], "from": kit, "folder": folders[0] if folders else "", "folders": folders[:3], "folders_n": len(folders), "where": [[i, f] for i, f in zip(r["ids"], folders)],
             **{k: r.get(k) for k in ("do", "ids", "of", "n", "size", "kinds", "stay", "before", "already", "missing", "elsewhere", "unknown", "untold", "head", "says", "stopped", "cut", "why_not")}, "logs": [log] if log else [], "items": items}
+
+
+def of_press(x):
+    """Finished JXLs that were put in order (in_order.py). Its list is kept in a folder of its own, by its number."""
+    return {"kind": "in_order", "task": "in_order", "at": x["at"], "spent": x["spent"], "from": x["folder"], "folder": x["folder"], "items": [], "logs": [],
+            **{k: x[k] for k in ("files", "wrote", "stayed", "right", "stopped", "cut", "broken")}, "press": x["id"], "unreached": x["n"].get("unreached", 0)}
+
+
+def of_event(r, kit):
+    """The folders of JXLs of an event got its new name, or why not (event_name.py): one line for each press."""
+    items = [{"state": "kept", "name": os.path.basename(f), "folder": os.path.dirname(f), "why": "", "key": "ev.untold_one", "class": "", "log": "", "file": f, "out": ""} for f in r.get("names") or ()]
+    aside = r.get("aside") or {}
+    return {"kind": "event", "task": "event", "at": r["at"], "spent": r["spent"], "from": kit, "folder": next((s["folder"] for s in r.get("steps") or () if s.get("folder")), ""), "folders": (aside.get("folders") or [])[:3],
+            "aside": aside.get("n", 0), "failed_notes": (r.get("notes") or {}).get("failed", 0), **{k: r.get(k) for k in ("a", "b", "old", "new", "done", "already", "changed", "why", "path", "s", "d", "blame", "line", "same", "lone", "not_told", "unfinished", "stopped", "finish")},
+            "logs": [r["log"]] if r.get("log") else [], "items": items}
 
 
 def _sign(i):
@@ -217,9 +268,13 @@ def public():
     wait, met, left = [], set(), []
     looked, done, last, named = _Lines(), _Lines(), _Lines(), _Lines()
     for r in runs:
+        if r["kind"] == "in_order":                  # it solves nothing of a run, and its own list says what stayed
+            continue
         if r["kind"] == "aside":                     # it solves nothing of a conversion, and stands for itself
             wait += [{**_shown(i), "run": r["id"], "n": n, "n_all": 1, "task": r["task"], "kind": r["kind"], "at": r["at"], "do": "look"}
                      for n, i in enumerate(r["items"]) if i.get("state") == "failed" and _sign(i) not in seen and not os.path.exists(i.get("file") or "")]
+            continue
+        if r["kind"] == "event":
             continue
         who, kit, own = (r.get("task"), r.get("from")), r["kind"] != "convert", r.get("lines")
         solved = kit and looked.has(who, own)
@@ -253,7 +308,8 @@ def public():
                 c = i.get("class", "")
                 wait.append({**_shown(i), "run": r["id"], "n": n, "n_all": i.get("n", 1), "task": r["task"], "kind": r["kind"], "at": r["at"],
                              "do": "look" if power else "again" if c in AGAIN else "nothing" if c in NOTHING else "look"})
-    return {"runs": [dict({k: v for k, v in r.items() if k not in ("items", "logs", "opts", "asked", "put")},
+    above = _copies
+    return {"runs": [dict({k: v for k, v in r.items() if k not in ("items", "logs", "opts", "asked", "put", "border")}, **({"above_any": bool(above(r))} if r["kind"] == "convert" else {}),
                           notes=len(r["items"]) + (r.get("more") or 0), log=bool(r.get("logs"))) for r in runs],
             "wait": wait[:500], "wait_n": sum(w["n_all"] for w in wait), "calm_n": sum(w["n_all"] for w in wait if w["do"] == "nothing"), "open": left}
 

@@ -136,7 +136,7 @@ const Order = {
   // Beneath it, in the view by folder: what that means.
   means(folders) {
     const f = this.o.folders, names = (Today.s.folders || []).map(x => x.name), by = [...new Set(Today.s.presets.filter(p => Today.s.steps.includes(p.name) && p.first).map(p => p.first))];
-    return !folders || Now.shown || Today.s.steps.length < 2 ? null : f.why ? el("p", { class: "note" }, t(f.why === "sw.old" ? "or.old" : f.why)) : f.on ? el("p", { class: "note" }, [t("or.means", { a: names[0], b: names[1] }), t(names.length > 8 ? "or.costs_many" : "or.costs", { n: names.length }), by.length && t("or.first_folders", { a: listed(by) })].filter(Boolean).join(" ")) : null;
+    return !folders || Now.shown || Today.s.steps.length < 2 ? null : f.why ? el("p", { class: "note" }, t(f.why === "sw.old" ? "or.old" : f.why)) : f.on ? el("p", { class: "note" }, [t("or.means", { a: names[0], b: names[1] }), t(names.length > 8 ? "or.costs_many" : "or.costs", { n: names.length }), by.length && t("or.first_folders", { a: listed(by) })].filter(Boolean).join(gap())) : null;
   },
   // Beside the button that runs, whatever view is open.
   note(names) { const l = this.tour(names); return l.length ? el("p", { class: "sub", id: "or-note" }, t("or.tour", { a: this.then(l) })) : null; },

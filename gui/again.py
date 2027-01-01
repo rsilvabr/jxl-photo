@@ -9,7 +9,8 @@ said, each thing in a sentence of its own, and never replaced in silence.
   a mode                               the same; not possible for this work now: the new folder, and it is said
   distance, size, colours, ...         the same; what this program would not take now is said with both values
   "as the settings say"                as long as they say the same; else what was used then is chosen, and
-                                       both values are said (film scans, the bits and compression of a TIFF)
+                                       both values are said (film scans, the bits, compression and small preview
+                                       of a TIFF, turned photos as JPEG)
   noted by an earlier version          no list of photos, no kinds: the folder, and it is said
 """
 import os
@@ -34,12 +35,18 @@ def _settings_since(app, task, opts, asked):
         return out
     if "tiff" not in (asked.get("kinds") or ["tiff"]):
         was = {k: v for k, v in was.items() if k != "scan"}      # (no scans among them)
+    if not {"jpeg", "jxl"} & set(asked.get("kinds") or ["jpeg"]):
+        was = {k: v for k, v in was.items() if k != "turned"}    # (nor a photo that was a JPEG)
     was = {k: v for k, v in was.items() if not opts.get(k)}      # (what was chosen by hand is there, and holds)
-    for k, good in (("scan", lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)), ("bits", lambda x: x in (8, 16)), ("pack", lambda x: x in ("zip", "lzw", "none"))):
+    for k, good in (("scan", lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)), ("bits", lambda x: x in (8, 16)), ("pack", lambda x: x in ("zip", "lzw", "none")),
+                    ("turned", lambda x: x in ("original", "upright")), ("preview", lambda x: x in ("yes", "no"))):
         if k in was and k in now and good(was[k]) and was[k] != now[k]:
-            if k in convert.DEFAULTS[task]:
+            can = k in convert.DEFAULTS[task] and (k, was[k]) != ("preview", "yes")      # (the scripts have no word that brings it back)
+            if can:
                 opts[k] = was[k]
-            out.append([f"again.{k}_set" if k in opts else f"again.{k}_other", {"a": was[k], "b": now[k]}])
+            out.append([f"again.{k}_set" if can else f"again.{k}_other", {} if k in ("turned", "preview") else {"a": was[k], "b": now[k]}])
+            if k in ("turned", "preview"):
+                out[-1][0] += "." + was[k]
     return out
 
 
@@ -77,6 +84,8 @@ def call_again(app, b):
         for k in ("d", "scan"):
             if isinstance(opts.get(k), (int, float)) and abs(opts[k] - now[k]) > 1e-9:
                 said.append(["again." + k, {"a": opts[k], "b": now[k]}])
+        if opts.get("sharpen", now.get("sharpen")) != now.get("sharpen"):      # (a number that nobody can read, or beyond what is offered now)
+            said.append(["again.sharpen", {}])
     del now["lanes"]
     root = asked.get("given") or ""
     photos = app.open_paths(there, root if isinstance(root, str) else "")

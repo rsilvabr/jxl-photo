@@ -24,6 +24,15 @@ SUMS = "checksums.md5"                               # beside packed JPEGs, by t
 _proven, _pen = {}, threading.Lock()                 # {(a JXL, its size and date, its photos): whose it is}: read once, but for one that could not be read
 
 
+def forget(files, below=()):
+    """These JXLs got another note, and can have the size and date they had (convert.py: forget): what they said holds no more.
+    below: and all that lie in these folders."""
+    files, tops = {norm(f) for f in files}, tuple(norm(f).rstrip("\\") + "\\" for f in below)
+    with _pen:
+        for k in [k for k in _proven if (f := norm(k[1] if k[0] == "says" else k[0])) in files or f.startswith(tops)]:
+            del _proven[k]
+
+
 def names(stem):
     """The names a photo can have whose result is called so: its own, and that of the scan it is a page of."""
     return dict.fromkeys((stem, re.sub(r"(_page\d+)?(_thumbnail)?$", "", stem)))

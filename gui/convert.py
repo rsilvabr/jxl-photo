@@ -22,8 +22,14 @@ import time
 import uuid
 from pathlib import Path
 
-from . import begun, beside, colours, engine, imaging as im, jxl_places, memory, origin, pace, paths, profiles, programs, results, safe, tagging, ways, work
+from . import begun, beside, clock, colours, engine, faulty, fits, imaging as im, jxl_places, memory, options, origin, pace, paths, profiles, programs, results, safe, tagging, ways, work
 from .calls import Call, Place, Problem
+
+# Two borders, and they are not one. MASTERS: up to this distance the window calls the JXL of a TIFF a master, one that is
+# kept to edit and to copy from; above it, a copy (web/core.js has it too). FREES: up to this one it may stand for its
+# TIFF where that goes: the scripts' MASTER_MAX_DISTANCE, and Free up space (aside.py: MASTER). 0.1 is also what is
+# recommended, and up to it 8-bit TIFFs stay without loss: none of that moves with the word.
+MASTERS, FREES = 0.3, 0.1
 
 FOLDERS = {"masters": "JXL masters", "srgb": "sRGB copies", "phone": "Smaller copies", "light": "Lighter JXL", "tiff": "TIFFs",
            "pack": "JPEGs as JXL", "jpeg": "JPEGs"}
@@ -33,11 +39,11 @@ OTHER_NAME = {".tif": ".tiff", ".jpg": ".jpeg"}
 
 DEFAULTS = {
     "masters": {"d": 0.1, "e": 7, "verify": True, "scan": None, "beside": False},      # scan: the distance of film scans, None: as the scripts' settings have it (0); beside: beside.py
-    "srgb": {"format": "jpeg", "quality": 92, "d": 0.5, "e": 7, "long": 0, "sharpen": "none", "bits": 8},      # bits: of a PNG
-    "phone": {"format": "jxl", "quality": 85, "d": 1.0, "e": 7, "long": 3072, "sharpen": "screen", "icc": "srgb", "bits": 8},
-    "light": {"format": "jxl", "quality": 85, "d": 1.0, "e": 7, "long": 0, "sharpen": "none", "icc": "own", "bits": 8},      # the page of the smaller copies with another recipe
+    "srgb": {"format": "jpeg", "quality": 92, "d": 0.5, "e": 7, "long": 0, "sharpen": "none", "bits": 8, "turned": ""},      # bits: of a PNG; sharpen: engine.py, sharpening; turned: of a JPEG, "": as the scripts' settings have it
+    "phone": {"format": "jxl", "quality": 85, "d": 1.0, "e": 7, "long": 3072, "sharpen": "screen", "icc": "srgb", "bits": 8, "turned": ""},
+    "light": {"format": "jxl", "quality": 85, "d": 1.0, "e": 7, "long": 0, "sharpen": "none", "icc": "own", "bits": 8, "turned": ""},      # the page of the smaller copies with another recipe
     "pack": {"e": 7, "verify": True, "beside": False},
-    "tiff": {"bits": 0, "pack": ""},                 # 0: the master's own depth; "": packed as the scripts' settings have it
+    "tiff": {"bits": 0, "pack": "", "preview": ""},  # 0: the master's own depth; "": packed, and with a small preview or not, as the scripts' settings have it
     "jpeg": {},
 }
 
@@ -59,24 +65,58 @@ def lanes_most():
 
 
 def lanes_that_fit(plan, n):
-    """n, or fewer when the memory that is free now would not hold n photos of
-    this plan at once. The scripts themselves say how much one takes."""
-    how = pace.asks()
-    if n < 2 or how is None:
+    """n, or fewer when the memory that is free now would never hold n photos of this plan at
+    once. plan.fits: which of them it holds together (fits.py); None: nobody asks."""
+    how, o, holds = pace.asks(), plan.opts, None
+    if how is None or n < 2 and len(plan.todo) < 2:      # (one at a time for want of memory can become more: pace.py: again)
+        plan.fits = None
         return n
-    how = {**how, **({"held": plan.held} if getattr(plan, "held", None) else {})}      # (asked again while it runs)
-    o, long = plan.opts, plan.opts.get("long") or 0
-    area = lambda i: i.w * i.h
-    small = lambda i: area(i) * min(1.0, long / max(i.w, i.h, 1)) ** 2 if long else area(i)
-    items = [i for i, _, _ in plan.todo]
     lossy = o.get("format", "jxl") == "jxl" and "d" in o
     try:
-        fit = engine.probe.ask(op="lanes", n=n, task=plan.task, pixels=max(map(area, items), default=0) if all(map(area, items)) else 0,
-                               small=int(max(map(small, items), default=0)) if all(map(area, items)) else 0,
-                               d=o["d"] if lossy else 1.0, e=o["e"] if "e" in o else 7, **how)["lanes"]
+        rule = engine.probe.ask(op="lanes", task=plan.task, d=o["d"] if lossy else 1.0, e=o["e"] if "e" in o else 7, **how)
+        photos = {}
+        for i, _, _ in plan.todo:
+            kind, doors = done_with(plan, i)
+            photos[i.id] = i.w * i.h, copied(o, i), kind, len(doors)
+        holds = fits.Fits(rule, photos, pace.cores(), getattr(plan, "held", None) or (0, 0))      # (held: asked again while it runs)
     except (RuntimeError, OSError, ValueError, KeyError):
-        return n                                     # not to be told: as the scripts do then
-    return max(1, min(n, int(fit)))
+        pass                                         # not to be told: as the scripts do then
+    plan.fits = holds                                # (at one stroke: photos may be at work)
+    return holds.most(n) if holds else n
+
+
+def copied(o, it):
+    """The pixels of what is made of this photo."""
+    long = o.get("long") or 0
+    return int(it.w * it.h * (min(1.0, long / max(it.w, it.h, 1)) ** 2 if long else 1))
+
+
+def done_with(plan, it):
+    """(the kind of work this photo is (clock.py: TOOK), the scripts that do it, each with its options)."""
+    t, o = plan.task, plan.opts
+    doors = tuple((s, *how) for s, how in steps(t, o, it))
+    if it.id in plan.prove:                          # its JXL is there: it is only taken out and compared
+        return "unpack", ((engine.TRANSCODER, *engine.jpeg_back_opts()),)
+    if t in BACK:
+        return ("tiff" if t == "tiff" else "unpack"), doors
+    if t in ("masters", "pack") or straight(t, o, it):
+        if it.kind == "jpeg" and t in ("masters", "pack"):
+            return "pack", doors
+        d = o["d"]
+        if t in ("masters", "pack") and it.kind != "tiff":
+            d = 0
+        elif it.treat == "scan" and plan.scan_d(it) is not None:
+            d = plan.scan_d(it)
+        elif it.treat == "8bit" and d <= 0.1:        # (as the encoder keeps them)
+            d = 0
+        return "lossy" if d else "lossless8" if it.bits == 8 else "scan" if it.treat == "scan" else "lossless", doors
+    return f"{it.kind} {o['format']}", doors
+
+
+def work_of(plan, it):
+    kind, doors = done_with(plan, it)
+    mp = (it.w * it.h or it.size / 4) / 1e6
+    return clock.work(kind, mp, (copied(plan.opts, it) or it.size / 4) / 1e6, it.size / 1e6, it.grey, plan.opts.get("e", 7), doors, plan.opts.get("d", 0))
 
 
 # About how much a photo at work needs beside its result, in bytes a pixel: a
@@ -102,6 +142,7 @@ def lanes_with_room(plan, n, tmp):
     return n, work.drive(tmp)
 
 
+ONLY_PAGES = re.compile(r"pages missing lost \([^;]*\)")      # the decoder's reason when a page less is in the TIFF than was recorded, and nothing else of the picture is out
 NO_ROOM = re.compile(r"space left|disk (is )?full|no space|not enough space|Errno 28", re.I)
 
 
@@ -123,12 +164,14 @@ def clean_options(task, o):
     if task == "tiff":
         r["bits"] = r["bits"] if r["bits"] in (8, 16) else 0
         r["pack"] = r["pack"] if r["pack"] in ("zip", "lzw", "none") else ""
+        r["preview"] = "no" if r["preview"] == "no" else ""      # (the scripts have no word for "yes": where the menu says no, only the menu changes it)
     if "format" in r:
         r["quality"] = min(100, max(40, int(r["quality"])))
         r["long"] = 0 if not int(r["long"] or 0) else min(LONG[1], max(LONG[0], int(r["long"])))
-        r["sharpen"] = r["sharpen"] if r["sharpen"] in ("none", "screen", "print") else "none"
+        r["sharpen"] = engine.sharpening(r["sharpen"])
         r["format"] = r["format"] if r["format"] in ("jxl", "png") else "jpeg"
         r["bits"] = 16 if r["bits"] == 16 else 8
+        r["turned"] = r["turned"] if r["format"] == "jpeg" and r["turned"] in ("original", "upright") else ""      # (a PNG is always upright)
     if "icc" in r:                                   # (a JPEG in a wide space looks dull in most programs: only where one names the space)
         r["icc"] = r["icc"] if r["icc"] == "adobe" or profiles.is_file(r["icc"]) or r["icc"] == "own" and r["format"] != "jpeg" else "srgb"
     r["lanes"] = min(lanes_most(), max(1, int((o or {}).get("lanes") or lanes_default())))
@@ -181,7 +224,7 @@ def steps(task, o, it, every=False):
     every: also the small pages of a scan that the encoder would leave out (probe.py: pages)."""
     enc, tra = engine.ENCODER, engine.TRANSCODER
     if task == "tiff":
-        return [(engine.DECODER, engine.decoder_opts(o["bits"], o["pack"]))]
+        return [(engine.DECODER, engine.decoder_opts(o["bits"], o["pack"], o["preview"]))]
     if task == "jpeg":
         return [(tra, engine.jpeg_back_opts())]
     if task in ("masters", "pack"):
@@ -189,9 +232,9 @@ def steps(task, o, it, every=False):
                 (tra, engine.jpeg_master_opts(o["e"]) if it.kind == "jpeg" else engine.pixels_to_jxl_opts(0, o["e"]))]
     if straight(task, o, it):
         return [(enc, engine.encoder_opts(o["d"], o["e"], every_page=every)) if it.kind == "tiff" else (tra, engine.pixels_to_jxl_opts(o["d"], o["e"]))]
-    first = {"tiff": (enc, engine.encoder_opts(0, 1)), "jpeg": (tra, engine.jpeg_master_opts(3)), "png": (tra, engine.pixels_to_jxl_opts(0, 1))}
+    first = {"tiff": (enc, engine.passing_opts()), "jpeg": (tra, engine.jpeg_master_opts(3)), "png": (tra, engine.pixels_to_jxl_opts(0, 1))}
     last = (engine.RECOMPRESSOR, engine.recompress_opts(**lighter(o, it))) if o["format"] == "jxl" else \
-        (tra, engine.copy_opts(o["quality"], o["long"], o["sharpen"], o["bits"] if o["format"] == "png" else 0, space(o)))
+        (tra, engine.copy_opts(o["quality"], o["long"], o["sharpen"], o["bits"] if o["format"] == "png" else 0, space(o), o["turned"]))
     return ([] if it.kind == "jxl" else [first[it.kind]]) + [last]
 
 
@@ -318,6 +361,20 @@ def ask_left(pairs):
         return set(engine.probe.ask(op="left", files=[list(x) for x in pairs])["left"])
     except (RuntimeError, OSError, ValueError, KeyError):
         return set()
+
+
+def forget(files, below=()):
+    """These JXLs got another note, and may have the size and date they had (renamed.py): nothing that was read of them holds.
+    below: the same of all that lies in these folders (event_name.py)."""
+    norm = lambda f: os.path.normcase(os.path.abspath(f))
+    files, tops = {norm(f) for f in files}, tuple(norm(f).rstrip("\\") + "\\" for f in below)
+    where = files | {os.path.dirname(f) for f in files}
+    with _pen:
+        for k in [k for k in _asked if any(isinstance(x, str) and os.path.isabs(x) and (norm(x) in where or (norm(x) + "\\").startswith(tops)) for x in k)]:
+            del _asked[k]
+    from .whose import forget as whose_forget
+
+    whose_forget(files, below)
 
 
 class Sums:
@@ -497,6 +554,7 @@ class Plan:
         self.items, self.task, self.opts, self.out = items, task, clean_options(task, opts), out
         self.source = source
         self.whole = False                               # was this folder opened as a whole? (make.py: offer)
+        self.menu, self.set = [], None                   # what the menu has set and counts here (options.py: of_plan); the sum of all it has set, as this plan was made by it (standing)
         self.opened = True                               # were folders opened, and not single photos picked? (ways.py: tree)
         self.made = None                                 # what was left out because it was made from another photo here (results.py: names)
         self.keep = False                                # and would a routine for this folder take some of it? (results.py: a_routine_takes)
@@ -507,12 +565,13 @@ class Plan:
         self.sorting = False                             # is it still being read which of them are copies of others?
         self.looking = False                             # is it still being found out which TIFFs are film scans?
         self.way, self.places, self.tops, self.sums, self.turn = way, places, list(tops) or [source], sums, turn
+        self.marker = places.get("marker", "") if way and places and way["n"] in (6, 7) else ""      # what the export folders are called by it
         self.fresh = []                                  # folders that were made for it before it began
         self.left = []                                   # [(photo, why)]: what this way does not take (ways.LEFT)
         self.carried = True                              # could a routine do the same? (carried)
         self.beside = task == "jpeg" and bool(way) and way["n"] in (0, 8)      # the JPEGs go beside their JXLs: that is what was asked for
         self.unread, self.capped = 0, False              # what the search for photos could not see (server.py)
-        self.todo, self.exists, self.clash, self.notfor = [], [], [], []
+        self.todo, self.exists, self.clash, self.notfor, self.elsewhere = [], [], [], [], []
         self.pages = {}                                  # item id -> all the JXLs of its TIFF
         self.names = {}                                  # item id -> the names of all the files it becomes, the photo's first
         self.finish = {}                                 # item id -> which of them are missing, where others are there already
@@ -542,6 +601,8 @@ class Plan:
                 self.notfor.append((it, "why.one_way"))
             elif way and self._left(it):
                 self.left.append((it, self._left(it)))
+            elif it.kind == "tiff" and it.pages == [] and "MULTIPAGE_TIFF_MODE" in it.touch:
+                self.notfor.append((it, options.SKIPPED))      # (the encoder would pass over it, whatever is made of it)
             elif task in BACK and it.kind == "jxl" and self._names(self._folder(it)) is None:
                 self.notfor.append((it, "why.no_look"))
             elif task == "jpeg" and not self.beside and beside_master(self._folder(it), it.path, it.name):
@@ -558,6 +619,7 @@ class Plan:
         if way and way["n"] != 2:                        # the folder that is opened afterwards, and whose drive counts
             self.out = ways.common({f for _, f, _ in self.todo} or {f for _, f, _ in self.wants}, self.source or out)
         self.copies = sum(bool(tiffs[i.id]["copy"]) for i, _, _ in self.todo) if task == "tiff" else 0
+        self.real = {i.id: tiffs[i.id].get("real") for i, _, _ in self.todo} if task == "tiff" else {}      # how many of its pages are no small pictures of it
         self.jpegs = sum(bool(tiffs[i.id]["jpeg"]) for i, _, _ in self.todo) if task == "tiff" else 0
         self.short = [i for i, _, _ in self.todo if i.id in self.pages and tiffs[i.id]["state"]] \
             if task == "tiff" else []
@@ -656,6 +718,7 @@ class Plan:
             return
         there = [(("mine" if same[self._there(i, f, n[0])[0], i.path] else "other") if x == "sum" else x, line) for (i, f, n, _), (x, line) in zip(look, there)]
         paged = [{**a, "state": "other"} if same.get((a.get("sum"), i.path)) is False else a for (i, _, _), a in zip(ask, paged)]
+        self.elsewhere = [(i.path, f) for (i, f, _, better), (x, _) in zip(look, was) if x == "other" and i.kind == "tiff" and self.task == "masters" and not better]      # (their JXL names another place: renamed.py)
         for (it, folder, names, better), (whose, line) in zip(look, there):
             mine = whose == "jpeg" if it.kind == "jpeg" else whose == "mine" or it.kind == "png" and whose == "none"
             if better and not mine:
@@ -862,34 +925,51 @@ class Plan:
         d = {self.scan_d(i) for i in l}
         return {"n": len(l), "guess": any(i.guess for i in l), "d": d.pop() if len(d) == 1 else None, "chosen": self.opts.get("scan") is not None}
 
+    def _doubt(self):
+        """TIFFs that would lose something here, and may be film scans that an editor saved again: nothing in them says so."""
+        if self.task != "masters" or not self.opts["d"]:
+            return []
+        return [i for i, _, _ in self.todo if i.kind == "tiff" and i.doubt and not (i.treat == "8bit" and self.opts["d"] <= FREES)]
+
     def scan_d(self, it):
         """The distance the encoder gives this film scan."""
         return it.scan_d if self.opts.get("scan") is None else self.opts["scan"]
 
-    def above(self, it):
-        """Does this TIFF become a copy: above the distance up to which a JXL is a master (aside.py: MASTER)?"""
+    def above(self, it, up_to=MASTERS):
+        """Does this TIFF become a copy: above the distance up to which a JXL is called a master?"""
         d = self.scan_d(it) if it.treat == "scan" else None
-        return (self.opts["d"] if d is None else d) > 0.1
+        return (self.opts["d"] if d is None else d) > up_to
+
+    @property
+    def above_any(self):
+        """Is one of what it makes such a copy? Then nothing calls all of it masters."""
+        return self.task == "masters" and any(i.kind == "tiff" and self.above(i) for i, _, _ in self.todo)
+
+    @property
+    def past_free(self):
+        """Is one of them beyond what Free up space trusts with its TIFF's place? A narrower border than that of the word."""
+        return self.task == "masters" and any(i.kind == "tiff" and self.above(i, FREES) for i, _, _ in self.todo)
 
     def public(self):
         name = lambda x: {"id": x.id, "name": x.name, "folder": x.rel}
         kinds = {}
         for it, _, _ in self.todo:
             kinds[it.kind] = kinds.get(it.kind, 0) + 1
-        free = room(self.out)
-        return {"task": self.task, "opts": self.opts, "out": self.out, "todo": len(self.todo),
+        free, doubt = room(self.out), self._doubt()
+        return {"doubt": [name(i) for i in doubt[:500]], "doubt_n": len(doubt), "task": self.task, "above_any": self.above_any, "opts": self.opts, "out": self.out, "todo": len(self.todo),
                 "reading": self.reading, "sorting": self.sorting, "comparing": self.comparing, "checking": self.checking, "proving": self.proving, "looking": self.looking,
                 "tiff": {"need": sum(self.need(i) for i, _, _ in self.todo), "copies": self.copies,
                          "jpegs": self.jpegs, "drive": os.path.splitdrive(self.out)[0],
                          "scans": sum(len(self.pages[i.id]) > 1 for i, _, _ in self.todo),
+                         "paged": sum((self.real.get(i.id) or 1) > 1 for i, _, _ in self.todo),
                          "short": [name(i) for i in self.short[:500]], "short_n": len(self.short)}
                 if self.task == "tiff" and not self.reading else None,
                 "need": sum(self.need(i) for i, _, _ in self.todo) if self.task == "jpeg" or self.opts.get("format") == "png" else 0,
                 "profile": profiles.name(self.opts["icc"]) if profiles.is_file(self.opts.get("icc")) else "",
                 "drive": os.path.splitdrive(self.out)[0], "kinds": kinds, "in_size": sum(i.size for i, _, _ in self.todo), "free": free,
-                "beside_no": not beside.place(self.way), "way": self.way, "of": len(self.items), "left": self._lefts(), "left_n": len(self.left), "tree": None if self.reading else ways.tree(self, self.tops),
+                "beside_no": not beside.place(self.way), "way": self.way, "marker": self.marker, "of": len(self.items), "left": self._lefts(), "left_n": len(self.left), "tree": None if self.reading else ways.tree(self, self.tops),
                 "out_exists": os.path.isdir(self.out), "unread": self.unread, "capped": self.capped,
-                "folders": len({f for _, f, _ in self.todo}),
+                "folders": len({f for _, f, _ in self.todo}), "menu": self.menu,
                 "small": sum(0 < max(i.w, i.h) <= self.opts.get("long", 0) for i, _, _ in self.todo),
                 "scans": self._scans() if self.task == "masters" or any(straight(self.task, self.opts, i) for i, _, _ in self.todo) else None,
                 "lossy": sum(i.kind == "jpeg" or i.treat == "jpeg" or i.stored == "lossy" for i, _, _ in self.todo),
@@ -970,11 +1050,12 @@ class Run(pace.Paced):
         self.outputs, self.proven = {}, set()    # id -> its new file; those a script proved to come back whole
         self.beside = beside.Sender() if plan.opts.get("beside") and beside.place(plan.way) else None      # the originals of what could not keep everything are copied to their JXLs
         self.in_done = self.out_done = 0
-        self.work_done = 0.0
-        self.work_total = float(sum(self._work(t[0]) for t in self.queue)) or 1.0
         self.logs = []
         self.full = self.lost = None         # a disk that had no room: {"what": "work" or "out", ...}; the folder for passing files went
         self.programs = programs.Hold()      # the copies it began with, for all of its photos
+        self.above_any, self.past_free = plan.above_any, plan.past_free
+        self.faulty = None                   # does what failed speak against this computer? (faulty.py)
+        self.away, self.back = "", set()     # a drive that went in the middle: the run ends there; the photos that were at work then (ids)
         self.gone = None                     # a chosen program went away: {"why"}; the run ends there (programs.py)
         self.dropped = 0                     # so many names left the list of what was not compared, for it was full (begun.py)
         self.unsaved = []                    # what could not be written down at its end: "note" (begun.py), "history"
@@ -984,17 +1065,14 @@ class Run(pace.Paced):
         self.finished = None
         self.cond = threading.Condition()
         self.tmp = paths.cache_dir() / "run" / f"{os.getpid()}_{int(time.time() * 1000)}"
-        self.begin_pace(plan, lambda n: lanes_that_fit(plan, n), lambda n: lanes_with_room(plan, n, self.tmp))
+        self.begin_pace(plan, {i.id: work_of(plan, i) for i, _, _ in plan.todo}, lambda n: lanes_that_fit(plan, n), lambda n: lanes_with_room(plan, n, self.tmp))
         with contextlib.suppress(Exception):
             begun.sweep({f for _, f, _ in plan.todo} if plan.way else [plan.out])      # what a run that was killed left there, before anything new is begun
         self.heard = False                   # is its end in History? (server.py)
+        self.waiting = begun.noted()             # there are notes that this look could not settle
         self.note = begun.Note(memory.begun(plan, time.time()), lambda: {"ok": len(self.ok), "failed": len(self.failed), "kept": len(self.kept), "skipped": len(self.skipped), "proven": len(self.proven), "in": self.in_done, "out": self.out_done})
         with self.cond:
             self.more_lanes()
-
-    @staticmethod
-    def _work(it):
-        return (it.w * it.h) or it.size / 4 or 1
 
     # -- control --------------------------------------------------------------
 
@@ -1002,6 +1080,7 @@ class Run(pace.Paced):
         with self.cond:
             if self.state == "running":
                 self.state, self._pause_at = "paused", time.monotonic()
+                self.cond.notify_all()               # (a lane that waits for memory waits for the user now)
         self._tell()
 
     def resume(self):
@@ -1046,10 +1125,10 @@ class Run(pace.Paced):
         try:
             while True:
                 with self.cond:
-                    if not self.goes_on():
+                    if not self.goes_on(i):
                         break
                     it, folder, name = self.queue.pop(0)
-                    many = self.begins(it)
+                    many = self.begins(it, i)
                 self._tell()
                 serves.began = False
                 try:
@@ -1065,9 +1144,11 @@ class Run(pace.Paced):
                 with self.cond:
                     if self._broken_off(it):
                         self.active.pop(it.id, None)
+                        self.cond.notify_all()
                         break
-                    self.ends(it, self._work(it), serves.began)
-                    self.work_done += self._work(it)
+                    self.ends(it, serves.began)
+                with contextlib.suppress(Exception):
+                    self.again()
                 self._tell()
         finally:
             for tidy in (*(s.close for s in serves.values()), lambda: shutil.rmtree(self.tmp / str(i), ignore_errors=True)):
@@ -1089,13 +1170,15 @@ class Run(pace.Paced):
             self.note.close()
             noted = not self.note.bad and not self.note.lost
             self.dropped = begun.dropped()
-            if self.killed:                          # what was cut goes now, where nobody else works; else before the next run
+            if self.killed or self.waiting:          # what was cut goes now, where nobody else works; else before the next run. Of an earlier run too, what had to wait for its JXL
                 begun.sweep({f for _, f, _ in self.plan.todo})
         except Exception as x:
             print(f"note: {type(x).__name__}: {x}", file=sys.stderr)
         finally:
             if not noted:
                 self.unsaved.append("note")
+            with contextlib.suppress(Exception):     # (a JXL that was there before is no work of this run)
+                self.faulty = faulty.of([dict(f, file=f["path"]) for f in self.failed if f["id"] not in self.plan.prove], memory.runs() if self.failed else ())
             with self.cond:
                 self.state, self.finished = "done", time.monotonic()
         for f in sorted(self.made, key=len, reverse=True):      # no photo came into it: then it goes again
@@ -1122,19 +1205,33 @@ class Run(pace.Paced):
         why = self.programs.gone()
         if not why:
             return False
+        self.gone = self.gone or {"why": why}
+        return self._not_begun(it, folder, name)
+
+    def _not_begun(self, it, folder, name):
+        """It is one for the next run, and so are all that wait."""
         with self.cond:
-            self.gone = self.gone or {"why": why}
             self.queue.insert(0, (it, folder, name))
             self.active.pop(it.id, None)
             self.state, self.cancelled = "stopping", True
             self.cond.notify_all()
         return True
 
+    def _drive_gone(self, it):
+        """It failed: because its drive went, or the one it was to be written to? Then no other photo is tried,
+        and this one was not begun. What may lie there of it stays noted, for the next run (begun.py)."""
+        t = next(t for t in self.plan.todo if t[0] is it)
+        self.away = self.away or work.away([it.path, t[1]])      # (one that comes back in this instant does not change it: the next run asks again)
+        if self.away:
+            self.back.add(it.id)
+            self._not_begun(*t)
+        return bool(self.away)
+
     def _row(self, it, why, log, **more):
         return {"id": it.id, "name": it.name, "folder": it.rel, "path": it.path, "why": why, "log": log, **more}
 
     def _fail(self, it, why, log, **more):
-        if self.killed:                              # by the user's word, not for a fault of its own
+        if self.killed or self._drive_gone(it):      # by the user's word, or a drive's, not for a fault of its own
             return
         want = "" if "out" in more else next((os.path.join(f, n) for i, f, n in self.plan.todo if i is it), "")
         if want and os.path.lexists(want):           # it failed and left this: no proof of a later success
@@ -1219,7 +1316,7 @@ class Run(pace.Paced):
             begun.compared(folder, name)
         elif prove and any(it.id == r["id"] for r in self.failed) and begun.may_be_there(folder, name):
             self.note.lost += not begun.keep([(folder, name)])      # it failed the comparison, or that could not be made: the next look asks again
-        if not self._unheard(it):                    # (not when it broke off: then something may lie there)
+        if not self._unheard(it) and it.id not in self.back:      # (not when it broke off: then something may lie there)
             self.note.done(n)
 
     def _make(self, serves, lane, it, folder, names, missing, every):
@@ -1271,6 +1368,8 @@ class Run(pace.Paced):
         if a.get("copied"):
             self.copied.append(it.id)
         said, new = a.get("not_perfect") or [], {n.lower() for n in a["outputs"]}
+        if t == "tiff":
+            said = self._asked_out(it, dst, said)
         made = [n for n in missing if n.lower() in new and os.path.exists(os.path.join(folder, n))]
         gone = [n for n in missing if not os.path.exists(os.path.join(folder, n))]
         if not gone and (not made or a["exit"] and APPEARED in (a["error"] or "")):
@@ -1303,6 +1402,15 @@ class Run(pace.Paced):
                 self.notes.append(self._row(it, n.get("reason", ""), log, out=dst, **{"class": n.get("class", "")}))
             if self.beside and {n.get("class") for n in said} & beside.CLASSES:
                 self.beside.send(it, folder)
+
+    def _asked_out(self, it, dst, said):
+        """What the script says of a TIFF that came back, without the word that a page is missing where that page is the small
+        picture which was not wanted. It says the same of any page, so it is known by the rest: the decoder misses no JXL of
+        the group (short), and the TIFF holds every page that is no small picture."""
+        if self.plan.opts.get("preview") != "no" or it in self.plan.short or not self.plan.real.get(it.id):
+            return said
+        mine = [n for n in said if n.get("class") == "picture_left_out" and ONLY_PAGES.fullmatch(n.get("reason") or "")]
+        return [n for n in said if n not in mine] if mine and im.pages_of(dst) == self.plan.real[it.id] else said
 
     def _enough(self, it, folder):
         need, free = self.plan.need(it), room(folder)
@@ -1389,27 +1497,23 @@ class Run(pace.Paced):
             if self._pause_at:
                 spent -= now - self._pause_at
             done = len(self.ok) + len(self.failed) + len(self.skipped) + len(self.kept)
-            left = None
-            if self.work_done > 0 and self.state in ("running", "paused"):
-                # The photos under way count as half done.
-                part = self.work_done + 0.5 * sum(self._work(i) for i in self.active.values())
-                left = max(1.0, spent * (self.work_total - part) / part)
-            rate, paced = done / spent * 60 if done > 2 and spent > 5 else None, self.paced()
+            left, rate, paced = None, done / spent * 60 if done > 2 and spent > 5 else None, self.paced()
             if paced["measuring"]:                       # by the new pace alone, once there is something to tell it by
-                left = rate = None
-            elif paced["pressed"] and left:
-                left, rate = self.ahead()
+                rate = None
+            elif (self.clock.seen or self.raised) and self.state in ("running", "paused"):
+                left = self.ahead()
+                rate = self.rate() if paced["pressed"] else rate
             at = next(iter(self.active.values()), None)
             r = {"state": self.state, "total": self.total, "done": done, "proven": len(self.proven),
                  "at": at.rel if at else "", "source": os.path.basename(self.plan.source) or self.plan.source,
-                 "need": len(self.failed) + len({n["id"] for n in self.notes if n.get("class") not in memory.NOTHING}), "lanes": self.n, "asked": self.asked, "pace": paced,
+                 "need": len(self.failed) + len({n["id"] for n in self.notes if n.get("class") not in memory.NOTHING}), "lanes": self.side(), "asked": self.asked, "pace": paced,
                  "rate": rate, "ok": len(self.ok),
                  "failed_n": len(self.failed), "completed": len(self.completed), "copied": len(self.copied), "skipped_n": len(self.skipped), "kept_n": len(self.kept),
                  "active": [{"id": i.id, "name": i.name} for i in self.active.values()],
                  "last": self.ok[-14:], "left": left, "spent": spent, "in": self.in_done,
-                 "out": self.out_done, "progress": min(1.0, self.work_done / self.work_total),
+                 "out": self.out_done, "progress": self.clock.progress(),
                  "cancelled": self.cancelled, "task": self.plan.task, "folder": self.plan.out, "way": self.plan.way, "folders_n": self.folders_n,
-                 "opts": self.plan.opts, "killed": self.killed, "cut_n": len(self.cut)}
+                 "opts": self.plan.opts, "above_any": self.above_any, "killed": self.killed, "cut_n": len(self.cut)}
             if final or self.state == "done":
                 said = lambda rows: [{k: v for k, v in f.items() if k not in ("path", "out")} for f in rows[:500]]
                 r["failed"], r["notes"], r["kept"] = said(self.failed), said(self.notes), said(self.kept)
@@ -1418,7 +1522,7 @@ class Run(pace.Paced):
                     {"id": i.id, "name": i.name, "folder": i.rel, "key": "why.same_name", "with": w}
                     for i, w in self.plan.clash[:500]]
                 r["old"], r["older_n"], r["differs_n"], r["there"] = [{"id": i.id, "name": i.name, "folder": i.rel, "why": w} for i, w in self.plan.old[:500]], sum(w == OLD[0] for _, w in self.plan.old), sum(w == OLD[1] for _, w in self.plan.old), self.plan.ending()
-                r["exists_n"], r["full"], r["lost"], r["gone"] = len(self.plan.exists), self.full, bool(self.lost), self.gone
+                r["exists_n"], r["full"], r["lost"], r["gone"], r["away"], r["faulty"] = len(self.plan.exists), self.full, bool(self.lost), self.gone, self.away, self.faulty
                 r["unread"], r["capped"] = self.plan.unread, self.plan.capped
                 r["cut_there"] = self.note.owed if self.killed else 0      # of those broken off: their JXL is there, and was not compared
                 r["beside"] = self.beside and self.beside.public()
@@ -1455,6 +1559,7 @@ def plan_of(app, b, turn=0):
     if task not in DEFAULTS:
         raise Problem("err.internal")
     way, opts = ways.clean(b.get("way")), clean_options(task, b.get("opts"))
+    menu = (app.about or {}).get("menu")             # (once, before anything is asked of the photos: what changes meanwhile is another sum at the press)
     out = app.outs.get(task) or default_out(app.col, task)
     made = [k for k in b.get("made") or () if k in results.KINDS]
     proving = 0 if b.get("only") else results.prove(app.col, [i for i in app.items(b.get("kinds"), made) if i.kind not in made], app.sums, turn)
@@ -1477,7 +1582,7 @@ def plan_of(app, b, turn=0):
             if not out:
                 raise Problem("way.no_folder")
         if app.col.scanned:
-            places = app.ways.ask("place", task, opts, b.get("kinds") or (), way["n"], out, way["sub"], made=made)
+            places = app.ways.ask("place", task, opts, b.get("kinds") or (), way["n"], out, way["sub"], made=made, mark=way.get("mark", ""))
     p = Plan(items if places is not None or not way else [], task, b.get("opts"), out, tiffs, app.col.root, more=not app.col.done, way=way, places=places, tops=[t for t, _ in ways.roots(app.col)] if way else [app.col.root], sums=app.sums, turn=0 if proving else turn)      # (one reading at a time)
     p.reading = p.reading or bool(way) and places is None
     if not beside.place(p.way):
@@ -1492,6 +1597,7 @@ def plan_of(app, b, turn=0):
         p.comparing = p.checking = 0
     if p.sorting or proving:                         # one of them may turn out to be a copy of another
         p.reading, p.todo, p.exists, p.clash, p.notfor, p.left, p.old = True, [], [], [], [], [], []
+    p.menu, p.set = options.of_plan(menu, p, steps, app.col.done), menu and menu["set"]
     p.unread, p.capped, p.whole = app.col.unread, len(app.col.items) >= app.col.limit, app.col.is_folder and not b.get("only")
     p.opened = all(map(os.path.isdir, app.col.picked))
     if not b.get("only"):
@@ -1502,13 +1608,16 @@ def plan_of(app, b, turn=0):
     return p
 
 
+_short = lambda v: hashlib.sha1(json.dumps(v, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def sign(app, p):
     """What the page tells the user by this plan, each part as a short sum. It
     comes back with the press: what the server would decide otherwise by now is
     not begun (changed). Not the colours of the photos: a file that is the same has
     the same, only their names may come later."""
-    parts = {"finish": [sorted(p.finish), sorted(p.prove)], "programs": programs.uses(), "opts": {**p.opts, "lanes": p.paced}, "out": p.out, "way": p.way, "photos": [(i.id, folder, name) for i, folder, name in p.todo]}
-    return {k: hashlib.sha1(json.dumps(v, sort_keys=True).encode()).hexdigest()[:12] for k, v in parts.items()}
+    parts = {"set": p.set, "finish": [sorted(p.finish), sorted(p.prove)], "programs": programs.uses(), "opts": {**p.opts, "lanes": p.paced}, "out": p.out, "way": p.way, "mark": p.marker, "photos": [(i.id, folder, name) for i, folder, name in p.todo]}
+    return {k: _short(v) for k, v in parts.items()}
 
 
 def changed(app, p, seen):
@@ -1518,11 +1627,13 @@ def changed(app, p, seen):
     mine = {i.path for i, _, _ in p.todo} | {f for i, _, _ in p.todo for f in p.pages.get(i.id, ())}
     now = sign(app, p)
     again, gone = app.col.again([i for i in app.col.items if i.path in mine])
-    return [k for k in now if seen.get(k) != now[k]] + ([f"again:{again}"] if again else []) + ([f"gone:{gone}"] if gone else [])
+    early = seen.get("set") == _short(None) and not options.matters((app.about or {}).get("menu"))      # (drawn before the scripts had answered: that is nothing to stop for when they have nothing to say)
+    return [k for k in now if seen.get(k) != now[k] and not (k == "set" and early)] + ([f"again:{again}"] if again else []) + ([f"gone:{gone}"] if gone else [])
 
 
 def call_plan(app, b):
     programs.settle(app)
+    safe.look(app)                                   # (what the menu has set meanwhile is said before the press, not only refused by it)
     turn, p = app.sums.work(), None
     try:
         p = plan_of(app, b, turn)
@@ -1531,29 +1642,44 @@ def call_plan(app, b):
     # Folder work belongs to the toolkit: a folder one of its presets
     # looks after is named, so nobody makes a second set by accident.
     owners = app.today.owners({os.path.dirname(i.path) for i in p.items})
-    return {**p.public(), "sign": sign(app, p), "owners": owners, "into": app.today.writes(owners, p.out), "work": _room(app, p), "computer": pace.public()}
+    return {**p.public(), "sign": sign(app, p), "renamed": app.renamed.of_plan([] if p.reading else p.elsewhere), "owners": owners, "into": app.today.writes(owners, p.out), "work": _room(app, p), "computer": pace.public()}
 
 
 def call_ways(app, b):
     """What the page has to know of the modes for this work: what their folders are
-    called, which are not offered, the folder for "all in one", and one proposal at
+    called, which are not offered, the folder for "all in one", what the export folders may be
+    called where the photos lie in none (marks; mark: the name that was chosen), and one proposal at
     most: the way of the last conversion like this one, or the export folders when the
     wizard's Auto Mode speaks of them."""
     task, kinds, made = b.get("task"), b.get("kinds") or [], [k for k in b.get("made") or () if k in results.KINDS]
     if task not in DEFAULTS:
         raise Problem("err.internal")
     opts = clean_options(task, b.get("opts"))
-    r = {"task": task, "names": {}, "bad": "", "no": ways.cannot(task, opts, kinds), "flat": app.flats.get(task, ""), "subs": {}, "auto": None, "hint": None}
+    r = {"task": task, "names": {}, "bad": "", "no": ways.cannot(task, opts, kinds), "flat": app.flats.get(task, ""), "subs": {}, "auto": None, "hint": None, "marks": [], "in": None}
     if not app.col or not app.col.scanned:
         return r
+    mark, no = ways.clean_mark(b.get("mark")), ""
     try:
-        r["names"] = app.ways.ask("names", task, opts, kinds, made=made)
-        r["subs"] = app.ways.ask("place", task, opts, kinds, 6, made=made)["subs"]
-        said = {tuple(x) for x in app.ways.ask("auto", task, opts, kinds, made=made).get("auto", ())}
+        r["names"] = dict(app.ways.ask("names", task, opts, kinds, made=made, mark=mark))
+        no = r["names"].pop("no", "")
+        if mark and no:
+            raise Problem("way.mark_" + no, mark)
+        if app.ways.chosen_mark(mark, app.col):
+            app._col_changed(app.col)
+        if no:                                       # the menu's own name, and not to be had for what is open now
+            r["no"], r["in"] = {**r["no"], 6: "way.mark_" + no, 7: "way.mark_" + no}, 0
+        else:
+            inside = app.ways.ask("place", task, opts, kinds, 6, made=made, mark=mark)
+            r["subs"], r["in"] = inside["subs"], len(inside["at"])
+        with contextlib.suppress(Problem):           # (an older jxl-photo may not know how to say it: then the name is typed)
+            r["marks"] = app.ways.ask("marks", task, opts, kinds, made=made, mark=mark).get("marks", [])
+        said = {tuple(x) for x in app.ways.ask("auto", task, opts, kinds, made=made, mark=mark).get("auto", ())}
         r["auto"] = (list(next(iter(said))) if len(said) == 1 else [6, ""]) if said else None
         if b.get("hint") and app.col.done and any(os.path.isdir(p) for p in app.col.picked) or b.get("hint") and app.col._given:
             r["hint"] = _hint(app, task, opts, kinds, r, made)
     except Problem as e:
+        if mark and no:
+            raise
         r["bad"], r["detail"] = e.key, e.detail
     return r
 
@@ -1571,14 +1697,20 @@ def _hint(app, task, opts, kinds, r, made=()):
             (chosen["n"] == 2 or os.path.normcase(chosen["folder"]) != os.path.normcase(default_out(app.col, task))):
         return {"k": "folder", "n": chosen["n"], "sub": "", "out": chosen["folder"]}
 
-    def fits(n, sub):
-        if str(n) in {str(k) for k in r["no"]} or n == 2 and not app.flats.get(task) or n == 7 and sub not in r["subs"]:
+    def fits(n, sub, mark=""):
+        why = {str(k): x for k, x in r["no"].items()}.get(str(n), "")
+        if why and not (mark and why.startswith("way.mark_")) or n == 2 and not app.flats.get(task):      # (the menu's name is none here, and that one is another)
             return None
-        p = plan_of(app, {"task": task, "opts": opts, "kinds": kinds, "made": made, "way": {"n": n, "sub": sub}})
-        return {"n": n, "sub": sub, "in": len(items) - sum(w == "outside" for _, w in p.left), "of": len(items)} if p.todo else None
+        try:
+            if n == 7 and sub not in (app.ways.ask("place", task, opts, kinds, 6, made=made, mark=mark)["subs"] if mark else r["subs"]):
+                return None
+            p = plan_of(app, {"task": task, "opts": opts, "kinds": kinds, "made": made, "way": {"n": n, "sub": sub, "mark": mark}})
+        except Problem:                              # (a name that is none here: nothing is proposed)
+            return None
+        return {"n": n, "sub": sub, **({"mark": mark} if mark else {}), "in": len(items) - sum(w == "outside" for _, w in p.left), "of": len(items)} if p.todo else None
     last = memory.last_way(task)
     if last:
-        h = fits(last["n"], last["sub"])
+        h = fits(last["n"], last["sub"], last.get("mark", ""))
         if h:
             return {"k": "last", **h}
     h = fits(*r["auto"]) if r["auto"] else None
@@ -1587,12 +1719,15 @@ def _hint(app, task, opts, kinds, r, made=()):
 
 def used(about, task, opts):
     """What "as the scripts' settings say" stands for, by what they say now: the distance of film
-    scans, the bits and the compression of a TIFF. {}: not known, or nothing is left to them."""
+    scans, the bits, the compression and the small preview of a TIFF, how a turned photo comes as JPEG. {}: not
+    known, or nothing is left to them."""
     a, way = about or {}, {}
     if "scan_distance" in a and (task == "masters" or straight(task, opts, _TIFF)):
         way["scan"] = opts["scan"] if opts.get("scan") is not None else opts["d"] if a["scan_distance"] is None else a["scan_distance"]
     if task == "tiff" and "tiff" in a:
-        way.update(bits=opts["bits"] or a["tiff"]["bits"], pack=opts["pack"] or a["tiff"]["pack"])
+        way.update(bits=opts["bits"] or a["tiff"]["bits"], pack=opts["pack"] or a["tiff"]["pack"], preview=opts["preview"] or a["tiff"].get("preview"))
+    if opts.get("format") == "jpeg" and "turned" in a:
+        way["turned"] = opts["turned"] or a["turned"]
     return way
 
 
@@ -1633,8 +1768,8 @@ def call_out(app, b):
 
 
 def call_run(app, b):
-    if safe.ask(app):                                # the settings say another distance or depth than the page did
-        raise Problem("run.changed", "opts", 409)
+    if safe.ask(app):                                # the settings of the scripts are others than the page knew
+        raise Problem("run.changed", "set", 409)
     if app.col and not app.col.scanned:              # it would do a part and call it all
         raise Problem("err.scanning")
     if tagging.at_it(app.today.folder):              # (and once more when its folder is put down, below)
@@ -1652,7 +1787,7 @@ def call_run(app, b):
             raise Problem("err.nothing")
         plan.settings = safe.settings()              # for every script of this run, also one that starts late
         if plan.settings is None:
-            raise Problem("run.changed", "opts", 409)
+            raise Problem("run.changed", "set", 409)
         try:
             if not plan.way or plan.way["n"] == 2:   # (the others are made one by one, where a photo goes)
                 f = plan.out
@@ -1676,6 +1811,7 @@ def call_run(app, b):
                 raise Problem("today.no_notes")
             app.compare.paused, plan.carried = True, carried(app, plan)
             app.sums.rest()                          # (nobody waits for them now)
+            app.compare.gone()                       # (what its programs held is free to this run, whose room is reckoned once)
             app.run = Run(plan, app._run_event)
         except BaseException:                        # it never began
             app.compare.paused = False

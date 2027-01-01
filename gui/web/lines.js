@@ -51,7 +51,7 @@ const Lines = {
   // What of an event the list names now.
   holds(xs) {
     const n = xs.filter(x => this.PHOTO.test(x.row.src)).length, m = xs.length - n;
-    return m === 1 && !n ? t("sw.whole_folder") : [m && t("sw.folders", { n: m }), n && t("sw.photos", { n })].filter(Boolean).join(", ");
+    return m === 1 && !n ? t("sw.whole_folder") : [m && t("sw.folders", { n: m }), n && t("sw.photos", { n })].filter(Boolean).join(comma());
   },
   // The states of the lines of one event as one, in the same words: the first of
   // these that one of them has, with the numbers of all.
@@ -67,22 +67,22 @@ const Lines = {
   quicks(all) {
     if (all.length < 2) return all[0];
     const told = all.filter(x => x?.s === "told"), n = k => told.reduce((a, x) => a + (x[k] || 0), 0);
-    return all.find(x => x && x.s !== "told") || (told.length ? { s: "told", at: Math.min(...told.map(x => x.at)), n: n("n"), new: n("new"), again: n("again"), dim: n("dim"), part: told.length < all.length || told.some(x => x.part), after: told.find(x => x.after)?.after } : null);
+    return all.find(x => x && x.s !== "told") || (told.length ? { s: "told", at: Math.min(...told.map(x => x.at)), n: n("n"), new: n("new"), again: n("again"), dim: n("dim"), links: n("links"), part: told.length < all.length || told.some(x => x.part), after: told.find(x => x.after)?.after } : null);
   },
   done: s => ["none", "made", "empty", "idle"].includes(s.s) && !s.after,
 
   // {text, tick, look: its action is to look at the step, bad, at: a step is at it, x: how far}
   say(s) {
-    const made = () => (s.todo && s.over >= s.todo ? t("ln.remade", { n: s.todo }) : [s.todo && t("ln.made", { n: s.todo }), s.over && t("ln.over", { n: s.over })].filter(Boolean).join(", ")), need = s.need && t("today.needs", { n: s.need });
-    const and = (...a) => a.filter(Boolean).join(", "), more = s.after ? t("today.and_after", { a: s.after }) : "";
+    const made = () => (s.todo && s.over >= s.todo ? t("ln.remade", { n: s.todo }) : [s.todo && t("ln.made", { n: s.todo }), s.over && t("ln.over", { n: s.over })].filter(Boolean).join(comma())), need = s.need && t("today.needs", { n: s.need });
+    const and = (...a) => a.filter(Boolean).join(comma()), more = s.after ? t("today.and_after", { a: s.after }) : "";
     switch (s.s) {
       // A look by the scripts counts what there is to make, not how much of it is
       // there already. Only when the toolkit does tell them apart does the page.
-      case "todo": { const fresh = Math.max(0, s.todo - s.over); return { text: (s.over ? [fresh && t("ln.new", { n: fresh }), t(s.recipe ? "ln.redo" : "ln.again", { n: s.over })].filter(Boolean).join(", ") : t("today.n_todo", { n: s.todo })) + more, some: true, tip: !s.over && t("ln.todo_tip") }; }
+      case "todo": { const fresh = Math.max(0, s.todo - s.over); return { text: (s.over ? [fresh && t("ln.new", { n: fresh }), t(s.recipe ? "ln.redo" : "ln.again", { n: s.over })].filter(Boolean).join(comma()) : t("today.n_todo", { n: s.todo })) + more, some: true, tip: !s.over && t("ln.todo_tip") }; }
       case "none": return s.after ? { text: t("today.later", { a: s.after }) } : { text: t("ln.none"), tick: s.ran };
       case "empty": return { text: s.after ? t("today.later", { a: s.after }) : t("ln.empty") };
       case "made": return { text: made() + more, tick: !s.after && s.ran !== false };
-      case "look": return { text: s.ran ? [made(), need].filter(Boolean).join(", ") || t("today.look_some") : [s.todo && t("today.n_todo", { n: s.todo }), need].filter(Boolean).join(", ") || t("today.look_some"), bad: true };
+      case "look": return { text: s.ran ? [made(), need].filter(Boolean).join(comma()) || t("today.look_some") : [s.todo && t("today.n_todo", { n: s.todo }), need].filter(Boolean).join(comma()) || t("today.look_some"), bad: true };
       case "gone": return s.after ? { text: t("today.later", { a: s.after }) } : { text: t("ln.gone"), bad: true, look: true };
       case "word": return { text: and(upper(rowWord({ state: s.w })), s.todo && made(), need), bad: true, look: true };
       case "stopped": return { text: and(s.n ? t("ln.stopped", { a: num(s.a), n: s.n }) : t("ln.stopped0"), need), bad: true, look: !s.ran };
@@ -96,7 +96,7 @@ const Lines = {
       case "later": return { text: t("ln.later") };
       case "check": return { text: s.n ? t("ln.check", { a: num(s.a), n: s.n }) : t("now.checking"), at: true, x: 0 };
       case "work": return { text: t(s.kind === "passed" ? "ln.passed" : "ln.work", { a: num(s.a), n: s.n }), at: true, x: s.a / s.n };
-      case "through": return { text: [s.a ? t("ln.through", { n: s.a }) : t("ln.through0"), need].filter(Boolean).join(", "), tip: t("ln.through_tip"), bad: !!need };
+      case "through": return { text: [s.a ? t("ln.through", { n: s.a }) : t("ln.through0"), need].filter(Boolean).join(comma()), tip: t("ln.through_tip"), bad: !!need };
       default: return { text: t("today.queued") };
     }
   },
@@ -143,7 +143,7 @@ const Lines = {
     const m = /^(\w+):(.+)$/.exec(v || "");
     return !m ? t("ln.full") : m[1] === "long" ? t("what.px", { n: m[2] }) : m[1] === "percent" ? num(+m[2]) + "%" : t("ln.short", { n: m[2] });
   },
-  differs(p, row, ks) { return ks.map(k => this.fine(k, this.fact(row, k))).filter(Boolean).join(", "); },
+  differs(p, row, ks) { return ks.map(k => this.fine(k, this.fact(row, k))).filter(Boolean).join(comma()); },
 
   // --- the elements
 
@@ -182,7 +182,7 @@ const Lines = {
     if (parts.length !== c.box.children.length || parts.some((x, i) => c.box.children[i] !== x)) c.box.replaceChildren(...parts);
     if (left.length) {
       put(c.keep.firstChild, t("sw.kept", { n: left.length })); c.keep.firstChild.title = left.map(k => k.src).join("\n");
-      put(c.keep.lastChild, t("qk.on")); c.keep.lastChild.disabled = Switch.locked; c.keep.lastChild.setAttribute("aria-label", `${t("qk.on")}: ${p.name}, ${left.map(k => k.src).join(", ")}`);
+      put(c.keep.lastChild, t("qk.on")); c.keep.lastChild.disabled = Switch.locked; c.keep.lastChild.setAttribute("aria-label", `${t("qk.on")}: ${p.name}${comma()}${left.map(k => k.src).join(comma())}`);
     }
     if (one) {
       const at = p.rows[0].src;
@@ -262,7 +262,7 @@ const Lines = {
   titled(name, key) { const p = Today.by.get(name), x = p && this.of(p).find(y => y.key === key); return x ? this.called({ name, folder: x.src }) : name; },
   // Only what is new in a line is written: 300 of them are nothing then.
   show(li, p, x, differ) {
-    const a = this.name(p, x.src), what = [x.event, this.differs(p, x.row, differ)].filter(Boolean).join(", "), id = [App.lang, x.src, a.join("\\"), what].join("|");
+    const a = this.name(p, x.src), what = [x.event, this.differs(p, x.row, differ)].filter(Boolean).join(comma()), id = [App.lang, x.src, a.join("\\"), what].join("|");
     if (li.dataset.id !== id) {
       li.dataset.id = id;
       const [, nm, df] = li.children;
@@ -282,8 +282,8 @@ const Lines = {
     if (li.dataset.state === state) return;
     li.dataset.state = state;
     const found = aside ? Quick.count(x.quick || {}) : "", fast = aside ? null : Quick.line(x.s, x.quick), over = fast && !fast.add, at = over ? fast.at : aside ? 0 : x.s.at;
-    const fresh = x.fresh && !(x.s.s === "never" && x.s.fresh && !aside) ? ", " + t("sw.new") : "";
-    const text = (!fast ? v.text : over ? fast.text : v.text + ", " + t("qk.card", { x: fast.text })) + (found ? ", " + t("qk.card", { x: found }) : "") + fresh;
+    const fresh = x.fresh && !(x.s.s === "never" && x.s.fresh && !aside) ? comma() + t("sw.new") : "";
+    const text = (!fast ? v.text : over ? fast.text : v.text + comma() + t("qk.card", { x: fast.text })) + (found ? comma() + t("qk.card", { x: found }) : "") + fresh;
     const cool = cold ? Switch.warns((x.dry || []).map(o => ({ off: o, kind: "dry", names: [p.name] })).concat((x.bare || []).map(o => ({ off: o, kind: "bare", names: [p.name] })))) : [];
     li.className = [x.off && "off", v.at && "at", (over ? fast.bad : v.bad) && "bad", (fast ? fast.some : v.some) && "some", x.s.s === "wait" && "wait"].filter(Boolean).join(" ");
     const st = li.children[3], whole = cool.map(w => w + "\n").join("") + (aside ? (why || how) + "\n" : "") + (fast ? text + (over ? " · " + when(at) : "") + "\n" : "") + (over ? "" : this.words(x.s)) + (x.s.why ? "\n" + x.s.why : "") + (v.tip ? "\n" + v.tip : ""), names = p.name;

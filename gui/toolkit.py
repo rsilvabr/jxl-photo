@@ -37,6 +37,16 @@ def release(folder):
     return (seen.pop(), "") if len(seen) == 1 else ("", "tk.mixed")
 
 
+def settings_in(f):
+    """What the scripts find in their settings file f, whole; None: there is none for them (no such file, or a folder of
+    that name). OSError: it is there and can't be read now, another program holds it or it may not be opened. That is
+    never "there is none": the scripts would go by their own values, and what the user has set would count for nothing."""
+    try:
+        return None if not f or stat.S_ISDIR(os.stat(f).st_mode) else Path(f).read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 ASIDE_WORDS = (b'"--set-aside-look"', b'"--set-aside"', b'"--set-aside-back"', b'"--set-aside-delete"')
 _asides = {}                                         # {(file, size, time): does it know them}
 
@@ -60,6 +70,69 @@ def sets_aside(folder):
         return "tk.not_one"
 
 
+_mends = {}
+
+
+def mends(folder):
+    """"" when the scripts of this folder can write the new name of a folder down for the
+    window (renamed.py): the wizard passes it on, the encoder tells what became of each."""
+    why = release(folder)[1]
+    if why:
+        return why
+    try:
+        for name, words in ((WIZARD, (b'"--restamp-moved", metavar="OUT"',)), (SCRIPTS[2], (b'"--answer"', b"RESTAMP_KIND"))):
+            f = os.path.join(folder, name)
+            s = os.stat(f)
+            key = os.path.normcase(f), s.st_size, s.st_mtime_ns
+            if key not in _mends:
+                data = Path(f).read_bytes()
+                _mends[key] = all(w in data for w in words)
+            if not _mends[key]:
+                return "rn.old"
+        return ""
+    except OSError:
+        return "tk.not_one"
+
+
+_names_events = {}
+
+
+def names_events(folder):
+    """Can the scripts of this folder give the JXL folders of an event its new name (event_name.py)?
+    An older jxl-photo has no such command: then nothing is asked, and nothing is said."""
+    if release(folder)[1]:
+        return False
+    f = os.path.join(folder, WIZARD)
+    try:
+        s = os.stat(f)
+        key = os.path.normcase(f), s.st_size, s.st_mtime_ns
+        if key not in _names_events:
+            data = Path(f).read_bytes()
+            _names_events[key] = b"def _renamed_main(" in data and b'"not_told_photos"' in data
+        return _names_events[key]
+    except OSError:
+        return False
+
+
+_exports = {}
+
+
+def new_exports(folder):
+    """Do the scripts of this folder take a yes to JPEGs that were exported again, up to a number (exported.py)?"""
+    if release(folder)[1]:
+        return False
+    f = os.path.join(folder, SCRIPTS[5])
+    try:
+        s = os.stat(f)
+        key = os.path.normcase(f), s.st_size, s.st_mtime_ns
+        if key not in _exports:
+            data = Path(f).read_bytes()
+            _exports[key] = b'"--new-export-yes", metavar' in data and b'"--new-export-step", metavar' in data
+        return _exports[key]
+    except OSError:
+        return False
+
+
 # "beside": only a presets file that lies beside the scripts is known, never the
 # one in the user's own folder. For tests and trials from the sources.
 ONLY = "JXLGUI_PRESETS"
@@ -73,6 +146,20 @@ def presets_file(folder):
     if os.path.exists(f) or os.environ.get(ONLY) == "beside":
         return f
     return os.path.join(os.environ.get("USERPROFILE") or str(Path.home()), CONFIG)
+
+
+_marks = {}                                          # a file of presets -> (its size and date, the name the menu has for the export folders)
+
+
+def export_marker(folder):
+    """What the menu of this jxl-photo calls the export folders, as its file has it; None when it says nothing."""
+    f = presets_file(folder)
+    s = os.stat(f)
+    k = s.st_size, s.st_mtime_ns
+    if _marks.get(f, (None,))[0] != k:
+        with open(f, encoding="utf-8-sig") as t:
+            _marks[f] = k, json.load(t).get("export_marker")
+    return _marks[f][1]
 
 
 def own():

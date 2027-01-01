@@ -18,6 +18,11 @@ _PACKED = re.compile(r"(jxl-photo|jxl-photo-cui|jxl-photo-window)(\.exe)?", re.I
 _PYTHON = re.compile(r"(py|pyw|python[\w.]*)(\.exe)?|" + _PACKED.pattern, re.I)
 
 
+def _looks(words):
+    """Only the look at packed JPEGs (care.py), which writes nothing: another run with an answer does."""
+    return {"--repair-jbrd", "--dry-run", "--answer"} <= set(words)
+
+
 def _dlls():
     from ctypes import wintypes as w
     k, n, s = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll"), ctypes.WinDLL("shell32")
@@ -149,7 +154,7 @@ def what(words, folder, presets, programs, at=lambda: "", exe=lambda: ""):
         elif name == "photo_origin_tag.py" and "--apply" in rest and (whole or norm(a) == norm("origin_tag/" + name) or
                                                                       there == norm(ntpath.join(folder, "origin_tag"))):
             return "TAG"
-        elif name in toolkit.SCRIPTS and whole and "--serve" not in rest and not own:
+        elif name in toolkit.SCRIPTS and whole and "--serve" not in rest and not _looks(rest) and not own:
             return name
         elif name in [p.lower() for p in programs] and (whole or not ntpath.dirname(a)):
             return name
@@ -213,7 +218,7 @@ def at_work():
         if pid == os.getpid() or not words or not _PYTHON.fullmatch(ntpath.basename(words[0])):
             continue
         words = _spelled_out(words, lambda: program_of(pid))
-        if not any(ntpath.basename(a).lower() in toolkit.SCRIPTS for a in words[1:]):
+        if not any(ntpath.basename(a).lower() in toolkit.SCRIPTS for a in words[1:]) or _looks(words):
             continue
         if "--serve" in words or "--child" in words or any(ntpath.basename(a).lower() == "share.py" for a in words):
             up = _parents() if up is None else up

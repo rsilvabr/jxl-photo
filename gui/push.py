@@ -1,5 +1,5 @@
 """Pushing a photo the way a later edit would, to see what the compression left
-in the parts nobody looks at: two stops brighter, or the shadows lifted.
+in the parts nobody looks at: two, four or six stops brighter, or the shadows lifted.
 
 It is done to the photo's own 16-bit numbers, in linear light, before they are
 turned into the 8 bits of the screen. Brightening what the screen shows would
@@ -15,15 +15,15 @@ import imagecodecs
 
 from . import imaging as im
 
-STOPS = 2.0                        # "e", exposure
+STOPS = {"e": 2.0, "e4": 4.0, "e6": 6.0}      # exposure. "e" alone was all there was: answers of a blind test are kept by these names
 LIFT, KNEE = 3.0, 0.04             # "s", shadows: the deepest gain three stops, mid-grey a third of one
-KINDS = ("", "e", "s", "es")
+KINDS = ("", *STOPS, "s", *(k + "s" for k in STOPS))
 
 
 def curve(x, how):
     """Light in, light out, 0 to 1. What passes 1 is burnt out, as in any editor."""
     if "e" in how:
-        x = np.minimum(1.0, x * 2.0 ** STOPS)
+        x = np.minimum(1.0, x * 2.0 ** STOPS[how.rstrip("s")])
     if "s" in how:
         def w(v):
             return 1.0 / (1.0 + (v / KNEE) ** 1.2)

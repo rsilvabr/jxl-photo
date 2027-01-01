@@ -59,7 +59,7 @@ const Folders = {
   row(f, { p, xs }) {
     const how = this.how(xs), says = xs.length > 1 ? this.some(xs) : this.one(p, xs[0]), sw = Switch.box(() => Switch.set(...this.flip([{ p, xs }], f)));
     const can = this.can({ p, xs }), see = See.button(() => [p.name, xs.map(x => x.key), f.name]);
-    see.tabIndex = 0; see.setAttribute("aria-label", `${t("see.tip")}: ${p.name}, ${f.name}`);
+    see.tabIndex = 0; see.setAttribute("aria-label", `${t("see.tip")}: ${p.name}${comma()}${f.name}`);
     if (can) Switch.put(sw, how, `${p.name} ${f.name}`);
     const cold = [...new Set(xs.filter(x => !x.off).flatMap(x => x.dry || []).map(o => o[0]))], names = xs.map(x => Lines.called({ name: p.name, folder: x.src }));
     return el("li", { class: [!how && "off", says.bad && "bad", says.some && "some"].filter(Boolean).join(" "), "data-preset-row": p.name }, can ? sw : null,
@@ -70,9 +70,9 @@ const Folders = {
   // One line in the words of the cards; never with a tick.
   one(p, x) {
     if (p.why.length) return { text: t("ln.menu") };
-    if (x.off) { const n = Quick.count(x.quick || {}); return { text: t("ln.off") + (x.why ? ", " + Switch.why(p.name, x.src, x.why) : "") + (n ? ", " + t("qk.card", { x: n }) : "") }; }
+    if (x.off) { const n = Quick.count(x.quick || {}); return { text: t("ln.off") + (x.why ? comma() + Switch.why(p.name, x.src, x.why) : "") + (n ? comma() + t("qk.card", { x: n }) : "") }; }
     const v = Lines.say(x.s), fast = Quick.line(x.s, x.quick), over = fast && !fast.add;
-    return { text: (over ? fast.text : v.text + (fast ? ", " + t("qk.card", { x: fast.text }) : "")) + (x.fresh && !(x.s.s === "never" && x.s.fresh) ? ", " + t("sw.new") : ""), bad: over ? fast.bad : v.bad, some: fast ? fast.some : v.some };
+    return { text: (over ? fast.text : v.text + (fast ? comma() + t("qk.card", { x: fast.text }) : "")) + (x.fresh && !(x.s.s === "never" && x.s.fresh) ? comma() + t("sw.new") : ""), bad: over ? fast.bad : v.bad, some: fast ? fast.some : v.some };
   },
   // Several lines of one preset in a folder: what there is to do in those that
   // are on, and what of them is not known. "Nothing new" only when each says so.
@@ -85,6 +85,6 @@ const Folders = {
     const says = [off && t("sw.off_here", { n: off }), todo && t("today.n_todo", { n: todo }), n && t("qk.card", { x: n }), has("look", "gone", "word", "stopped", "lost") && t("today.look_some"), has("never", "changed", "stale", "unknown") && t("ln.never"),
       fine && !n && t(on.every(x => x.s.s === "empty") ? "ln.empty" : on.some(x => x.s.s === "made") && !on.some(x => x.s.s === "none") ? "ln.through0" : "ln.none")].filter(Boolean);
     const after = on.find(x => x.s.after)?.s.after;
-    return { text: says.length ? says.map((s, i) => (i ? s.charAt(0).toLowerCase() + s.slice(1) : s)).join(", ") : after ? t("today.later", { a: after }) : t("ln.unknown"), some: todo > 0 || !!n, bad: has("look", "gone", "word", "stopped", "lost") };
+    return { text: says.length ? says.map((s, i) => (i ? s.charAt(0).toLowerCase() + s.slice(1) : s)).join(comma()) : after ? t("today.later", { a: after }) : t("ln.unknown"), some: todo > 0 || !!n, bad: has("look", "gone", "word", "stopped", "lost") };
   },
 };

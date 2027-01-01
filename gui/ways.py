@@ -12,26 +12,48 @@ import os
 import subprocess
 import threading
 
-from . import engine, paths, toolkit
+from . import engine, paths, toolkit, where
 from .calls import Call, Problem
 
 MODES = range(9)
+USUAL = where.USUAL
 KINDS_ALL = ("tiff", "jpeg", "png", "jxl")
 COPIES = ("srgb", "phone", "light")
 ENDS = {"jxl": ".jxl", "png": ".png", "jpeg": ".jpg"}      # of a copy, by its format
-LEFT = ("sub", "outside", "copy", "own", "own_name")      # why a way leaves a photo out: way.left.* in the page
+LEFT = ("sub", "outside", "link", "link_results", "copy", "own", "own_name")      # why a way leaves a photo out: way.left.* in the page
 MADE = {(a, b) for a in ("tiff", "png", "jpeg") for b in ("jxl", "jpeg", "png")} | {("jxl", b) for b in ("tiff", "jpeg", "jxl", "png")}      # (a photo, what can be made from it): where.py
 KINDS = {"masters": ("tiff", "jpeg", "png"), "pack": ("jpeg",), "tiff": ("jxl",), "jpeg": ("jxl",)}
 
 
 def clean(way):
-    """The way a request names: None (the new folder beside), or {"n", "sub"}."""
+    """The way a request names: None (the new folder beside), or {"n", "sub"}, in the modes of the export folders
+    with the name the user gave them, if it is another than the usual one ("mark")."""
     if not isinstance(way, dict) or type(way.get("n")) is not int or way["n"] not in MODES:
         return None
     sub = way.get("sub") if way["n"] == 7 else ""
     if way["n"] == 7 and (not isinstance(sub, str) or not sub or len(sub) > 250 or any(c in sub for c in '\\/:*?"<>|')):
         raise Problem("err.internal", "sub")
-    return {"n": way["n"], "sub": sub}
+    mark = clean_mark(way.get("mark")) if way["n"] in (6, 7) else ""
+    return {"n": way["n"], "sub": sub, **({"mark": mark} if mark else {})}
+
+
+def clean_mark(mark):
+    """What somebody calls the export folders, "" for the usual name; a Problem when no folder can be called that."""
+    if not mark:
+        return ""
+    good = where.name_of(mark)
+    if not good:
+        raise Problem("way.bad_mark", str(mark)[:80])
+    return good
+
+
+def usual_mark(folder):
+    """The name that the menu of this jxl-photo has for them, "" where it is the scripts' own."""
+    try:
+        m = toolkit.export_marker(folder)
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return "" if m == USUAL else where.name_of(m)
 
 
 def cannot(task, opts, kinds):
@@ -127,6 +149,7 @@ class Ways:
         self.app, self.lock, self.child = app, threading.RLock(), None
         self.key = self.listed = None
         self.said, self.settings = {}, ""
+        self.marks = set()                           # the names of export folders that were chosen in this window (other_marks)
 
     def folder(self):
         return toolkit.chosen() or toolkit.own()
@@ -175,14 +198,35 @@ class Ways:
         now = (col.id, col.turn, len(items), hash(tuple(i.id for i in items)))
         if self.listed != now:
             self.said.clear()
-            self._ask(op="list", roots=[[t, [[i.path, i.size, i.date] for i in l]] for t, l in roots(col, items)])
+            self._ask(op="list", roots=[[t, [[i.path, i.size, i.date] for i in l], col.linked] for t, l in roots(col, items)])
             self.listed = now
 
     def made(self, dirs, col):
         """where.py: made, for these [folder, kind of photo]."""
         with self.lock:
             self._ready(col)
-            return self._ask(op="made", dirs=dirs)["into"]
+            return self._ask(op="made", dirs=dirs, marker=usual_mark(self.folder()), markers=self.other_marks())["into"]
+
+    def other_marks(self):
+        """The names of export folders that somebody chose here, now or by what History says: what
+        was made in them is no photo to convert once more."""
+        from . import memory
+        out = set(self.marks)
+        for r in memory.runs():
+            w = r.get("way")
+            if r["kind"] == "convert" and isinstance(w, dict) and w.get("mark"):
+                out.add(where.name_of(w["mark"]))
+        return sorted(x for x in out if x)
+
+    def chosen_mark(self, mark, col):
+        """This name was chosen on the page: photos may lie in such folders already that were made there."""
+        if mark and mark not in self.marks:
+            new = mark not in self.other_marks()
+            self.marks.add(mark)
+            if new:
+                col.made_again()
+                return True
+        return False
 
     def whole(self, col, kinds):
         """The paths of these kinds that a run over the whole folder takes, whatever made them (mode 2, as a routine's)."""
@@ -193,31 +237,36 @@ class Ways:
             out = {os.path.normcase(a) for a, _ in r["at"]}
         return out
 
-    def takes(self, task, opts, kinds, n, out, sub):
+    def takes(self, task, opts, kinds, n, out, sub, mark=""):
         """{a photo: its folder} of a run over all that is open, whatever made it (command.py)."""
         with self.lock:
             self._ready(self.app.col)
             have = {i.kind for i in self.app.col.items}
-            r = self._ask(op="place", work=work_of(task, opts), kinds=[k for k in KINDS_ALL if k in kinds and k in have], mode=n, out=out if n == 2 else "", sub=sub)
+            r = self._ask(op="place", work=work_of(task, opts), kinds=[k for k in KINDS_ALL if k in kinds and k in have], mode=n, out=out if n == 2 else "", sub=sub, marker=mark or usual_mark(self.folder()))
         return {os.path.normcase(a): b for a, b in r["at"]}
 
-    def ask(self, op, task, opts, kinds, n=None, out="", sub="", made=()):
+    def ask(self, op, task, opts, kinds, n=None, out="", sub="", made=(), mark=""):
         """The child's answer for this work on the photos of these kinds. made: of these
-        also what was made from another photo here; else the scripts are not shown them."""
+        also what was made from another photo here; else the scripts are not shown them. mark:
+        what the export folders are called, "": as in the menu."""
         items = self.app.items(KINDS_ALL, {*KINDS_ALL} - {*kinds} | {*made})
         have = {i.kind for i in items}
         kinds = [k for k in KINDS.get(task, ("tiff", "jxl", "png", "jpeg")) if k in kinds and k in have]
         q = {"op": op, "work": work_of(task, opts), "kinds": kinds, **({"mode": n, "out": out if n == 2 else "", "sub": sub} if op == "place" else {})}
+        if n in (None, 6, 7):
+            q["marker"] = mark or usual_mark(self.folder())
         if not kinds:
-            return {"at": {}, "left": {}, "subs": {}} if op == "place" else {}
+            return {"at": {}, "left": {}, "subs": {}, "marker": ""} if op == "place" else {}
         with self.lock:
             self._ready(self.app.col, items)
             k = json.dumps(q)
             if k not in self.said:
                 r = self._ask(**q)
                 if op == "place":
-                    r = {"at": {os.path.normcase(a): b for a, b in r["at"]}, "left": {os.path.normcase(a): w for a, w in r["left"]}, "subs": r["subs"]}
+                    r = {"at": {os.path.normcase(a): b for a, b in r["at"]}, "left": {os.path.normcase(a): w for a, w in r["left"]}, "subs": r["subs"], "marker": r["marker"], "refused": r.get("refused", "")}
                 self.said[k] = r
+            if self.said[k].get("refused"):
+                raise Problem("way.mark_" + self.said[k]["refused"], self.said[k]["marker"])
             return self.said[k]
 
     def rest(self):
@@ -264,7 +313,7 @@ def common(folders, else_):
 def tree(plan, tops, there=()):
     """The lines of "what will happen": each folder with photos that are taken, or with
     new files: [{"in": what stands before the name, "name", "n": photos, "new", "fresh":
-    nothing but new files in it and below}]. Levels that hold nothing are joined with the
+    nothing but new files in it and below, "out": outside of what was opened, and of the new folder}]. Levels that hold nothing are joined with the
     next; new folders come after those with photos. What lies outside of the opened
     folders stands beside them, with its whole path ("whole"): a bare name is said only
     of a folder that was opened, and of the new folder beside it. tops: these, and of a
@@ -309,15 +358,15 @@ def tree(plan, tops, there=()):
     fresh(top)
     out = []
 
-    def walk(x, name, before, last, first):
-        out.append({"in": before + ("" if first else "└ " if last else "├ "), "name": name + "\\", "n": x.n, "new": x.new, "fresh": x.fresh, "whole": first and os.sep in name})
+    def walk(x, name, before, last, first, away):
+        out.append({"in": before + ("" if first else "└ " if last else "├ "), "name": name + "\\", "n": x.n, "new": x.new, "fresh": x.fresh, "whole": first and os.sep in name, "out": away})
         kids = sorted(x.kids.items(), key=lambda k: (k[1].fresh, k[0]))
         for i, (_, y) in enumerate(kids):
             words = y.name
             while not y.n and not y.new and len(y.kids) == 1:
                 y = next(iter(y.kids.values()))
                 words += os.sep + y.name
-            walk(y, words, before + ("" if first else "  " if last else "│ "), i == len(kids) - 1, False)
+            walk(y, words, before + ("" if first else "  " if last else "│ "), i == len(kids) - 1, False, away)
 
     # Where the lines begin: at the folders that were opened, at the new one, and at whatever else lies outside of both.
     begin, starts = [], {norm(t) for t in tops} | (set() if plan.way else {norm(plan.out)})
@@ -334,5 +383,5 @@ def tree(plan, tops, there=()):
             look(y, path + os.sep + y.name if below else y.name)      # (a share begins with two strokes: two names without a letter)
     look(top, "", False)
     for x, path, k in sorted(begin, key=lambda b: (b[0].fresh, b[2])):
-        walk(x, (os.path.basename(path) or path) if k in bare else path, "", True, True)
+        walk(x, (os.path.basename(path) or path) if k in bare else path, "", True, True, k not in starts)
     return out

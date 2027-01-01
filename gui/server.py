@@ -23,6 +23,8 @@ from .calls import Call, Place, Problem, is_number as _is_number
 from . import folders, jxl_places, news, origin, programs, thumbs  # noqa: E402 (Settings, "Programs")
 from . import lists  # noqa: E402
 from . import again, command, profiles, safe  # noqa: E402 (Convert's "More options", History)
+from . import event_name, exported, renamed, several, several_save
+from . import care, in_order  # (Settings, "Care of the archive")
 
 MAX_BODY = 4 << 20                                   # (twenty thousand names of folders that were dropped: lists.py)
 LEAST, MOST = 80, 1200                               # how high a row of photos can be (web/grid.js)
@@ -36,7 +38,7 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
 class App:
     """What the program knows; the handler below only translates HTTP."""
 
-    def __init__(self, shell, initial=()):
+    def __init__(self, shell, initial=(), page=""):
         self.closing = False                         # the user closed the window during a run
         self.token = secrets.token_urlsafe(32)
         self.clients, self.clients_lock = [], threading.Lock()
@@ -63,24 +65,65 @@ class App:
         self.lists = lists.Lists(self)
         self.today.others_over = self.lists.run_over
         self.aside, self.aside_on = aside.Aside(self), False
-        self.today.held, self.today.read_over = lambda: self.aside.busy, self.aside.lists_read
+        self.renamed, self.events, self.exported = renamed.Renamed(self), event_name.Events(self), exported.Exported(self)
+        self.today.may_export = self.exported.can
+        self.care, self.in_order = care.Care(self), in_order.InOrder(self)
+        self.today.held, self.today.read_over = lambda: self.aside.busy or self.renamed.holds or self.in_order.holds, lambda: (self.aside.lists_read(), self.events.recheck())
+        self.today.looked, self.today.anew, self.today.turned, self.today.watched = self.events.looked, self.events.drop, self.events.recheck, self.events.watched
         self.today.use(toolkit.in_use())
         self.slow = None                             # the hint about a hard disk that is on the screen
         self.about, self.about_known = None, threading.Event()
+        self.unsettled = False                       # were the settings of the scripts others in the middle of a run? Then its photos are read again after it (safe.py)
         self.programs_used = None                    # the chosen copies Compare works with (programs.py)
         programs.tell = self.notify
         self.compare = compare.Compare(self.notify)
         self.compare.choice = self.settings["ahead"]
         self.sheet = sheet.Sheet(self.compare, self.notify)
+        self.several = several.Several(self.compare, self.notify)
+        self.compare.left = self.several.rest
         self.turn = 0                                # see compare.late()
         self.estimator = compare.Estimator(self.compare)
         self.est_want, self.est_cond = None, threading.Condition()
         threading.Thread(target=self._estimates, daemon=True).start()
         threading.Thread(target=self._ask_about, daemon=True).start()
         self.over = threading.Event()                # the window is closed
+        threading.Thread(target=self.in_order.cuts, daemon=True, name="cut presses").start()
         news.begin(self)
-        if initial:
+        self.at = None                               # begun on Sync, for a folder (_begin_at)
+        if page == "sync":
+            self._begin_at(list(initial))
+        elif initial:
             self.open_paths(list(initial))
+
+    def _begin_at(self, picked):
+        """Sync, for the one folder of the command line: the card that looks after it, else
+        the page of a new routine filled in with it. Nothing is looked at, and it is not
+        opened in Photos. sure: this is all there is to say; until then the presets are
+        being read, or a drive takes its time."""
+        f = os.path.abspath(picked[0]) if len(picked) == 1 else ""
+        self.at = {"folder": f, "gone": False, "pick": "", "sure": False}
+
+        def go():
+            t, m, pick = self.today, self.make, ""
+            gone = bool(f) and not os.path.exists(f)
+            there = bool(f) and os.path.isdir(f)
+            while there and t.reading and not t.closed:
+                time.sleep(0.05)
+            if t.closed:                             # the window is gone already
+                return
+            if there:
+                pick = t.reads(f)
+                # Presets that can't be read may have one for it: the page says that, and offers no new routine.
+                if not pick and not t.error and not t.problem and not work.inside(f):
+                    d = make.Draft(self, f)
+                    if m.draft or m.doing:           # somebody was quicker
+                        d.close()
+                    else:
+                        m.begin(d)
+                        m.tell()
+            self.at = {"folder": f if there or gone else "", "gone": gone, "pick": pick, "sure": True}
+            self.notify({"t": "at", **self.at})
+        threading.Thread(target=go, daemon=True, name="begin at").start()
 
     def use_shell(self, shell):
         self.shell = shell
@@ -103,7 +146,7 @@ class App:
         except (OSError, ValueError):
             s = {}
         s = s if isinstance(s, dict) else {}
-        return {"lang": s.get("lang") if s.get("lang") in ("en", "pt") else "",
+        return {"lang": s.get("lang") if s.get("lang") in parts.LANGS.values() else "",
                 "theme": s.get("theme") if s.get("theme") in ("dark", "light") else "dark",
                 "recent": [r for r in s["recent"] if isinstance(r, str)][:8] if isinstance(s.get("recent"), list) else [],
                 "window": s.get("window") if _is_place(s.get("window")) else None,
@@ -114,6 +157,8 @@ class App:
                 "around": s.get("around") if s.get("around") in AROUND else "",
                 "ahead": s.get("ahead") if s.get("ahead") in ahead.CHOICES else "auto",
                 "eyes": [t for t in s.get("eyes", []) if _is_test(t)][:60] if isinstance(s.get("eyes"), list) else [],
+                "several": several.clean_sets(s.get("several")),
+                "save_in": s["save_in"] if _is_folder(s.get("save_in")) else "",
                 "grid": min(MOST, max(LEAST, int(s["grid"]))) if _is_number(s.get("grid")) and s["grid"] else 0,
                 "open": _names(s.get("open")),
                 "work": s["work"] if _is_folder(s.get("work")) else "",
@@ -145,6 +190,7 @@ class App:
             programs.settle(self)
             a.update(safe.about())
             pace.heard(a)
+            self.compare.thumb = a.get("thumb", True)
         except Exception as e:
             a["broken"] = str(e)[:300]
         self.about = a
@@ -162,7 +208,7 @@ class App:
             raise Problem("err.run_on")
         if self.col:
             self.col.stop()
-        self.col = library.Collection(picked, self._col_changed, self._words, root=root, on_found=self._found)
+        self.col, self.unsettled = library.Collection(picked, self._col_changed, self._words, root=root, on_found=self._found), False
         self.sheet.forget()
         self.compare.forget()
         self.compare.photos.clear()
@@ -221,8 +267,8 @@ class App:
                 "defaults": convert.DEFAULTS, "computer": pace.public(),
                 "stops": sorted(compare.STOPS), "ahead": self.compare.ahead(),
                 "asks_on_close": self.shell.page_asks_on_close, "own": self.shell.own,
-                "run": self.run.public() if self.run else None,
-                "today": self.today.public(), "make": self.make.public(), "lists": self.lists.public(), "aside": self.aside.public(), "memory": memory.public()}
+                "run": self.run.public() if self.run else None, "at": self.at,
+                "today": self.today.public(), "make": self.make.public(), "lists": self.lists.public(), "aside": self.aside.public(), "renamed": self.renamed.public(), "event": self.events.public(), "in_order": self.in_order.public(), "memory": memory.public()}
 
     def call(self, name, b):
         """The answer to a request of the page. Whether it may be asked for now,
@@ -235,12 +281,16 @@ class App:
                 raise Problem("err.look_on")
             if self.aside.busy:
                 raise Problem("aside.on")
+            if self.renamed.busy:
+                raise Problem(self.renamed.word, status=409)
+            if self.in_order.busy:
+                raise Problem("ord.on", status=409)
             if c.beside != "run" and name != "programs" and programs.busy():
                 raise Problem("prog.busy", status=409)
         return c.do(self, b)
 
     def _new_settings(self, b):
-        if b.get("lang") in ("en", "pt"):
+        if b.get("lang") in parts.LANGS.values():
             self.settings["lang"] = b["lang"]
         if b.get("theme") in ("dark", "light"):
             self.settings["theme"] = b["theme"]
@@ -255,6 +305,8 @@ class App:
                 self.settings[k] = b[k]
         if _is_number(b.get("grid")):                # 0: as large as the page allows
             self.settings["grid"] = min(MOST, max(LEAST, int(b["grid"]))) if b["grid"] else 0
+        if isinstance(b.get("several"), dict):       # the pictures of Compare's grid
+            self.settings["several"] = several.clean_sets(b["several"])
         if isinstance(b.get("open"), list):          # the cards of Sync that show their lines
             self.settings["open"] = _names(b["open"])
         if b.get("hint") in HINTS:
@@ -312,7 +364,8 @@ class App:
             self.shell.stop()
 
     def tell_past(self):
-        """What the notes of runs that were cut brought into History (begun.py)."""
+        """What the notes of runs that were cut brought into History (begun.py, event_name.py)."""
+        _calmly(self.events.cut)
         self.notify({"t": "memory", **memory.public()})
 
     def _not_in_history(self):
@@ -323,7 +376,7 @@ class App:
 
     @property
     def working(self):
-        return bool(self.run and self.run.busy or self.today.busy or self.aside.busy)
+        return bool(self.run and self.run.busy or self.today.busy or self.aside.busy or self.renamed.busy or self.in_order.busy)
 
     def work_places(self):
         """Where windows of this user may have left something."""
@@ -414,11 +467,31 @@ class App:
         if self.closing and not self.working:
             self.shell.stop()
 
+    def renamed_over(self):
+        self.lists.run_over()
+        if self.closing and not self.working:
+            self.shell.stop()
+
+    def in_order_event(self, ev):
+        j = ev["job"]
+        _calmly(self.shell.progress, "run" if j else "", j["x"] if j else 0.0, f"{j['done']}/{j['n']}" if j else "")
+        self.notify(ev)
+
+    def in_history(self, press):
+        """A press of "Care of the archive" is over, or was found cut (in_order.py)."""
+        self._keep(memory.of_press, press)
+
+    def in_order_over(self):
+        _calmly(self.shell.call)
+        self.lists.run_over()
+        if self.closing and not self.working:
+            self.shell.stop()
+
     # -- the window is closed during a run
 
     def may_close(self):
         """Asked by the window, on its own thread. No: the page asks the user."""
-        if not (self.run and self.run.busy or self.today.running or self.aside.writes) or not self.clients:
+        if not (self.run and self.run.busy or self.today.running or self.aside.writes or self.renamed.writes or self.in_order.busy) or not self.clients:
             return True                              # close() lets the photos under way finish
         self.notify({"t": "closing", "finishing": self.closing})
         return False
@@ -432,7 +505,9 @@ class App:
             if self.today.running:
                 self.today.stop()
             self.aside.stop()
-            if not (self.run and self.run.busy or self.today.running or self.aside.busy):
+            self.renamed.stop()
+            self.in_order.stop()
+            if not (self.run and self.run.busy or self.today.running or self.aside.busy or self.renamed.busy or self.in_order.busy):
                 self.shell.stop()
         return {}
 
@@ -443,6 +518,10 @@ class App:
             self.save_settings()
         self.today.close()
         self.aside.close()
+        self.renamed.close()
+        self.in_order.close()
+        self.events.close()
+        self.care.close()
         self.make.close()
         self.lists.close()
         self.sheet.rest()
@@ -496,10 +575,10 @@ def _is_place(w):
 
 
 def system_language():
-    """"pt" when Windows speaks Portuguese, "en" otherwise."""
+    """The language of Windows, where the window speaks it, else "en"."""
     try:
         import ctypes
-        return "pt" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x16 else "en"
+        return parts.LANGS.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
     except (AttributeError, OSError):
         return "en"
 
@@ -510,7 +589,10 @@ MODULES = (library, compare, sheet, convert, work, today, make, see, quicklook, 
 OWN = (Call("settings", App._new_settings), Call("close", App._close))
 OWN_PLACES = (Place("logs", lambda app, b: str(paths.logs_dir())), Place("data", lambda app, b: str(paths.data_dir())))
 MODULES += (ways, programs, origin, thumbs, folders, news, pace, aside)   # Settings, "Programs" and "Performance"
-MODULES += (profiles, command, again, lists)
+MODULES += (profiles, command, again, lists, safe)
+MODULES += (renamed, event_name, exported)
+MODULES += (several, several_save)
+MODULES += (care, in_order)                          # Settings, "Care of the archive"
 
 
 def _by_name(rows):

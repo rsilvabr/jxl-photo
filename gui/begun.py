@@ -436,6 +436,14 @@ def _same(p):
         return os.path.normcase(os.path.abspath(p))
 
 
+def noted():
+    """Is there any note, of whomever?"""
+    try:
+        return any(n.endswith(".json") for n in os.listdir(place()))
+    except OSError:
+        return False
+
+
 def sweep(under=None):
     """Takes away what runs that are gone were making. under: only in these folders,
     and in those inside them (the run that begins now goes there). How many files."""

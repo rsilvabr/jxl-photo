@@ -69,6 +69,11 @@ class Shell:
         r = _dialog("folder", title)
         return r[0] if r else ""
 
+    def pick_save(self, title, start, name):
+        """Where a file goes, by the system's dialog: a path, or ""."""
+        r = _dialog("save", title, start, name)
+        return r[0] if r else ""
+
     def dropped(self, names):
         return []
 
@@ -100,10 +105,10 @@ def _stay_awake(over):
     over.wait()
 
 
-def _dialog(kind, title):
+def _dialog(kind, title, *more):
     """In a process of its own: it needs a thread that belongs to the system's
     windows, and a hung network drive must not hang the page."""
-    r = subprocess.run(paths.child_command("dialogs") + [kind, title], capture_output=True,
+    r = subprocess.run(paths.child_command("dialogs") + [kind, title, *more], capture_output=True,
                        creationflags=NO_WINDOW, env=paths.child_env(), stdin=subprocess.DEVNULL)
     try:
         return json.loads(r.stdout.decode("utf-8") or "[]")
@@ -428,13 +433,14 @@ class OwnWindow(Shell):
 
     # -- files
 
-    def _pick(self, kind, title):
+    def _pick(self, kind, title, *more):
         from . import dialogs
         got = []
 
         def ask():
             try:
-                got.extend(dialogs.choose(kind, title, parent=self.form.Handle.ToInt64()))
+                parent = self.form.Handle.ToInt64()
+                got.extend(dialogs.save_as(title, *more, parent=parent) if kind == "save" else dialogs.choose(kind, title, parent=parent))
             except OSError:
                 pass
         t = threading.Thread(target=ask, daemon=True)
@@ -447,6 +453,9 @@ class OwnWindow(Shell):
 
     def pick_folder(self, title):
         return (self._pick("folder", title) or [""])[0]
+
+    def pick_save(self, title, start, name):
+        return (self._pick("save", title, start, name) or [""])[0]
 
     def _message(self, args):
         if args.TryGetWebMessageAsString() != "dropped":

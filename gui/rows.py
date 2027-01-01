@@ -31,7 +31,7 @@ if not __package__:                                  # from the sources: not thi
     _here = os.path.dirname(os.path.abspath(__file__))
     sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _here] + [os.path.dirname(_here)]
 
-from gui import where  # noqa: E402
+from gui import paths, where  # noqa: E402
 
 ANSWER = 10                                          # seconds a drive has to say anything at all
 SILENT = 60                                          # and for so long one that said nothing is not asked again
@@ -137,7 +137,7 @@ class Rows(where.Answers):
             self._subs(p["pairs"], "", None, out["subs"])
         self.quick.TREE, tree.want = tree, where.KINDS[o]
         was = w.Path, w._walk_photos
-        w.Path, w._walk_photos = self.Here, lambda f: self.Here(f).rglob("*")
+        w.Path, w._walk_photos = self.Here, self._walk
         try:
             r = w.FolderAnalyzer(self.Here(q["root"]), o, d, marker).analyze()
             if r["recommended_mode"] in (6, 7) and p.get("pairs"):
@@ -172,7 +172,9 @@ class Rows(where.Answers):
         names = {n.strip().lower() for n in (p["ns"].exclude_folders or "").split(";")} - {"", "-"} if hasattr(p["ns"], "exclude_folders") else set()
         named = [f for f in left if names & set(os.path.relpath(os.path.dirname(f), root).lower().split(os.sep))]
         rest = [f for f in left if f not in set(named)]
-        return {**({"first": same} if q.get("first") else {}), "at": out, "has": [[i, files] for i, (_, _, files) in enumerate(some) if files], "left": [[a, "rule"] for a, _ in p["pairs"] if a in ruled] + [[a, "no_jpeg"] for a, _ in p["pairs"] if os.path.normcase(a) in none] + [[f, "named"] for f in named] + self._why({"mode": p["ns"].mode}, root, (p["who"], []), p["child"], p["ns"], rest)}
+        kept = [f for f in rest if p["who"] != where.DEC and p["from"] in ("tiff", "jxl") and paths.of_tiff_workflow(os.path.basename(f), os.path.relpath(os.path.dirname(f), root))]
+        rest = [f for f in rest if f not in set(kept)]
+        return {**({"first": same} if q.get("first") else {}), "at": out, "has": [[i, files] for i, (_, _, files) in enumerate(some) if files], "left": [[a, "rule"] for a, _ in p["pairs"] if a in ruled] + [[a, "no_jpeg"] for a, _ in p["pairs"] if os.path.normcase(a) in none] + [[f, "named"] for f in named] + [[f, "kept" if p["from"] == "tiff" else "kept_jxl"] for f in kept] + self._why({"mode": p["ns"].mode}, root, (p["who"], []), p["child"], p["ns"], rest)}
 
     def _plan(self, q, tree):
         """The script's own plan for the command that the wizard would start for a list of this line."""

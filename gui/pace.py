@@ -6,7 +6,8 @@ priority Windows gives their programs. The files are the same whatever is chosen
 
 The priority is set on the job each child lies in (engine.py: Crew), at once, for all it
 has started and will start. The number changes between two photos: a lane that is one too
-many ends after its photo, new ones begin when the memory holds them. A script that was
+many ends after its photo, new ones begin when the memory holds them (fits.py: a photo
+may have to wait for room, and then fewer work than there are lanes). A script that was
 told its share of the cores is started anew with another share, never inside a photo.
 """
 import ctypes
@@ -15,7 +16,7 @@ import os
 import threading
 import time
 
-from . import engine
+from . import clock, engine
 from .calls import Call, is_number
 
 PRIORITIES = {"normal": engine.NORMAL, "below": engine.LOW, "low": engine.LAST}      # as Task Manager calls them: Normal, Below normal, Low
@@ -29,6 +30,7 @@ MOST = 16                                            # photos at a time, unless 
 SMALL = 16_000_000                                   # pixels: a photo below that leaves most of the cores idle
 LARGE = 12                                           # of larger ones: beyond that only the memory in use grows
 TIMES = 4                                            # the time for one step of a photo at a lower priority: an hour, where the scripts give 15 minutes
+AGAIN = 20                                           # seconds: so often at most a run looks whether the memory that was missing at its press is back
 SHARES = 0.5, 2.0                                    # of the free memory
 WHICH = ("physical", "commit", "both")               # RAM; RAM and the paging file; the smaller of the two (the scripts' WORKER_MEMORY_LIMIT)
 USUAL = {"how": "normal", "n": 0, "priority": "normal", "most": 0, "limit": None, "share": None, "which": None}
@@ -81,12 +83,12 @@ def most():
     return max(1, min(cores(), cores() if m == "all" else m))
 
 
-def numbers(px=0, task=""):
-    """{choice: (photos at a time, priority)} for photos of so many pixels."""
+def numbers(px=0, task="", held=0):
+    """{choice: (photos at a time, priority)} for photos of so many pixels. held: memory that a run has already."""
     from . import convert
     n, top = cores(), most()
     usual = chosen["limit"] is None and not chosen["share"]
-    normal = min(top, convert.lanes_default() if usual else convert.lanes_default(room))
+    normal = min(top, convert.lanes_default() if usual and not held else convert.lanes_default(lambda free: (int if usual else room)(free + held)))
     small = 0 < px < SMALL or task in ("pack", "jpeg")      # (a JPEG is packed on one core)
     large = min((n + 1) // 2, max(LARGE, n * 3 // 8))
     return {"light": (min(normal, 2, max(1, n // 8)), "low"), "normal": (normal, "normal"),
@@ -210,7 +212,7 @@ def take(plan, opts):
     plan.pace = step(now(three), {"n": opts["lanes"]}, three) if (opts or {}).get("lanes") else now(three)
     plan.opts["lanes"] = plan.pace["n"]
     # What the press is for (convert.py: sign): the choice, and not the number that follows from the memory of this instant.
-    plan.paced = plan.pace["how"] if plan.pace["how"] != "own" and not (opts or {}).get("lanes") else [plan.pace["n"], plan.pace["priority"]]
+    plan.paced = plan.pace["how"] if "own" not in (plan.pace["how"], chosen["how"]) and not (opts or {}).get("lanes") else [plan.pace["n"], plan.pace["priority"]]      # (a number the user named stays one, also when Normal is the same number just now)
 
 
 # --- a run ------------------------------------------------------------------------------------------
@@ -234,26 +236,31 @@ class Paced:
     """The part of a run (convert.py: Run) that says how many photos are made side by
     side. It has the run's lock (cond), its queue and its photos at work (active)."""
 
-    def begin_pace(self, plan, fit, space):
-        """fit: how many the memory holds of so many (convert.py: lanes_that_fit). space: how
-        many the folder for passing files has room for, and its drive (convert.py: lanes_with_room)."""
+    def begin_pace(self, plan, works, fit, space):
+        """fit: how many the memory can ever hold of so many (convert.py: lanes_that_fit). space: how
+        many the folder for passing files has room for, and its drive (convert.py: lanes_with_room).
+        works: {id of a photo: its work} (clock.py)."""
         self.fit, self.space, plan.held = fit, space, None
         self.why, self.drive, self.killed, self.cut = "", "", False, []      # why there are fewer; ended at once: those that were at work then
         self.use = dict(getattr(plan, "pace", None) or {"how": "own", "n": plan.opts["lanes"], "priority": "normal"})
         px = [i.w * i.h for i, _, _ in plan.todo if i.w]
-        self.three = numbers(sum(px) // len(px) if px else 0, plan.task)
+        self.of = sum(px) // len(px) if px else 0, plan.task
+        self.three = numbers(*self.of)
+        self.named = isinstance(getattr(plan, "paced", None), str)      # Light, Normal or Full was chosen, and not a number: that one follows from the memory
+        self.looked, self.raised = time.monotonic(), False      # when again() asked last; did the number ever go up by it
         self.crew = engine.Crew(PRIORITIES[self.use["priority"]])
         self.asked = min(self.use["n"], max(1, self.total))
-        self.n = fit(self.asked)                     # how many there are to be
+        self.n = fit(self.asked)                     # how many there are to be; the scripts are told this one, not how many work at this instant: with another number they start anew
+        self.waited, self.peak = False, 0            # did a photo ever wait for memory; the most that were at work at once
         self.lanes, self.left, self.taking = [], 0, 0      # all that ever began; those that have not ended; those that take photos
         self.pressed = self.turned = self.asking = False
         self.press, self.presses = threading.Lock(), 0
         self.steady = None                           # since when the new pace holds
         self.held = getattr(plan, "settings", None)  # the user's settings of the scripts, as they stood at the press (safe.py)
         self.patient, self.pen = "", threading.Lock()      # patience(): the text of the file, "" not asked yet, None: there is none
-        self.since, self.speeds = {}, []             # when each photo at work began; (work, seconds) of those made at the new pace
+        self.clock = clock.Clock(works, cores(), self.n, told(self.n, self.use["priority"]))
 
-    # (these five with the lock held)
+    # (these eight with the lock held)
 
     def more_lanes(self):
         for _ in range(max(min(self.n - self.taking, len(self.queue)), not self.lanes)):      # (one at least at the start: the last one ends the run, also one with nothing to make)
@@ -267,18 +274,38 @@ class Paced:
             self.taking, self.left = self.taking + 1, self.left + 1
             self.lanes.append(t)
 
-    def goes_on(self):
-        """Is there another photo for this lane? It is one less when not."""
-        while self.state == "paused" and self.taking <= self.n:
-            self.cond.wait()
-        if self.state == "stopping" or not self.queue or self.taking > self.n:
-            self.taking -= 1
-            self.settle()
-            return False
-        return True
+    def goes_on(self, lane):
+        """Is there another photo for this lane? It is one less when not. The first of the queue
+        goes first, also when it has to wait for memory: else a large one would wait to the end."""
+        while True:
+            while self.state == "paused" and self.taking <= self.n:
+                self.cond.wait()
+            if self.state == "stopping" or not self.queue or self.taking > self.n:
+                self.taking -= 1
+                self.clock.leaves(lane)
+                self.settle()
+                return False
+            if self.holds(self.queue[0][0]):
+                return True
+            self.waited = True
+            self.cond.wait(1.0)                      # until a photo ends, or somebody else gives memory back
 
-    def begins(self, it):
-        self.active[it.id], self.since[it.id] = it, time.monotonic()
+    def holds(self, it):
+        """Is there memory for this photo beside those at work? One alone always goes."""
+        f = getattr(self.plan, "fits", None)
+        if not f or not self.active:
+            return True
+        ids = [*self.active, it.id]
+        return f.together(ids) and f.now(ids, self.clock.idle(it.id), lambda: held(self.crew.pids()))
+
+    def scarce(self):
+        """Are there fewer at work than could be, for want of memory?"""
+        return self.state == "running" and bool(self.queue) and 0 < len(self.active) < self.n and not self.holds(self.queue[0][0])
+
+    def begins(self, it, lane):
+        t, rest = time.monotonic(), len(self.active) + len(self.queue) + 1
+        self.active[it.id], self.peak = it, max(self.peak, len(self.active) + 1)
+        self.clock.begins(it.id, lane, t, rest)
         return told(self.n, self.use["priority"]), self.use["priority"] != "normal"
 
     def settings(self, slow):
@@ -313,17 +340,40 @@ class Paced:
                 return None
             return str(f) if self.patient else None
 
-    def ends(self, it, work, began=False):
-        """began: a script was started for it. That takes seconds and comes once: with small
-        photos it would be most of the time, so such a photo says nothing of the pace."""
-        t = self.since.pop(it.id, None)
-        if self.active.pop(it.id, None) and not began and self.steady is not None and t and t >= self.steady and it.id in self.outputs:
-            self.speeds = self.speeds[-39:] + [(work, max(time.monotonic() - t, 0.01))]
+    def ends(self, it, began=False):
+        """began: a script was started for it. What failed or was left alone was no work."""
+        self.active.pop(it.id, None)
+        self.clock.ends(it.id, time.monotonic(), it.id in self.outputs, began)
+        self.cond.notify_all()                       # there is memory again
+
+    def again(self):
+        """After a photo, without the lock: the memory that was missing at the press may be back, and then more
+        work side by side. A number that goes up starts every encoder anew: so by a quarter at least, and it never falls by itself."""
+        with self.cond:
+            f, press, use = getattr(self.plan, "fits", None), self.presses, self.use
+            if not f or self.asking or self.state != "running" or not self.queue or time.monotonic() - self.looked < AGAIN:
+                return
+            self.looked, rest = time.monotonic(), len(self.active) + len(self.queue)
+        mine = held(self.crew.pids())
+        f.again(mine)                                # (also for one that waits for its room)
+        three = {k: (max(n, self.three[k][0]), p) for k, (n, p) in numbers(*self.of, held=mine[1]).items()}
+        most = three[use["how"]][0] if self.named and use["how"] in three else use["n"]
+        n = f.most(min(most, rest))
+        if n > self.n:
+            n = self.space(n)[0]
+        with self.cond:
+            if press == self.presses and self.state == "running" and n - self.n >= max(1, self.n // 4):
+                self.use, self.three, self.n, self.asked = {**self.use, "n": most}, three, n, min(most, rest)
+                self.raised = self.raised or bool(self.clock.seen)
+                self.clock.turn(n, told(n, self.use["priority"]), time.monotonic())
+                self.more_lanes()
+            self.cond.notify_all()
 
     def settle(self):
         """From when on the new pace holds: nobody is asked any more, and no lane is one too many."""
         if self.pressed and self.steady is None and not self.asking and self.taking <= self.n:
             self.steady = time.monotonic()
+            self.clock.turn(self.n, told(self.n, self.use["priority"]), self.steady)      # (photos that began before say nothing of it)
             self.turned = self.turned and (not self.queue or self.state == "stopping")      # (there the priority is all there is to say)
 
     def change(self, b):
@@ -336,8 +386,10 @@ class Paced:
                 if (was["n"], was["priority"]) == (self.use["n"], self.use["priority"]):
                     return
                 n = self.use["n"]
+                self.named = b.get("how") in self.three or self.named and n == was["n"]
                 self.turned = self.turned or was["priority"] != self.use["priority"]
-                self.pressed, self.steady, self.speeds = True, None, []
+                self.pressed, self.steady = True, None
+                self.clock.turn(self.n, told(self.n, self.use["priority"]), float("inf"))
                 if n != was["n"] and self.state != "stopping":
                     self.presses += 1
                     self.asked, self.why = min(n, max(1, len(self.active) + len(self.queue))), ""
@@ -367,23 +419,32 @@ class Paced:
             if self.state in ("running", "paused"):
                 self.n, self.why, self.drive = max(self.n, fit), why, drive
                 self.more_lanes()
+                self.cond.notify_all()               # the memory was asked anew, also for a photo that waits
             self.settle()
         self._tell()
 
+    def side(self):
+        """How many really are at work side by side; at the end, the most there were."""
+        return (self.peak if self.waited else self.n) if self.state == "done" else len(self.active) if self.scarce() else self.n
+
     def paced(self):
         """For the page: what is chosen, what is true now, and which sentence says so."""
-        n, at = self.use["n"], len(self.active)
-        phase = "stopping" if self.state == "stopping" else "" if not self.pressed and self.n >= self.asked else "few" if not self.pressed else \
-            "last" if not self.queue else "more" if self.asking else "ending" if at > self.n else "few" if self.n < self.asked else "steady"
-        return {**self.use, "three": self.three, "most": max(most(), n), "now": self.n, "at": at, "phase": phase, "why": self.why, "drive": self.drive, "turned": self.turned, "pressed": self.pressed,
-                "measuring": self.pressed and self.state != "done" and len(self.speeds) < (2 if self.n < 3 else 3)}
+        n, at, now = self.use["n"], len(self.active), self.side()
+        few = now < self.asked
+        phase = "stopping" if self.state == "stopping" else "" if not self.pressed and not few else "few" if not self.pressed else \
+            "last" if not self.queue else "more" if self.asking else "ending" if at > self.n else "few" if few else "steady"
+        return {**self.use, "three": self.three, "most": max(most(), n), "now": now, "at": at, "phase": phase, "why": self.why if now == self.n else "", "drive": self.drive, "turned": self.turned, "pressed": self.pressed,
+                "measuring": self.pressed and self.state != "done" and self.clock.count < (2 if self.n < 3 else 3)}
 
     def ahead(self):
-        """(seconds left, photos a minute) by the photos made at the new pace alone."""
-        work, spent, t = sum(w for w, _ in self.speeds), sum(s for _, s in self.speeds), time.monotonic()
-        speed, lanes = work / spent, max(1, min(self.n, len(self.active) + len(self.queue)))
-        here = sum(min(0.95 * self._work(i), speed * (t - self.since.get(i.id, t))) for i in self.active.values())
-        return max(1.0, (self.work_total - self.work_done - here) / speed / lanes), lanes * 60 * len(self.speeds) / spent
+        """Seconds left, by what the photos of this run took: after a press, those made at the new pace."""
+        f, at = getattr(self.plan, "fits", None), len(self.active) if self.scarce() else self.n
+        fit = f and (lambda ids: len(ids) <= at and f.together(ids))
+        return max(1.0, self.clock.left(time.monotonic(), [i.id for i, _, _ in self.queue[-clock.MANY:]], fit))
+
+    def rate(self):
+        """Photos a minute, by those made at the new pace alone."""
+        return max(1, min(self.side(), len(self.active) + len(self.queue))) * 60 * self.clock.count / self.clock.spent
 
 
 # --- what the page asks of it (server.py) -------------------------------------------------------

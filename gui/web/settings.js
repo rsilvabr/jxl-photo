@@ -4,7 +4,7 @@
 const Settings = {
   w: null, back: "", bad: "",
 
-  render() { this.box(); this.load(); Pace.settings(); Programs.show(); News.render(); this.at(); },
+  render() { this.box(); this.load(); Said.box(); Said.load(); Pace.settings(); Programs.show(); News.render(); Care.show(); Events.settings(); this.at(); },
   load: attempt(async () => { const n = Settings.asked = (Settings.asked || 0) + 1, w = await post("work"); if (n === Settings.asked) { Settings.w = w; Settings.box(); if (w.sync && Settings.of !== Today.s?.folder) { Settings.of = Today.s?.folder; Settings.can = false; Settings.asks(); } } }),
 
   // do: "pick", "usual" or "empty". What is wrong with a folder is said beside the choice.
@@ -32,7 +32,7 @@ const Settings = {
       line(t("work.where"), t("work.where.why"),
         el("p", { class: "out", id: "work-at" }, w.at),
         el("p", { class: "sub" }, [w.usual ? t("work.usual_one") : t("work.yours"), w.free && t("work.free", { a: bytes(w.free), b: w.drive }), w.turns === true ? t("work.hdd") : w.turns === false ? t("work.ssd") : ""].filter(Boolean).join("  ·  ")),
-        w.why && el("p", { class: "note mine", id: "work-fell" }, t("work.fell", { a: w.chosen }) + " " + t(w.why)),
+        w.why && el("p", { class: "note mine", id: "work-fell" }, t("work.fell", { a: w.chosen }) + gap() + t(w.why)),
         el("div", { class: "links" }, el("button", { class: "plain", id: "work-pick", disabled: off, onclick: () => this.act("pick") }, t(w.chosen ? "work.other" : "work.pick"), wait("pick")),
           w.chosen && el("button", { class: "link", id: "work-usual", disabled: off, onclick: () => this.act("usual") }, t("work.to_usual"))),
         this.bad && el("p", { class: "note bad out", id: "work-bad", role: "alert" }, this.bad), this.done && el("p", { class: "note", id: "work-done", role: "status" }, this.done)),
@@ -82,11 +82,11 @@ $("#open-logs").addEventListener("click", attempt(() => post("reveal", { what: "
 $("#open-menu").addEventListener("click", attempt(() => post("menu")));
 $("#open-data").addEventListener("click", attempt(() => post("reveal", { what: "data" })));
 // The chosen folder can't be used just now: another one took over, and that is said once.
-on("work", w => { if (w.why) toast(t("work.fell", { a: w.chosen }) + " " + t(w.why)); if (App.screen !== "compare") Compare.fresh(); if (App.screen === "settings") Settings.load(); });
+on("work", w => { if (w.why) toast(t("work.fell", { a: w.chosen }) + gap() + t(w.why)); if (App.screen !== "compare") Compare.fresh(); if (App.screen === "settings") Settings.load(); });
 // A run begins or ends, or another jxl-photo folder was read: what is said here changes with it.
 {
   let was = "";
-  const look = () => { const s = Today.s, now = [Convert.busy, s?.busy, s?.reading, s?.folder, s?.presets.length].join(); if ((now !== was || Settings.w?.sync?.reading) && App.screen === "settings") Settings.load(); was = now; };      // (its answer may have come while they were read)
+  const look = () => { const s = Today.s, now = [Convert.busy, s?.busy, s?.reading, s?.folder, s?.presets.length].join(); if ((now !== was || Settings.w?.sync?.reading) && App.screen === "settings") { Settings.load(); Said.load(); } was = now; };      // (its answer may have come while they were read)
   on("run", look); on("today", look);
 }
 
@@ -100,7 +100,7 @@ function about() {
   $("#about").textContent = a?.broken ? t("about.broken") : "";      // (what is missing, the line below says: programs.js)
   $("#about").classList.toggle("bad", !!a?.broken);
 }
-on("about", a => { App.about = a; about(); Programs.render(); if (a.broken || a.missing?.length) toast([a.broken && t("about.broken"), a.missing?.length && t("about.missing", { a: a.missing.join(", ") })].filter(Boolean).join(". ")); });
+on("about", a => { App.about = a; about(); Programs.render(); if (a.broken || a.missing?.length) toast([a.broken && t("about.broken"), a.missing?.length && t("about.missing", { a: a.missing.join(comma()) })].filter(Boolean).join(periods())); });
 
 $("#set-lang").addEventListener("click", e => { const v = e.target.dataset.v; if (v) { language(v); post("settings", { lang: v }); } });
 $("#set-theme").addEventListener("click", e => { const v = e.target.dataset.v; if (v) { theme(v); post("settings", { theme: v }); } });

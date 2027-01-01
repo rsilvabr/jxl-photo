@@ -33,7 +33,7 @@ const Now = {
     this.put("h1 i", v.n == null ? v.big : num(v.n)); this.put("h1 u", v.big); this.put("h1 span", v.of);
     this.put(".time", v.time); this.put(".more", v.more.filter(Boolean).join("  ·  "));
     $("i", bar).style.width = v.x * 100 + "%";
-    bar.setAttribute("aria-label", [v.name, v.place].filter(Boolean).join(", ")); bar.setAttribute("aria-valuenow", Math.floor(v.x * 100));
+    bar.setAttribute("aria-label", [v.name, v.place].filter(Boolean).join(comma())); bar.setAttribute("aria-valuenow", Math.floor(v.x * 100));
     bar.setAttribute("aria-valuetext", [`${v.big} ${v.of}`.trim(), v.time].filter(Boolean).join(". "));
     this.parts(r);
   },
@@ -59,7 +59,7 @@ const Now = {
     all.forEach((f, i) => {
       const li = box.children[i], at = f.state === "at", how = f.state === "done" ? (f.good ? "good" : f.off.length && !f.held.length && !f.need ? "left" : "bad") : at && this.works ? "at" : "wait";
       if (li.dataset.how !== how + f.src) { li.dataset.how = how + f.src; li.className = how; $("span", li).replaceChildren(...(how === "good" ? [tick()] : []), f.name); }
-      li.title = f.name + ": " + (how === "bad" || how === "left" ? Go.lacks(f).join(", ") : t(how === "good" ? "now.done" : how === "at" ? "run2.now" : "run2.waiting")); li.setAttribute("aria-label", li.title);
+      li.title = f.name + ": " + (how === "bad" || how === "left" ? Go.lacks(f).join(comma()) : t(how === "good" ? "now.done" : how === "at" ? "run2.now" : "run2.waiting")); li.setAttribute("aria-label", li.title);
       $("u", li).style.width = f.x * 100 + "%";
     });
   },
@@ -86,13 +86,13 @@ const Now = {
   },
   at(r) {
     const s = r.steps[r.i], many = r.steps.length > 1, bar = r.bar, l = r.now, f = l?.folder ? Lines.called(l) : "", of = bar?.kind, folder = bar && bar.rows > 1 && bar.row ? t("run2.folder", { i: bar.row, n: bar.rows }).toLowerCase() : "";
-    const v = { name: s.name, place: [many && t("run2.step", { i: r.i + 1, n: r.steps.length }).toLowerCase(), of !== "folders" && folder].filter(Boolean).join(", "), x: bar?.x || 0, look: !bar || bar.check ? "check" : "", big: t(l?.row ? "now.checking" : "now.preparing"), of: "", n: null, time: "", more: [] };
+    const v = { name: s.name, place: [many && t("run2.step", { i: r.i + 1, n: r.steps.length }).toLowerCase(), of !== "folders" && folder].filter(Boolean).join(comma()), x: bar?.x || 0, look: !bar || bar.check ? "check" : "", big: t(l?.row ? "now.checking" : "now.preparing"), of: "", n: null, time: "", more: [] };
     if (r.phase === "tag" || r.asks) return Tag.now(r, v);
     const each = this.each(r), here = bar?.here;
     const tour = r.tour, end = tour ? tour.i === tour.folders.length - 1 && !tour.waits : r.i === r.steps.length - 1;
-    if (tour) { v.name = tour.folders[tour.i].name; v.place = [t("run2.folder", { i: tour.i + 1, n: tour.folders.length }).toLowerCase(), "  ·  " + s.name, t("run2.step", { i: r.i + 1, n: r.steps.length }).toLowerCase()].join(", ").replace(",   ·", "  ·"); }
+    if (tour) { v.name = tour.folders[tour.i].name; v.place = [t("run2.folder", { i: tour.i + 1, n: tour.folders.length }).toLowerCase(), "  ·  " + s.name, t("run2.step", { i: r.i + 1, n: r.steps.length }).toLowerCase()].join(comma()).replace(comma() + "  ·", "  ·"); }
     if (each) {
-      if (!tour) v.place = [f, this.after(r)].filter(Boolean).join(", ");
+      if (!tour) v.place = [f, this.after(r)].filter(Boolean).join(comma());
       if (here && !bar.check) { v.big = num(here[1]); v.n = here[2]; v.of = t(here[0] === "passed" ? "now.of_passed" : "run.of", { n: here[2] }); }
     } else if (of === "photos" || of === "here" || of === "passed") {
       v.big = num(bar.a); v.n = bar.n;
@@ -133,7 +133,7 @@ const Now = {
   // the title of a window that is a browser's.
   short() {
     const r = this.r, v = this.work(r);
-    return [t(r.dry ? "bar.looking" : "bar.updating"), [v.name, v.place].filter(Boolean).join(", "), r.bar && `${v.big} ${v.of}`.trim(), v.time];
+    return [t(r.dry ? "bar.looking" : "bar.updating"), [v.name, v.place].filter(Boolean).join(comma()), r.bar && `${v.big} ${v.of}`.trim(), v.time];
   },
   title() {
     if (Convert.busy) return;

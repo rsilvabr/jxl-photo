@@ -1,0 +1,15 @@
+/* The page in Japanese, and Japanese words on a page in another language.
+   The kanji are Yu Gothic UI's, as Windows 11 itself has them: named here, or
+   a Windows in another language would take a Chinese font for them. The digits
+   and the Latin stay as they are in the other languages. Over all rules that
+   name a font (!important), so none of them has to know of this one. */
+:lang(ja) { font-family: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", Meiryo, sans-serif !important; }
+.tree:lang(ja), .tree:lang(ja) :not(.n, .n *), #cmd-text:lang(ja) { font-family: Consolas, "Cascadia Mono", "BIZ UDGothic", "Yu Gothic UI", monospace !important; }
+
+/* No line begins with a small kana or a full stop, and none ends in the middle of a word where the browser knows the words. */
+:root:lang(ja) { line-break: strict; word-break: auto-phrase; overflow-wrap: break-word; }      /* (a phrase longer than its button breaks after all) */
+p:lang(ja), small:lang(ja), li:lang(ja) { text-wrap-style: pretty; } h1:lang(ja), h2:lang(ja), #tip:lang(ja) { text-wrap-style: balance; }      /* (never text-wrap: it would undo a nowrap) */
+/* A number and what is counted in one line; the name of a fact is never broken for a long value. */
+.preset .count:lang(ja) { display: block; } .recipe div:lang(ja) { grid-template-columns: max-content minmax(0, 1fr); }
+/* Kanji are not pushed together. */
+h1:lang(ja), #as .sum b:lang(ja) { letter-spacing: 0; }

@@ -23,10 +23,11 @@ def main():
         import jxl_tiff_decoder as de
         import jxl_tiff_encoder as en
     if __package__:
-        from . import colours as cl, jxlhead
+        from . import colours as cl, jxlhead, options
     else:
         import colours as cl                   # (beside this file)
         import jxlhead
+        import options
     logging.disable(logging.CRITICAL)
 
     def runs(script):
@@ -41,9 +42,10 @@ def main():
                   for n in ("DELETE_SOURCE", "DELETE_SKIPPED") if getattr(m, n, False)]
         unsafe += [f"{m.__name__}.OVERWRITE_GUARD" for m in (en, tr, re_, de)
                    if not getattr(m, "OVERWRITE_GUARD", True)]
-        overlay = en._settings_overlay_path()
-        return {"version": en.TOOLKIT_VERSION, "settings": str(overlay or ""), "unsafe": unsafe, "scan_distance": en.SCAN_DISTANCE,
-                "tiff": {"bits": int(de.DJXL_OUTPUT_DEPTH), "pack": {"uncompressed": "none"}.get(de.TIFF_COMPRESSION, de.TIFF_COMPRESSION)},
+        overlay, menu = en._settings_overlay_path(), options.standing((en, de, tr, re_))
+        return {"version": en.TOOLKIT_VERSION, "thumb": bool(en._explorer_thumbnail_wanted(False)), "settings": str(overlay or ""), "unsafe": unsafe, "menu": menu, "scan_distance": en.SCAN_DISTANCE,
+                "tiff": {"bits": int(de.DJXL_OUTPUT_DEPTH), "pack": {"uncompressed": "none"}.get(de.TIFF_COMPRESSION, de.TIFF_COMPRESSION), "preview": "yes" if de.ADD_JPEG_PREVIEW else "no"},
+                "turned": tr.JPEG_ORIENTATION,
                 "memory": {k: [float(m.WORKER_MEMORY_FRACTION), str(m.WORKER_MEMORY_LIMIT)] for k, m in (("masters", en), ("copies", re_))}}
 
     def icc(q):
@@ -59,26 +61,33 @@ def main():
         whether a scan is only its guess: a TIFF that names neither a program nor
         a camera. scan_distance: what it gives scans, None when that is what any
         other TIFF gets; the user's own settings file can have changed it. pages:
-        the names of the JXLs it becomes, the photo's first; [] when that can't be told."""
-        r, guess, pages = [], [], []
+        the names of the JXLs it becomes, the photo's first; [] when that can't be told. touch:
+        what of that is so only because the settings file says it (options.py: touched). doubt: it is taken
+        for no scan because it names a program, and it names no camera: so does a scan that an editor saved again."""
+        r, guess, pages, touch, doubt = [], [], [], [], []
+        mine = [(n, en._SETTINGS_OVERLAY["script"][n]) for n in options.READ_BY if n in en._SETTINGS_OVERLAY["applied"] and getattr(en, n) != en._SETTINGS_OVERLAY["script"].get(n)]
         for p in q["files"]:
-            it, names = "", []
+            it, names, by = "", [], []
+            doubt.append(False)
             try:
                 real, small, info = en._analyze_tiff_pages(Path(p))
                 info = info or {}
                 names = en._planned_page_names(Path(p).stem, real, small, page_info=info)
+                by = options.touched(en, info, real, small, Path(p).stem, mine) if mine else []
                 kind = en._scan_kind(info)
                 if en._scan_distance_applies(kind):
                     it = "scan"
                 elif kind is None and 0 < int((info.get(0) or {}).get("bits") or 0) <= 8:      # (_record_scan: never a scan)
                     it = "8bit"
                 guess.append(it == "scan" and en._scan_reason(info) == "guessed")
+                doubt[-1] = kind is None and bool(str((info.get(0) or {}).get("software") or "").strip()) and not (info.get(0) or {}).get("camera")
             except Exception:
                 it = ""
                 guess.append(False)
             r.append(it)
             pages.append(names)
-        return {"kinds": r, "guess": guess, "pages": pages, "scan_distance": en.SCAN_DISTANCE,
+            touch.append(by)
+        return {"kinds": r, "guess": guess, "pages": pages, "touch": touch, "doubt": doubt, "scan_distance": en.SCAN_DISTANCE,
                 "eight_bit_up_to": float(en.EIGHT_BIT_LOSSLESS_UP_TO)}
 
     def gone(path):
@@ -480,8 +489,9 @@ def main():
         names in this folder. since: when it noted them; until: when this sweep began;
         last: its last sign of life. Taken is what is not older than its note, not
         younger than the sweep, open in no program, and either not later than that last
-        sign or, as the scripts have it, older than an hour. n: how many went, left: how
-        many of them are still there. By the same rule the lock beside checksums.md5 goes: a
+        sign or, as the scripts have it, older than an hour. A whole JXL whose own JXL is not
+        there stays, as in the scripts: it may be the photo. One that was cut is none, and
+        goes. n: how many went, left: how many of them are still there. By the same rule the lock beside checksums.md5 goes: a
         writer keeps it open, so Windows deletes none that is in use."""
         if not q["names"]:
             return {"n": 0, "left": 0}
@@ -509,12 +519,15 @@ def main():
             except OSError:
                 pass
 
+        with os.scandir(folder) as es:         # the JXLs they belong to: without them the broom takes every leftover for a photo's last copy
+            beside = [e for e in es if e.name.lower() in {f"{Path(x).stem}.jxl".lower() for x in q["names"]}]
+
         class Only:                            # (the broom looks for itself: it is shown these and no others)
             def __getattr__(self, name):
                 return getattr(os, name)
 
             def scandir(self, _):
-                return iter(good)
+                return iter(good + beside)
         if good:
             common.os, en._STAGING_MIN_AGE_SECONDS = Only(), 0
             common._newest_file_time = lambda st: 0
@@ -522,6 +535,15 @@ def main():
                 n += en._sweep_orphan_temps([folder / x for x in q["names"]])
             finally:
                 common.os, en._STAGING_MIN_AGE_SECONDS, common._newest_file_time = os, hour, newest
+                common._LONE_LEFTOVERS.clear()
+            there = {e.name.lower(): e.name for e in beside}
+            for e in good:
+                try:
+                    if os.path.lexists(e.path) and common._jxl_of_leftover_gone(e.path, there) and common._jxl_whole(e.path) is False:
+                        os.unlink(e.path)
+                        n += 1
+                except OSError:
+                    pass
         return {"n": n, "left": sum(1 for _ in of_it())}
 
     def groups(q):
@@ -549,7 +571,7 @@ def main():
                 state = "mixed"
             elif os.path.normcase(str(main_)) in de._mpg_marker_failures:
                 state = "unread"
-            out.append({"files": [str(e[0]) for e in entries], "state": state,
+            out.append({"files": [str(e[0]) for e in entries], "state": state, "real": sum(not e[2] for e in entries),      # (real: without its small pictures)
                         "name": de._group_naming_path(main_, entries, len(entries) > 1)
                         .with_suffix(".tif").name,
                         "copy": bool(m.get("derived")), "jpeg": bool(common.has_jbrd_box(main_))})
@@ -894,52 +916,33 @@ def main():
 
     def whose(q):
         """Of each JXL: was it made by these scripts from one of these photos, by
-        the mark that names the photo's place? "jpeg": it holds a JPEG, which no
+        the mark that names the photo's place, on whatever drive letter, as the scripts read it
+        (they refuse to replace one that names another letter, photo by photo)? "jpeg": it holds a JPEG, which no
         run of theirs replaces; "copy": a smaller or sRGB copy of theirs; "unread":
         it can't be read now; "" when nothing says so. files: [[JXL, [photos of its name]], ...]"""
         marks, out = en._read_source_markers_batch([Path(f) for f, _ in q["files"]]), []
         for f, photos in q["files"]:
             m = marks.get(str(Path(f))) or {}
-            out.append("mine" if m.get("src") and m["src"] in {common._source_path_id(p) for p in photos} and not m.get("derived") else
+            out.append("mine" if m.get("src") and any(common._record_names_path((m["src"],), p) for p in photos) and not m.get("derived") else
                        "copy" if m.get("derived") else "jpeg" if common.has_jbrd_box(Path(f)) else "unread" if m.get("unread") and held(f) else "")
         return {"whose": out}
 
     def lanes(q):
-        """How many photos at a time fit in the memory there is now, of the n
-        that were asked for: the scripts' own estimates, which they make for
-        workers of their own. pixels: the largest photo; small: the largest copy.
-        share, which: another part of the memory, or another memory, than their settings
-        say, for this question only. held: what the run that asks has already, [of RAM and
-        paging file, of RAM]: that is free to it."""
-        was = [(m, k, getattr(m, k)) for m in (en, re_) for k in ("WORKER_MEMORY_FRACTION", "WORKER_MEMORY_LIMIT", "_available_commit_bytes", "_available_physical_bytes")]
-        try:
-            for m, k, v in was:
-                if k == "WORKER_MEMORY_FRACTION" and q.get("share"):
-                    setattr(m, k, float(q["share"]))
-                elif k == "WORKER_MEMORY_LIMIT" and q.get("which"):
-                    setattr(m, k, q["which"])
-                elif callable(v) and q.get("held"):
-                    more = int(q["held"]["commit" not in k])
-                    setattr(m, k, lambda v=v, more=more: None if v() is None else v() + more)
-            return many(q)
-        finally:
-            for m, k, v in was:
-                setattr(m, k, v)
-
-    def many(q):
-        n, px, d, e = int(q["n"]), int(q["pixels"]), float(q["d"]), int(q["e"])
-
-        def fit(d, e):
-            return en._memory_capped_workers(n, px, d, e, en.CJXL_BUFFERING, modular=bool(en.CJXL_MODULAR),
-                                             extra_bytes_per_pixel=en._python_bytes_per_pixel(4))
-        if q["task"] not in ("srgb", "phone", "light"):
-            return {"lanes": min(fit(d, e), fit(0, e))}     # (among masters some stay lossless, whatever the distance)
-        re_.DERIVATIVE = True
-        try:
-            workers, encodes = re_._memory_capped_pipeline(n, px, d, e, re_.CJXL_BUFFERING, cjxl_pixels=int(q["small"]) or None)
-        finally:
-            re_.DERIVATIVE = False
-        return {"lanes": min(fit(0, 1), workers, encodes or n)}
+        """How the scripts themselves reckon the memory of a photo, in bytes a pixel, at this distance and
+        effort: a master at the distance and one without loss (a copy begins as such a one, made quickly);
+        copy: the smaller picture, side: the steps beside the encoder. unknown: the pixels of a photo that
+        does not say them. share: how much of the free memory they use, [of RAM and paging file, of RAM],
+        0 where they do not look at it. share, which in the question: in the place of their settings."""
+        copies, d, e, share = q["task"] in ("srgb", "phone", "light"), float(q["d"]), int(q["e"]), [0.0, 0.0]
+        for m in (en, re_) if copies else (en,):
+            part, which = float(q.get("share") or m.WORKER_MEMORY_FRACTION), q.get("which") or m.WORKER_MEMORY_LIMIT
+            for k, other in enumerate(("physical", "commit")):
+                if part > 0 and which != other:
+                    share[k] = min(share[k] or part, part)
+        first = lambda d, e: en._cjxl_bytes_per_pixel(d, e, en.CJXL_BUFFERING, bool(en.CJXL_MODULAR)) + en._python_bytes_per_pixel(4)
+        return {"share": share, "unknown": en._UNKNOWN_IMAGE_PIXELS, "lossy": first(d, e), "lossless": first(0, 1 if copies else e),
+                "copy": re_._cjxl_bytes_per_pixel(d, e, re_.CJXL_BUFFERING) + re_._FAST_PNG_BYTES_PER_PIXEL if copies else 0,
+                "side": re_._SIDE_STEP_BYTES_PER_PIXEL if copies else 0}
 
     def patience(q):
         """The user's settings of the scripts as they stand (held: as they stood when the run began), with so many times the time
@@ -955,7 +958,11 @@ def main():
             return {"settings": None}
         return {"settings": data}
 
-    ops = {"patience": patience, "target": target, "one_way": one_way, "beside": beside, "sent": sent, "lanes": lanes, "whose": whose, "about": about, "icc": icc, "kinds": kinds, "pages": pages, "there": there, "says": says, "named": came_from, "came_back": came_back, "packed": packed, "others": others, "left": left, "same": same, "proven": proven, "sweep": sweep, "groups": groups, "jpegs": jpegs, "words": words, "colours": colours, "made": made, "distances": distances, "what": what}
+    def aside(q):
+        """The folder in which older JXLs of this one would be kept apart."""
+        return {"folder": os.path.join(common._aside_base(common._plain_path(q["folder"]) or q["folder"]), common.ASIDE_FOLDER)}
+
+    ops = {"aside": aside, "patience": patience, "target": target, "one_way": one_way, "beside": beside, "sent": sent, "lanes": lanes, "whose": whose, "about": about, "icc": icc, "kinds": kinds, "pages": pages, "there": there, "says": says, "named": came_from, "came_back": came_back, "packed": packed, "others": others, "left": left, "same": same, "proven": proven, "sweep": sweep, "groups": groups, "jpegs": jpegs, "words": words, "colours": colours, "made": made, "distances": distances, "what": what}
     for line in sys.stdin:
         try:
             q = json.loads(line)

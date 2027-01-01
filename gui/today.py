@@ -37,9 +37,15 @@ class Today:
         self.notify, self.remember, self.on_cut, self.on_end = notify, remember, cut, ended
         self.held = lambda: False                    # does another page of this very window hold the lock (aside.py)
         self.others_over = lambda: None              # another window's run has ended, as far as that is seen here
+        self.looked = lambda names: None             # a look has ended, of these presets, or a quick one (None): has an event another name (event_name.py)?
+        self.anew = lambda: None                     # a look or a run begins: what the last one has led to holds no more
+        self.turned = lambda: None                   # something was switched on or off
+        self.watched = lambda: None                  # asked every few seconds: has another window noted something?
         self.read_over = lambda: None                # the lists were read to the end, and the page knows it (aside.py)
         self.made_here = lambda p: None              # what a step of a routine made here would take although it was made from another photo there (results.py: in_routine)
         self.folder, self.version, self.problem = "", "", ""
+        self.exports, self.may_export = False, lambda p: False       # do its scripts take a yes to JPEGs exported again; has this step a button for it (exported.py)
+        self.mends = False                          # can its scripts write the new name of a folder into the masters (renamed.py)?
         self.presets, self.reading, self.error = [], False, ""
         self.steps, self.steps_problem, self.around, self.sums = [], None, {}, {}
         self.lock = threading.RLock()
@@ -60,6 +66,7 @@ class Today:
         self._was, self._read = 0, None              # _read: the kept files as this window knows them
         self._unkept = {}                            # {(part, name): what could not be written into them}
         self.other, self.cut = None, None            # another window's routine; one that was cut short
+        self.menu = None                             # what the settings file of this folder has set (options.py: standing); None: not known
         self._over = threading.Event()
         self._look_around(first=True)
         self.see_half()
@@ -85,11 +92,12 @@ class Today:
     def use(self, folder, read=True):
         """The folder the user chose; "" for none. read: its presets at once, in the background."""
         with self.lock:
-            self.folder, self.presets, self.error, self.last = folder, [], "", None
+            self.folder, self.presets, self.error, self.last, self.menu = folder, [], "", None, None
             self.steps, self.steps_problem = [], None
             self.quick.use(folder)
             self.switches.use(toolkit.known_as(folder))
             self.version, self.problem = toolkit.release(folder) if folder else ("", "")
+            self.mends, self.exports = bool(folder) and not toolkit.mends(folder), bool(folder) and toolkit.new_exports(folder)
             self._unkept, self.undo = {}, None
             self._saved()
         if folder and not self.problem and read:
@@ -158,6 +166,7 @@ class Today:
             if not self.folder or self.busy:
                 return
             self.version, self.problem = toolkit.release(self.folder)
+            self.mends, self.exports = not toolkit.mends(self.folder), toolkit.new_exports(self.folder)
             self.problem = self.problem or toolkit.config_problem(self.folder)
             if self.problem:
                 self.presets = []
@@ -181,16 +190,7 @@ class Today:
         notes, bad_notes = made.known(folder)
         around = routine.surroundings(folder)
         sums = {s["first"]["program"]: toolkit.program(folder, s["first"]["program"])[1:] for s in steps if s["first"]}
-        try:
-            c = engine.Child(paths.child_command("presets") + [folder], env=paths.toolkit_env(paths.logs_dir(), folder),
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            try:
-                out, _ = c.p.communicate(timeout=120)
-            finally:
-                c.kill()
-            r = json.loads(out.decode("utf-8"))
-        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
-            r = {"error": f"{type(e).__name__}: {e}"[:300]}
+        r = read_presets(folder)
         found = r.get("presets") or []
         seen = switches.numbers([r["src"] for p in found for r in p["rows"]])
         around["disks"] = routine.disks([x["src"] for p in found for x in p["rows"]])
@@ -206,7 +206,7 @@ class Today:
         with self.lock:
             if n == self.asked and folder == self.folder:
                 self._ties = ties
-                self.presets, self.error, self.reading, self.seen = found, r.get("error") or "", False, seen
+                self.presets, self.error, self.reading, self.seen, self.menu = found, r.get("error") or "", False, seen, r.get("menu")
                 self.steps, self.steps_problem, self.around, self.sums = steps, problem, around, sums
                 self.can_choose, self.notes_bad, self.mine = bool(r.get("some")), bad_notes, [s["preset"] for s in mine]
                 self.version = toolkit.release(folder)[0] or self.version
@@ -611,6 +611,7 @@ class Today:
             if undo:
                 self.undo = {"what": undo, "id": time.time_ns(), "before": before, "after": after}
             self._note_off(now)
+        self.turned()
 
     def switch_back(self, which):
         """Takes back the last switch, as long as nothing has changed since."""
@@ -621,6 +622,7 @@ class Today:
             if not u or u["id"] != which or not self._alone(lambda: self.switches.undo(u["before"], u["after"])):
                 raise engine.Refused("sw.no_undo")
             self._note_off(u["before"])
+        self.turned()
 
     def _note_off(self, names):
         for name in names:
@@ -727,7 +729,7 @@ class Today:
             if not x.get("off"):
                 w = x["was"] if x["was"]["s"] in ("todo", "none", "look", "made") else {}
                 q = x.get("quick") or {}
-                over, again = 0 if w.get("ran") else w.get("over", 0), q.get("again", 0) if p.get("how") != "transcode_lossless" else 0      # (an archive of another JPEG is never replaced: it is refused, and needs a look)
+                over, again = 0 if w.get("ran") else w.get("over", 0), q.get("again", 0) if p.get("how") != "transcode_lossless" or p.get("apart") else 0      # (an archive of another JPEG is never replaced: it is refused, and needs a look, but where the preset keeps it apart)
                 n, seen = n + max(over, again), seen or again > over
                 there += max(w.get("same", 0) + (w.get("todo", 0) if w.get("ran") else over), again, q.get("n", 0) - q.get("new", 0))
         return {"n": n, "of": there, "seen": seen}
@@ -739,7 +741,7 @@ class Today:
         by: a preset it reads from has made that many again since the look, so
         they are the copies that follow; since: but not in a run from then on,
         whose question has said so. Else None."""
-        if self.theirs(p["name"]):
+        if self.theirs(p["name"]) or p.get("apart"):             # (there the scripts leave so many as they are, and name them)
             return None
         listed = of_line or self._lines()[p["name"]]
         n, there = (self.swaps(p, listed)[k] for k in ("n", "of"))
@@ -1008,6 +1010,7 @@ class Today:
         if not dry:
             self.cut = self.undo = None
         self.last = None
+        self.anew()
 
     # -- called by the routine
 
@@ -1136,6 +1139,8 @@ class Today:
         except Exception as e:
             print(f"today: {type(e).__name__}: {e}", file=sys.stderr)
         self.tell()
+        if r.dry:                                    # (also one that came to nothing: what was asked before it still is)
+            self.looked([s["name"] for s in r.steps])
 
     # -- stopping
 
@@ -1170,6 +1175,7 @@ class Today:
                 if self.see_half() or s != self._sw:
                     self._sw = s
                     self.tell()
+                self.watched()
 
     def _first_preset(self):
         """Nobody has chosen a folder, and there was no preset for this program's
@@ -1237,6 +1243,14 @@ class Today:
 
     # -- whose folder is this?
 
+    def reads(self, folder):
+        """The first card that makes JXLs of the TIFFs or JPEGs in this folder, below it or around it; "": none."""
+        f = lines.norm(folder)
+        near = lambda a: bool(a) and (lines._inside(a, f) or lines._inside(f, a))
+        with self.lock:
+            return next((p["name"] for p in self.order() if p.get("origin") in ("tiff", "jpeg") and p.get("dest") == "jxl"
+                         and any(near(lines.norm(r["src"])) for r in p["rows"])), "")
+
     def owners(self, folders):
         """The presets that read or write in these folders."""
         norm = lambda p: os.path.normcase(os.path.normpath(p))
@@ -1259,9 +1273,9 @@ class Today:
             r = self.routine or self.last
             live = r.step.public() if self.busy and r.step and r.step.state != "done" else None
             mine = lambda c: c and os.path.normcase(c["folder"]) == os.path.normcase(toolkit.known_as(self.folder))
-            return {"folder": self.folder, "own": toolkit.is_own(self.folder), "version": self.version, "problem": self.problem,
+            return {"folder": self.folder, "own": toolkit.is_own(self.folder), "version": self.version, "problem": self.problem, "mends": self.mends,
                     "file": toolkit.presets_file(self.folder) if self.problem == "tk.config" else "", "notes_bad": bool(self.notes_bad), "half": self.half, "his_steps": self._his_steps(),
-                    "reading": self.reading, "error": self.error, "busy": self.busy,
+                    "reading": self.reading, "error": self.error, "busy": self.busy, "menu": self.menu,
                     "presets": [{**self._shown(p, now, by_line[p["name"]]), "lines": in_turn(p)} for p in self.order()],
                     "switches": {"problem": bool(self.folder and self.switches.problem), "can": self.can_choose, "undo": self.undo and {k: self.undo[k] for k in ("what", "id")}},
                     "warns": self.warns(by_line), "folders": self._heads_now(), "order": self._order_shown(),
@@ -1376,9 +1390,9 @@ class Today:
         with_ = {unit[k]: u for k, u in off.items()}
         more = {u: {"src": folder[u], **({"fixed": True} if u in alone else {}), **(switches.why(e, u, with_[u]) if u in with_ else {})} for u in folder}
         new = [folder[u] for u in self.switches.fresh(p["name"], keys, by) if u not in with_] if gone else []
-        return {**{k: v for k, v in p.items() if k not in ("whole", "reach", "marks")}, "off": len(with_), "kept": switches.kept(e, keys, by), "lost": [gone, sorted(new)] if new else None, "all_off": self.all_off(p["name"]), "to_come": not e["all"],
+        return {**{k: v for k, v in p.items() if k not in ("whole", "reach", "marks", "trees")}, "off": len(with_), "kept": switches.kept(e, keys, by), "lost": [gone, sorted(new)] if new else None, "all_off": self.all_off(p["name"]), "to_come": not e["all"],
                 "units": {u: x for u, x in more.items() if len(x) > 1 or "|" not in u}, "fixed": switches.why_fixed(e, keys, by) if alone and not p.get("made") else "", "swaps": self.swaps(p, of_line),
-                "switches": "" if self.switches.problem else self.switch_sum(p["name"]), "unseen": self.unseen(p), "most": self.most(p, of_line), "theirs": whose.shown(p, self.theirs(p["name"])), "too": self.too(p["name"]), "why": self.why(p), "of": now[p["name"]], "asks": self.asks(p), "may": self.may_allow(p), "here": p["name"] in self.mine and not p.get("made"), "first": ((self.step_of(p["name"]) or {}).get("first") or {}).get("program", ""),
+                "switches": "" if self.switches.problem else self.switch_sum(p["name"]), "unseen": self.unseen(p), "most": self.most(p, of_line), "theirs": whose.shown(p, self.theirs(p["name"])), "too": self.too(p["name"]), "exports": self.may_export(p), "why": self.why(p), "of": now[p["name"]], "asks": self.asks(p), "may": self.may_allow(p), "here": p["name"] in self.mine and not p.get("made"), "first": ((self.step_of(p["name"]) or {}).get("first") or {}).get("program", ""),
                 "counted": c["at"] if c else None, "changes": changed, "again": bool(routine.hard(changed)), "uncounted": self.uncounted(p["name"]), "pace": pace}
 
     def _programs(self):
@@ -1396,6 +1410,20 @@ class Today:
             self.notify({"t": "today", **self.public()})
         except Exception as e:
             print(f"today: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def read_presets(folder):
+    """The presets of a jxl-photo folder and their lines, by a child of its own (presets.py): {"presets", ...}, or {"error"}."""
+    try:
+        c = engine.Child(paths.child_command("presets") + [folder], env=paths.toolkit_env(paths.logs_dir(), folder),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            out, _ = c.p.communicate(timeout=120)
+        finally:
+            c.kill()
+        return json.loads(out.decode("utf-8"))
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
 
 
 def _stamps():

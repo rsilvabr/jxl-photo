@@ -85,7 +85,7 @@ const Lists = {
     const d = this.d;
     renew(box, this.all.length ? el("button", { class: "link crumb", id: "ls-back", onclick: () => { this.view = "table"; this.render(); } }, "‹ " + t("ls.back")) : null,
       d.lines.length || d.base ? el("header", {}, this.called(d)) : el("header", {}, el("div", {}, el("h1", {}, t("ls.new.title")), el("p", { class: "sub" }, t("ls.what")))),
-      this.whoseIs(d),
+      this.whoseIs(d), d.lines.length || d.base ? this.menuSays(d) : null,
       this.ticked.size ? this.bar(d) : [this.recipe(d), d.lines.length ? this.tools(d) : d.mode !== "view" && this.solo()], this.said(s), d.lines.length > 0 && this.groups(d));
   },
   begin() { if (!this.beginning) { this.beginning = true; post("lists", { do: "begin" }).then(s => { this.beginning = false; this.set(s); }, e => { this.beginning = false; toast(e); }); } },
@@ -97,6 +97,11 @@ const Lists = {
       d.free ? el("p", { class: "sub", id: "ls-taken" }, t("ls.name.taken", { a: d.name, b: d.free })) : null);
   },
 
+  // What the menu has set and the photos of this list will go by; of one that was opened, what its preset holds besides.
+  menuSays(d) {
+    const p = d.base && Today.s?.presets.find(x => x.name === d.base.preset);
+    return p?.also ? Said.preset(p, "ls") : Said.works("ls-menu", [d.task]);
+  },
   // Of a list that was opened: whose it is, what the page has no word for, and what the file is like.
   whoseIs(d) {
     const b = d.base, off = !!this.s.doing, link = (id, key, f) => el("button", { class: "link", id, disabled: off, onclick: f }, t(key));
@@ -110,7 +115,7 @@ const Lists = {
     if (d.mode !== "like" && b.also.length && b.ours) says.push(t("ls.shared", { a: listed(b.also) }));
     if (b.differ.length) says.push(t("ls.differ"));
     if (b.kept.length) says.push(t("ls.kept"));
-    return [says.length > 0 && el("p", { class: "note mine", id: "ls-whose", title: b.kept.join(", ") || false }, says.join(" ")),
+    return [says.length > 0 && el("p", { class: "note mine", id: "ls-whose", title: b.kept.join(comma()) || false }, says.join(gap())),
       bad && d.mode !== "like" && el("p", { class: "note mine", id: "ls-form" }, (form ? t("ls.why.separator", { a: form }) : t(b.form === "empty" ? "ls.form.empty" : "ls.form.other")) + " ", !b.locked.length && b.form !== "empty" && link("ls-mend", "ls.why.separator.mend", this.send({ do: b.ours ? "change" : "like" })))];
   },
 
@@ -132,10 +137,10 @@ const Lists = {
     const more = [], says = [];
     if ("d" in o) {
       const tiff = task === "archive_tiff", fine = tiff && Programs.fine, stops = (tiff ? stopsFor([{ kind: "tiff" }]) : REDUCED).filter(x => x <= USEFUL && (tiff || x)), own = this.other === "d" || o.d != null && !stops.includes(o.d);
-      const name = x => (!x ? t("d.0") : tiff || x > 0.2 ? t("d." + x) : t(`d.${x}.near`));
+      const name = x => (!x ? t("d.0") : tiff || x > MASTER ? t("d." + x) : t(`d.${x}.near`));
       more.push(choose("d", "cv.distance", [...stops.map(x => [x, `${dist(x)} ${name(x)}`]), ["other", t("cv.other_d")]], own ? "other" : o.d, v => { this.other = v === "other" ? "d" : ""; if (v !== "other") return set({ d: +v }); this.draw(); $("#ls-typed")?.select(); }));
       if (own) more.push(typed_("distance", o.d, o.d == null ? "" : dist(o.d), x => set({ d: cleanDistance(x, fine) }), "cv.distance"));
-      if (o.d != null) says.push(tiff ? t(o.d > 0.1 ? "cv.not_archive" : o.d ? "cv.archive" : "cv.lossless") : t("cv.distance_sub"));
+      if (o.d != null) says.push(tiff ? keepsSays(o.d) : t("cv.distance_sub"));
     }
     if ("quality" in o) { const l = [80, 85, 90, 92, 95, 98, 100]; more.push(choose("quality", "ls.choose.quality", (o.quality == null || l.includes(o.quality) ? l : [...l, o.quality].sort((a, b) => a - b)).map(x => [x, t("ls.quality", { n: String(x) })]), o.quality, v => set({ quality: +v }))); }
     if ("long" in o) {
@@ -149,7 +154,7 @@ const Lists = {
     if (!d.base && d.kind === "jxl" && !task.startsWith("re")) says.push(t("ls.do.from_jxl"));
     return el("div", { class: "line" }, el("div", { class: "label" }, t("ls.do")), el("div", { class: "ctl" },
       el("div", { class: "pick" }, choose("task", "ls.do", (d.base ? [task] : ["archive_tiff", "archive_jpeg", "derive_jxl", "export_jpeg", "export_png", "restore_tiff", "recover_jpeg"]).map(k => [k, t("ls.task." + k)]), task, v => { this.other = ""; this.send({ do: "task", task: v })(); }, busy || !!d.base), more),
-      el("small", {}, says.join(" ")),
+      el("small", {}, says.join(gap())),
       d.locked && Object.keys(o).some(k => k !== "e") && el("small", { id: "ls-fixed" }, t("ls.fixed") + " ", d.mode === "change" && el("button", { class: "link", id: "ls-other-recipe", disabled: busy, onclick: this.send({ do: "like" }) }, t("ls.as_another"))),
       "e" in o && el("details", { id: "ls-effort" }, el("summary", {}, t("more")), el("div", { class: "pick" }, el("span", {}, t("cmp.effort")), choose("e", "cmp.effort", (o.e == null || o.e < 10 ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 2, 3, 4, 5, 6, 7, 8, 9, o.e]).map(x => [x, String(x)]), o.e, v => set({ e: +v }), task.startsWith("archive") ? busy : off), el("small", {}, t("cmp.effort_sub"))))));
   },
@@ -166,7 +171,7 @@ const Lists = {
   tools(d) {
     const l = d.lines, n = l.reduce((a, x) => a + (x.n || 0), 0), dim = l.some(x => x.lazy && x.n == null), counting = l.some(this.waits), look = l.filter(x => this.asks(x)).length;
     if (!look) this.few = false;
-    return [el("div", { class: "tools" }, el("b", { id: "ls-count" }, t("ls.folders", { n: l.length }) + ", " + (counting && !n ? t("ls.row.counting") : dim ? t("ls.count.part", { n }) : `${num(n)} ${t("photos.photos", { n })}`)), d.mode !== "view" && this.pickers("ls.add", "plain"),
+    return [el("div", { class: "tools" }, el("b", { id: "ls-count" }, t("ls.folders", { n: l.length }) + comma() + (counting && !n ? t("ls.row.counting") : dim ? t("ls.count.part", { n }) : `${num(n)} ${t("photos.photos", { n })}`)), d.mode !== "view" && this.pickers("ls.add", "plain"),
         l.length > 9 && el("input", { type: "text", id: "ls-find", placeholder: t("ls.find"), "aria-label": t("ls.find"), value: this.find, oninput: e => { this.find = e.target.value; this.draw(); } })),
       this.s.doing === "each" && el("p", { class: "note busy", role: "status" }, el("i", { class: "spin" }), t("ls.looking")), this.s.doing === "fitting" && el("p", { class: "note busy", role: "status" }, el("i", { class: "spin" }), t("ls.fitting")),
       look > 0 && l.length > 1 && el("p", { class: "amber", id: "ls-look" }, t("ls.look", { n: look }) + " ", el("button", { class: "link", "aria-pressed": this.few, onclick: () => { this.few = !this.few; this.draw(); } }, t(this.few ? "way.all" : "ls.look.only")))];
@@ -178,13 +183,13 @@ const Lists = {
   said(s) {
     const x = s.said, e = x?.each, line = [];
     if (e) {
-      const more = e.empty.slice(0, 8), out = [e.loose && t("ls.each.loose", { n: e.loose, a: e.in }), e.ours.length && t("ls.each.ours", { a: e.ours.slice(0, 8).join(", ") + (e.ours.length > 8 ? ", " + t("ls.each.more", { n: e.ours.length - 8 }) : "") }), more.length && t("ls.each.empty", { a: more.join(", ") + (e.empty.length > more.length ? ", " + t("ls.each.more", { n: e.empty.length - more.length }) : "") })].filter(Boolean);
-      line.push(t(e.new ? "ls.each.done" : "ls.each.none", { n: e.new, a: e.in }), out.length && t("ls.each.out", { a: out.join("; ") }));
+      const more = e.empty.slice(0, 8), out = [e.loose && t("ls.each.loose", { n: e.loose, a: e.in }), e.ours.length && t("ls.each.ours", { a: e.ours.slice(0, 8).join(comma()) + (e.ours.length > 8 ? comma() + t("ls.each.more", { n: e.ours.length - 8 }) : "") }), more.length && t("ls.each.empty", { a: more.join(comma()) + (e.empty.length > more.length ? comma() + t("ls.each.more", { n: e.empty.length - more.length }) : "") })].filter(Boolean);
+      line.push(t(e.new ? "ls.each.done" : "ls.each.none", { n: e.new, a: e.in }), out.length && t("ls.each.out", { a: out.join(marks("、", "; ")()) }));
     }
     const left = [...(x?.out || []), ...(e?.out || [])], files = left.some(o => o.k === "files");
     line.push(files && t("ls.left.files"), ...left.filter(o => o.k !== "files").slice(0, 5).map(o => t("ls.left." + o.k, { a: o.a })));
     const bad = s.trouble;
-    return [line.some(Boolean) && el("p", { class: "note mine", id: "ls-said", role: "status" }, line.filter(Boolean).join(" ") + " ", el("button", { class: "link", onclick: this.send({ do: "heard" }) }, t("close"))), bad && this.trouble(bad)];
+    return [line.some(Boolean) && el("p", { class: "note mine", id: "ls-said", role: "status" }, line.filter(Boolean).join(gap()) + " ", el("button", { class: "link", onclick: this.send({ do: "heard" }) }, t("close"))), bad && this.trouble(bad)];
   },
   trouble: x => el("div", { class: "note bad", id: "ls-trouble", role: "alert" }, el("p", {}, t(x.key, { a: x.what })), x.said && x.said !== x.what && el("details", {}, el("summary", {}, t("res.details")), el("p", { class: "out" }, x.said)),
     x.file && el("button", { class: "link", onclick: reveal("list_trouble") }, t("mk.show_file"))),
@@ -206,7 +211,7 @@ const Lists = {
   way(w, num = true) {
     if (w.n == null) return el("span", {}, t("way.new"));
     const k = LINES.find(l => l.slice(1).includes(w.n))[0], half = w.n === 2 ? "" : w.n === 7 ? t("way.only", { a: w.sub }) : w.n === 5 || w.n === 4 ? "" : t("way." + w.n);
-    return [el("span", {}, t(App.words["ls.way." + k] ? "ls.way." + k : "way." + k) + (half ? ", " + half : "")), num && LsWays.num(w.n)];
+    return [el("span", {}, t(App.words["ls.way." + k] ? "ls.way." + k : "way." + k) + (half ? comma() + half : "")), num && LsWays.num(w.n)];
   },
   count(x) {
     if (x.off) return t("ls.row.off");
@@ -223,12 +228,12 @@ const Lists = {
 
   // An open line: Convert's six lines, and what else one can do with it.
   inside(x) {
-    const r = this.rows.get(x.id)?.r, off = !!this.s.doing || this.d.mode === "view", kept = r && (r.kept.length || r.found) ? el("p", { class: "note", id: "ls-kept" }, [r.found && t("ls.row.old"), r.kept.length && t("ls.more.kept", { a: r.kept.join(", ") })].filter(Boolean).join(". ")) : null, link = (id, key, f) => el("button", { class: "link", id, disabled: off, onclick: f }, t(key)), out = link("ls-out", "ls.out", this.send({ do: "out", ids: [x.id] }));
+    const r = this.rows.get(x.id)?.r, off = !!this.s.doing || this.d.mode === "view", kept = r && (r.kept.length || r.found) ? el("p", { class: "note", id: "ls-kept" }, [r.found && t("ls.row.old"), r.kept.length && t("ls.more.kept", { a: r.kept.join(comma()) })].filter(Boolean).join(periods())) : null, link = (id, key, f) => el("button", { class: "link", id, disabled: off, onclick: f }, t(key)), out = link("ls-out", "ls.out", this.send({ do: "out", ids: [x.id] }));
     if (x.s === "gone" || x.s === "unread") return [el("p", { class: "note" }, t(x.s === "gone" ? "ls.away.sub" : "ls.unread.sub")), el("div", { class: "links" }, link("ls-again", "ls.again", this.send({ do: "again", ids: [x.id] })), out)];
     if (!r || !r.info.names.marker || !x.way) return el("p", { class: "note busy" }, el("i", { class: "spin" }), t("way.reading"));
     if (this.d.mode === "view") return [el("p", { class: "note" }, this.way(x.way)), kept];
     const many = this.d.lines.length > 1, more = r.leaves || r.renames;
-    return [r.cells.length ? el("p", { class: "note", id: "ls-cells" }, this.way(x.way), ". ", t("ls.why.cells", { a: r.cells.join(", ") })) : el("div", { class: "goes", role: "radiogroup", "aria-label": t("cv.where"), onpointerleave: () => LsWays.unpeek(), onfocusout: e => { if (!e.currentTarget.contains(e.relatedTarget)) LsWays.unpeek(); } }, LINES.map(l => LsWays.line(l, r))),
+    return [r.cells.length ? el("p", { class: "note", id: "ls-cells" }, this.way(x.way), periods(), t("ls.why.cells", { a: r.cells.join(comma()) })) : el("div", { class: "goes", role: "radiogroup", "aria-label": t("cv.where"), onpointerleave: () => LsWays.unpeek(), onfocusout: e => { if (!e.currentTarget.contains(e.relatedTarget)) LsWays.unpeek(); } }, LINES.map(l => LsWays.line(l, r))),
       el("div", { class: "links" }, many && !r.cells.length && link("ls-same", "ls.same_all", this.send({ do: "all", id: x.id })), link("ls-another", "ls.another", this.send({ do: "another", id: x.id, title: t("ls.pick.title") })), more && el("button", { class: "link", id: "ls-extra", "aria-expanded": this.extra, onclick: () => { this.extra = !this.extra; this.draw(); } }, t("ls.more")), out),
       kept, this.extra && more && el("div", { class: "extra" },
         r.leaves && el("label", {}, t("ls.more.exclude"), el("input", { type: "text", id: "ls-leave", value: r.leave.join("; "), disabled: off, onkeydown: e => { if (e.key === "Enter") e.target.blur(); }, onchange: e => this.send({ do: "more", id: x.id, leave: e.target.value.split(";") })() }), el("small", {}, t("ls.more.exclude.sub"))),
@@ -250,7 +255,7 @@ const Lists = {
     const head = el("h2", {}, t("ls.folders", { n: this.ticked.size }));
     if (!r) return [head, el("p", { class: "note busy" }, el("i", { class: "spin" }), t("way.reading"))];
     return [head, el("p", { class: "big" }, el("b", {}, num(r.todo)), " ", r.of > r.todo ? t("way.of", { n: r.of }) : t("photos.photos", { n: r.todo })), r.dim ? el("p", { class: "note" }, t("ls.dim", { n: r.dim })) : null,
-      r.left_n ? el("p", { class: "left-out" }, r.left.map((l, i) => [i ? " " : "", el("b", {}, t("way.left", { n: l.n })), " " + t(`way.left.${l.why}`, { a: r.info.names.marker || "_EXPORT" }) + "."])) : null, r.same ? null : el("p", { class: "note" }, t("ls.not_alike"))];
+      r.left_n ? el("p", { class: "left-out" }, r.left.map((l, i) => [i ? " " : "", el("b", {}, t("way.left", { n: l.n })), " " + t(`way.left.${l.why}`, { a: r.info.names.marker || "_EXPORT" }) + period()])) : null, r.same ? null : el("p", { class: "note" }, t("ls.not_alike"))];
   },
   tells(x, r, look) {
     const head = el("h2", { title: r?.src || x.name }, x.name);
@@ -264,7 +269,7 @@ const Lists = {
       LsWays.outside(r), LsWays.tree(r),
       !r.todo && !r.left_n ? el("p", { class: "note", id: "ls-nothing" }, t("ls.nothing")) : null,
       e && el("p", { class: "use" }, el("button", { class: "link", id: "ls-use", disabled: !!this.s.doing, onclick: this.send({ do: "way", ids: [x.id], n: 7, sub: e.sub }) }, t("ls.use_sub", { a: e.sub }))),
-      !look && x.auto && r.todo ? el("p", { class: "note", id: "ls-auto" }, t("ls.row.taken") + ".") : null,
+      !look && x.auto && r.todo ? el("p", { class: "note", id: "ls-auto" }, t("ls.row.taken") + period()) : null,
       x.off ? el("p", { class: "note mine", id: "ls-off" }, t("ls.off.sub")) : null,
       r.there ? el("p", { class: "note", id: "ls-there" }, t(r.stands ? "ls.lie" : "ls.there", { n: r.there })) : null,
       r.named ? el("p", { class: "note mine", id: "ls-named" }, t("ls.named", { n: r.named })) : null,
@@ -281,8 +286,8 @@ const Lists = {
   },
   changed(d) {
     const u = d?.undo;
-    return u && [el("h3", {}, t("ls.changed")), el("ul", { class: "moved" }, u.changed.map(c => el("li", {}, el("span", {}, t("ls.folders", { n: c.n })), el("span", {}, this.way(c.from, false), " → ", this.way(c.to, false))))), u.n ? el("p", { class: "note amber", id: "ls-unfit" }, t("ls.unfit", { n: u.n, a: u.unfit.slice(0, 8).join(", ") + (u.n > 8 ? "…" : "") })) : null,
-      u.held_n ? el("p", { class: "note amber", id: "ls-held" }, t("ls.held", { n: u.held_n, a: u.held.slice(0, 8).join(", ") + (u.held_n > 8 ? "…" : "") })) : null,
+    return u && [el("h3", {}, t("ls.changed")), el("ul", { class: "moved" }, u.changed.map(c => el("li", {}, el("span", {}, t("ls.folders", { n: c.n })), el("span", {}, this.way(c.from, false), " → ", this.way(c.to, false))))), u.n ? el("p", { class: "note amber", id: "ls-unfit" }, t("ls.unfit", { n: u.n, a: u.unfit.slice(0, 8).join(comma()) + (u.n > 8 ? "…" : "") })) : null,
+      u.held_n ? el("p", { class: "note amber", id: "ls-held" }, t("ls.held", { n: u.held_n, a: u.held.slice(0, 8).join(comma()) + (u.held_n > 8 ? "…" : "") })) : null,
       u.changed.length > 0 && el("p", { class: "use" }, el("button", { class: "link", id: "ls-undo", disabled: !!this.s.doing, onclick: this.send({ do: "undo" }) }, t("ls.undo")))];
   },
   foot(d) {
@@ -313,11 +318,11 @@ const Lists = {
     return [el("header", {}, el("h1", {}, t("ls.title")), !open && el("button", { class: "plain", id: "ls-new", disabled: s.can === false || !!s.doing, onclick: this.send({ do: "new" }, () => { this.view = "edit"; this.render(); }) }, t("ls.new"))),
       s.doing === "opening" && el("p", { class: "note busy", role: "status" }, el("i", { class: "spin" }), t("ls.opening")),
       s.can === false && el("p", { class: "note mine", id: "ls-old" }, t("ls.why.old", { a: s.folder })), s.trouble && this.trouble(s.trouble),
-      s.saved && el("section", { class: "notice mine", id: "ls-saved", role: "status" }, el("p", {}, el("b", {}, t("ls.saved", { a: s.saved.name })), ` ${t("ls.folders", { n: s.saved.folders })}` + (s.saved.photos == null ? "." : `, ${num(s.saved.photos)} ${t("photos.photos", { n: s.saved.photos })}.`)), !s.saved.look && el("button", { class: "primary", id: "ls-see", disabled: !!Today.s.busy || Convert.busy, onclick: () => this.see(s.saved.name) }, t("ls.see"))),
+      s.saved && el("section", { class: "notice mine", id: "ls-saved", role: "status" }, el("p", {}, el("b", {}, t("ls.saved", { a: s.saved.name })), ` ${t("ls.folders", { n: s.saved.folders })}` + (s.saved.photos == null ? "" : `${comma()}${num(s.saved.photos)} ${t("photos.photos", { n: s.saved.photos })}`) + period()), !s.saved.look && el("button", { class: "primary", id: "ls-see", disabled: !!Today.s.busy || Convert.busy, onclick: () => this.see(s.saved.name) }, t("ls.see"))),
       open && el("section", { class: "notice mine", id: "ls-unsaved" }, el("p", {}, t("ls.unsaved", { a: d.name })), el("button", { class: "plain", id: "ls-go-on", onclick: () => { this.view = "edit"; this.render(); } }, t("ls.go_on")), this.asked_twice("ls-throw", "ls.throw", "ls.throw.sure", {}, () => this.send({ do: "drop_draft" })())),
       l.length ? el("ul", { class: "table" }, l.map(p => el("li", { "data-line": p.name }, el("button", { class: p === on ? "at" : "", "aria-pressed": p === on, onclick: () => { this.chosen = p.name; this.render(); } }, el("b", {}, p.name), el("span", {}, upper(Today.what(p))), el("span", {}, p.rows.length ? t("ls.folders", { n: p.rows.length }) : "–"), el("span", {}, this.whose(p))), el("button", { class: "link", id: "ls-open-" + p.name, disabled: open || s.can === false || !!s.doing, "aria-label": t(p.ours ? "ls.change" : "ls.open") + " " + p.name, onclick: this.send({ do: "open", name: p.name }) }, t(p.ours ? "ls.change" : "ls.open"))))) : el("p", { class: "note" }, t("ls.none"))];
   },
-  whose: p => [t(p.ours ? "ls.by.here" : p.list.by || p.first ? "ls.by.program" : "ls.by.you", { a: p.list.by || p.first }), p.list.at && when(p.list.at)].filter(Boolean).join(", "),
+  whose: p => [t(p.ours ? "ls.by.here" : p.list.by || p.first ? "ls.by.program" : "ls.by.you", { a: p.list.by || p.first }), p.list.at && when(p.list.at)].filter(Boolean).join(comma()),
   see(name) { this.send({ do: "heard" })(); Today.pick = name; go("today"); Today.look([name])(); },
   // Asked in place: the button becomes the question.
   asked_twice(id, key, sure, v, f) {
@@ -328,12 +333,12 @@ const Lists = {
     box.hidden = !p;
     if (!p) return;
     const row = (k, v) => el("div", {}, el("dt", {}, t(k)), el("dd", {}, v));
-    renew(box, el("div", { class: "scroll" }, el("h2", {}, p.name), el("p", { class: "sub" }, upper(Today.what(p)) + "."), p.why.map(w => el("p", { class: "note bad" }, t(w))),
+    renew(box, el("div", { class: "scroll" }, el("h2", {}, p.name), el("p", { class: "sub" }, ended(upper(Today.what(p)))), p.why.map(w => el("p", { class: "note bad" }, t(w))),
       el("dl", { class: "facts-of" }, row("ls.fact.folders", num(p.rows.length)), p.list.at && row("ls.fact.at", when(p.list.at)), p.list.at && row("ls.fact.file", el("button", { class: "link", id: "ls-file", onclick: reveal("list", { name: p.name }) }, t("ls.show_file")))),
       el("p", { class: "safe" }, t(p.ours ? "ls.in_menu" : p.first ? "today.list_first" : p.list.by ? "today.list_by" : "ls.read_only", { a: p.first || p.list.by, d: p.list.at && when(p.list.at) }))),
       el("div", { class: "foot" }, el("button", { class: "plain", id: "ls-open", disabled: this.busyOr(), onclick: this.send({ do: "open", name: p.name }) }, t(p.ours ? "ls.change_list" : "ls.open_list")),
         el("button", { class: "link", id: "ls-look", disabled: !!p.why.length || !!p.asks || p.all_off || !!Today.s.busy || Convert.busy, onclick: () => this.see(p.name) }, t("ls.see")),
-        p.origin === "tiff" || p.origin === "jpeg" && p.dest === "jxl" ? el("button", { class: "link", id: "ls-copies", disabled: this.busyOr(), onclick: this.send({ do: "copies", name: p.name }, () => { this.view = "edit"; this.render(); }) }, t("ls.copies")) : null,
+        p.origin === "tiff" || p.origin === "jpeg" && p.dest === "jxl" ? el("button", { class: "link", id: "ls-copies", disabled: this.busyOr(), onclick: this.send({ do: "copies", name: p.name }, () => { this.view = "edit"; this.render(); }) }, t(p.origin === "tiff" && p.distance > 0.1 ? "ls.copies.above" : "ls.copies")) : null,
         p.ours && this.asked_twice("ls-forget", "ls.forget", "ls.forget.sure", { a: p.name }, () => this.send({ do: "forget", name: p.name })())));
   },
 
@@ -344,7 +349,7 @@ const Lists = {
 };
 
 const LsWays = {
-  own: "ls-",                                                 // all the rest is that of Ways (begin, below: its script comes later)
+  own: "ls-", called: () => null,                             // (a list has a column for the name of the export folders); all the rest is that of Ways (begin, below: its script comes later)
   peeked: null, all: false, out: false, slow: false,
   get host() { return Lists; },
   get ids() { return Lists.ticked.size ? [...Lists.ticked] : [Lists.open]; },

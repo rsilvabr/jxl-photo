@@ -75,13 +75,13 @@ const Photos = {
     const jxl = i.kind === "jxl", how = !can ? "" : jxl ? (i.treat === "jpeg" ? "jpeg_in" : i.stored) : i.kind === "tiff" && i.treat === "scan" ? "film" : "", word = how ? t("photos." + how + (how === "film" && i.guess ? "_q" : "")) : "";
     const n = i.bits && i.kind !== "jpeg" && !(i.ok && i.unread) && (!jxl || how === "lossless") ? i.bits : 0, made = how === "lossy" && Array.isArray(i.made) ? i.made : null, bits = n ? t(word ? "photos.and_bits" : "photos.bits", { n }) : made ? t("photos.and_d", { d: String(+made[0].toFixed(4)) }) : "";
     // Of a lossy JXL the distance (with a point in every language, as cjxl takes it), when the file itself proves it (gui/probe.py: made); "?": there is a note, and nothing confirms it.
-    const why = how === "film" ? scanSays("photos.film.why", scansOf([i])) : how !== "lossy" ? how && t(`photos.${how}.why`) : made ? t("photos.lossy.why", { d: exactly(made[0]) }) + (made[1] > 1 ? " " + t("photos.lossy.times", { n: made[1] }) : "") : i.made === "?" ? t("photos.lossy.unsure") : "";
+    const why = how === "film" ? scanSays("photos.film.why", scansOf([i])) : how !== "lossy" ? how && t(`photos.${how}.why`) : made ? t("photos.lossy.why", { d: exactly(made[0]) }) + (made[1] > 1 ? gap() + t("photos.lossy.times", { n: made[1] }) : "") : i.made === "?" ? t("photos.lossy.unsure") : "";
     const own = can ? coloursOf([i]) : null, colours = own && !own.reading ? t("col.line", { a: coloursSay(own) }) : "", tip = [i.name, colours].filter(Boolean).join("\n");
     for (const x of $$(".pic, .named", c)) if (x.title !== tip) x.title = tip;
-    const said = [i.name, TAGS[i.kind], word, n ? t("photos.bits", { n }) : made ? t("photos.d", { d: exactly(made[0]) }) : "", [mp, mb].filter(Boolean).join("  "), colours].filter(Boolean).join(", ");      // whole, and each thing once
+    const said = [i.name, TAGS[i.kind], word, n ? t("photos.bits", { n }) : made ? t("photos.d", { d: exactly(made[0]) }) : "", [mp, mb].filter(Boolean).join("  "), colours].filter(Boolean).join(comma());      // whole, and each thing once
     if (c.said !== said + why) {
       c.said = said + why; c.setAttribute("aria-label", said);
-      $(".facts", c).replaceChildren(el("span", { class: "much", title: [mp, mb].filter(Boolean).join(", ") }, mp && el("span", { class: "mp" }, mp), el("span", { class: "mb" }, mb)),
+      $(".facts", c).replaceChildren(el("span", { class: "much", title: [mp, mb].filter(Boolean).join(comma()) }, mp && el("span", { class: "mp" }, mp), el("span", { class: "mb" }, mb)),
         ...(word ? [el("span", { class: "stored " + i.kind, title: why || false }, el("span", { class: "word" }, word), bits && el("span", { class: "bits " + i.kind }, bits))] : bits ? [el("span", { class: "bits " + i.kind }, bits)] : []));
       $(".facts", c).classList.toggle("worded", !!word);
     }
@@ -94,12 +94,16 @@ const Photos = {
     const sum = k => KINDS.reduce((a, x) => a + (App.kinds.has(x) && p.kinds[x] ? p.kinds[x][k] : 0), 0);
     if (sum("jpeg")) notes.push(t("photos.jpegs_inside", { n: sum("jpeg") }));
     if (sum("scan")) notes.push(scanSays("photos.scans", scansOf(list)));
+    const doubt = list.filter(i => i.ok && i.doubt).length;                   // a scan that an editor saved again names the editor, and no camera (gui/probe.py: kinds)
+    if (sum("scan")) notes.push(t(doubt ? "photos.doubt" : "photos.scans.more", { n: doubt }));
     const one = p.items.length === 1 && p.done && list.length === 1 && list[0].ok ? list[0] : null;
     if (one?.treat === "8bit") notes.push(t("v.8bit"));
     const bad = list.filter(i => !i.ok || i.unread).length;                   // also what only its thumbnail showed
     if (bad) notes.push(t("photos.bad", { n: bad }));
     if (p.other) notes.push(t(p.is_folder ? "photos.other" : "photos.other_picked", { n: p.other }));
     if (p.aside) notes.push(t("photos.aside"));
+    if (p.kept) notes.push(t("photos.kept", { n: p.kept }));
+    if (p.kept_jxl) notes.push(t("photos.kept_jxl", { n: p.kept_jxl }));
     if (p.unread) notes.push(t("photos.unread", { n: p.unread }));
     if (p.capped) notes.push(t("photos.capped"));
     const can = this.usable().length > 0;

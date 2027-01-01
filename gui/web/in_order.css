@@ -1,0 +1,8 @@
+/* The box of "Care of the archive": the question, the work, and what became of each file */
+#in-order { margin: auto; width: 620px; max-width: 92vw; max-height: 88vh; overflow: auto; padding: 22px 24px 20px; border: 0; border-radius: 10px; background: var(--raise); color: var(--ink); box-shadow: 0 0 0 1px var(--line2), 0 16px 50px rgb(0 0 0 / .5); }
+#in-order::backdrop { background: rgb(0 0 0 / .5); }
+#in-order h2 { font: 600 calc(18px * var(--t))/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif; margin-bottom: 10px; }
+#in-order p { color: var(--ink2); overflow-wrap: anywhere; } #in-order p b { color: var(--ink); font-weight: 600; } #in-order p + p, #in-order ul + p, #in-order div + p { margin-top: 8px; } #in-order p.warn { color: var(--bad); }
+#ord-by { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 3px; } .ord-jpeg { margin: 10px 0; padding-left: 12px; border-left: 2px solid var(--line2); }
+#in-order .track { background: var(--line); margin: 14px 0 8px; } #in-order .row { justify-content: flex-end; margin-top: 18px; }
+#in-order details { margin-top: 8px; } #in-order details ul { max-height: 30vh; overflow: auto; } #in-order summary { overflow-wrap: anywhere; color: var(--ink); } #in-order .names .link { padding: 0; }

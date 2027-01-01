@@ -455,6 +455,17 @@ def drive(p):
 
 # --- disks ----------------------------------------------------------------------------------------
 
+def away(places):
+    """The first drive or share of these that does not answer now: pulled out, a card taken from its reader, the
+    network lost; "" when all do. One that sleeps wakes up for it. "No right to look" is an answer too."""
+    for d in dict.fromkeys(map(drive, places)):
+        try:
+            os.stat(d + "\\")
+        except OSError as e:
+            if getattr(e, "winerror", None) not in (5, 32, 33):      # (21, "not ready", is a PermissionError in Python)
+                return d
+    return ""
+
 def drive_type(p):
     """2 a stick or card, 3 fixed, 4 network, 5 a disc, 6 in memory; 0 not known."""
     d = os.path.splitdrive(os.path.abspath(p))[0]

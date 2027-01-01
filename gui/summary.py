@@ -17,9 +17,19 @@ _BARE = re.compile(r"^  (\d+)\s*\d {4}.*\(no summary - (.+)\)\s*$")
 _TOTALS = re.compile(r"^  TOTAL files {25}" + _COUNTS), re.compile(r"^  TOTAL files\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
 _ENTRY = re.compile(r"^  \[(\d+)\] mode \d \| ([^|]+) \| (.*)$")
 _ITEM = re.compile(r"^  \[(\d+)\] ([a-z_]+) \| (.*)$")
+_UNPROVEN = re.compile(r"^  Made again from files without a camera's time: (\d+) JXL")      # jxl_photo_common.py: SUMMARY_UNPROVEN
+_SKIPS = {k: re.compile(rf"^  {re.escape(x)}: (\d+) file") for k, x in {                          # jxl_photo_common.py: SUMMARY_SKIPS
+    "skip_moved": "Up to date, the output records another folder", "skip_same": "Up to date, another folder, and compared: the same photo",
+    "skip_untold": "Up to date, another folder, and not to be compared", "skip_name": "Up to date by name only", "skip_unread": "Up to date, the output's record could not be read"}.items()}
+EXPORTS = {"new_exports": "Replaced by a new export (the old JXL set aside)", "new_data": "Of these, only the photo's data changed",      # jxl_photo_common.py: SUMMARY_NEW_EXPORT, _NEW_DATA, _PUT_BACK, _WAITING
+           "put_back": "Older JXLs put back (a run had been stopped)", "waiting": "Older JXLs that wait in the set-aside folder"}
+_EXPORTS = {k: re.compile(rf"^  {re.escape(x)}: (\d+) JXL") for k, x in EXPORTS.items()}
+LINKS = {"behind": "Not converted, behind links", "links_untold": "Links that could not be looked into"}      # jxl_photo_common.py: SUMMARY_BEHIND_LINKS, _LINKS_UNTOLD
+_LINKS = {k: re.compile(rf"^  {re.escape(x)}: (\d+) (?:photo|link)") for k, x in LINKS.items()}
 _OFF = re.compile(r"^  \[(\d+)\] off \| ")
 COLUMNS = ("todo", "over", "same", "corrupt", "err")
 HEAD = ["#", "mode", "folder", "OK", "ovw", "skip", "corrupt", "err"]           # another release's table is not guessed at
+COUNTED = ("unproven", *_SKIPS, *_EXPORTS, *_LINKS)                      # what a run counts beside its table; only there when there were such
 QUIET = ("picture_left_out", "metadata_left_out", "policy")          # good to know, nothing to do
 OWN = ("said", "refused", "failed", "stopped", "cut", "nothing", "first_failed", "first_late", "off", "theirs", "held")
 
@@ -27,8 +37,17 @@ OWN = ("said", "refused", "failed", "stopped", "cut", "nothing", "first_failed",
 def read_summary(text):
     """The wizard's combined log of a folder list, as data: a row per folder,
     its own total, and the photos it names as not perfect. rows_off: the
-    numbers of the lines it was told to leave alone, when there were such."""
-    rows, total, items, part, known, off = {}, None, [], "", False, []
+    numbers of the lines it was told to leave alone, when there were such. unproven: how
+    many JXLs were made again from photos without a camera's time, when there were such.
+    skip_...: how many photos were skipped although the file there does not say that it is
+    theirs: it names another folder (_moved; _same: so many of these were compared, and are
+    the same; _untold: so many lie where nobody could tell), nobody (_name), or could not be read (_unread).
+    new_exports: how many older JXLs were kept apart for a JPEG exported again, new_data: in how many of them only
+    the photo's data had changed; put_back: older ones of a run that was stopped, in their place again; waiting:
+    those that are not, each named among the items. behind: how many photos lie behind links nobody has answered, or
+    would have their new files there; links_untold: how many links could not be looked into. Such a run ends with
+    code 1 though no file failed."""
+    rows, total, items, part, known, off, counted = {}, None, [], "", False, [], {}
     for ln in text.splitlines():
         known = known or ln.split() == HEAD
         if ln.startswith("ENTRIES"):
@@ -49,12 +68,16 @@ def read_summary(text):
             items[-1]["why"] = ln[9:]
         elif not part and (m := _TOTALS[0].match(ln) or _TOTALS[1].match(ln)):
             total = dict(zip(COLUMNS, map(int, m.groups())))
+        elif not part and (m := _UNPROVEN.match(ln)):
+            counted["unproven"] = int(m[1])
+        elif not part and (m := next(((k, x) for k, r in (*_SKIPS.items(), *_EXPORTS.items(), *_LINKS.items()) if (x := r.match(ln))), None)):
+            counted[m[0]] = int(m[1][1])
         elif not part and total is None and (m := _BARE.match(ln)):
             rows.setdefault(int(m[1]), {})
         elif not part and known and total is None and (m := _ROWS[0].match(ln) or _ROWS[1].match(ln)):
             rows.setdefault(int(m[1]), {}).update(zip(COLUMNS, map(int, m.groups()[1:])))
     return {"rows": [dict(rows[i], n=i) for i in sorted(rows)], "total": total if known else None, "items": items,
-            **({"rows_off": off} if off else {})}
+            **({"rows_off": off} if off else {}), **{k: n for k, n in counted.items() if n}}
 
 
 def numbers(r, folders):
@@ -105,7 +128,7 @@ def say(r, folders):
         return state if state in OWN else "failed"
     if not whole(r, folders):
         return "part"
-    named = any(i.get("class") not in QUIET for i in r.get("items") or [])
+    named = any(i.get("class") not in QUIET for i in r.get("items") or []) or any(r.get(k) for k in LINKS)
     if not any(r["total"].values()) and not named:       # (a photo that was refused is in no number, and it is there)
         return "empty"
     if r["exit"] or r["total"]["err"] or r["total"]["corrupt"] or any(x["state"] != "ok" for x in r["rows"]) or named:

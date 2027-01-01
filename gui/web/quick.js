@@ -12,7 +12,7 @@ const Quick = {
   // What the card says of it: found something, or could not see all of it.
   card(p) {
     const x = this.q?.answer?.presets.find(x => x.name === p.name);
-    return !x ? "" : this.count(x) ? t("qk.card", { x: this.count(x) }) : (x.gone.length ? t("ln.gone") : x.unread.length ? t("qk.unread") : x.dim || x.part ? this.words(x) : "");
+    return !x ? "" : this.count(x) ? t("qk.card", { x: [this.count(x), x.links && t("qk.links", { n: x.links })].filter(Boolean).join(comma()) }) : (x.gone.length ? t("ln.gone") : x.unread.length ? t("qk.unread") : x.dim || x.links || x.part ? this.words(x) : "");
   },
   start: attempt(async () => { Quick.choosing = false; Quick.closed = 0; Today.set(await post("quick")); }),
   stop: attempt(async () => Today.set(await post("quick", { do: "stop" }))),
@@ -32,10 +32,10 @@ const Quick = {
 
   // --- in words
 
-  count(x) { return [x.new && t("ln.new", { n: x.new }), x.again && t("ln.again", { n: x.again })].filter(Boolean).join(", "); },
+  count(x) { return [x.new && t("ln.new", { n: x.new }), x.again && t("ln.again", { n: x.again })].filter(Boolean).join(comma()); },
   words(x) {                                                  // of a line, or of a preset
     const main = this.count(x) || (x.dim || x.part || x.rest ? t("qk.none_seen") : x.s === "told" && !x.n ? t("ln.empty") : t("qk.none"));
-    return [main, x.dim && t("qk.dim", { n: x.dim }), x.part && t("qk.part")].filter(Boolean).join(", ") + (x.after ? t("today.and_after", { a: x.after }) : "");
+    return [main, x.dim && t("qk.dim", { n: x.dim }), x.links && t("qk.links", { n: x.links }), x.part && t("qk.part")].filter(Boolean).join(comma()) + (x.after ? t("today.and_after", { a: x.after }) : "");
   },
   // A preset's row: what still holds, and why the rest does not.
   row(x) {
@@ -53,7 +53,7 @@ const Quick = {
     if (s.s === "todo" && n && n >= s.todo) return v;
     return n ? { ...v, add: true } : null;
   },
-  finds: x => !!x && (x.s === "gone" || x.s === "unread" || x.new + x.again + x.dim > 0 || !!x.part),
+  finds: x => !!x && (x.s === "gone" || x.s === "unread" || x.new + x.again + x.dim + (x.links || 0) > 0 || !!x.part),
 
   // --- the block above the cards
 
@@ -70,7 +70,7 @@ const Quick = {
   news(box, q) {
     const n = q.news;
     put($("#quick-now", box), t("qk.at_" + (q.phase || "begin"), { a: n.a || n.name || "" }));
-    put($("#quick-far", box), n.folders ? [t("qk.folders", { n: n.folders }), t("qk.photos", { n: n.photos })].join(", ") : "\u00a0");
+    put($("#quick-far", box), n.folders ? [t("qk.folders", { n: n.folders }), t("qk.photos", { n: n.photos })].join(comma()) : "\u00a0");
   },
 
   answer(q, a) {
@@ -89,7 +89,7 @@ const Quick = {
         el("button", { class: "link", id: "quick-close", onclick: () => { this.closed = a?.at || 0; q.error = null; Today.render(); } }, t("qk.close"))));
   },
   head(a) {
-    if (a.says === "some") return [[a.new, "ln.new"], [a.again, "ln.again"]].filter(x => x[0]).map(([n, k], i) => { const s = t(k, { n }), m = num(n); return [i ? ", " : "", el("b", {}, m), s.replace(m, "")]; });
+    if (a.says === "some") return [[a.new, "ln.new"], [a.again, "ln.again"]].filter(x => x[0]).map(([n, k], i) => { const s = t(k, { n }), m = num(n), [before, ...after] = s.split(m); return [i ? comma() : "", before, el("b", {}, m), after.join(m)]; });
     return t({ none: "qk.none", none_on: "qk.none_on", off: "qk.all_off", rest: "qk.none_seen", past: "qk.past", idle: "today.nothing.any" }[a.says] || "qk.no_answer");
   },
   // Lines that are off stand apart. Nothing runs them from here: they can be
@@ -106,17 +106,19 @@ const Quick = {
   },
   // JXLs whose photo is not there: said, named, and left alone.
   lone(a) {
-    const from = [...new Set(a.lone.map(x => x[0]))], key = from.length > 1 ? "qk.lone" : from[0] === "jxl" ? "qk.lone_copy" : "qk.lone_of";
+    const from = [...new Set(a.lone.map(x => x[0]))], key = from.length > 1 || !from[0] ? "qk.lone" : from[0] === "jxl" ? "qk.lone_copy" : "qk.lone_of";
     return this.fold("lone", t(key, { n: a.lones, o: from[0].toUpperCase() }), el("ul", { class: "paths" }, a.lone.map(x => el("li", { class: "out" }, x[1])), a.lones > a.lone.length ? el("li", {}, "…") : null));
   },
   missing(a) {
     const name = (x, n) => { const p = Today.by.get(x.name), r = p?.rows[n - 1]; return x.name + (r && p.rows.length > 1 ? " " + Lines.name(p, r.src).join("\\") : ""); };
     const some = (s, key) => { const l = [...new Set(a.presets.flatMap(x => x[s].map(n => name(x, n))))]; return l.length ? el("p", { class: "note mine" }, t(key, { n: l.length, a: listed(l.slice(0, 5).concat(l.length > 5 ? [t("qk.others_n", { n: l.length - 5 })] : [])) })) : null; };
+    const links = a.presets.reduce((n, x) => n + (x.links || 0), 0);       // of modes 6 and 7: a complete look and a run say it as well
     return [some("gone", "qk.gone"), some("unread", "qk.unread_all"),
+      links ? el("p", { class: "note mine", id: "quick-links" }, t("qk.links_out", { n: links })) : null,
       a.bads ? this.fold("bad", t("qk.bad", { n: a.bads }), el("ul", { class: "paths" }, a.bad.map(x => el("li", { class: "out" }, x)))) : null,
       some("full", "qk.only_there"),
       a.presets.filter(x => x.why).map(x => el("p", { class: "note mine" }, x.name + ": " + t(x.why))),
-      Object.entries(a.old).map(([n, x]) => el("p", { class: "note mine" }, t(x.why === "asks" ? "qk.old_asks" : "qk.old_failed", { s: n, a: x.a }) + (x.at ? " " + t("qk.old_list", { d: when(x.at) }) : "")))];
+      Object.entries(a.old).map(([n, x]) => el("p", { class: "note mine" }, t(x.why === "asks" ? "qk.old_asks" : "qk.old_failed", { s: n, a: x.a }) + (x.at ? gap() + t("qk.old_list", { d: when(x.at) }) : "")))];
   },
   fold(id, title, ...kids) { return el("details", { class: "names", "data-fold": id, open: this.open.has(id), ontoggle: e => this.open[e.target.open ? "add" : "delete"](id) }, el("summary", {}, title), kids); },
 };

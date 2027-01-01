@@ -17,7 +17,7 @@ const Make = {
     this.s = s;
     if (was?.draft && !s.draft) this.open = false;           // made, or given up: nothing is being chosen any more, and the cards are there
     if (App.screen === "today") Today.render();
-    if (App.screen === "convert" && JSON.stringify(was?.offer) !== JSON.stringify(s.offer) && !Convert.busy && !Convert.showSetup) Convert.result();
+    if (App.screen === "convert" && JSON.stringify([was?.offer, was?.frees]) !== JSON.stringify([s.offer, s.frees]) && !Convert.busy && !Convert.showSetup) Convert.result();
   },
   send: (b, then) => attempt(async () => { const s = await post("make", b); Make.set(s); if (!s.cancelled) then?.(s); }),
   show(on) { this.open = on; if (!on) this.send({ do: "drop" })(); Today.render(); },
@@ -33,6 +33,7 @@ const Make = {
         row("mk.from", el("div", { class: "path-row" }, el("p", { class: "out", title: d?.source || "" }, d ? d.source : t("mk.no_folder")), pick("source", d ? "mk.pick_other" : "mk.pick", d ? "link" : "primary")), d && this.count(d.count, d.scans), d?.proving ? el("p", { class: "note busy", id: "mk-proving", role: "status" }, el("i", { class: "spin" }), t("mk.proving", { n: d.proving })) : null, d?.comparing ? el("p", { class: "note busy", id: "mk-comparing", role: "status" }, el("i", { class: "spin" }), t("mk.comparing", { n: d.comparing })) : null, d?.made && el("p", { class: "note mine", id: "mk-made" }, t("mk.made", { n: d.made.n, a: madeIn(d.made) }))),
         d && row("mk.do", el("div", { class: "parts-of" }, d.parts.map(p => this.part(d, p, making))), ...this.says(d)),
         d && row("mk.to", el("div", { class: "path-row" }, el("p", { class: "out", title: d.place }, d.place), pick("place", "mk.elsewhere", "link"), !d.beside && el("button", { class: "link", id: "mk-beside", disabled: making, onclick: this.send({ do: "place", reset: true }) }, t("mk.beside"))))),
+      d && Said.works("mk-menu", d.parts.filter(p => p.on).map(p => p.k)),
       d && el("div", { class: "says" }, this.promises(d).map(x => el("p", { class: "safe" }, x))),
       trouble,
       d && el("div", { class: "row go" }, making ? el("p", { class: "note busy", role: "status" }, el("i", { class: "spin" }), t("mk.making"))
@@ -47,16 +48,16 @@ const Make = {
     if (!c.scanned) return el("p", { class: "note busy", role: "status" }, el("i", { class: "spin" }), t("mk.counting"));
     const n = ["tiff", "jpeg"].filter(k => c[k]).map(k => t("n." + k, { n: c[k] })), other = ["png", "jxl"].filter(k => c[k]).map(k => t("n." + k, { n: c[k] }));
     return [el("p", { id: "mk-count" }, c.capped ? t("mk.capped") : n.length ? t("mk.count", { a: listed(n), n: c.folders }) : t("mk.count0")),
-      scans.n ? el("small", { id: "mk-scans" }, scanSays("says.scan", scans)) : null, other.length ? el("small", {}, t("mk.others", { a: listed(other) })) : null, c.unread ? el("small", { class: "warn" }, t("photos.unread", { n: c.unread })) : null, c.aside ? el("small", {}, t("photos.aside")) : null];
+      scans.n ? el("small", { id: "mk-scans" }, scanSays("says.scan", scans)) : null, other.length ? el("small", {}, t("mk.others", { a: listed(other) })) : null, c.unread ? el("small", { class: "warn" }, t("photos.unread", { n: c.unread })) : null, c.aside ? el("small", {}, t("photos.aside")) : null, c.kept ? el("small", { id: "mk-kept" }, t("photos.kept", { n: c.kept })) : null, c.kept_jxl ? el("small", {}, t("photos.kept_jxl", { n: c.kept_jxl })) : null];
   },
 
   part(d, p, making) {
-    const copy = d.d > 0.1, name = p.k === "masters" ? t(copy ? "mk.copies" : "task.masters") : t("task." + p.k);
+    const copy = d.d > MASTER, name = p.k === "masters" ? t(copy ? "mk.copies" : "task.masters") : t("task." + p.k);
     const how = p.k === "masters" ? [t("mk.how.masters"), " ", this.distances(d, making || !p.on)] : t(p.k === "pack" ? "mk.how.pack" : d.copied ? "mk.how.phone_all" : d.before === "pack" ? "mk.how.phone_pack" : copy ? "mk.how.phone_copies" : "mk.how.phone", { n: String(App.state.defaults.phone.long), a: d.copied });
     return el("div", { class: "part" + (p.on ? "" : " no"), "data-part": p.k },
       el("label", { class: "check" }, el("input", { type: "checkbox", checked: p.on, disabled: making, onchange: e => this.send({ do: "set", part: p.k, on: e.target.checked })() }), el("i"), el("b", {}, name)),
       el("p", { class: "made-from" }, how),
-      p.k === "masters" && p.on && el("p", { id: "mk-d-says" }, t(copy ? "cv.not_archive" : d.d ? "cv.archive" : "cv.lossless")),
+      p.k === "masters" && p.on && el("p", { id: "mk-d-says" }, keepsSays(d.d)),
       p.on && el("p", { class: "to" + (["new", "filled", "?"].includes(p.s) ? "" : " warn") }, el("span", { class: "out", title: p.folder }, p.name), " · ", t(p.with ? (p.n ? "mk.s.with" : "mk.s.with0") : "mk.s." + p.s, { n: p.n, a: p.a })),
       p.k === "pack" && d.twice && el("div", { class: "note mine", id: "mk-twice" }, this.lie(d.twice, p.on).map(x => el("p", {}, x))));
   },
@@ -66,7 +67,7 @@ const Make = {
   distances(d, off) {
     const all = stopsFor([{ kind: "tiff" }]).filter(x => x <= USEFUL), list = all.includes(d.d) ? all : [...all, d.d].sort((a, b) => a - b);
     return el("select", { "aria-label": t("cv.distance"), id: "mk-d", disabled: off, onchange: e => this.send({ do: "set", d: +e.target.value })() },
-      list.map(x => el("option", { value: x, selected: x === d.d }, `${dist(x)}  ${all.includes(x) ? t(x && x <= 0.2 ? `d.${x}` : "d." + x) : ""}`)));
+      list.map(x => el("option", { value: x, selected: x === d.d }, `${dist(x)}  ${all.includes(x) ? t(x && x <= MASTER ? `d.${x}` : "d." + x) : ""}`)));
   },
   says(d) {
     const on = k => d.parts.find(p => p.k === k).on;
@@ -113,6 +114,11 @@ const Make = {
 
   // --- after a conversion: one line below the result
 
+  // Or its originals can go already, for Sync looks after the folder (gui/aside.py: after). It leads there, and presses nothing.
+  frees() {
+    const f = this.s?.frees;
+    return f ? el("p", { class: "note", id: "run-frees" }, t("res.frees"), " ", el("button", { class: "link", onclick: () => Aside.lead(f) }, t("aside.title"))) : null;
+  },
   offer() {
     const o = this.s?.offer;
     return o ? el("p", { class: "note", id: "keep-up" }, t("mk.more_photos"), " ", el("button", { class: "link", onclick: o.list ? Lists.send({ do: "from_run" }, () => { Lists.view = "edit"; go("lists"); }) : this.send({ do: "from_run" }, () => { this.open = true; go("today"); }) }, t("mk.keep"))) : null;

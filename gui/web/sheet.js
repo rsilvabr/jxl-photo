@@ -124,7 +124,7 @@ const Sheet = {
     $(".spin", c.box).hidden = now || !!x.error;
     $(".say", c.box).textContent = x.error ? t("sheet.bad") : x.spot && now ? (c.burnt ? t("sheet.burnt") : this.s.d ? `${t("place." + x.spot.kind)} · ${Math.floor(x.spot.score)}` : t("place." + x.spot.kind)) : "";
     c.box.title = x.error || x.name;
-    c.box.setAttribute("aria-label", `${x.name}, ${this.about(x)}` + (x.spot ? `, ${Math.floor(x.spot.score)}` : ""));
+    c.box.setAttribute("aria-label", x.name + comma() + this.about(x) + (x.spot ? comma() + Math.floor(x.spot.score) : ""));
   },
   hold(on) {
     if (this.held === on) return;
@@ -160,7 +160,7 @@ const Sheet = {
     const h = this.hardest() || made[0], fine = made.filter(x => x.spot.score >= 80).length;
     return el("div", { class: "verdict " + Compare.level(h.spot.score), "data-tip": "tip.sheet" },
       el("p", {}, t(fine === made.length ? "sheet.fine_all" : fine ? "sheet.fine" : "sheet.fine_none", { i: fine, n: made.length })),
-      el("small", {}, t("sheet.hardest"), " ", el("button", { class: "link", onclick: () => this.open(h.id) }, h.name.replace(/\.\w+$/, "")), ` · ${Math.floor(h.spot.score)}. `, t("sheet.level_" + Compare.level(h.spot.score))));
+      el("small", {}, t("sheet.hardest"), " ", el("button", { class: "link", onclick: () => this.open(h.id) }, h.name.replace(/\.\w+$/, "")), ` · ${Math.floor(h.spot.score)}${periods()}`, t("sheet.level_" + Compare.level(h.spot.score))));
   },
 
   keys(e) {
@@ -169,7 +169,7 @@ const Sheet = {
     if (k === " ") { if (e.target.closest("button:not(.tile), summary")) return; e.preventDefault(); if (!e.repeat) this.hold(true); return; }
     const across = all.length ? all.filter(b => b.style.top === all[0].style.top).length : 1, step = { arrowleft: -1, arrowright: 1, arrowup: -across, arrowdown: across }[k];
     if (step && !e.target.matches("input, #ladder button")) { e.preventDefault(); all[i < 0 ? 0 : Math.min(all.length - 1, Math.max(0, i + step))]?.focus(); return; }
-    const f = { "[": () => Compare.stepStop(-1), "]": () => Compare.stepStop(1), pageup: () => Compare.stepStop(-1), pagedown: () => Compare.stepStop(1), p: () => Compare.nextPush(), escape: () => Compare.setScope("photo") }[k];
+    const f = { "[": () => Compare.stepStop(-1), "]": () => Compare.stepStop(1), pageup: () => Compare.stepStop(-1), pagedown: () => Compare.stepStop(1), p: () => Compare.nextPush(e.shiftKey), escape: () => Compare.setScope("photo") }[k];
     if (f) { e.preventDefault(); f(); }
   },
 

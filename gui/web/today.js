@@ -3,10 +3,20 @@
 // now. The numbers are the toolkit's, from the preset's own dry run; nothing
 // here adds them up. Bringing up to date is in routine.js.
 const Today = {
-  s: null, pick: "",
+  s: null, pick: "", chosen: false,                          // chosen: something on this page was pressed already
 
   get by() { return new Map((this.s?.presets || []).map(p => [p.name, p])); },
   get usable() { return this.s.presets.filter(p => !p.why.length && !p.asks && !p.all_off); },
+  // Begun for a folder (gui/app.py: --page=sync): its card, or the page of a new routine filled in with it. The server
+  // says so once it has read the presets; who has pressed something here meanwhile stays where they are.
+  begun(at) {
+    if (!at?.sure || this.told) return;
+    this.told = true;
+    if (at.gone) return void setTimeout(() => toast(Object.assign(new Error("err.gone"), { key: "err.gone", detail: at.folder })));
+    if (this.chosen) return;
+    if (at.pick) this.pick = at.pick; else if (Make.d) Make.open = true;
+    if (App.screen === "today") this.render();
+  },
   look: names => attempt(async () => { Go.asked = null; Go.seen = Go.r?.at || 0; Today.go = true; Today.set(await post("look", { names })); }),
   now(p) { return this.s.look?.name === p.name ? this.s.look : null; },
 
@@ -42,15 +52,15 @@ const Today = {
     }
     if (!this.by.has(this.pick)) this.pick = s.presets[0].name;
     box.className = "";
-    if (!this.top) { this.top = el("div", { id: "td-top" }); this.cards = el("div", { id: "td-cards" }); this.foot = el("div", { id: "td-foot" }); this.quick = el("div", { id: "td-quick" }); this.ways = el("div", { id: "td-ways" }); this.places = el("div", { id: "td-places" }); this.tag = el("div", { id: "td-tag" }); }
-    if (this.cards.parentNode !== box) box.replaceChildren(this.top, this.quick, this.ways, this.tag, this.cards, this.places, this.foot);
+    if (!this.top) { this.top = el("div", { id: "td-top" }); this.cards = el("div", { id: "td-cards" }); this.foot = el("div", { id: "td-foot" }); this.quick = el("div", { id: "td-quick" }); this.event = el("div", { id: "td-event" }); this.ways = el("div", { id: "td-ways" }); this.places = el("div", { id: "td-places" }); this.tag = el("div", { id: "td-tag" }); }
+    if (this.cards.parentNode !== box) box.replaceChildren(this.top, this.quick, this.event, this.ways, this.tag, this.cards, this.places, this.foot);
     const again = s.busy || s.other ? renew : fill;          // while something goes on it is drawn again all the time: a button that is held down must stay
     again(this.top,
       !Now.shown && el("header", {}, el("div", {}, el("h1", {}, t("today.title")), App.made ? el("p", { class: "sub" }, t("mk.what")) : s.own ? el("p", { class: "sub" }, t(s.presets.every(p => p.made || p.ours) ? "ls.made_here" : "today.from_own")) : el("p", { class: "sub", title: s.folder }, t("today.from", { a: s.folder, v: s.version }))),
         el("button", { class: "link", onclick: refresh, disabled: s.busy || s.reading, "data-tip": "tip.today_refresh" }, t(s.reading ? "today.reading" : "today.refresh"))),
       Go.notices());
     fill(this.foot, !s.steps.length && el("p", { class: "note only" }, t("today.only_looks")), Switch.old && el("p", { class: "note only", id: "sw-old" }, t("sw.old", { v: s.version })));
-    Quick.draw(this.quick); Tag.draw(this.tag);
+    Quick.draw(this.quick); Events.draw(this.event); Tag.draw(this.tag);
     Lines.draw(this.cards);
     Folders.draw(this.ways, this.cards, this.places);
     panel.hidden = false;
@@ -79,8 +89,8 @@ const Today = {
   what(p) {
     const same = k => (new Set(p.rows.map(r => r[k])).size === 1 ? p.rows[0][k] : ""), r = { size: same("size"), icc: same("icc") }, d = p.distance == null ? "" : p.distance ? t("today.d", { d: dist(p.distance) }) : t("d.0").toLowerCase();
     const px = /^long:(\d+)/.exec(r.size || "");
-    const says = p.origin === "tiff" ? [t(p.made && p.distance > 0.1 ? "what.tiff_copies" : "what.masters"), d] : p.origin === "jpeg" && p.how === "transcode_lossless" ? [t("what.pack")] : p.origin === "jxl" && p.dest === "tiff" ? [t("what.tiff")] : p.origin === "jxl" ? [t("what.copies", { a: p.dest.toUpperCase(), icc: r.icc && r.icc !== "none" ? r.icc : "" }).replace(/(,| in)? *$/, ""), px && t("what.px", { n: px[1] }), d] : [t("what.any", { a: p.origin.toUpperCase(), b: p.dest.toUpperCase() }), d];
-    return says.filter(Boolean).join(", ");
+    const says = p.origin === "tiff" ? [t(p.distance > MASTER ? "what.tiff_copies" : "what.masters"), d] : p.origin === "jpeg" && p.how === "transcode_lossless" ? [t("what.pack")] : p.origin === "jxl" && p.dest === "tiff" ? [t("what.tiff")] : p.origin === "jxl" ? [t("what.copies", { a: p.dest.toUpperCase(), icc: r.icc && r.icc !== "none" ? r.icc : "" }).replace(/(,|、| in)?[ \u200b]*$/, ""), px && t("what.px", { n: px[1] }), d] : [t("what.any", { a: p.origin.toUpperCase(), b: p.dest.toUpperCase() }), d];
+    return says.filter(Boolean).join(comma());
   },
   way(p) {                                                    // TIFF16 → 16B_JXL, when every row says the same
     const inside = (path, m) => { const a = path.split("\\"), i = a.findLastIndex(x => x.toLowerCase() === m.toLowerCase()); return i >= 0 && a[i + 1] || ""; };
@@ -114,7 +124,7 @@ const Today = {
     // Its place in the run that is going on, or has just ended: a count from before says nothing about that.
     const mine = Go.writes || Now.ended ? Go.r.steps.find(x => x.name === p.name) : null, halted = mine && (mine.result ? mine.result.state === "stopped" : Now.ended);
     return el("button", { class: "preset" + (on ? " on" : "") + (off || p.all_off ? " off" : ""), "aria-pressed": on ? "true" : "false", "data-preset": p.name, onclick: () => { this.pick = p.name; if (!this.s.busy) { Go.asked = null; Go.seen = Go.r?.at || 0; } this.render(); } },
-      el("span", { class: "id" }, el("b", {}, p.name), el("span", { class: "what" }, upper(this.what(p))), el("span", { class: "way" }, this.way(p))),
+      el("span", { class: "id" }, el("b", {}, p.name), el("span", { class: "what" }, upper(this.what(p))), el("span", { class: "way" }, this.way(p)), !off && Said.short(p) && el("span", { class: "way besides" }, Said.short(p))),
       el("span", { class: "tells" }, off ? el("span", { class: "state" }, t(p.why[0] + ".short"))
         : now ? el("span", { class: "state at" }, t(rt.stopping ? "today.stopping" : !bar || bar.check ? "now.checking" : "now.at_work"), el("i", { class: "mini", "aria-hidden": "true" }, el("u", { style: `width:${(bar?.x || 0) * 100}%` })))
         : p.all_off ? el("span", { class: "state" }, t("ln.off"))
@@ -128,6 +138,7 @@ const Today = {
           p.too && !r.ran ? el("span", { class: "warn" }, t("today.too.card", { n: p.too.n })) : null,
           r.noted?.length ? el("span", { class: "warn" }, r.rule ? t("today.rule", { n: r.rule }) : r.noted[0].trim()) : null,
           r.ran && n?.todo && ["good", "some", "left"].includes(r.say) ? el("span", { class: "way" }, Go.made(n)) : null,
+          Exported.short(p, r) && el("span", { class: "warn" }, Exported.short(p, r)),
           n && n.err ? el("span", { class: "warn" }, t("today.err", { n: n.err })) : r.ran && n && r.say === "look" ? el("span", { class: "warn" }, t("today.look_some")) : null,
           el("span", { class: "state" }, upper(when(r.at)) + (p.again || r.changed ? " · " + t("today.changed.short") : r.stale ? " · " + t("today.stale.short") : ""))],
         fast && el("span", { class: "warn fast" }, fast)));
@@ -151,10 +162,11 @@ const Today = {
 
   panel(box, p) {
     const s = this.s, r = s.results[p.name], now = this.now(p), waits = this.waits(p), rows = r && !r.changed && !now ? r.rows : [], notes = [];
-    const n = r?.total, count = x => (x && x.todo != null ? [x.todo && t("today.n_todo", { n: x.todo }), x.over && t("today.n_over", { n: x.over }), x.same && t("today.n_same", { n: x.same }), x.err && t("today.n_err", { n: x.err })].filter(Boolean).concat(["ok", "failed"].includes(x.state) ? [] : [rowWord(x)]).join(", ") || t("today.n_none") : x ? rowWord(x) : "");
-    for (const w of p.why) notes.push(el("p", { class: "note bad" }, t(w) + (w === "today.why.flags" ? " " + p.bad_flags.join(" ") : "")));
+    const n = r?.total, count = x => (x && x.todo != null ? [x.todo && t("today.n_todo", { n: x.todo }), x.over && t("today.n_over", { n: x.over }), x.same && t("today.n_same", { n: x.same }), x.err && t("today.n_err", { n: x.err })].filter(Boolean).concat(["ok", "failed"].includes(x.state) ? [] : [rowWord(x)]).join(comma()) || t("today.n_none") : x ? rowWord(x) : "");
+    for (const w of p.why) notes.push(el("p", { class: "note bad" }, t(w) + (["today.why.flags", "today.why.script"].includes(w) ? " " + p.bad_flags.join(" ") : "")));
+    notes.push(Said.preset(p));
     if (p.said) notes.push(el("p", { class: "note out" }, p.said));
-    if (p.asks) notes.push(el("p", { class: "note mine" }, t("today.asks.short", { a: p.asks }) + "."));
+    if (p.asks) notes.push(el("p", { class: "note mine" }, t("today.asks.short", { a: p.asks }) + period()));
     if (r?.ran && r.said?.length && r.why) notes.push(el("p", { class: "note bad" }, t(r.why)));
     if (r && !r.ran && !now && waits.length) notes.push(el("p", { class: "note" }, t("today.after", { a: listed(waits) })));
     if (p.theirs) notes.push(Go.theirs(p.name, p.theirs));
@@ -168,19 +180,21 @@ const Today = {
     const ready = Go.goes(Go.steps()).length && !s.busy && !Go.blocked(Go.steps()).length;
     (s.busy && box.dataset.of === p.name ? renew : fill)(box,
       el("div", { class: "scroll" },
-        el("h2", {}, p.name), el("p", { class: "sub" }, upper(this.what(p)) + "."),
+        el("h2", {}, p.name), el("p", { class: "sub" }, ended(upper(this.what(p)))),
         now ? el("div", { class: "doing" }, now.folder && el("p", { class: "out" }, now.folder), now.found != null && el("p", { class: "sub" }, t("today.found", { n: now.found })), el("p", { class: "sub", id: "look-for" }, this.since()))
           : p.all_off ? el("p", { class: "big" }, t("ln.off")) : r ? [el("p", { class: "big" }, p.theirs ? this.held(p) : this.line(r, waits[0], false)),
             r.left_out?.length ? el("p", { class: "note bad" }, this.missing(r)) : null,
-            r.ran ? n && (n.todo || n.same || n.err) && el("p", { class: "sub" }, Go.became(r, p.first)) : n && el("p", { class: "sub" }, [n.todo && n.over && t("today.n_over", { n: n.over }), n.same && t("today.n_same", { n: n.same }), n.err && t("today.n_err", { n: n.err })].filter(Boolean).join(", ")),
+            r.ran ? n && (n.todo || n.same || n.err) && el("p", { class: "sub" }, Go.became(r, p.first)) : n && el("p", { class: "sub" }, [n.todo && n.over && t("today.n_over", { n: n.over }), n.same && t("today.n_same", { n: n.same }), n.err && t("today.n_err", { n: n.err })].filter(Boolean).join(comma())),
+            Go.counted(r, p.name).map(x => el("p", { class: "sub" }, x)),
             el("p", { class: "sub" }, t(r.ran ? "today.ran" : p.uncounted ? "today.tried" : "today.counted", { d: when(r.at), t: duration(r.spent) })), r.first_said?.length ? el("p", { class: "out said" }, r.first_said.join("\n")) : null, r.said?.length && !r.first_said?.length ? el("p", { class: "out said" }, r.said.join("\n")) : null] : !p.why.length && el("p", { class: "note" }, t("today.never_sub")),
-        notes,
+        !now && Exported.note(p, r), notes,
         !now && r?.items?.length ? Convert.list(t("today.items", { n: r.items.length }), r.items.map(i => ({ name: tail(i.file), folder: i.file.slice(0, -tail(i.file).length - 1), why: i.why, class: i.class, key: i.key })), x => t(x.key || "class." + x.class)) : null,
         !Lines.isOpen(p) && !p.made && el("h3", {}, t("today.folders", { n: Lines.many(p) && p.lines ? Lines.of(p).length : p.rows.length })),
         !Lines.isOpen(p) && !p.made && el("ul", { class: "rows" }, Lines.many(p) && p.lines ? Lines.of(p).slice(0, 300).map(x => el("li", { title: x.src }, ...(x.event ? [el("b", { class: "out" }, Lines.called({ name: p.name, folder: x.src })), el("small", {}, x.event)] : place(x.row)), el("span", {}, x.off ? t("ln.off") : Lines.words(x.s))))
           : p.rows.map((x, i) => el("li", { title: x.src }, ...place(x), el("span", {}, count(rows.find(y => y.n === i + 1)))))),
         p.made ? Make.places(p) : el("dl", { class: "recipe" }, [[t("today.list"), p.list ? p.list.name : t("today.one_folder")], p.list?.at && [t("today.list_at"), when(p.list.at)], [t("today.guard"), t(p.guard ? "today.on" : "today.off")]].filter(Boolean).map(([a, b]) => el("div", {}, el("dt", {}, a), el("dd", {}, b)))),
-        !p.why.length && el("p", { class: "safe" }, Tag.honest(t(p.made?.task === "archive_jpeg" ? "mk.again_jpeg" : "today.replaces")))),
+        Care.link(p),
+        !p.why.length && el("p", { class: "safe" }, Tag.honest(t(p.apart ? "go.apart" : p.made?.task === "archive_jpeg" ? "mk.again_jpeg" : "today.replaces")))),
       el("div", { class: "foot" },
         s.busy ? Go.stops("look-stop", "look", !!Go.r?.stopping, !!Go.r?.killed)
           : this.buttons(p),
@@ -227,8 +241,10 @@ $("#kit-forget").addEventListener("click", attempt(async () => Today.set(await p
 setInterval(() => { const p = $("#look-for"); if (p) p.textContent = Today.since(); }, 1000);
 
 on("today", s => Today.set(s));
+on("at", at => Today.begun(at));
+$("#today").addEventListener("click", e => { if (e.target.closest("button")) Today.chosen = true; }, true);
 page("today", {
-  begin(state) { Make.s = state.make; Today.set(state.today); },
+  begin(state) { Make.s = state.make; Today.set(state.today); Today.begun(state.at); },
   show: () => Today.render(),
   words() { Today.render(); kitField(); },
 });

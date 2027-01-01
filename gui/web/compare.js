@@ -1,9 +1,9 @@
 "use strict";
 // The heart of the program: one photo, the original and its result.
-const STOPS = [0, 0.05, 0.1, 0.2, 0.5, 0.7, 1, 2, 5];         // more, up to 25, by the exact distance
+const STOPS = [0, 0.05, 0.1, 0.3, 0.5, 0.7, 1, 2, 5];         // more, up to 25, by the exact distance
 // A file that has lost already: the closest steps only make it larger, and a small one may be wanted.
-const REDUCED = [0, 0.2, 0.5, 0.7, 1, 2, 5, 10, 15];
-// A JPEG, also inside a JXL: 0.2 gives up the way back and saves little more than 0, and 0.7 is close to 0.5. Both can be typed.
+const REDUCED = [0, 0.3, 0.5, 0.7, 1, 2, 5, 10, 15];
+// A JPEG, also inside a JXL: 0.3 gives up the way back and saves little more than 0, and 0.7 is close to 0.5. Both can be typed.
 const OF_JPEG = [0, 0.5, 1, 2, 5, 10, 15];
 const isJpeg = i => i.kind === "jpeg" || i.kind === "jxl" && i.treat === "jpeg";
 const hasLost = i => isJpeg(i) || i.kind === "jxl" && i.stored === "lossy";
@@ -12,6 +12,10 @@ const stopsFor = list => (!list.length || !list.every(hasLost) ? STOPS : list.ev
 const UNPACKABLE = /did not transcode it losslessly|JxlEncoderProcessOutput failed|JPEG bitstream reconstruction data could not/i;
 const USEFUL = 2;                                            // above it the loss is visible: said beside the button, and Convert's list ends here (more can be typed)
 const GAINS = [2, 4, 8, 16, 32, 64];
+// The push (gui/push.py), as it is named between the page and the program: so many stops, and "s" behind it for the shadows.
+const UP = { e: 2, e4: 4, e6: 6 }, FAR = 4;                    // from there on hardly any edit goes
+const upOf = how => how.replace(/s$/, ""), lifted = how => how.endsWith("s");
+const pushSays = how => t("push.on." + (upOf(how) && "e") + (lifted(how) ? "s" : ""), { n: UP[upOf(how)] });
 // What the words of a step promise, as the verdict's score: at the worst place no difference side by side.
 const PROMISED = { 0.5: 80, 1: 80 };
 
@@ -34,7 +38,7 @@ const Card = {
     const p = s => el("p", {}, s);
     if (r.unread) return [p(t("why.marks"))];
     if (r.jpeg) return [p(t("card.archive")), p(t("card.archive_sub"))];
-    const out = [p(t(r.page ? "card.page" : r.copy ? "card.copy" : r.ours ? "card.master" : r.distance != null ? "card.made" : "card.unknown"))];
+    const out = [p(t(r.page ? "card.page" : r.copy ? "card.copy" : r.ours ? (Math.max(r.distance || 0, ...r.chain) > MASTER ? "card.above" : "card.master") : r.distance != null ? "card.made" : "card.unknown"))];
     if (r.distance != null) out.push(p(r.distance ? t("card.distance", { d: dist(r.distance), e: r.effort }) : t("card.lossless")));
     const lossy = r.chain.filter(d => d > 0), times = Math.max(r.generations, lossy.length) + r.before;
     if (times > 1) out.push(p(t("card.times", { n: times }) + (lossy.length > 1 ? ` (${lossy.map(dist).join(" → ")})` : "")));
@@ -48,13 +52,15 @@ const Card = {
 };
 
 const Compare = {
-  photo: null, d: 0.1, e: 7, results: new Map(), worst: -1, area: null, estimates: {},
+  photo: null, d: 0.1, e: 7, results: new Map(), about: new Map(), worst: -1, area: null, estimates: {},
   wished: null,                                              // the distance for TIFFs while a file with one of its own is looked at
   typed: null,                                               // a distance somebody typed that was no step of the list then: it is never moved to one
   jpegs: null,                                               // the distance somebody chose for a JPEG since the program began
+  up: "e", hard: null, hunting: "",                          // how far the button brightens; the hard place that is shown: {how, i}; the push one is looked for with
   scope: "photo", push: "", bare: false,                     // photo, copy (resized, as Convert writes it) or folder; the push of push.py; hold shows the copy without sharpening
   key(d = this.d, e = this.e) { return `${d}|${e}`; },
   get r() { return this.results.get(this.key()); },
+  get eye() { return Several.on ? Several.v : this.view; },     // what is looked through: one picture, or several (several.js)
   // The difference has its own amplifier: no push under it.
   get how() { return this.view.mode === "diff" ? "" : this.push || (this.bare ? "n" : ""); },
   get pushing() { return this.scope === "folder" ? this.push : this.how === "n" ? "" : this.how; },
@@ -64,8 +70,8 @@ const Compare = {
   get scan() { return this.treat === "scan" ? scansOf([this.item?.treat ? this.item : this.photo]) : null; },
   // Nothing is open any more: other photos, or their passing files are gone.
   fresh() {
-    this.was = this.item?.id;
-    this.photo = null; this.opening = null; this.results.clear(); this.worst = -1; Blind.leave(); Sheet.clear();
+    this.was = this.item?.id; Several.forget();
+    this.photo = null; this.opening = null; this.results.clear(); this.about.clear(); this.worst = -1; Blind.leave(); Sheet.clear();
     if (this.scope !== "photo") this.scope = "photo";
     this.setArea(null); this.view.open(null); this.strip(); this.paint();
   },
@@ -76,7 +82,7 @@ const Compare = {
   setScope(s) {
     if (s === this.scope && App.screen === "compare") return;
     const was = this.scope, at = this.item;
-    Blind.leave();
+    Blind.leave(); if (s === "folder") Several.forget();
     this.scope = s;
     if (s === "folder") { this.d = this.suit(this.d, this.stops, this.onlyJpegs ? this.jpegs ?? 0 : null); this.view.latch(false); Sheet.show(); return; }
     if (was === "folder") Sheet.hide();
@@ -100,6 +106,7 @@ const Compare = {
   },
   async setBare(on) {
     const p = this.photo;
+    if (on && Several.on) this.mode("hold");                  // (there a held picture shows its own original)
     if (!on || !p?.copy || p.copy.sharpen === "none") { if (this.bare) { this.bare = false; this.view.want(this.vkey); this.paint(); this.mode(this.view.mode); } return; }
     if (!p.bare) {
       p.baring = true; this.paint();
@@ -129,13 +136,23 @@ const Compare = {
     if (this.scope === "folder") { Sheet.pictures(); this.pushed(); return; }
     this.view.want(this.vkey); this.pushed(); this.paint(); this.ask();
   },
+  // The button switches its number on and off, the small arrow beside it chooses another one.
+  setUp(k) { this.up = k; this.setPush(k + (lifted(this.push) ? "s" : "")); },
   pushed() {                                                  // said on the picture as long as it is on
-    for (const b of $$("#push button")) { const on = this.push.includes(b.dataset.push); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
+    const pick = $("#push-n"), sig = App.lang + this.up;
+    $("#push [data-push=e]").textContent = t("push.e", { n: UP[this.up] });
+    if (pick.dataset.sig !== sig) { pick.dataset.sig = sig; pick.replaceChildren(...Object.keys(UP).map(k => el("option", { value: k, selected: k === this.up }, t("push.e", { n: UP[k] })))); }
+    for (const b of $$("#push button")) { const on = !!(b.dataset.push === "e" ? upOf(this.push) : lifted(this.push)); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
     const how = this.pushing;
-    $("#pushed").hidden = !how || (this.scope !== "folder" && !this.photo);
+    $("#pushed").hidden = Several.on || !how || (this.scope !== "folder" && !this.photo);
     $("#compare").classList.toggle("pushed", !!how);
-    if (how) $("#pushed").replaceChildren(el("b", {}, t("push.on." + how)), " ", t(Blind.on ? "push.both" : "push.both_verdict"));
+    const burnt = !!how && this.scope !== "folder" && !Blind.on && this.view.burnt > 0.7, far = UP[upOf(how)] >= FAR && !Blind.on, says = [App.lang, how, burnt, far, Blind.on, this.hunting].join();
+    if (how && $("#pushed").dataset.says !== says) {
+      $("#pushed").dataset.says = says;
+      $("#pushed").replaceChildren(el("b", {}, pushSays(how)), " ", t(Blind.on ? "push.both" : "push.both_verdict"), ...(burnt ? [el("small", {}, t("push.burnt"), this.hunting ? gap() : " ", this.hunting ? t("cmp.hard_wait") : el("button", { class: "link", onclick: () => this.toHard() }, t("cmp.hard")))] : far ? [el("small", {}, t("push.far"))] : []));
+    }
     $("#push").inert = this.view.mode === "diff" && this.scope !== "folder"; $("#push").classList.toggle("off", $("#push").inert);
+    if (Several.on) { this.hint(); Several.renew(); }
   },
 
   // --- opening ----------------------------------------------------------------
@@ -164,15 +181,15 @@ const Compare = {
     const it = App.photos?.items.find(i => i.id === id);
     if (!it) return;
     if (this.scope === "folder") { this.scope = "photo"; Sheet.hide(); }
-    const same = this.item?.id === id, from = same && this.photo && !this.view.fitting && !at ? { x: this.view.x / this.photo.w, y: this.view.y / this.photo.h, k: this.view.scale } : null;
+    const same = this.item?.id === id, eye = this.eye, from = same && this.photo && !eye.fitting && !at ? { x: eye.x / this.photo.w, y: eye.y / this.photo.h, k: eye.scale } : null;
     const o = Convert.opts.phone, copy = this.scope === "copy" ? { long: o.long, sharpen: o.sharpen } : null, as = this.asId(id);
     if (this.photo?.id === as || this.opening === as) { go("compare"); if (at && this.photo) { this.choose(this.d); this.goTo(at); } else this.paint(); return; }
-    Blind.leave();
+    Blind.leave(); Several.pause();
     this.opening = as;
     if (!exact) this.d = this.suit(this.d, stopsFor([it]), this.own(it, at));
     go("compare");
     if (from || !same) this.from = from;                      // the same place in the next copy of it
-    this.photo = null; this.bare = false; this.bad = ""; this.results.clear(); this.worst = -1; this.setArea(null);
+    this.photo = null; this.bare = false; this.bad = ""; this.results.clear(); this.about.clear(); this.worst = -1; this.setArea(null);
     this.view.open(null);
     this.curtain(it, copy);
     this.strip(); this.paint();
@@ -182,14 +199,15 @@ const Compare = {
       this.photo = p;
       $("#nav img").src = thumb(id);
       for (const r of p.results) this.results.set(this.key(r.d, r.e), r);
+      for (const [d, e, n] of p.about) this.about.set(this.key(d, e), n);
       this.view.open(p);                                     // drawn() takes the small picture away
       if (at) this.goTo(at);
       else if (this.from && this.from.k > this.view.scale) { this.view.fitting = false; this.view.fly(this.from.x * p.w, this.from.y * p.h, this.from.k, 0); }
-      this.from = null;
+      this.from = null; Several.resume();
       this.choose(this.d);
     } catch (e) {
       if (this.opening !== as) return;
-      $("#loading").hidden = true; const its = !["prog.stopped", "cmp.saved_again", "run.no_folder"].includes(e.key);      // is it the photo's own fault?
+      Several.wished = false; $("#loading").hidden = true; const its = !["prog.stopped", "cmp.saved_again", "run.no_folder"].includes(e.key);      // is it the photo's own fault?
       if (e.key === "cmp.saved_again") this.lost = id;
       if (!copy && its) it.ok = false; this.bad = t(e.key) + (its ? " " + it.name : "");
       $("#badge").hidden = true; emit("chosen");
@@ -207,8 +225,8 @@ const Compare = {
   },
 
   goTo(at) {
-    this.view.fitting = false;
-    this.view.fly(at.x, at.y, 1, 0);
+    this.eye.fitting = false;
+    this.eye.fly(at.x, at.y, 1, 0);
     this.frame([at.x - 128, at.y - 128, at.x + 128, at.y + 128], "worst", true);
   },
 
@@ -221,8 +239,8 @@ const Compare = {
 
   async ask() {
     if (!this.photo) return;
-    const r = this.r, body = { id: this.photo.id, d: this.d, e: this.e, how: this.pushing, turn: Sheet.turn };
-    if (!r?.full || this.how) body.view = this.view.view();
+    const r = this.r, body = { id: this.photo.id, d: this.d, e: this.e, how: Several.on ? "" : this.pushing, turn: Sheet.turn };
+    if (Several.on) Several.ask(true); else if (!r?.full || this.how) body.view = this.view.view();      // (the grid makes its own parts, and pushes them itself)
     try { this.take(await post("want", body)); } catch (e) {
       if (e.key === "work.lost" && this.photo?.id === body.id) { const id = this.item.id; toast(e); this.fresh(); this.open(id); } else if (!["work.lost", "prog.moved", "prog.stopped"].includes(e.key)) toast(e);      // (those two are said by programs.js)
     }
@@ -240,7 +258,7 @@ const Compare = {
     if (this.scope === "folder") { Sheet.ask(); this.paint(); this.askEstimate(); this.remember(); return; }
     if (other) this.worst = this.worst >= 0 ? 0 : -1;
     this.view.latch(false);                                  // a new result is asked for: it has to be seen
-    this.view.want(this.vkey);
+    this.view.want(this.vkey); if (Several.on) Several.chosen();
     this.paint(); this.ask(); this.askEstimate(); this.areaScore(); this.remember();
   },
 
@@ -258,7 +276,7 @@ const Compare = {
     if (k === this.key() && r.size && !old?.size) this.askEstimate();
     if (k === this.key() && r.score != null && old?.score == null) this.areaScore();
     if (r.score != null && old?.score == null) this.askMap();
-    this.paint();
+    Several.news(r); this.paint();
   },
 
   // --- the panel -----------------------------------------------------------------
@@ -271,13 +289,14 @@ const Compare = {
     this.pushed(); this.kindLine(); $(".how").textContent = t(this.kindNow === "jpeg" ? "cmp.how_jpeg" : this.kindNow === "jxl" ? "cmp.how_jxl" : "cmp.how_sub");
     this.resize();
     if (many) { $("#bar").inert = $("#cmp-panel").inert = false; this.ladder(); this.exact(); Sheet.paint(); this.useButton(); return; }
-    $("#cmp-none").hidden = !!(p || this.opening); $("#cmp-none p").textContent = this.bad || t("cmp.none"); $("#bar").inert = !p; $("#cmp-panel").inert = !p && this.scope !== "copy";      // another size can be chosen while one is made
+    $("#cmp-none").hidden = !!(p || this.opening); $("#cmp-none p").textContent = this.bad || t("cmp.none"); $("#bar").inert = !p || !!Several.round; $("#cmp-panel").inert = !!Several.round || !p && this.scope !== "copy";      // another size can be chosen while one is made
     this.ladder(); this.exact(); this.cost(); this.card();
     const r = this.r, w = r?.worst || [], b = $("#worst-go");
-    b.disabled = !p || !!r?.unmeasured || (r?.score != null && !w.length);
-    b.textContent = this.worst >= 0 && w.length ? t("cmp.worst_n", { i: this.worst + 1, n: w.length, s: Math.floor(w[this.worst][2]) }) : t("cmp.worst");
-    b.classList.toggle("wait", !!this.flyWhenKnown);
-    $("#worst-prev").hidden = $("#worst-next").hidden = !(this.worst >= 0 && w.length > 1);
+    const how = this.pushing, hard = how && p?.hard?.[how], at = hard?.length && this.hard?.how === how ? this.hard.i : -1;      // with a push on it goes where that shows a loss first
+    b.disabled = !p || (how ? !!this.hunting : !!r?.unmeasured || (r?.score != null && !w.length)); b.dataset.tip = how ? "tip.hard" : "tip.worst";
+    b.textContent = how ? (this.hunting ? t("cmp.hard_wait") : at >= 0 ? t("cmp.hard_n", { i: at + 1, n: hard.length }) : t("cmp.hard")) : this.worst >= 0 && w.length ? t("cmp.worst_n", { i: this.worst + 1, n: w.length, s: Math.floor(w[this.worst][2]) }) : t("cmp.worst");
+    b.classList.toggle("wait", how ? !!this.hunting : !!this.flyWhenKnown);
+    $("#worst-prev").hidden = $("#worst-next").hidden = !(how ? at >= 0 && hard.length > 1 : this.worst >= 0 && w.length > 1);
     this.useButton();
     this.hint();
     $("#verdict").replaceChildren(...(p ? [this.verdict(p, r), Blind.beside(p, r)].filter(Boolean) : []));
@@ -293,6 +312,8 @@ const Compare = {
     if (!d && this.scope === "folder" && this.onlyJpegs) return this.packed();
     return (this.scope === "folder" ? this.estimates[this.ek(d)]?.r : this.results.get(this.key(d)))?.size || 0;
   },
+  // About how large it would be, until it is made (guess.py): only ever shown, nothing is decided by it.
+  guessed(d) { const r = this.scope !== "folder" && this.results.get(this.key(d)); return r?.size || r?.state === "error" ? 0 : (this.scope !== "folder" && this.about.get(this.key(d))) || 0; },
   packed() { return this.sources().reduce((a, i) => a + i.size, 0) * 0.8; },          // JPEGs without loss, about
   // The size that costs no quality at all: the file as it is, or step 0.
   // {size, by}: by "zero", or "own" (only for what is compressed already).
@@ -334,9 +355,9 @@ const Compare = {
   },
   // The mark beside the name of the step that is recommended: filled where hardly anything speaks for another one, a JPEG's 0.
   // Read aloud it is "Lossless, recommended".
-  mark(d, why) { return !why && this.best?.[0] === d && el("em", { class: "rec" + (this.kindNow === "jpeg" ? " strong" : "") }, el("span", {}, ", "), t("cmp.recommended")); },
+  mark(d, why) { return !why && this.best?.[0] === d && el("em", { class: "rec" + (this.kindNow === "jpeg" ? " strong" : "") }, el("span", {}, comma()), t("cmp.recommended")); },
   stepSays(d, why) {
-    const k = this.kindNow, near = d === 0.05 || d === 0.1 || d === 0.2;
+    const k = this.kindNow, near = d === 0.05 || d === 0.1 || d === 0.3;
     if (why) return [t(why === "zero" ? "gain.over_zero" : k === "jpeg" ? "gain.over_jpeg" : "gain.over_own"), t(this.scope === "folder" ? "gain.none_all" : "gain.none")];
     if (!d && this.odd) return [t("d.0.odd"), t("d.0.odd.m")];
     // A master is made from the original: a JPEG, a JXL or a smaller copy never becomes one.
@@ -351,7 +372,7 @@ const Compare = {
   why() {                                                     // the sentence under the sizes, for a step that brings nothing
     const free = this.free(), by = this.idle(this.d), k = this.kindNow;
     if (!by) return null;
-    const words = k === "jpeg" ? (by === "zero" ? t("gain.jpeg_zero", { a: bytes(free.size) }) : t("gain.jpeg_own")) + " " + t("gain.jpeg") : by === "own" ? t(k === "jxl" ? "gain.jxl" : "gain.own") : t("gain.zero", { a: bytes(free.size) });
+    const words = k === "jpeg" ? (by === "zero" ? t("gain.jpeg_zero", { a: bytes(free.size) }) : t("gain.jpeg_own")) + gap() + t("gain.jpeg") : by === "own" ? t(k === "jxl" ? "gain.jxl" : "gain.own") : t("gain.zero", { a: bytes(free.size) });
     return el("div", { class: "why" }, el("p", {}, words), by === "zero" && el("button", { class: "link", onclick: () => this.choose(0) }, t("gain.go")));
   },
   sized: (size, whole) => { const p = (size / whole - 1) * 100; return Math.abs(p) < 0.5 ? t("cost.same") : p < 0 ? t("cost.saved", { p: num(-p, p < -99 ? 1 : 0) }) : t("cost.bigger", { p: num(p) }); },
@@ -364,7 +385,7 @@ const Compare = {
     const no = this.scope !== "folder" && r?.state === "error" || jxl && !r?.size, scan = this.scope === "photo" && p ? this.scan : null, at = scan?.d ?? this.d, always = this.scope === "photo" && p && (k === "png" || scan?.d === 0 || (this.treat === "8bit" && this.d <= 0.1));      // a master without loss, whatever the distance
     this.packing = k === "jpeg" && (!this.d || !!by);                // no gain, or step 0: the JPEG itself, packed
     b.disabled = odd || stay || kept || no || (copy && !this.photo);
-    b.textContent = t(odd ? "cmp.use_odd" : kept ? "cmp.use_kept" : stay ? "cmp.use_stay" : this.packing ? (this.scope === "folder" ? "cmp.use_packs" : "cmp.use_pack") : copy ? (this.d ? "cmp.use_copy" : "cmp.use_copy0") : k === "jpeg" || k === "jxl" ? (this.d ? "cmp.use_srgb" : "cmp.use_srgb0") : always ? "cmp.use_lossless" : "cmp.use", { d: at ? dist(at) : t("d.0") });
+    b.textContent = t(odd ? "cmp.use_odd" : kept ? "cmp.use_kept" : stay ? "cmp.use_stay" : this.packing ? (this.scope === "folder" ? "cmp.use_packs" : "cmp.use_pack") : copy ? (this.d ? "cmp.use_copy" : "cmp.use_copy0") : k === "jpeg" || k === "jxl" ? (this.d ? "cmp.use_srgb" : "cmp.use_srgb0") : always || !at ? "cmp.use_lossless" : "cmp.use", { d: at ? dist(at) : t("d.0") });
   },
 
   // The size and the sharpening, when a resized copy is looked at.
@@ -414,13 +435,18 @@ const Compare = {
       b.classList.toggle("on", isOn); b.setAttribute("aria-checked", isOn); if (isOn) b.setAttribute("aria-describedby", "step-says"); else b.removeAttribute("aria-describedby"); b.tabIndex = isOn ? 0 : -1;
       $("b", b).textContent = dist(d); if (n.dataset.sig !== sig) { n.dataset.sig = sig; n.replaceChildren(...(mark ? [el("span", {}, name), mark] : [name])); } $(".m", b).textContent = more; b.classList.toggle("idle", !!why);
       // The size without loss takes the longest, so it is made last of all; until then the line says so.
-      const later = !d && !isOn && !sizes[i] && !many && !!this.photo && this.meanwhile && r?.state !== "error" && r?.state !== "running";
-      $(".s", b).textContent = sizes[i] ? bytes(sizes[i]) : r?.state === "error" ? "–" : later ? t("cmp.later") : ""; $(".s", b).classList.toggle("later", later);
-      b.classList.toggle("has", !!sizes[i]);
+      const about = this.guessed(d), s = $(".s", b), later = !d && !isOn && !sizes[i] && !about && !many && !!this.photo && this.meanwhile && r?.state !== "error" && r?.state !== "running";
+      // The word itself has no room beside every name, and a name that breaks would move the list: it stands over the numbers, once.
+      const text = about ? "≈ " + bytes(about) : sizes[i] ? bytes(sizes[i]) : r?.state === "error" ? "–" : later ? t("cmp.later") : "";
+      if (s.dataset.says !== text + App.lang) { s.dataset.says = text + App.lang; s.replaceChildren(...(about ? [el("abbr", { "aria-label": t("cmp.about", { a: "" }) }, "≈"), text.slice(1)] : [text])); }
+      s.classList.toggle("later", later); if (about) s.dataset.tip = "tip.about"; else delete s.dataset.tip;
+      b.classList.toggle("has", !!(sizes[i] || about)); b.classList.toggle("about", !!about);
       b.classList.toggle("run", many ? isOn && Sheet.busy : r?.state === "running" && !r.size);
-      $("u", b).style.width = (sizes[i] ? Math.min(100, Math.max(0.8, 100 * sizes[i] / whole)) : 0) + "%";
+      $("u", b).style.width = (sizes[i] || about ? Math.min(100, Math.max(0.8, 100 * (sizes[i] || about) / whole)) : 0) + "%";
     });
     if (!any) lines[2].tabIndex = 0;
+    $("#about-key").hidden = !$(".about", box);
+    if (this.stops === STOPS && this.d && this.d <= 0.5) $("#step-says").dataset.tip = "tip.stands"; else delete $("#step-says").dataset.tip;      // (what "up to so many stops" was measured by)
     $("#step-says").replaceChildren(...(says ? [el("b", {}, dist(this.d)), " " + says] : []));                      // below the list: in it, a click would move the lines under the pointer
     // Empty places nobody fills: one link does it, for this photo.
     $("#all-steps").hidden = many || !this.photo || !!this.opening || this.meanwhile || stops.every((d, i) => sizes[i] || d === this.d || this.results.get(this.key(d))?.state === "error");
@@ -457,9 +483,9 @@ const Compare = {
       const i = this.item, small = p.copy && i?.w && Math.max(i.w, i.h) <= p.copy.long_side;
       out.push(el("dl", {},
         el("div", {}, el("dt", {}, t(p.copy ? "cost.photo" : "cost.original")), el("dd", {}, bytes(size))),
-        el("div", {}, el("dt", {}, t(p.copy ? "cost.copied" : "cost.result")), el("dd", { class: "now" }, r?.size ? bytes(r.size) : r?.state === "error" ? "–" : el("i", { class: "spin" })))));
-      if (r?.size) out.push(el("p", { class: "saved" }, this.sized(r.size, size)), r.kept ? el("div", { class: "why kept" }, el("p", {}, t("cmp.kept") + " " + whyKept(r.kept))) : this.why());
-      out.push(p.copy ? el("p", { class: "folder" }, t(p.copy.sharpen === "none" ? "cost.copy_plain" : "cost.copy", { n: Math.max(p.w, p.h) }) + (small ? " " + t("cv.small_one", { n: Math.max(p.w, p.h) }) : "")) : this.folderLine());
+        el("div", {}, el("dt", {}, t(p.copy ? "cost.copied" : "cost.result")), el("dd", { class: "now" }, r?.size ? bytes(r.size) : r?.state === "error" ? "–" : [this.guessed(this.d) ? el("span", { class: "about", "data-tip": "tip.about" }, t("cmp.about", { a: bytes(this.guessed(this.d)) })) : "", el("i", { class: "spin" })]))));
+      if (r?.size) out.push(el("p", { class: "saved" }, this.sized(r.size, size)), r.kept ? el("div", { class: "why kept" }, el("p", {}, t("cmp.kept") + gap() + whyKept(r.kept))) : this.why());
+      out.push(p.copy ? el("p", { class: "folder" }, t(p.copy.sharpen === "none" ? "cost.copy_plain" : "cost.copy", { n: Math.max(p.w, p.h) }) + (small ? gap() + t("cv.small_one", { n: Math.max(p.w, p.h) }) : "")) : this.folderLine());
       out.push(el("p", { class: "facts", title: p.own_profile && p.own_profile !== p.profile ? p.own_profile : false }, [`${num(p.w)} × ${num(p.h)}`, t("cost.bits", { n: p.bits }), p.profile === "?" ? t("col.all.unknown") : p.profile || t("cost.no_profile")].join("  ·  ")), this.treat && el("p", { class: "note treat" }, this.scan ? scanSays("v.scan", this.scan) : t("v." + this.treat)));
     }
     $("#cost").replaceChildren(...out.filter(Boolean));
@@ -521,19 +547,20 @@ const Compare = {
   },
 
   drawn() {                                                    // things that follow the photo
-    const v = this.view, p = this.photo;
+    const v = this.eye, p = this.photo;
     if (!p) return;
-    if (!v.bare && !this.opening) $("#loading").hidden = true;
+    if (!Several.on && !v.bare && !this.opening) $("#loading").hidden = true;
     const pc = v.scale * 100, fit = v.fitting;
     $("#where").textContent = `${num(pc, pc < 10 ? 1 : 0)}%`;
     for (const b of $$("#zooms button")) b.classList.toggle("on", b.dataset.zoom === "fit" ? fit : !fit && Math.abs(v.scale - b.dataset.zoom) < 0.001);
     const view = v.view(), nav = $("#nav"), small = view[2] - view[0] < p.w * 0.98 || view[3] - view[1] < p.h * 0.98;
     nav.hidden = !small;
     if (small) {
-      const k = Math.min(168 / p.w, 132 / p.h);
+      const [mw, mh] = Several.on ? Several.nav : [168, 132], k = Math.min(mw / p.w, mh / p.h);
       nav.style.width = p.w * k + "px"; nav.style.height = p.h * k + "px";
       Object.assign($("i", nav).style, { left: view[0] * k + "px", top: view[1] * k + "px", width: Math.max(4, (view[2] - view[0]) * k) + "px", height: Math.max(4, (view[3] - view[1]) * k) + "px" });
     }
+    if (Several.on) return;
     const f = $("#frame"), a = this.framed;
     f.hidden = !a;
     if (a) {
@@ -542,10 +569,13 @@ const Compare = {
     }
     if (v.mode === "split") { $("#split").style.left = v.split * 100 + "%"; $("#split").setAttribute("aria-valuenow", Math.round(v.split * 100)); }
     if (v.blank !== this.wasBlank) { this.wasBlank = v.blank; this.badge(); }
+    if (this.pushing) this.pushed();                         // (what is on the screen now may be burnt out)
   },
 
   mode(m) {
+    if (m === "many") return Several.show();
     const v = this.view;
+    Several.wished = false; Several.hide();
     if (m !== v.mode) v.latch(false);
     v.mode = m;
     press($("#modes"), "mode", m); press($("#lens"), "lens", v.lens);
@@ -556,6 +586,7 @@ const Compare = {
     v.draw(); this.badge(); this.pushed();
   },
   hint() {                                                      // the difference has its words on the photo, not beside the tools
+    if (Several.on) { $("#hint").textContent = t(UP[upOf(this.pushing)] >= FAR ? "push.far" : "sv.hint"); $("#legend").hidden = true; return; }
     const v = this.view, diff = v.mode === "diff" && !v.marking, [a, bar, b] = $("#legend").children, map = v.lens === "map";
     $("#hint").textContent = diff ? "" : t("hint." + (v.marking ? "mark" : v.mode) + (this.how === "n" && !v.marking ? ".bare" : ""));
     a.textContent = t(map ? "legend.less" : "hint.diff"); b.textContent = map ? t("legend.more") : ""; bar.hidden = !map;
@@ -587,15 +618,38 @@ const Compare = {
 
   // --- the worst part -------------------------------------------------------------------
 
-  toWorst(step = 0) {
+  // Where the photo shows a loss first after the push that is on (gui/places.py): looked for once, some seconds.
+  async hunt() {
+    const p = this.photo, how = this.pushing;
+    if (!p || !how) return null;
+    if (p.hard?.[how]) return p.hard[how];
+    if (this.hunting) return null;
+    this.hunting = how; this.paint();
+    try { (p.hard ||= {})[how] = (await post("hard", { id: p.id, how })).places; } catch (e) { if (e.key !== "err.overtaken") toast(e); } finally { this.hunting = ""; this.paint(); }
+    return p === this.photo && how === this.pushing ? p.hard?.[how] || null : null;
+  },
+  // byItself: nobody asked for it, so it stays where it is when somebody has looked elsewhere meanwhile.
+  async toHard(step = 0, byItself = false) {
+    const w = await this.hunt(), how = this.pushing;
+    if (!w || byItself && Several.looked) return;
+    if (!w.length) { if (Several.on) return Several.noHard(); toast(t("cmp.hard_none")); return this.toWorst(step, true); }
+    const i = this.hard?.how === how && this.hard.of === this.photo.id ? (this.hard.i + step + w.length) % w.length : 0, [x, y] = w[i];
+    this.hard = { how, i, of: this.photo.id };
+    this.eye.fitting = false;
+    this.eye.fly(x, y, Math.max(2, Math.min(4, this.eye.scale)), 480);
+    this.frame([x - 128, y - 128, x + 128, y + 128], "worst", true);
+    this.paint();
+  },
+  toWorst(step = 0, plain = false) {
+    if (this.pushing && !plain) return this.toHard(step);
     const w = this.r?.worst || [];
     if (!this.photo) return;
     if (!w.length) { this.flyWhenKnown = this.r?.score == null; this.paint(); return; }
     this.flyWhenKnown = false;
     this.worst = this.worst < 0 ? 0 : (this.worst + step + w.length) % w.length;
     const [x, y] = w[this.worst];
-    this.view.fitting = false;
-    this.view.fly(x, y, Math.max(1, Math.min(4, this.view.scale > 1.001 ? this.view.scale : 1)), 480);
+    this.eye.fitting = false;
+    this.eye.fly(x, y, Math.max(1, Math.min(4, this.eye.scale > 1.001 ? this.eye.scale : 1)), 480);
     this.frame([x - 128, y - 128, x + 128, y + 128], "worst", true, w[this.worst][3]);
     this.paint();
   },
@@ -668,8 +722,9 @@ const Compare = {
   },
 
   keys(e) {
-    const v = this.view;
+    const v = this.eye;
     if (Blind.on) return Blind.keys(e);
+    if (Several.on && Several.key(e)) return;
     if (e.key.toLowerCase() === "g" && !e.ctrlKey && !e.altKey && Photos.usable().length > 1) { e.preventDefault(); return this.setScope(this.scope === "folder" ? "photo" : "folder"); }
     if (this.scope === "folder") return Sheet.keys(e);
     if (!this.photo || e.altKey) return;
@@ -684,15 +739,21 @@ const Compare = {
     if (k === " ") { if (!e.repeat) { v.spaceHeld = true; v.hold(true); } e.preventDefault(); return; }
     if (k.startsWith("arrow") && !onSlider) { v.pan(...{ arrowleft: [pan, 0], arrowright: [-pan, 0], arrowup: [0, pan], arrowdown: [0, -pan] }[k]); e.preventDefault(); return; }
     const f = { 0: () => v.fit(), f: () => v.fit(), 1: () => v.zoomTo(1), 2: () => v.zoomTo(2), 4: () => v.zoomTo(4), "+": () => v.zoomTo(v.scale * 1.5), "=": () => v.zoomTo(v.scale * 1.5), "-": () => v.zoomTo(v.scale / 1.5),
-      w: () => this.toWorst(e.shiftKey ? -1 : 1), o: () => { if (!e.repeat) v.latch(!v.latched); this.badge(); }, h: () => this.mode("hold"), s: () => this.mode("split"), d: () => (v.mode === "diff" ? this.lens(v.lens === "map" ? "raw" : "map") : this.mode("diff")), m: () => $("#mark").click(),
+      w: () => this.toWorst(e.shiftKey ? -1 : 1), o: () => { if (!e.repeat) v.latch(!v.latched); this.badge(); }, h: () => this.mode("hold"), s: () => this.mode("split"), v: () => this.mode("many"), d: () => (!Several.on && v.mode === "diff" ? this.lens(v.lens === "map" ? "raw" : "map") : this.mode("diff")), m: () => { if (!Several.on) $("#mark").click(); },
       "[": () => this.stepStop(-1), "]": () => this.stepStop(1), pageup: () => this.stepStop(-1), pagedown: () => this.stepStop(1),
-      p: () => this.nextPush(), b: () => Blind.start(),
-      escape: () => { if (v.marking) this.marking(false); else if (this.area) this.setArea(null); } }[k];
+      p: () => this.nextPush(e.shiftKey), b: () => Blind.start(),
+      escape: () => { if (Several.on) return; if (v.marking) this.marking(false); else if (this.area) this.setArea(null); } }[k];
     if (f) { e.preventDefault(); f(); }
   },
 
   lens(k) { this.view.lens = k; this.mode("diff"); },
-  nextPush() { if (!$("#push").inert) this.setPush({ "": "e", e: "s", s: "es", es: "" }[this.push]); },
+  // P: brighter, the shadows, both, neither. Shift+P: the next number of stops.
+  nextPush(other) {
+    if ($("#push").inert) return;
+    const up = !!upOf(this.push), s = lifted(this.push), keys = Object.keys(UP);
+    if (other) return this.setUp(up ? keys[(keys.indexOf(this.up) + 1) % keys.length] : this.up);
+    this.setPush(up && s ? "" : s ? this.up + "s" : up ? "s" : this.up);
+  },
 
   start() {
     this.d = App.state.settings.d; this.e = App.state.settings.e; $("#effort").value = this.e;
@@ -701,7 +762,7 @@ const Compare = {
       changed: () => { this.badge(); this.askMap(); }, drawn: () => this.drawn(), mark: e => this.markStart(e),
     });
     if (this.view.broken) toast("err.gl");
-    $("#zooms").addEventListener("click", e => { const z = e.target.dataset.zoom; if (z) z === "fit" ? this.view.fit() : this.view.zoomTo(+z, undefined, undefined, 260); });
+    $("#zooms").addEventListener("click", e => { const z = e.target.dataset.zoom; if (z) z === "fit" ? this.eye.fit() : this.eye.zoomTo(+z, undefined, undefined, 260); });
     $("#modes").addEventListener("click", e => e.target.dataset.mode && this.mode(e.target.dataset.mode));
     $("#lens").addEventListener("click", e => e.target.dataset.lens && this.lens(e.target.dataset.lens));
     $("#fold").addEventListener("click", () => { const f = !$("#strip").hidden; App.state.settings.fold = f; post("settings", { fold: f }).catch(() => 0); this.strip(); });
@@ -711,7 +772,15 @@ const Compare = {
     $("#worst-next").addEventListener("click", () => this.toWorst(1)); $("#worst-prev").addEventListener("click", () => this.toWorst(-1));
     $("#use").addEventListener("click", () => { const s = this.scope; Convert.fromCompare(this.packing ? 0 : this.d, this.e, s === "copy" ? "copy" : s === "folder" ? [...App.kinds][0] : this.photo.kind); go("convert"); });
     $("#scope").addEventListener("click", e => { const s = e.target.closest("button")?.dataset.scope; if (s) this.setScope(s); });
-    $("#push").addEventListener("click", e => { const k = e.target.dataset.push; if (k) this.setPush(["e", "s"].filter(x => this.push.includes(x) !== (x === k)).join("")); });
+    $("#push").addEventListener("click", e => { const k = e.target.dataset.push, up = upOf(this.push), s = lifted(this.push) ? "s" : ""; if (k) this.setPush(k === "e" ? (up ? "" : this.up) + s : up + (s ? "" : "s")); });
+    $("#push-n").addEventListener("change", e => this.setUp(e.target.value));
+    // In a low window the end of the panel is out of sight, and the thin bar at its side is easily missed.
+    const seen = $("#cmp-panel .scroll"), last = $("#exact"), below = () => { $("#below").hidden = !last.offsetParent || last.getBoundingClientRect().bottom <= seen.getBoundingClientRect().bottom + 1; };
+    new IntersectionObserver(below, { root: seen, threshold: [0, .5, 1] }).observe(last); new ResizeObserver(below).observe(seen); seen.addEventListener("scroll", below, { passive: true });
+    // The hint in the bar is whole or not there: the tips of the buttons say the same.
+    const hint = $("#hint"), fits = () => hint.classList.toggle("cut", hint.scrollWidth > hint.clientWidth + 1);
+    new ResizeObserver(fits).observe(hint); new MutationObserver(fits).observe(hint, { childList: true, characterData: true, subtree: true });
+    $("#below").addEventListener("click", () => seen.scrollTo({ top: seen.scrollHeight, behavior: calm.matches ? "auto" : "smooth" }));
     const s = $("#d-range"), n = $("#d-num");
     s.addEventListener("input", () => { this.sliding = true; const d = Math.round(this.fromSlider(+s.value) * 100) / 100; n.value = dist(d); s.style.setProperty("--at", s.value + "%"); clearTimeout(this.slideTimer); this.slideTimer = setTimeout(() => this.choose(d), 140); });
     s.addEventListener("change", () => (this.sliding = false));
@@ -726,15 +795,15 @@ const Compare = {
     sp.addEventListener("pointerup", () => (sp.onpointermove = null)); sp.addEventListener("lostpointercapture", () => (sp.onpointermove = null));
     sp.addEventListener("keydown", e => { const s = { ArrowLeft: -0.02, ArrowRight: 0.02 }[e.key]; if (s) { this.view.split = Math.min(0.99, Math.max(0.01, this.view.split + s)); this.view.draw(); e.preventDefault(); } });
     // the little map
-    const nav = $("#nav"), jump = e => { const r = nav.getBoundingClientRect(), p = this.photo; this.view.anim = null; this.view.x = (e.clientX - r.left) / r.width * p.w; this.view.y = (e.clientY - r.top) / r.height * p.h; this.view._clamp(); this.view.draw(); };
+    const nav = $("#nav"), jump = e => { const r = nav.getBoundingClientRect(), p = this.photo, v = this.eye; v.touched?.(); v.anim = null; v.x = (e.clientX - r.left) / r.width * p.w; v.y = (e.clientY - r.top) / r.height * p.h; v._clamp(); v.draw(); };
     nav.addEventListener("pointerdown", e => { nav.setPointerCapture(e.pointerId); jump(e); nav.onpointermove = jump; });
     nav.addEventListener("pointerup", () => (nav.onpointermove = null)); nav.addEventListener("lostpointercapture", () => (nav.onpointermove = null));
     addEventListener("resize", () => { this.strip(); Sheet.layout(); });
-    addEventListener("keyup", e => { if (e.key === " " && this.view.spaceHeld) { this.view.spaceHeld = false; this.view.hold(false); } });
+    addEventListener("keyup", e => { const v = this.eye; if (e.key === " " && v.spaceHeld) { v.spaceHeld = false; v.hold(false); } });
     this.mode("hold");
   },
 
-  words() { this.paint(); this.mode(this.view.mode); $("#mark span").textContent = t(this.area ? "cmp.unmark" : "cmp.mark"); },
+  words() { this.paint(); if (Several.on) { this.hint(); Several.words(); } else this.mode(this.view.mode); $("#mark span").textContent = t(this.area ? "cmp.unmark" : "cmp.mark"); },
 };
 
 on("ahead", a => { App.ahead = a; Compare.ahead(); if (Compare.photo) Compare.paint(); });
@@ -742,6 +811,7 @@ const askAhead = attempt(async () => emit("ahead", await post("ahead")));
 on("settings", askAhead);                                    // what it means on this computer now: asked when somebody reads it
 $("#set-ahead").addEventListener("click", attempt(async e => { const v = e.target.dataset.v; if (v) { await post("settings", { ahead: v }); await askAhead(); } }));
 $("#all-steps").addEventListener("click", attempt(async () => emit("ahead", await post("ahead", { do: "all", id: Compare.photo.id }))));
+on("size_about", r => { if (r.id === Compare.photo?.id) { Compare.about.set(Compare.key(r.d, r.e), r.size); Compare.paint(); } });
 on("part", r => { if (r.id === Compare.photo?.id) { Compare.lastPart = r.ms; Compare.take(r); } });
 on("part_error", r => { if (r.id === Compare.photo?.id) console.warn("part", r.error); });
 on("push", r => {
@@ -752,7 +822,7 @@ on("push", r => {
 on("result", r => {
   if (r.id !== Compare.photo?.id) return;
   Compare.take(r);
-  if (Compare.flyWhenKnown && Compare.r?.score != null) Compare.toWorst(0);
+  if (Compare.flyWhenKnown && Compare.r?.score != null) Compare.toWorst(0, true);
   else if (Compare.worst >= 0 && Compare.key(r.d, r.e) === Compare.key() && r.score != null) Compare.paint();
 });
 $("#cmp-card").addEventListener("toggle", () => Compare.card());
@@ -774,9 +844,9 @@ page("compare", {
     if (Compare.scope === "folder") Sheet.show();
     else if (!Compare.photo && !Compare.opening) { const all = Photos.usable(), i = all.find(x => x.id === Compare.was) || all[0]; if (i) Compare.open(i.id); }
     else Compare.recipe();                                   // Convert may have another size or sharpening by now
-    Compare.paint(); Compare.view.resize(); Compare.view.draw();
+    Compare.paint(); Compare.view.resize(); Compare.view.draw(); Several.back();
   },
-  leave() { Blind.leave(); if (Compare.scope === "folder") Sheet.hide(); },
+  leave() { Blind.leave(); Several.left(); if (Compare.scope === "folder") Sheet.hide(); },
   words() { Compare.words(); Compare.ahead(); },
   keys: e => Compare.keys(e),
 });

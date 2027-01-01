@@ -1,4 +1,5 @@
 """The photos the user picked: what was found, header facts, thumbnails."""
+import contextlib
 import io
 import os
 import re
@@ -19,7 +20,7 @@ SIZES = 720, 1440, 2400                              # the larger ones Photos as
 
 class Item:
     __slots__ = ("id", "was", "path", "rel", "kind", "size", "date", "w", "h", "bits", "ok", "treat", "guess", "scan_d", "pages", "colour", "grey", "stored", "made", "_proven", "_thumb", "says", "named",
-                 "_lock")
+                 "touch", "doubt", "_lock")
 
     def __init__(self, id_, path, rel, size, date=0, was=""):
         """date: when it was saved, as Windows counts. was: the id of the same
@@ -31,6 +32,8 @@ class Item:
         self.colour, self.grey = None, False         # colours.py
         self.pages = None                            # of a TIFF: the names of the JXLs it becomes (probe.py, kinds); []: can't be told; None: not asked yet
         self.guess, self.scan_d = False, None        # of a film scan: is it only guessed, and the distance the encoder gives it (probe.py, kinds)
+        self.doubt = False                           # of a TIFF: does it name a program that is no scanner's, and no camera (probe.py, kinds)? It may be a scan that was saved again
+        self.touch = ()                              # of a TIFF: the names of the settings that make another thing of it than the scripts' own would (probe.py, kinds)
         self.made, self._proven = None, False       # of a lossy JXL: its distance, when that is proven (probe.py, made); was it looked for?
         self.says = None                             # what it says of where it comes from: some of "copy", "jpeg", "png", "jxl" (results.py); None: not read yet
         self.named = None                            # of a TIFF that came back: the path of the JXL here that its mark names, "" none (probe.py, came_from); None: not asked yet
@@ -48,7 +51,7 @@ class Item:
     def public(self):
         return {"id": self.id, "was": self.was, "name": self.name, "folder": self.rel, "kind": self.kind,
                 "size": self.size, "w": self.w, "h": self.h, "bits": self.bits,
-                "ok": self.ok, "treat": self.treat, "guess": self.guess, "scan_d": self.scan_d, "stored": self.stored, "made": self.made, "colour": self.colour, "grey": self.grey, "unread": self.unread}
+                "ok": self.ok, "treat": self.treat, "guess": self.guess, "doubt": self.doubt, "scan_d": self.scan_d, "stored": self.stored, "made": self.made, "colour": self.colour, "grey": self.grey, "unread": self.unread}
 
     @property
     def unread(self):
@@ -250,9 +253,13 @@ class Collection:
         self._given = root
         self.items, self.by_id = [], {}
         self.other = self.aside = 0          # aside: folders of originals that were set aside, passed over
+        self.kept = self.kept_jxl = 0        # files of tiff-workflow, and JXLs made of such: passed over (paths.py)
+        self.linked = []                     # the folders the search went into, and the photos, that are links: modes 6 and 7 leave them out (where.py)
         self.passed, self.sent_in, self.sent = 0, [], {}      # folders the search did not go into; those where the scripts noted copies of originals, and {the copy: its photo} (beside.py)
         self.unread = 0
         self.done = self.scanned = False
+        self._joined = 0                     # how often its JXLs had to be joined anew: regroup()
+        self._settled = 0                    # how often the scripts' settings turned out to be others: settled()
         self._reading = 1                    # so many times the facts of some photos are being read
         self.limit = limit
         self.turn = 0                        # how often its list was made anew: again()
@@ -312,21 +319,20 @@ class Collection:
             self.made_in = {}
         self.sent = beside.named(self.sent_in)
 
+    def made_again(self):
+        """The export folders may have another name than was known (ways.py): what lies in them is looked at anew."""
+        if self.scanned:
+            self._find_made()
+            self.results = None
+
     def _treats(self, items):
         """Which TIFFs are film scans, which JXLs hold a JPEG: the scripts say.
         Then all is known that is needed to convert; which JXLs are lossless
         takes longer, and comes after it."""
         look, dim = [], []
         try:
-            tiffs = [i for i in items if i.kind == "tiff" and i.ok]
-            for n in range(0, len(tiffs), 50):
-                if self._stop:
-                    return
-                part = tiffs[n:n + 50]
-                r = probe.ask(op="kinds", files=[i.path for i in part])
-                for i, k, guess, names in zip(part, r["kinds"], r["guess"], r["pages"]):
-                    i.pages = names
-                    i.treat, i.guess, i.scan_d = k, guess, r["scan_distance"] if k == "scan" else None
+            if not self._kinds(items):
+                return
             jxls = [i for i in items if i.kind == "jxl" and i.ok]
             for i in jxls:
                 i.bits = 0                           # its header may say 16 of a photo of 8 bits (probe.py, depth)
@@ -361,6 +367,45 @@ class Collection:
         self._after(self._to_colour, dim)
         for i in items:
             self.looked(i)                           # (its picture may have been quicker)
+
+    def _kinds(self, items):
+        """What the encoder takes these TIFFs for, and which files each becomes. False: this folder was
+        left. Begun once more when the settings changed meanwhile (settled): an answer by the old ones is none."""
+        tiffs, n, turn = [i for i in items if i.kind == "tiff" and i.ok], 0, self._settled
+        while n < len(tiffs):
+            if self._stop:
+                return False
+            part = tiffs[n:n + 50]
+            r = probe.ask(op="kinds", files=[i.path for i in part])
+            if turn != self._settled:
+                turn, n = self._settled, 0
+                continue
+            for i, k, guess, names, touch, doubt in zip(part, r["kinds"], r["guess"], r["pages"], r.get("touch") or [()] * len(part), r.get("doubt") or [False] * len(part)):
+                i.pages, i.touch, i.doubt = names, tuple(touch), doubt
+                i.treat, i.guess, i.scan_d = k, guess, r["scan_distance"] if k == "scan" else None
+            n += 50
+        return True
+
+    def settled(self):
+        """The settings by which the encoder tells what a TIFF is are others (safe.py). All of them are read again,
+        behind the page, for there may be thousands: until then nothing is known of them, as when the folder was opened."""
+        self._settled += 1
+        if self._stop or not self.scanned:           # (the first reading has not begun: it goes by the new ones)
+            return
+        items = list(self.items)
+        for i in items:
+            if i.kind == "tiff":
+                i.treat, i.guess, i.scan_d, i.pages, i.touch, i.doubt = "", False, None, None, (), False
+        self.done, self._reading = False, self._reading + 1
+
+        def again():
+            with contextlib.suppress(Exception):     # (as in _treats)
+                if not self._kinds(items):
+                    return
+            self._reading -= 1
+            self.done = not self._reading
+            self._on_change(self)
+        threading.Thread(target=again, daemon=True).start()
 
     def looked(self, i):
         """Its picture was made, so the file was just read whole and lies in
@@ -473,7 +518,7 @@ class Collection:
                 out.append(i)
         self.items, self.turn = out, self.turn + 1
         self._find_made()
-        self.tiffs, self.tiffs_error, self._sorting = None, "", False
+        self.regroup()
         if fresh:
             self.done, self._reading = False, self._reading + 1
             threading.Thread(target=self._facts_of, args=(fresh,), daemon=True).start()
@@ -493,9 +538,14 @@ class Collection:
             self._sorting = True
             threading.Thread(target=self._sort_tiffs, daemon=True).start()
 
+    def regroup(self):
+        """The settings by which JXLs are joined into one TIFF are others (safe.py): asked anew when somebody wants TIFFs."""
+        self._joined += 1
+        self.tiffs, self.tiffs_error, self._sorting = None, "", False
+
     def _sort_tiffs(self):
-        out = {}
-        self._asker = Probe()                # its own: the comparison asks the other one
+        out, turn, asker = {}, self._joined, Probe()
+        self._asker = asker                  # its own: the comparison asks the other one
         try:
             folders = {}
             for i in self.items:
@@ -506,18 +556,22 @@ class Collection:
                     return
                 mine = {os.path.normcase(i.path): i for i in items}
                 more = [] if self.is_folder else _other_pages(folder, items)
-                for g in self._asker.ask(op="groups", files=[i.path for i in items] + more)["groups"]:
+                for g in asker.ask(op="groups", files=[i.path for i in items] + more)["groups"]:
                     here = [mine[k] for k in map(os.path.normcase, g["files"]) if k in mine]
                     for i in here:
                         out[i.id] = dict(g, main=here[0].id)
         except Exception as e:
-            self.tiffs_error = f"{type(e).__name__}: {e}"[:300]
+            if turn == self._joined:
+                self.tiffs_error = f"{type(e).__name__}: {e}"[:300]
         finally:
-            self._asker.close()
+            asker.close()
+        if turn != self._joined:             # joined by settings that are no more: who asks next begins anew
+            return
         self.tiffs = out
         self._on_change(self)
 
-    def _walk(self, folder, rel):
+    def _walk(self, folder, rel, below=""):
+        """rel: where its photos are shown; below: the folder below the one that was picked."""
         if self._stop or len(self.items) >= self.limit:
             return
         if paths.is_aside(folder) or (folder in self.picked or os.path.isjunction(folder)) and paths.in_aside(os.path.realpath(folder)):
@@ -532,11 +586,16 @@ class Collection:
             self.sent_in.append(folder)
         for e in es:
             try:
+                if e.stat(follow_symlinks=False).st_reparse_tag & 0x20000000:
+                    self.linked.append(e.path)
                 if e.is_dir(follow_symlinks=False):
                     if not e.name.startswith((".", "$")) and not work.is_ours(e.path):      # (its own passing files are nobody's photos)
-                        self._walk(e.path, os.path.join(rel, e.name))
+                        self._walk(e.path, os.path.join(rel, e.name), os.path.join(below, e.name))
                     else:
                         self.passed += 1
+                elif (kind := im.kind_of(e.name)) in ("tiff", "jxl") and paths.of_tiff_workflow(e.name, below):
+                    self.kept += kind == "tiff"
+                    self.kept_jxl += kind == "jxl"
                 elif not e.name.startswith("._"):
                     self._add(e.path, rel, e.stat())
             except OSError:
@@ -553,7 +612,7 @@ class Collection:
             k["jpeg"] += i.treat == "jpeg"
             k["bad"] += not i.ok
         r = {"id": self.id, "turn": self.turn, "label": os.path.basename(self.root) or self.root, "root": self.root,
-             "is_folder": self.is_folder, "kinds": kinds, "other": self.other, "aside": self.aside,
+             "is_folder": self.is_folder, "kinds": kinds, "other": self.other, "aside": self.aside, "kept": self.kept, "kept_jxl": self.kept_jxl,
              "unread": self.unread, "folders": len({i.rel for i in self.items}),
              "scanned": self.scanned, "done": self.done, "capped": len(self.items) >= self.limit}
         if with_items:
@@ -569,7 +628,7 @@ class Listing(Collection):
         Collection._n += 1
         self.id, self.root, self.picked, self.is_folder, self._given = f"c{Collection._n}", os.path.abspath(folder), [os.path.abspath(folder)], True, ""
         self.items, self.by_id, self.other, self.aside, self.unread, self.limit, self.turn = [], {}, 0, 0, 0, 1 << 30, 0
-        self.passed, self.sent_in, self.sent = 0, [], {}
+        self.passed, self.sent_in, self.sent, self.kept, self.kept_jxl, self.linked = 0, [], {}, 0, 0, []
         self.made_in, self.results, self.near, self.told, self.done, self.scanned, self._stop = {}, None, None, {}, True, True, False
         self._walk(self.root, "")
 

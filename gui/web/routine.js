@@ -26,13 +26,13 @@ const Go = {
   },
   goes(ps) { const on = ps.filter(p => !p.all_off), held = this.holds(on); return on.filter(p => !held.has(p.name)); },
   // What to do about it, in one sentence, and the way to the file.
-  theirs: (name, x) => el("div", { class: "note mine theirs", "data-theirs": name }, el("p", {}, el("b", {}, name), " ", t("theirs.not"), " ", x.unread ? t("theirs.unread", { a: x.unread }) : t("theirs.why", { n: x.n, a: listed(x.names.concat(x.n > x.names.length ? ["…"] : [])) })),
+  theirs: (name, x) => el("div", { class: "note mine theirs", "data-theirs": name }, el("p", {}, el("b", {}, name), " ", t("theirs.not"), gap(), x.unread ? t("theirs.unread", { a: x.unread }) : t("theirs.why", { n: x.n, a: listed(x.names.concat(x.n > x.names.length ? ["…"] : [])) })),
     el("button", { class: "link", onclick: reveal("theirs", { name }) }, t(x.unread ? "theirs.show_folder" : "theirs.show"))),
   // switched: the switches this very question has turned on: "Not now" takes those back, and no others.
   open(names, switched = 0) { this.asked = this.s.steps.filter(n => names.includes(n));      // (in the order in which they run)
-    this.switched = switched; this.sure.clear(); Tag.yes = ""; this.seen = this.r?.at || 0; Today.render(); $("#go-not")?.focus();
+    this.switched = switched; this.sure.clear(); Tag.yes = ""; this.seen = this.r?.at || 0; Events.ask(); Today.render(); $("#go-not")?.focus();
     // A double click on "Bring up to date" must not answer the question it opens.
-    this.early = true; setTimeout(() => { this.early = false; const b = $("#go-start"); if (b) b.disabled = Convert.busy || Quick.on || $$("[data-sure]").some(x => !x.checked); }, 900); },
+    this.early = true; setTimeout(() => { this.early = false; const b = $("#go-start"); if (b) b.disabled = Convert.busy || Quick.on || Events.waits || $$("[data-sure]").some(x => !x.checked); }, 900); },
 
   // Stop, and beside it, once that was pressed, "Stop now": another button that
   // sleeps for a moment, so a double click or a held key never reaches it.
@@ -47,7 +47,7 @@ const Go = {
 
   notices() {
     const s = this.s, out = [], box = (cls, ...k) => el("section", { class: "notice " + cls }, ...k), links = (...k) => el("div", { class: "links" }, ...k);
-    if (s.other) { const n = s.other.now; out.push(box("mine", el("h2", {}, t(s.other.dry ? "other.look" : "other.title")), n?.name && el("p", {}, [n.place, n.name, n.row && t("today.row", { i: n.row, n: n.rows })].filter(Boolean).join(", ")), s.other.stopping && el("p", {}, t("other.finishing")),
+    if (s.other) { const n = s.other.now; out.push(box("mine", el("h2", {}, t(s.other.dry ? "other.look" : "other.title")), n?.name && el("p", {}, [n.place, n.name, n.row && t("today.row", { i: n.row, n: n.rows })].filter(Boolean).join(comma())), s.other.stopping && el("p", {}, t("other.finishing")),
       s.other.steps && !s.other.killed && links(this.stops("other-stop", "routine", !!s.other.stopping, false, "other.stop", "link")))); }
     if (s.switches?.problem) out.push(box("bad", el("h2", {}, t("sw.unread")), el("p", {}, t("sw.unread_sub")), el("div", { class: "row" }, el("button", { class: "plain", id: "sw-reset", disabled: s.busy, onclick: Switch.send({ do: "reset" }) }, t("sw.reset")), el("button", { class: "plain", onclick: refresh }, t("today.again")))));
     if (s.gaps.length) out.push(box("mine", el("h2", {}, t("gap.title")), this.gaps(s.gaps)));
@@ -66,7 +66,7 @@ const Go = {
   gaps: list => list.map(g => el("p", {}, t("gap.line", { x: listed(g.names), a: g.from, b: g.to }))),
   cutNote(box, links) {
     const c = this.s.cut;
-    return box("mine", el("h2", {}, t("cut.title")), el("p", {}, (c.place ? t("or.cut_in", { p: c.place, a: c.name, d: when(c.at) }) : t(c.row ? "cut.where" : "cut.where0", { a: c.name, i: c.row, n: c.rows, d: when(c.at) })) + " " + t(c.restart ? "cut.sub_power" : "cut.sub")),
+    return box("mine", el("h2", {}, t("cut.title")), el("p", {}, (c.place ? t("or.cut_in", { p: c.place, a: c.name, d: when(c.at) }) : t(c.row ? "cut.where" : "cut.where0", { a: c.name, i: c.row, n: c.rows, d: when(c.at) })) + gap() + t(c.restart ? "cut.sub_power" : "cut.sub")),
       c.restart && el("p", {}, t("cut.power0")), c.log && links(el("button", { class: "link", onclick: reveal("cut") }, t("res.log"))));
   },
   permission(p, box, links) {
@@ -97,10 +97,10 @@ const Go = {
       const r = this.s.results[p.name], n = r?.total && (r.total.todo || r.total.over), from = p.after.filter(a => names.includes(a)), says = [];
       if (p.first) says.push(t("go.first", { a: p.first }));
       if (p.uncounted) says.push(t(r.total ? "go.uncounted_part" : "go.uncounted", { d: when(r.at) }));
-      else if (r && !r.changed && !(p.first && r.ran)) says.push(r.ran || r.stale ? t("go.since", { d: when(r.at) }) : n && this.s.switches?.can ? t("go.count_is", { x: [r.total.todo > r.total.over && t("ln.new", { n: r.total.todo - r.total.over }), r.total.over && t("go.count_over", { n: r.total.over })].filter(Boolean).join(", "), d: when(r.at) }) : t(n ? "go.counted" : "go.counted0", { n, d: when(r.at) }));
+      else if (r && !r.changed && !(p.first && r.ran)) says.push(r.ran || r.stale ? t("go.since", { d: when(r.at) }) : n && this.s.switches?.can ? t("go.count_is", { x: [r.total.todo > r.total.over && t("ln.new", { n: r.total.todo - r.total.over }), r.total.over && t("go.count_over", { n: r.total.over })].filter(Boolean).join(comma()), d: when(r.at) }) : t(n ? "go.counted" : "go.counted0", { n, d: when(r.at) }));
       if (Quick.hit(p)) says.push(t("qk.asked", { x: Quick.count(Quick.hit(p)), d: when(this.s.quick.answer.at) }));
       if (from.length) { const x = t("go.follows", { a: listed(from) }); says.push(says.length ? t("go.also", { x }) : x); }
-      return el("li", {}, el("b", {}, p.name), el("span", {}, says.join(", ")));
+      return el("li", {}, el("b", {}, p.name), el("span", {}, says.join(comma())));
     };
     for (const p of ps) {
       const r = this.s.results[p.name], n = r?.total && !r.ran && !r.changed ? r.total.todo || r.total.over : 0;
@@ -111,20 +111,22 @@ const Go = {
     for (const g of this.s.gaps.filter(g => names.includes(g.to))) notes.push(el("div", { class: "note mine" }, this.gaps([g])));
     for (const w of Switch.warns(this.s.warns, names)) notes.push(el("p", { class: "note mine" }, w));
     const still = on.filter(p => held.has(p.name)).map(p => (p.theirs ? this.theirs(p.name, p.theirs) : el("p", { class: "note mine" }, t("theirs.after", { a: p.name, b: held.get(p.name) })))), look0 = bad.length || !ps.length;
-    const paced = ps.find(p => p.pace), waits = () => Convert.busy || Quick.on || this.early || many.some(p => !this.said(p));
+    const paced = ps.find(p => p.pace), waits = () => Convert.busy || Quick.on || this.early || Events.waits || many.some(p => !this.said(p));
     // How many are replaced is known from a look of 3.0.0 on, as of that look: not what an earlier step of
     // this run brings, nor what was exported again since, but for what the quick look has seen of it.
-    const over = ps.reduce((a, p) => a + p.swaps.n, 0), at = when(Math.min(...ps.map(p => this.s.results[p.name]?.at || Infinity))), exact = !ps.some(p => p.swaps.seen) && this.s.switches?.can && ps.every(p => told(this.s.results[p.name]) && (this.fresh(p) || !p.first && !p.after.some(a => names.includes(a) && makes(Today.by.get(a)))));
+    // Where a preset keeps the older JXL of a JPEG exported again apart, that is said, and it replaces none.
+    const apart = ps.filter(p => p.apart), crowd = apart.filter(p => p.swaps.n > 9 && p.swaps.n * 2 > p.swaps.of), kept = apart.reduce((a, p) => a + (crowd.includes(p) ? 0 : p.swaps.n), 0), swap = ps.filter(p => !p.apart);
+    const over = swap.reduce((a, p) => a + p.swaps.n, 0), at = when(Math.min(...ps.map(p => this.s.results[p.name]?.at || Infinity))), exact = !ps.some(p => p.swaps.seen) && this.s.switches?.can && ps.every(p => told(this.s.results[p.name]) && (this.fresh(p) || !p.first && !p.after.some(a => names.includes(a) && makes(Today.by.get(a)))));
     // With a yes to the mark that count is not all of it (Tag.question says how many more).
     const says = Tag.redo(names) ? "go.replaces" : null;
     // A packed JPEG is never replaced, also when the JPEG was exported again: then it is named as needing a look.
-    const packs = !over && ps.every(p => p.made && p.how === "transcode_lossless");
+    const packs = !over && swap.every(p => p.made && p.how === "transcode_lossless");
     const mostSays = p => t(p.most.by ? "go.replace_by" : p.most.n === p.most.of ? "go.replace_all" : "go.replace_most", { a: p.name, b: p.most.by, n: p.most.n, m: num(p.most.of) });
-    const most = bad.length ? [] : many.map(p => el("label", { class: "note mine most" }, el("input", { type: "checkbox", "data-sure": p.name, checked: this.said(p), onchange: e => { e.target.checked ? sure.set(p.name, this.sign(p)) : sure.delete(p.name); $("#go-start").disabled = waits(); } }), el("i", { "aria-hidden": "true" }), el("span", {}, mostSays(p), " ", el("b", {}, t("go.replace_sure")))));
-    fill(box, el("div", { class: "scroll" }, el("h2", {}, t(one ? "go.title_one" : "go.title", { a: all[0].name })), still, Switch.names(all.filter(p => p.off || p.all_off).map(p => { const us = Lines.of(p), off = us.filter(x => x.off); return { name: p.name, all: !p.to_come, n: us.length, src: off.map(x => x.src), because: off.filter(x => x.why).map(x => [x.src, x.why]) }; }), "sw.not_in"), ps.filter(p => p.lost).map(p => Switch.lost(p.name, p.lost)), Order.tour(names).length ? el("p", { class: "note", id: "go-tour" }, t("or.tour", { a: Order.then(Order.tour(names)) })) : null, look0 ? null : Tag.question(names), el("ul", { class: "steps" }, ps.map(line)),
+    const most = bad.length ? [] : many.map(p => el("label", { class: "note mine most" }, el("input", { type: "checkbox", "data-sure": p.name, checked: this.said(p), onchange: e => { e.target.checked ? sure.set(p.name, this.sign(p)) : sure.delete(p.name); $("#go-start").disabled = waits(); } }), el("i", { "aria-hidden": "true" }), el("span", {}, mostSays(p), gap(), el("b", {}, t("go.replace_sure")))));
+    fill(box, el("div", { class: "scroll" }, el("h2", {}, t(one ? "go.title_one" : "go.title", { a: all[0].name })), Events.asked(), still, Switch.names(all.filter(p => p.off || p.all_off).map(p => { const us = Lines.of(p), off = us.filter(x => x.off); return { name: p.name, all: !p.to_come, n: us.length, src: off.map(x => x.src), because: off.filter(x => x.why).map(x => [x.src, x.why]) }; }), "sw.not_in"), ps.filter(p => p.lost).map(p => Switch.lost(p.name, p.lost)), Order.tour(names).length ? el("p", { class: "note", id: "go-tour" }, t("or.tour", { a: Order.then(Order.tour(names)) })) : null, look0 ? null : Tag.question(names), el("ul", { class: "steps" }, ps.map(line)),
       never.length > 1 && el("p", { class: "note mine" }, t("go.never_many", { a: listed(never.map(b => b.p.name)) })), bad.length && Quick.q?.answer ? el("p", { class: "safe" }, t("qk.not_enough")) : null,
       bad.filter(b => never.length < 2 || b.why !== "never").map(b => el("p", { class: "note mine" }, this.reason(b))), most, notes,
-      !look0 && [el("p", { class: "safe strong", id: "go-replaces" }, Tag.honest(t(says || (packs ? "go.replaces_never" : exact ? (over ? "go.replaces_n" : "go.replaces_none") : over ? "go.replaces_least" : "go.replaces"), { n: over, d: at }), !!Tag.offer(names))), !exact && !over && !packs && el("p", { class: "safe" }, t("go.after")),
+      !look0 && [apart.length ? el("p", { class: "safe strong", id: "go-apart" }, t(kept ? "go.apart_n" : "go.apart", { n: kept })) : null, crowd.map(p => el("p", { class: "note mine" }, t("go.apart_many", { a: p.name, n: p.swaps.n, m: num(p.swaps.of) }))), (swap.length || says) && el("p", { class: "safe strong", id: "go-replaces" }, Tag.honest(t(says || (packs ? "go.replaces_never" : exact ? (over ? "go.replaces_n" : "go.replaces_none") : over ? "go.replaces_least" : "go.replaces"), { n: over, d: at }), !!Tag.offer(names))), !exact && !over && !packs && el("p", { class: "safe" }, t("go.after")),
         el("p", { class: "safe" }, paced ? t("go.time", { a: paced.name, n: Math.round(paced.pace.rate), t: duration(paced.pace.check) }) : look ? t("go.time_first", { t: duration(look) }) : "")]),
       el("div", { class: "foot" }, look0 ? el("button", { class: "primary", id: "look-first", disabled: Convert.busy || Quick.on || bad.some(b => ["why", "asks", "unread", "old"].includes(b.why)), onclick: Today.look(on.map(p => p.name)) }, t(Quick.q?.answer ? "qk.full_now" : "today.look_all"))
         : el("button", { class: "primary", id: "go-start", disabled: waits(), onclick: attempt(async () => { const s = await post("routine", { steps: Object.fromEntries(all.map(p => [p.name, p.of])), order: Order.o.mark, ...Tag.send(names), held: all.filter(p => p.theirs).map(p => p.name), switches: Object.fromEntries(all.filter(p => p.switches).map(p => [p.name, p.switches])), sure: Object.fromEntries(many.filter(p => this.said(p)).map(p => [p.name, p.most.n])) }); this.asked = null; Today.set(s); }) }, t("go.start")),
@@ -144,7 +146,7 @@ const Go = {
     if (why === "unseen") return t("over.unseen", { s: p.name, a: Switch.some(p.unseen.map(src => Lines.called({ name: p.name, folder: src }))) });
     const recipe = p.changes.some(c => !["folders", "program", "tools", "settings", "release", "scripts", "disk", "other"].includes(c.k));
     if (p.changes.every(c => c.k === "disk")) return t("over.disk", { a: p.changes[0].b, b: p.changes[0].a });
-    return t("go.changed", { a: p.name, x: this.diffs(p.changes) }) + " " + t(!recipe ? "go.changed_other" : p.origin === "tiff" ? "go.changed_masters" : "go.changed_copies");
+    return t("go.changed", { a: p.name, x: this.diffs(p.changes) }) + gap() + t(!recipe ? "go.changed_other" : p.origin === "tiff" ? "go.changed_masters" : "go.changed_copies");
   },
   diffs: list => listed(list.map(c => { const v = x => (x == null || x === "" ? t("no") : typeof x === "number" ? dist(x) : String(x).replace(/^long:(\d+)$/, "$1 px")); return t("diff." + c.k, { a: v(c.a), b: v(c.b) }); })),
 
@@ -163,7 +165,7 @@ const Go = {
   },
 
   // A folder whose steps are all through, when it goes folder by folder.
-  place: (f, r) => el("li", { class: f.need || f.held.length ? "bad" : "" }, el("b", {}, f.name), el("span", {}, [f.good && (r.others?.length ? t("now.done") : t("or.folder_done")), f.todo && t("today.n_made", { n: f.todo }), ...Go.lacks(f)].filter(Boolean).map((x, i) => (i ? x : upper(x))).join(", "))),
+  place: (f, r) => el("li", { class: f.need || f.held.length ? "bad" : "" }, el("b", {}, f.name), el("span", {}, [f.good && (r.others?.length ? t("now.done") : t("or.folder_done")), f.todo && t("today.n_made", { n: f.todo }), ...Go.lacks(f)].filter(Boolean).map((x, i) => (i ? x : upper(x))).join(comma()))),
   // What of a folder that is done was not done: every step by its name.
   lacks: f => { const some = [f.need && t("today.needs", { n: f.need }), f.off.length && t("or.folder_off", { a: listed(f.off) }), f.held.length && t("or.folder_held", { a: listed(f.held) })].filter(Boolean); return some.length || f.good ? some : [t("today.look_some")]; },
 
@@ -172,18 +174,26 @@ const Go = {
   line(s, otherwise = t("end.not_run")) {
     const r = s.result;
     return el("li", { class: r && !this.fine(r) && !["good", "nothing", "some", "off", "left"].includes(r.say) ? "bad" : "" }, el("b", {}, r && this.fine(r) ? tick() : null, s.name), el("span", {}, r ? this.became(r, s.first) : otherwise),
-      r?.noted?.length ? el("small", { class: "said" }, (r.rule ? [t("today.rule", { n: r.rule }) + ":", ...r.noted] : r.noted).join("\n")) : null, r?.left_out?.length ? el("small", {}, t("end.missing", { n: r.left_out.length, a: Today.names(r) }) + (r.left_out.some(x => ["killed", "failed", "", "interrupted"].includes(x.state)) ? " " + t("end.killed") : "")) : null, r?.slept > 300 && el("small", {}, t("end.slept", { t: duration(r.slept) })));
+      r?.noted?.length ? el("small", { class: "said" }, (r.rule ? [t("today.rule", { n: r.rule }) + ":", ...r.noted] : r.noted).join("\n")) : null, r?.left_out?.length ? el("small", {}, t("end.missing", { n: r.left_out.length, a: Today.names(r) }) + (r.left_out.some(x => ["killed", "failed", "", "interrupted"].includes(x.state)) ? gap() + t("end.killed") : "")) : null, r && this.counted(r, s.name).map(x => el("small", {}, x)), r?.slept > 300 && el("small", {}, t("end.slept", { t: duration(r.slept) })));
+  },
+  // What a run counted beside its table (summary.py: COUNTED). A look skips what the run would skip, and makes nothing again.
+  counted(r, name) {
+    const c = r.skip_same || 0, u = r.skip_untold || (c ? 0 : r.skip_moved || 0), n = (r.skip_moved || 0) - u;      // (each row of a list says its own: what is known of one is not known of the next)
+    const link = x => (name ? [x, " ", Renamed.sync(name, r)] : x);              // (once, for both sentences; History takes the words alone)
+    const look = r.ran === false ? ".look" : "";
+    return [r.new_exports && t("today.new_exports" + look, { n: r.new_exports }), r.new_data && t("today.new_data", { n: r.new_data }), r.put_back && t("today.put_back" + look, { n: r.put_back }), r.ran !== false && r.unproven && t("today.unproven", { n: r.unproven }), n > 0 && (u > 0 ? x => x : link)(t("today.skip_moved", { n, c })), u > 0 && link(t("today.skip_moved_untold", { n: u })),
+      r.skip_name && t("today.skip_name", { n: r.skip_name }), r.skip_unread && t("today.skip_unread", { n: r.skip_unread }), r.behind && t("today.behind", { n: r.behind }), r.links_untold && t("today.links_untold", { n: r.links_untold })].filter(Boolean);
   },
   fine: r => (r.say === "good" || r.say === "nothing") && !r.off && !r.dry && !r.lost,
   made: n => (n.over ? t(n.todo > 1 && n.over === 1 ? "today.n_made_over1" : "today.n_made_over", { n: n.todo, o: n.over }) : t("today.n_made", { n: n.todo })),
   became(r, first = "") {
-    const n = r.total, stopped = r.state === "stopped", end = x => x + ".";
+    const n = r.total, stopped = r.state === "stopped", end = x => x + period();
     if (r.state === "off") return t("sw.step_off");
     if (r.state === "theirs" || r.state === "held") return end(t("today." + r.state));
     if (stopped) return n ? t("end.stopped_line", { x: this.made(n) }) : t("end.stopped_none");
     if (r.state === "nothing") return r.said?.[0]?.trim() || t("today.nothing.any");       // its program's own words
     if (!n) return t(r.say === "failed" ? "end.failed_line" : "today." + r.say, { a: first || "" });
-    return [r.off && upper(t("sw.of", { a: Switch.of(r)[0], n: Switch.of(r)[1] })), n.todo ? this.made(n) : t(["good", "some", "left"].includes(r.say) ? "today.nothing_new" : "today.done_none"), n.same && t("today.n_same", { n: n.same }), n.err && t("today.needs", { n: n.err })].filter(Boolean).map(end).join(" ");
+    return [r.off && upper(t("sw.of", { a: Switch.of(r)[0], n: Switch.of(r)[1] })), n.todo ? this.made(n) : t(["good", "some", "left"].includes(r.say) ? "today.nothing_new" : "today.done_none"), n.same && t("today.n_same", { n: n.same }), n.err && t("today.needs", { n: n.err })].filter(Boolean).map(end).join(gap());
   },
 
   // --- the end
@@ -201,7 +211,7 @@ const Go = {
       case "left": if (done.some(s => s.result.rule)) return t("end.left_rule", { ...v, n: done.reduce((a, s) => a + (s.result.rule || 0), 0) });
         return t(r.whole ? "end.left" : "end.left_one", { ...v, p: programs(has("left")) });
       case "look": return need ? t("end.look", { n: need }) : t("end.look0");
-      case "refused": return [off.length && t("end.refused", { a: names(off), n: off.length }), broken.length && t("end.failed", { a: names(broken), n: broken.length })].filter(Boolean).join(" ");
+      case "refused": return [off.length && t("end.refused", { a: names(off), n: off.length }), broken.length && t("end.failed", { a: names(broken), n: broken.length })].filter(Boolean).join(gap());
       case "theirs": return t("end.theirs", { a: names(has("theirs")) });
       case "cut": return t("end.cut", { a: names(has("cut")) });
       case "stopped": return !done.length ? t("end.stopped_before") : !stopped ? t("end.stopped_between", { a: next.name }) : t(r.killed ? "end.stopped_now" : "end.stopped", { a: stopped.name });
@@ -214,7 +224,7 @@ const Go = {
   ended(box, r) {
     const done = r.steps.filter(s => s.result), need = done.reduce((a, s) => a + (s.result.total?.err || 0), 0), others = r.others || [];
     const said = done.filter(s => s.result.said?.length && !["good", "some", "off", "left", "look", "part", "nothing"].includes(s.result.say) || s.result.first_said?.length);
-    fill(box, el("div", { class: "scroll", id: "ended", "data-word": r.word }, el("h2", { class: "end " + r.word }, r.word === "good" ? tick() : null, this.title(r)), others.length && this.begun(r) ? el("p", { class: "sub", id: "end-others" }, t("end.only", { s: listed(r.steps.map(s => s.name)), o: listed(others), n: others.length })) : null, r.gaps.length ? el("div", { class: "note mine" }, this.gaps(r.gaps)) : null, this.begun(r) ? [Switch.names(r.off || [], "sw.left_out", "end-off"), (r.lost || []).map(x => Switch.lost(x.name, [x.gone, x.new], true)), Switch.warns(r.warns, null).map(w => el("p", { class: "note mine" }, w)), Switch.came(r.came)] : null, r.over && el("p", { class: "note mine" }, this.over(r.over, this.begun(r))), done.filter(s => s.result.theirs).map(s => this.theirs(s.name, s.result.theirs)),
+    fill(box, el("div", { class: "scroll", id: "ended", "data-word": r.word }, el("h2", { class: "end " + r.word }, r.word === "good" ? tick() : null, this.title(r)), others.length && this.begun(r) ? el("p", { class: "sub", id: "end-others" }, t("end.only", { s: listed(r.steps.map(s => s.name)), o: listed(others), n: others.length })) : null, r.gaps.length ? el("div", { class: "note mine" }, this.gaps(r.gaps)) : null, this.begun(r) ? [Switch.names(r.off || [], "sw.left_out", "end-off"), (r.lost || []).map(x => Switch.lost(x.name, [x.gone, x.new], true)), Switch.warns(r.warns, null).map(w => el("p", { class: "note mine" }, w)), Switch.came(r.came)] : null, r.over && el("p", { class: "note mine" }, this.over(r.over, this.begun(r))), faulty(r.faulty), done.filter(s => s.result.theirs).map(s => this.theirs(s.name, s.result.theirs)),
         Tag.line(r), el("ul", { class: "steps" }, r.steps.map(s => this.line(s))), el("p", { class: "sub" }, t("end.took", { t: duration(r.spent) })),
         said.length ? el("details", { class: "names" }, el("summary", {}, t("res.details")), said.map(s => [el("h3", {}, s.name), s.result.why && el("p", {}, t(s.result.why)), el("p", { class: "out said" }, [...(s.result.first_said || []), ...(["good", "some", "off", "left", "look", "part", "nothing"].includes(s.result.say) ? [] : s.result.said || [])].join("\n"))])) : null,
         need ? el("p", {}, el("button", { class: "link", onclick: () => go("history") }, t("hist.title"))) : null),
@@ -227,8 +237,8 @@ const Go = {
     if (o.key === "over.changed") return t("over.changed", { ...v, x: this.diffs(o.what) });
     if (o.key === "over.unseen") return t(o.key, { ...v, a: Switch.some(o.what.map(src => Lines.called({ name: o.step, folder: src }))) });
     if (o.key === "over.most") return t(o.key, { ...v, n: o.what });
-    if (o.key === "over.full") return t(o.key, v) + (o.replaced == null ? "" : " " + t(o.replaced ? "over.full_n" : "over.full_none", { n: o.replaced }));
-    return t(o.key, v) + (o.key === "over.kit" || o.key === "over.preset" ? " " + t(o.why) : "");
+    if (o.key === "over.full") return t(o.key, v) + (o.replaced == null ? "" : gap() + t(o.replaced ? "over.full_n" : "over.full_none", { n: o.replaced }));
+    return t(o.key, v) + (o.key === "over.kit" || o.key === "over.preset" ? gap() + t(o.why) : "");
   },
 };
 const reveal = (what, more = {}) => attempt(() => post("reveal", { what, ...more }));

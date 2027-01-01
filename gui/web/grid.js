@@ -6,6 +6,7 @@
 const Grid = {
   GAP: 14, UNDER: 18, EDGE: 18,                              // between photos; under a row; around all (app.css)
   LEAST: 84,                                                 // the narrowest place: a name needs some room
+  get least() { return this.LEAST + (App.lang === "ja" && document.documentElement.classList.contains("large") ? 10 : 0); },      // (元 JPEG に戻せる in larger text is never cut)
   LOW: 80, HIGH: 1200,                                       // of a row (server.py: LEAST, MOST)
   LARGER: [720, 1440, 2400],                                 // pictures there are besides the small one (library.py: SIZES)
   cells: new Map(), spots: [], groups: [], h: 0, cur: "",
@@ -17,9 +18,9 @@ const Grid = {
   fit(shapes, width) {
     let left = width - this.GAP * (shapes.length - 1), rest = shapes;
     for (;;) {
-      const h = left / rest.reduce((a, r) => a + r, 0), wide = rest.filter(r => r * h >= this.LEAST);
+      const h = left / rest.reduce((a, r) => a + r, 0), wide = rest.filter(r => r * h >= this.least);
       if (wide.length === rest.length) return h;
-      left -= this.LEAST * (rest.length - wide.length); rest = wide;
+      left -= this.least * (rest.length - wide.length); rest = wide;
       if (!rest.length || left <= 0) return rest.length ? 1 : Infinity;
     }
   },
@@ -109,7 +110,7 @@ const Grid = {
         let x = 0;
         const tall = px(r.h);
         for (let i = r.from; i < r.to; i++) {
-          const wide = Math.max(this.LEAST, shapes[k][i] * r.h), c = this.cells.get(g.items[i].id);
+          const wide = Math.max(this.least, shapes[k][i] * r.h), c = this.cells.get(g.items[i].id);
           c.style.cssText = `left:${px(x)}px;top:${y}px;width:${px(wide)}px;height:${tall + under}px`; $(".pic", c).style.height = tall + "px"; c.classList.toggle("narrow", shapes[k][i] * r.h < wide - 1);
           at.push({ id: g.items[i].id, c, g: k, x, y, w: wide, h: tall + under, long: Math.min(Math.max(tall, shapes[k][i] * tall), Math.max(wide, tall)) });
           x += wide + this.GAP;

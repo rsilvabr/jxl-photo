@@ -1,0 +1,14 @@
+#renamed { margin: auto; width: 520px; max-width: 92vw; max-height: 88vh; overflow: auto; padding: 22px 24px 20px; border: 0; border-radius: 10px; background: var(--raise); color: var(--ink); box-shadow: 0 0 0 1px var(--line2), 0 16px 50px rgb(0 0 0 / .5); }
+#renamed::backdrop { background: rgb(0 0 0 / .5); }
+#renamed h2 { font: 600 calc(18px * var(--t))/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif; margin-bottom: 10px; }
+#renamed p { color: var(--ink2); overflow-wrap: anywhere; } #renamed p + p, #renamed details { margin-top: 8px; } #renamed p.big { color: var(--ink); }
+#renamed .track { background: var(--line); margin: 14px 0 8px; } #renamed .row { justify-content: flex-end; margin-top: 18px; }
+#renamed details ul { max-height: 30vh; overflow: auto; } #renamed summary { overflow-wrap: anywhere; }
+.rn-link { white-space: nowrap; }
+
+/* an event that got another name (event.js): its place in Sync, and its line in Settings */
+.event .row { justify-content: flex-start; align-items: center; margin-top: 10px; gap: 8px 18px; } .event .row .plain { max-width: 100%; overflow-wrap: anywhere; } .event .sub { margin-top: 8px; } .event h2 { overflow-wrap: anywhere; } .event .names { margin-top: 4px; } .event .names p { padding-left: 17px; } .event .names .event { margin: 8px 0 !important; }
+.event.quiet { margin-bottom: 14px; } .event.quiet summary { font-size: calc(12px * var(--t)); } .event.quiet p { color: var(--ink2); overflow-wrap: anywhere; max-width: 78ch; } .event .paths { list-style: none; padding: 0; margin-top: 4px; } #event-box .place + .place { margin-top: 10px; }
+
+/* JPEGs that were exported again (exported.js): their line in the panel of the step */
+.notice.exported { margin-top: 14px; } .exported .sub { margin-top: 12px; }

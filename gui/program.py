@@ -1,6 +1,7 @@
 """Where the program starts, from the sources and packed.
 
     jxl-photo.exe ["folder or photos"]        the window
+    jxl-photo.exe "folder" --page=sync        the window, on Sync, for this folder
     jxl-photo.exe encode|--run-preset|... ARGS   a command of the menu (menu.py),
                                               as before there was a window
     jxl-photo.exe <scripts>\\<name>.py ARGS    one jxl-photo script
@@ -45,18 +46,18 @@ def child(argv):
     _no_console_windows()
     try:
         if argv[0] == "--child":
-            from . import dialogs, first, masters_of, pages, photos_of, presets, probe, quick, rows, share, thumbs, where
+            from . import dialogs, first, masters_of, packed_of, pages, photos_of, presets, probe, quick, rows, share, sound, thumbs, where
             sys.argv = argv[1:]              # its own name first, as always
-            if argv[1] in ("presets", "quick", "photos_of", "masters_of", "where", "rows") and not toolkit.may_run(Path(argv[2]) / toolkit.WIZARD):
+            if argv[1] in ("presets", "quick", "photos_of", "masters_of", "packed_of", "where", "rows") and not toolkit.may_run(Path(argv[2]) / toolkit.WIZARD):
                 print("not the chosen jxl-photo folder", file=sys.stderr)
                 return 2
-            if argv[1] in ("probe", "pages", "share") and Path(argv[2]).resolve() != paths.SCRIPTS_DIR.resolve():
+            if argv[1] in ("probe", "pages", "share", "sound") and Path(argv[2]).resolve() != paths.SCRIPTS_DIR.resolve():
                 print("not this program's scripts", file=sys.stderr)
                 return 2
             if argv[1] == "share" and not (Path(argv[4]).name == argv[4] and toolkit.may_run(paths.SCRIPTS_DIR / argv[4])):
                 print(f"not one of the jxl-photo scripts: {argv[4]}", file=sys.stderr)
                 return 2
-            {"probe": probe, "dialogs": dialogs, "presets": presets, "pages": pages, "first": first, "share": share, "quick": quick, "photos_of": photos_of, "masters_of": masters_of, "thumbs": thumbs, "where": where, "rows": rows}[argv[1]].main()
+            {"probe": probe, "dialogs": dialogs, "presets": presets, "pages": pages, "first": first, "share": share, "quick": quick, "photos_of": photos_of, "masters_of": masters_of, "packed_of": packed_of, "thumbs": thumbs, "where": where, "rows": rows, "sound": sound}[argv[1]].main()
             return 0
         script = Path(argv[0]).resolve()
         # Only jxl-photo's own scripts, here or in the folder the user chose for

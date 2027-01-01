@@ -1,7 +1,8 @@
 """The scripts and tools as child processes: every command line the window can
 start is built here, and nothing here can delete, move or overwrite a file.
 One page may have originals set aside, put back, and at last deleted (aside_cmd): its
-commands have a gate of their own, and check() refuses them everywhere else.
+commands have a gate of their own, and check() refuses them everywhere else. So has the
+one that writes the new name of a folder into its masters (renamed_cmd).
 
 The scripts run in their own serve mode where they have one (it refuses every
 deleting option by itself); the recompressor, which has none, runs once per
@@ -14,7 +15,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from . import paths, toolkit
+from . import options, paths, toolkit
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NORMAL = getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0)
@@ -26,10 +27,7 @@ DECODER = "jxl_tiff_decoder.py"
 TRANSCODER = "jxl_jpeg_transcoder.py"
 RECOMPRESSOR = "jxl_recompressor.py"
 
-# Never on a command line of this program (tests/test_gui_server.py).
-FORBIDDEN = ("--delete", "--overwrite", "--sync", "--move-originals", "--no-overwrite-guard",
-             "--restamp", "--clean-staging", "--provenance", "--no-adopt-scan", "--repair",
-             "--auto-repair", "--refresh", "--strip", "--clear-icc-cache", "--on-imperfect", "--set-aside")
+FORBIDDEN = options.DOOR                             # how the options begin that a preset may not hold (presets.py)
 
 
 class Refused(Exception):
@@ -37,15 +35,44 @@ class Refused(Exception):
 
 
 def check(cmd):
-    """The last gate before a script starts."""
-    for a in cmd:
-        if any(str(a).startswith(f) for f in FORBIDDEN):
-            raise Refused(f"not allowed from the window: {a}")
+    """The last gate before a script starts: a word that begins as an option does has to be one of
+    those this window has for the scripts, letter by letter, with an answer it gives itself
+    (options.py: SENT). Whatever is not there is refused, also what no script knows today."""
+    words = [str(a) for a in cmd]
+    for n, a in enumerate(words):
+        if not a.startswith("-") or n == 1 and a == "--child":       # (the packed program, as a helper of its own: paths.child_command)
+            continue
+        if a not in options.SENT or options.SENT[a] and words[n + 1:n + 2] not in [[x] for x in options.SENT[a]]:
+            raise Refused(f"not allowed from the window: {' '.join(words[n:n + 2])}")
     return cmd
 
 
 def num(d):
     return f"{float(d):g}"
+
+
+# The sharpening of a copy is one value everywhere: "none", "screen", "print", or somebody's own numbers,
+# "own_RADIUS_AMOUNT_THRESHOLD" in pixels, per cent and levels of 255. So Compare, the run, the command and
+# History carry the same, and no number is left behind when another one is chosen. (No colon: it becomes a part of a folder's name.)
+SHARPENINGS = ("none", "screen", "print")
+SHARP = ((0.3, 10, 2), (1, 300, 0), (0, 50, 0))      # of each number the least, the most, and its decimals: the scripts take a radius of 80, and an amount below 0, which blurs
+
+
+def sharpening(v):
+    """This value as it is written here, its numbers within SHARP; "none" for what is none."""
+    if v in SHARPENINGS:
+        return v
+    m = re.fullmatch("own" + r"_([0-9]{1,6}(?:\.[0-9]{1,6})?)" * 3, v) if isinstance(v, str) else None
+    return "own_" + "_".join(f"{min(most, max(least, round(float(x), n))):g}" for x, (least, most, n) in zip(m.groups(), SHARP)) if m else "none"
+
+
+def sharpen_opts(v):
+    """The words of the scripts for it. Their threshold is held against twice the difference of a pixel from its surroundings."""
+    v = sharpening(v)
+    if not v.startswith("own_"):
+        return [] if v == "none" else ["--sharpen", v]
+    radius, amount, level = map(float, v.split("_")[1:])
+    return ["--sharpen", "screen", "--sharpen-sigma", num(radius), "--sharpen-gain", num(amount / 100), "--sharpen-threshold", num(round(2 * level / 255, 5))]
 
 
 # --- command lines -------------------------------------------------------------
@@ -77,6 +104,13 @@ def encoder_opts(d, e, as_asked=False, verify=False, every_page=False, scans=Non
     return o
 
 
+def passing_opts():
+    """TIFF -> the JXL in the passing folder that a copy is made from (convert.py: steps; compare.py: lossless). The window
+    calls the copy "without loss" by it, and nobody keeps it: what the settings say of film scans, of 8 bits and of a
+    note in the caption is about JXLs that stay."""
+    return encoder_opts(0, 1, as_asked=True) + ["--encode-tag", "history"]
+
+
 def jpeg_master_opts(e):
     """JPEG -> JXL, lossless: the same JPEG comes back byte for byte."""
     return ["--force-transcode", "--mode", "0", "--effort", str(int(e)), "--workers", "1"]
@@ -88,17 +122,16 @@ def pixels_to_jxl_opts(d, e):
             "--workers", "1"]
 
 
-def copy_opts(quality, long_side=0, sharpen="none", bits=0, icc="sRGB"):
+def copy_opts(quality, long_side=0, sharpen="none", bits=0, icc="sRGB", turned=""):
     """JXL -> JPEG, or a PNG of so many bits. icc: sRGB, AdobeRGB, a profile file
-    (profiles.py), or None: the photo's own colours."""
+    (profiles.py), or None: the photo's own colours. turned: how the JPEG of a photo that lies on its side
+    comes, "original" (as the camera wrote it, with its mark) or "upright"; "": as the scripts' settings have it."""
     o = ["--force-convert", "--decode", "--format", "png" if bits else "jpeg",
          *(["--to-srgb"] if icc == "sRGB" else ["--icc-profile", str(icc)] if icc else []), "--mode", "0",
          *(["--bit-depth", str(int(bits))] if bits else ["--quality", str(int(quality))]), "--workers", "1"]
     if long_side:
         o += ["--resize-long", str(int(long_side))]
-    if sharpen != "none":
-        o += ["--sharpen", sharpen]
-    return o
+    return o + sharpen_opts(sharpen) + (["--jpeg-orientation", turned] if turned and not bits else [])
 
 
 def jpeg_back_opts():
@@ -107,12 +140,14 @@ def jpeg_back_opts():
     return ["--force-transcode", "--decode", "--mode", "0", "--workers", "1"]
 
 
-def decoder_opts(bits=0, pack=""):
+def decoder_opts(bits=0, pack="", preview=""):
     """JXL -> TIFF in the master's own depth, profile and pixels; bits: in this depth.
-    pack: zip, lzw or none, else as the scripts' settings have it. It never
+    pack: zip, lzw or none, else as the scripts' settings have it. preview: "no": without any small
+    picture as a page of its own, be it the decoder's or the one that the first TIFF had (Capture One writes one),
+    which the decoder makes anew. The other pages of a scan stay. It never
     writes over a TIFF of another origin by itself; the window never gives it a
     folder where the name exists (convert.py)."""
-    return ["--mode", "0", "--workers", "1", *(["--depth", str(int(bits))] if bits else []), *(["--compression", pack] if pack else [])]
+    return ["--mode", "0", "--workers", "1", *(["--depth", str(int(bits))] if bits else []), *(["--compression", pack] if pack else []), *(["--no-preview", "--thumbnail-handling", "ignore"] if preview == "no" else [])]
 
 
 def preset_cmd(folder, name, dry=True, rows=None):
@@ -266,6 +301,126 @@ def _is_aside_folder(f):
         os.path.isfile(os.path.join(f, paths.ASIDE_JOURNAL))
 
 
+# The one command that writes a note into masters that are there (renamed.py): the encoder's
+# own way to mend the record of a folder that was renamed. It has no word that makes,
+# replaces, moves or deletes a photo.
+RENAMED = "--restamp-moved"
+
+
+def renamed_cmd(out, only=None, folder="", preset="", rows=None, src="", dst=""):
+    """The fourth builder, with a gate of its own (check_renamed). Of a preset: the wizard
+    of its folder passes it on to the encoder, line by line. Without one: this program's
+    encoder, for the TIFFs of `src` whose JXLs lie in `dst`. out: the file for the answer;
+    only: the list of the photos that were shown."""
+    if preset:
+        c = [paths.python_exe(), os.path.join(folder, toolkit.WIZARD), "--run-preset", preset] + (["--rows", str(rows)] if rows is not None else []) + \
+            [RENAMED, str(out)] + (["--only", str(only)] if only is not None else [])
+    else:
+        c = paths.script_command(ENCODER) + [str(src), str(dst), "--mode", "0", RENAMED, "--answer", str(out), "--only", str(only)]
+    return check_renamed(c)
+
+
+def check_renamed(cmd):
+    """The last gate before a note is written into masters: these two shapes and no other,
+    with files of this window's own."""
+    ok = len(cmd) >= 6 and all(isinstance(a, str) and a.strip() for a in cmd) and cmd[0] == paths.python_exe()
+    if ok and os.path.basename(cmd[1]) == toolkit.WIZARD:
+        rest = cmd[4:]
+        rest = rest[2:] if _is_rows(rest[:2]) else rest
+        ok = cmd[2] == "--run-preset" and not cmd[3].startswith("-") and not toolkit.mends(os.path.dirname(cmd[1])) and len(rest) in (2, 4) and \
+            rest[0] == RENAMED and _is_renamed_file(rest[1], "answer", "jsonl") and (len(rest) == 2 or rest[2] == "--only" and _is_renamed_file(rest[3], "only", "json"))
+    elif ok:
+        ok = cmd[:2] == paths.script_command(ENCODER) and len(cmd) == 11 and all(os.path.isabs(f) and os.path.isdir(f) for f in cmd[2:4]) and \
+            cmd[4:8] == ["--mode", "0", RENAMED, "--answer"] and cmd[9] == "--only" and _is_renamed_file(cmd[8], "answer", "jsonl") and _is_renamed_file(cmd[10], "only", "json")
+    if not ok:
+        raise Refused("not a command that writes a new name down")
+    return cmd
+
+
+def _is_renamed_file(f, kind, ext):
+    """A file in the folder of renamed.py, by the name it gives; a list has to be there."""
+    return os.path.isabs(f) and bool(re.fullmatch(rf"{kind}-\d{{1,20}}-\d{{1,4}}\.{ext}", os.path.basename(f))) and (kind == "answer" or os.path.isfile(f)) and \
+        os.path.normcase(os.path.realpath(os.path.dirname(f))) == os.path.normcase(os.path.realpath(paths.renamed_dir()))
+
+
+def exported_cmd(folder, src, out, e, lanes, marker, n=None):
+    """JPEGs that were exported again (exported.py): the transcoder's own way for one line of a routine, as the wizard would
+    start it, with the option that sets the older JXL aside whole. n: a yes to so many, and none when there are
+    more; None: only to see which. A gate of its own."""
+    from .exported import FAR
+    return check_exported([paths.python_exe(), os.path.join(folder, TRANSCODER), str(src), str(out), "--mode", "2", "--workers", str(int(lanes)), "--summary-json", "--export-marker", marker, "--keep-folders", "--sync",
+                           "--effort", str(int(e)), "--force-transcode", "--new-export", "replace"] + (["--new-export-yes", "999999999", "--dry-run"] if n is None else ["--new-export-yes", str(int(n) + FAR), "--new-export-step", f"{FAR}:0"]))
+
+
+def check_exported(cmd):
+    """The last gate before older JXLs may be set aside for new ones: these two shapes and no other."""
+    from .exported import FAR
+    ok = len(cmd) in (21, 22) and all(isinstance(a, str) and a.strip() for a in cmd) and cmd[0] == paths.python_exe() and os.path.basename(cmd[1]) == TRANSCODER and toolkit.new_exports(os.path.dirname(cmd[1])) and \
+        all(os.path.isabs(f) and os.path.isdir(f) for f in cmd[2:4]) and cmd[4:7] == ["--mode", "2", "--workers"] and cmd[8:10] == ["--summary-json", "--export-marker"] and not cmd[10].startswith("-") and \
+        cmd[11:14] == ["--keep-folders", "--sync", "--effort"] and cmd[15:18] == ["--force-transcode", "--new-export", "replace"] and all(re.fullmatch(r"[1-9][0-9]?", cmd[i]) for i in (7, 14)) and cmd[18] == "--new-export-yes"
+    if not ok or not (cmd[19:] == ["999999999", "--dry-run"] or cmd[20:] == ["--new-export-step", f"{FAR}:0"] and re.fullmatch(r"[0-9]{7}", cmd[19]) and int(cmd[19]) > FAR):
+        raise Refused("not a command for JPEGs exported again")
+    return cmd
+
+
+def event_cmd(folder, do):
+    """An event that got another name (event_name.py): jxl-photo's own command looks for it, or gives
+    its JXL folders the new name. All its words come through stdin; it has none that makes, deletes or
+    writes over a photo, and it looks at every file anew before it moves one."""
+    if do not in ("look", "give") or not toolkit.names_events(folder):
+        raise Refused(f"not allowed from the window: {do}")
+    return [paths.python_exe(), os.path.join(folder, toolkit.WIZARD), "renamed", "--json", "--do", do]
+
+
+def care_cmd(folder, out, lanes, quick=False):
+    """The looks at the JXLs of a folder (gui/care.py). quick: at the boxes of each, no program asked. Else: each
+    packed JPEG made again in memory by the transcoder's audit. That word repairs too, so it stands behind a gate of its own."""
+    return check_care(paths.script_command(TRANSCODER) + [str(folder), "--repair-jbrd", "--dry-run", "--answer", str(out), "--workers", str(int(lanes))] + ["--quick"] * quick)
+
+
+def check_care(cmd):
+    """The last gate before those looks: this shape and no other, never without
+    --dry-run, and the answer goes into the window's own folder."""
+    n = len(paths.script_command(TRANSCODER))
+    a = cmd[n:]
+    a = a[:-1] if a[7:] == ["--quick"] else a
+    if cmd[:n] != paths.script_command(TRANSCODER) or len(a) != 7 or a[1:4] != ["--repair-jbrd", "--dry-run", "--answer"] or a[5] != "--workers" or \
+            not re.fullmatch(r"[1-9][0-9]?", a[6]) or not os.path.isabs(a[0]) or not os.path.isdir(a[0]) or os.path.basename(a[4]) not in ("answer.jsonl", "quick.jsonl") or \
+            os.path.exists(a[4]) or os.path.normcase(os.path.realpath(os.path.dirname(os.path.dirname(a[4])))) != os.path.normcase(os.path.realpath(paths.data_dir() / "care")):
+        raise Refused("not a look at finished JXLs")
+    return cmd
+
+
+def sound_cmd(lanes):
+    """Do these JXLs still open, are their pictures what they were (gui/sound.py)? It only reads."""
+    return paths.child_command("sound") + [str(paths.SCRIPTS_DIR), str(int(lanes))]
+
+
+# The one press that writes into finished JXLs (in_order.py): two scripts share the work, each
+# for its kind of file, by a list that says of each file what may be done to it.
+IN_ORDER = {"packed": (TRANSCODER, "--repair-jbrd"), "other": (RECOMPRESSOR, "--refresh-explorer-thumbnails")}
+
+
+def order_cmd(kind, folder, press, lanes):
+    """The fifth builder, with a gate of its own. press: the folder of this press, where its list lies and its answer will."""
+    script, word = IN_ORDER[kind]
+    return check_order(paths.script_command(script) + [str(folder), word, "--only", os.path.join(press, f"list-{kind}.json"), "--answer", os.path.join(press, f"answer-{kind}.jsonl"), "--workers", str(int(lanes))])
+
+
+def check_order(cmd):
+    """The last gate before finished JXLs are written: these two shapes and no other, a list of this
+    window's own that is there, and an answer beside it that is not."""
+    for kind, (script, word) in IN_ORDER.items():
+        n = len(paths.script_command(script))
+        a = cmd[n:]
+        if cmd[:n] == paths.script_command(script) and len(a) == 8 and [a[1], a[2], a[4], a[6]] == [word, "--only", "--answer", "--workers"] and re.fullmatch(r"[1-9][0-9]?", a[7]) and \
+                os.path.isabs(a[0]) and os.path.isdir(a[0]) and os.path.dirname(a[3]) == os.path.dirname(a[5]) and os.path.isfile(a[3]) and not os.path.exists(a[5]) and \
+                [os.path.basename(a[3]), os.path.basename(a[5])] == [f"list-{kind}.json", f"answer-{kind}.jsonl"] and \
+                os.path.normcase(os.path.realpath(os.path.dirname(os.path.dirname(a[3])))) == os.path.normcase(os.path.realpath(paths.in_order_dir())):
+            return cmd
+    raise Refused("not a command that puts JXLs in order")
+
+
 def first_cmd(folder, program, word):
     """The user's own program that a step starts before its preset. gui/first.py
     asks everything again in its own process, and runs nothing it is not sure of."""
@@ -303,9 +458,7 @@ def recompress_opts(d, e, icc=None, long_side=0, sharpen="none", as_asked=False,
         c += ["--output-icc", icc]
     if long_side:
         c += ["--resize-long", str(int(long_side))]
-    if sharpen != "none":
-        c += ["--sharpen", sharpen]
-    return c
+    return c + sharpen_opts(sharpen)
 
 
 def cjxl_crop_cmd(d, e, threads=0, masters=False, size=False):
@@ -432,6 +585,9 @@ class Child:
         """Work done ahead is wanted now."""
         self.job.priority(NORMAL)
 
+    def pids(self):
+        return self.job.pids() or set()
+
     def done(self):
         self.job.end()
         if self.crew:
@@ -467,8 +623,7 @@ class Crew:
                 c.job.priority(priority)
 
     def pids(self):
-        with self.lock:
-            return set().union(*(c.job.pids() or () for c in list(self.all)))
+        return set().union(*(c.job.pids() or () for c in list(self.all)))      # (without the lock: a program that is slow to start holds it, and a run asks before each photo)
 
 
 class _Slot(list):
@@ -497,6 +652,45 @@ class Many:
             c = h[0]
             if c:
                 c.hurry()
+
+    def pids(self):
+        return set().union(*(c.pids() for c in [h[0] for h in self.holders] if c))
+
+
+class Held:
+    """The place of one program at a time, [0], for work that takes several of them, one after
+    another. A stop or a hurry counts for the ones that begin after it too: between two there
+    is none that could be told."""
+    many = None
+
+    def __init__(self):
+        self.child, self.killed, self.hurried = None, False, False
+
+    def __getitem__(self, i):
+        return self.child
+
+    def __setitem__(self, i, child):
+        self.child = child                         # first this, then the look at the marks: kill() does it the other way round
+        if child is not None and self.killed:
+            child.kill()
+        elif child is not None and self.hurried:
+            child.hurry()
+
+    def kill(self):
+        self.killed = True
+        c = self.child
+        if c is not None:
+            c.kill()
+
+    def hurry(self):
+        self.hurried = True
+        c = self.child
+        if c is not None:
+            c.hurry()
+
+    def pids(self):
+        c = self.child
+        return c.pids() if c is not None else set()
 
 
 def run_bytes(cmd, data, holder=None, cwd=None, low=False):
@@ -609,6 +803,9 @@ class Serve:
 
     def hurry(self):
         self.child.hurry()
+
+    def pids(self):
+        return self.child.pids()
 
 
 def _logs(script):

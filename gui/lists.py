@@ -92,18 +92,9 @@ def _file_stamp(f):
         return None
 
 
-_marks = {}                                          # {presets file: (its size and date, the export marker in it)}
-
-
 def _marker(folder):
-    f = toolkit.presets_file(folder)
     try:
-        s = os.stat(f)
-        k = s.st_size, s.st_mtime_ns
-        if _marks.get(f, (None,))[0] != k:
-            with open(f, encoding="utf-8-sig") as t:
-                _marks[f] = k, str(json.load(t).get("export_marker"))
-        return _marks[f][1]
+        return str(toolkit.export_marker(folder))
     except (OSError, ValueError, AttributeError):
         return ""
 
@@ -313,7 +304,7 @@ def _opts_of(task, r):
 def beside(task, opts):
     """What the new folder beside is called after the folder's own name."""
     if task == "archive_tiff":
-        return make.COPIES if (opts["d"] or 0) > 0.1 else convert.FOLDERS["masters"]
+        return make.COPIES if (opts["d"] or 0) > convert.MASTERS else convert.FOLDERS["masters"]
     if task == "derive_jxl":
         return convert.FOLDERS["phone" if opts["long"] else "srgb" if opts["icc"] == "srgb" else "light"]
     return {"archive_jpeg": convert.FOLDERS["pack"], "export_jpeg": "JPEG copies", "export_png": "PNG copies", "restore_tiff": convert.FOLDERS["tiff"], "recover_jpeg": convert.FOLDERS["jpeg"]}[task]

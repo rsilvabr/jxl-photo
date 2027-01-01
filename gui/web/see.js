@@ -20,8 +20,8 @@ const See = {
       const r = await post("see", { name, keys });
       $("#toast").hidden = true;
       Photos.set(r);
-      const left = [r.gone && t("see.some_gone", { n: r.gone }), r.part && t("see.some_unread")].filter(Boolean).join(" ");
-      if (App.screen === "today") { go("photos"); if (left) toast(left); } else if (App.screen !== "photos") toast([t("see.done", { a: called }), left].filter(Boolean).join(" "));
+      const left = [r.gone && t("see.some_gone", { n: r.gone }), r.part && t("see.some_unread")].filter(Boolean).join(gap());
+      if (App.screen === "today") { go("photos"); if (left) toast(left); } else if (App.screen !== "photos") toast([t("see.done", { a: called }), left].filter(Boolean).join(gap()));
     } finally { clearInterval(again); See.at = ""; }
   }),
 };
