@@ -21,18 +21,10 @@ versions wrote such files, how to tell, and what to do. Everything else that
 was fixed is in [bug_tracking_since_v1.0.md](developers/bug_tracking_since_v1.0.md). What the
 window can't do yet: [its known limits](window.md#known-limits).
 
-Only eleven of these could cost the pixels of a master, and most took an
-unusual setup (a junction inside an export folder, with the overwrite guard off and the
-master's original gone; originals set aside by v3.0.0-beta1, their folder renamed, and
-one of them edited there since; a JXL of another program beside the TIFF that came
-back from it; another photo saved under the path of one that a run had archived
-and deleted, #1128; a reduced copy left beside its master, then an ordinary run,
-#1111 for a TIFF, #1113 for a JPEG or PNG; `--provenance adopt` over archives older than
-v2.0.0, #732, or over a JPEG archive named like the TIFF's output, #799, or, with
-`--delete-skipped`, over very dark scans that share names with others; a
-16-bit PNG export retouched in place, then a deleting export run with
-`--delete-skipped`, #747; a reduced decode to TIFF, then a deleting decode
-run with `--delete-skipped`, #801). The rest are metadata, a few derived
+Only eleven of these could cost the pixels of a master, and most took an unusual setup.
+[The eleven have a list of their own](#the-eleven-that-could-cost-a-master), each with a link to its
+entry. All are mended in v3.0.0-beta2, three of them not in every case: the list says which.
+The rest are metadata, a few derived
 copies, scans shown wrong by other programs, a Motion Photo's video, and some
 lossless JPEG archives (those of v2.0.0–v2.0.3, those made with libjxl 0.13
 before v2.30.1-rc2, and lineless ones recovered with an older djxl before
@@ -112,6 +104,22 @@ verbatim copy of one. The entries below say how to find those.
   they do not enter, and they do not say so.
 - **Scans that name no moment** can be taken for one another:
   [what stays open](#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129).
+
+## The eleven that could cost a master
+
+What each one took, newest first as in the list below. The link leads to the entry: which files, how to tell, what to do.
+
+1. [A link in an export folder](#modes-6-and-7-took-the-photos-behind-a-link-that-leads-out-of-the-export-folder--up-to-v300-beta1): a junction inside an export folder, with the overwrite guard off and the master's original gone. Mended in v3.0.0-beta2.
+2. [An edited photo after *Free up space*](#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1): originals set aside by v3.0.0-beta1, their folder renamed, and one of them edited there since. Mended in v3.0.0-beta2, **not in every case:** the entry says what is still so.
+3. [A JXL of another program](#a-jxl-of-another-program-encoded-again-from-the-tiff-that-came-back-from-it--up-to-v300-beta1): it lay beside the TIFF that came back from it. Mended in v3.0.0-beta2, **for as long as the TIFF is not edited.**
+4. [Very dark scans](#--provenance-adopt---delete-skipped-can-delete-a-very-dark-scan-whose-jxl-is-another-photos--before-v300-beta2): `--provenance adopt` with `--delete-skipped`, over very dark scans that share names with others. Mended in v3.0.0-beta2.
+5. [Another photo under the same path](#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129): saved under the path of one that a run had archived and deleted (#1128). Mended in v2.31.3 and further in v3.0.0-beta2, **not in every case:** the entry says what is still open.
+6. [A reduced TIFF beside its master](#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113): a reduced copy left there, then an ordinary run (#1111). Mended in v2.31.3.
+7. [A reduced JPEG or PNG beside its master](#a-master-replaced-by-a-smaller-copy-made-from-it--before-v2313-1111-1113): the same with a JPEG or PNG (#1113). Mended in v2.31.3.
+8. [A reduced decode to TIFF](#a-master-deleted-behind-a-reduced-decode-to-tiff--before-v2311-dev7-801): then a deleting decode run with `--delete-skipped` (#801). Mended in v2.31.1.
+9. [A JPEG archive named like the TIFF's output](#a-jpeg-archive-stamped-by-the-encoders---provenance-adopt--before-v2311-dev7-799): `--provenance adopt` over it (#799). Mended in v2.31.1.
+10. [A PNG export retouched in place](#originals-deleted-that-the-new-file-did-not-hold-whole--before-v2310-rc8-747-749-750): a 16-bit one, then a deleting export run with `--delete-skipped` (#747). Mended in v2.31.0.
+11. [Archives older than v2.0.0](#a-burst-frame-stamped-as-another-photos-archive-by---provenance-adopt--before-v2310-rc7-732): `--provenance adopt` over them (#732). Mended in v2.31.0.
 
 ## The list, newest first
 
