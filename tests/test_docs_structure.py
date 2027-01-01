@@ -17,8 +17,18 @@ LIMITS = [("README.md", 270), ("docs/performance.md", 240)]
 GUIDE_LIMIT = 300
 
 
+BACK = "← [JXL Photo]("      # the line that leads back, at the head and the end of a page: nobody has to read it
+
+
 def _lines(path):
-    return len(path.read_text(encoding="utf-8").splitlines())
+    """How long a page is: its lines, without the lines that lead back and the empty line each of them brings."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return len(lines) - 2 * sum(x.startswith(BACK) for x in lines)
+
+
+def _read(path):
+    """A page's text without its two lines that lead back."""
+    return "\n".join(x for x in path.read_text(encoding="utf-8").splitlines() if not x.startswith(BACK))
 
 
 @pytest.mark.parametrize("doc,limit", LIMITS, ids=[d for d, _ in LIMITS])
@@ -65,6 +75,39 @@ def test_every_page_is_in_one_of_the_three_tables():
 
 
 
+def _back(path):
+    """The line that leads back from this page: the README of its language, the map, and the page it hangs under."""
+    name, deep = path.name, path.parent.name == "developers"
+    if deep:
+        return BACK + "../../README.md) · [All pages](../README.md)" + ("" if name == "README.md" else " · [For developers](README.md)")
+    if name == "README.md":
+        return BACK + "../README.md)"
+    for lang, words in (("pt-BR", "Todas as páginas (em inglês)"), ("ja", "全ページ一覧 (英語)")):
+        if name.endswith(f".{lang}.md"):
+            return BACK + f"../README.{lang}.md) · [{words}](README.md)"
+    text = path.read_text(encoding="utf-8")
+    under = (" · [The window](window.md)" if re.fullmatch(r"window_\w+\.md", name) else
+             " · [Menu and scripts](python.md)" if re.match(r"\*(This page is about|A page for looking something up, written for) the menu and the scripts", text.splitlines()[4]) or name == "modes.md" else "")
+    return BACK + "../README.md) · [All pages](README.md)" + under
+
+
+def test_every_page_leads_back():
+    """On a phone GitHub's own "back" leads to the start of the repository (the owner, 2027-01-01: "senti
+    falta no mobile"). So every page names the way back itself, right under its title (under the line of
+    the languages, where it has one) and again as its last line. The short pages at old addresses only lead on."""
+    pages = [p for p in (REPO / "docs").glob("*.md") if p.name not in LEAD_ON] + list((REPO / "docs/developers").glob("*.md"))
+    assert len(pages) > 50
+    for p in pages:
+        lines = p.read_text(encoding="utf-8").splitlines()
+        want, rel = _back(p), p.relative_to(REPO).as_posix()
+        at = 4 if re.match(r"(\*\*English\*\*|\[English\]\()", lines[2]) else 2
+        assert lines[0].startswith("# ") and lines[at] == want, f"{rel}: line {at + 1} should be {want}"
+        assert lines[-1] == want and lines[-2] == "", f"{rel}: the last line should be {want}"
+        assert sum(x.startswith("←") for x in lines) == 2, f"{rel}: the line that leads back stands twice, no more"
+        for target in re.findall(r"\]\(([^)]+)\)", want):
+            assert (p.parent / target).is_file(), f"{rel}: {target} is not there"
+
+
 @pytest.mark.parametrize("name", LEAD_ON)
 def test_the_short_page_at_an_old_address_leads_on(name):
     """It says where its page is now, and nothing else: no other page leads to it."""
@@ -101,7 +144,7 @@ INSIDE = ("metadata_written.md", "file_sizes.md", "performance.md", "performance
 
 @pytest.mark.parametrize("doc,limit", USER_PAGES, ids=[d for d, _ in USER_PAGES])
 def test_what_a_new_user_reads_stays_short(doc, limit):
-    text = (REPO / doc).read_text(encoding="utf-8")
+    text = _read(REPO / doc)
     assert len(text.split()) <= limit, f"{doc}: at most {limit} words"
     if doc != "README.md":
         long_ = [len(x.split()) for x in text.splitlines() if not x.startswith("|") and len(x.split()) > 120]
@@ -112,7 +155,7 @@ def test_what_a_new_user_reads_stays_short(doc, limit):
 def test_the_pages_about_quality_stay_short(doc, limit):
     """The measurements are in file_sizes.md (the owner, 2026-12-28: "a pessoa so quer ter
     uma ideia do tamanho")."""
-    lines = (REPO / doc).read_text(encoding="utf-8").splitlines()
+    lines = _read(REPO / doc).splitlines()
     n = sum(len(x.split()) for x in lines if not re.match(r"<sub>.* ISO \d|▶|\[!\[|\*\*English\*\* · \[", x))   # the camera's data, a picture and its links, the line of the languages are not read
     assert n <= limit, f"{doc} has {n} words; at most {limit}"
 
@@ -199,7 +242,7 @@ def test_the_page_for_everybody_stays_short():
     """What to export and which distance, for people who read nothing else (the owner,
     2026-12-28): the answer first, no word of the scripts. Which ProPhoto stands here too, where
     the picture makes one want it (the owner, 2026-12-30)."""
-    text = (REPO / "docs/two_choices.md").read_text(encoding="utf-8")
+    text = _read(REPO / "docs/two_choices.md")
     n = len(re.sub(r"!\[[^\]]*\]|^\*\*English\*\* · .*$", "", text, flags=re.MULTILINE).split())
     assert n <= 510, f"docs/two_choices.md has {n} words without the alt texts and the line of the languages; at most 510"
     assert text.index("The short answer") < text.index("## 1.") < text.index("## 2.")
@@ -340,4 +383,4 @@ def test_the_pages_of_the_window_say_jxl_photo():
     for name in WINDOW_PAGES:
         text = (root / "docs" / name).read_text(encoding="utf-8")
         assert "jxl-photo" not in _what_is_read(text), name
-        assert len(text.splitlines()) <= 150, name
+        assert _lines(root / "docs" / name) <= 150, name
