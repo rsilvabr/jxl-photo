@@ -48,6 +48,7 @@ D:\jxl-photo set aside\2026-12-26 14-37\Photos\Travel\IMG_0218.tif
 - **Don't rename or move these folders,** and leave the small file `jxlphoto_set_aside.jsonl` in them. It is the list by which the photos find their way back. Without it you can still move them back by hand, because the path is there.
 - **The photo folder may get another name meanwhile.** *Put back* goes by the old one: give the folder its old name back first, or that name is made again beside it. The JPEG XL files stay protected: a photo that comes back into the renamed folder and is edited does not replace one, unless a camera noted the same moment in both.
 - JXL Photo passes over this folder when it looks for photos. **Versions before 3.0 don't know it:** don't let one run over the whole drive while photos lie there. A backup of the whole drive copies it too.
+- **A folder whose name ends in `older JXLs, keep`** may lie there too. It holds no originals, but the older JPEG XL files of photos that were exported again. Only they still hold the earlier export, and the program never deletes them: keep the folder for as long as you may want that export back.
 
 ## Put back
 
@@ -60,6 +61,9 @@ D:\jxl-photo set aside\2026-12-26 14-37\Photos\Travel\IMG_0218.tif
 3. **Type the number of photos** and press the red button *Delete for good*. Enter does not press it.
 
 Right before, each photo is compared with its JPEG XL file once more. What does not pass stays in the folder, for example when the JPEG XL file is gone or was changed. A rating given to it since is enough for that.
+
+- **Deleting them yourself in Explorer** frees the space too, but then nothing is compared first. Delete no folder with `older JXLs, keep` in its name, and leave the small file `jxlphoto_set_aside.jsonl` in the dated folder: by it the program knows that the JPEG XL files in your library may be all that is left of these photos.
+- **If your scanner counts from 0001 again,** a new scan can get the name of one that is gone. It is not converted over the older one's JPEG XL file: both stay, and the photo is named. Give the new scans other names, or a folder of their own.
 
 ### Sooner, with photo-backup
 

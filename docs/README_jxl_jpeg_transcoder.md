@@ -1,6 +1,6 @@
 # jxl_jpeg_transcoder.py
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 The JPEG, PNG and JXL script. It keeps a JPEG as a JXL that rebuilds the very same file (lossless, 12 to 20 % smaller), converts PNGs and JPEGs to lossy JXL, and decodes JXLs to JPEG or PNG, with colour conversion, resizing and sharpening when you ask for them.
 

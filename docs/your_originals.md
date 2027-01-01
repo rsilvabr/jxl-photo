@@ -8,8 +8,9 @@
 | **Convert** | They are only read. The new files go into a new folder. A file that is already there is skipped, not replaced |
 | **Sync** | They are only read. Sync does replace JPEG XL files it made earlier, when you export the same TIFF again (below) |
 | **Free up space** | This is the one tab that moves originals out of your folders, and only when you press its button. You can put them back. Deleting them is a second step, a week later |
+| ***Care of the archive*,** in *Settings* | They are not touched. After your yes it writes into finished JPEG XL files: [what](window.md#put-in-order) |
 
-Nothing runs by itself, and your photos are not sent anywhere. Once a week the program asks GitHub whether a new version is out; it downloads nothing, and *Settings*, *Programs* switches that off.
+Nothing runs by itself, and your photos are not sent anywhere. Once a week the program asks GitHub for a new version; *Settings*, *Programs* switches that off.
 
 Not in this table: the text menu that comes with the program (`jxl-photo-cui`) and the scripts can delete or replace originals when you tell them to: [their own pages](python.md) say how. And if you add the separate program photo-origin-tag, Sync can write one mark into exported photos, after a yes each time: [more](window_sync.md#the-origin-of-each-photo). Without it, Sync writes into no original.
 
@@ -83,4 +84,4 @@ From a lossy master, libjxl alone writes a general colour profile. The original 
 
 ## What is not known yet
 
-This is a test version. Not tried so far: Windows 10 and network drives (a NAS). Lightroom Classic supports JPEG XL, by Adobe's own list; Capture One 16.9.2 (December 2026) does not open them yet: use *Get the TIFF back*. Start with copies, and keep a backup.
+This is a test version. Not tried so far: Windows 10 and network drives (a NAS). Which programs open the files: [the table](../README.md#where-the-files-open). Start with copies, and keep a backup.

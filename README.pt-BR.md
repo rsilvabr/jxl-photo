@@ -8,7 +8,7 @@ Suas fotos ocupam uma fração do espaço, com alta qualidade e 16 bits, e aguen
 
 Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e mantém os 16 bits, o perfil de cor e os metadados. Mesmo com essa compressão lossy, é difícil achar uma diferença depois de uma edição pesada: [veja você mesmo](docs/distances.pt-BR.md). Na opção lossless, com cada pixel igual, ele ainda fica 37 % menor: 173 MB.
 
-**[Baixar e abrir](#baixar-e-abrir)** · [Menu e scripts](docs/python.md) · [O que você quer fazer?](docs/README.md#i-want-to) · [Duas escolhas iniciais](docs/two_choices.pt-BR.md) · [Suas fotos em segurança](docs/your_originals.md) · [Desenvolvedores](docs/developers/README.md)
+**[Baixar e abrir](#baixar-e-abrir)** · [Menu e scripts](docs/python.md) · [O que você quer fazer?](docs/README.md#i-want-to) · [Antes de converter](docs/two_choices.pt-BR.md) · [Suas fotos em segurança](docs/your_originals.md) · [Desenvolvedores](docs/developers/README.md)
 
 ![As abas Fotos, Comparar, Converter e Sincronizar, uma depois da outra](docs/images/tour.webp)
 

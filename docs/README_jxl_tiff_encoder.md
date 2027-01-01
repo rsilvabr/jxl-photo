@@ -1,6 +1,6 @@
 # jxl_tiff_encoder.py
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Batch TIFF → JPEG XL converter: it writes the **masters**. It encodes 16-bit and 8-bit TIFFs (Capture One, Lightroom, NX Studio and Photoshop exports, film scans with their IR channel, multi-page TIFFs) to JXL, lossless or lossy, keeps the EXIF and XMP, and stores the original ICC profile in the XMP, so `jxl_tiff_decoder.py` can give the exact profile back even from a lossy JXL.
 
@@ -430,9 +430,9 @@ The encoder has no colour conversion, resize or sharpening, by design. It writes
 
 ## Metadata: what is copied
 
-The encoder copies the TIFF's EXIF and XMP into the JXL, by value (a printed value turned back would lose precision, such as `f/2.83` → `f/2.8`), and then adds its own fields. What it writes, field by field: [metadata_written.md](metadata_written.md#the-fields-at-a-glance).
+The encoder copies the TIFF's EXIF and XMP into the JXL as they are stored, and then adds its own fields. What it writes, field by field: [metadata_written.md](metadata_written.md#the-fields-at-a-glance).
 
-- **EXIF:** the fields ExifTool can copy, by value, from the page's own IFD; for a multi-page TIFF each page gets its own (see below). ExifTool's "unsafe" tags (`InteropIndex`, `InteropVersion`) and `CompressedBitsPerPixel` are copied by name.
+- **EXIF:** the page's own EXIF as one block: every tag keeps its type and its bytes, and nothing is added; for a multi-page TIFF each page gets its own (see below). Most camera maker notes are copied by ExifTool, which corrects their offsets ([the rule](behavior_and_limitations.md#the-masters-exif-is-the-tiffs-as-stored)).
 - **XMP:** the TIFF's XMP packet is written into the JXL as a block, so a namespace ExifTool can read but not write (SilverFast's) survives. Then, as targeted edits: one `xmpMM:History` entry with the encode record, and the `jxlphoto-*` items in `dc:Relation` (source, page, depth, scan class, origin, the ICC copy, …). The TIFF's own ratings, keywords and captions stay as they are; the record goes into the Title only with `--encode-tag title`, after the caption.
 - **IPTC:** a JXL has no IPTC box, so the fields the XMP lacks are copied into the XMP, and the whole block rides as a `jxlphoto-tifftag:33723` marker the decoder writes back.
 - **Private TIFF tags** (code 32768 and up) that ExifTool cannot copy ride as `jxlphoto-tifftag` markers, each up to `PRIVATE_TAG_MAX_BYTES` (4 KB). A larger one, and a Photoshop image resource block (tag 34377) over 4 KB (a Lightroom or Photoshop TIFF's, with its preview), rides in the **tag box**, a `uuid` box of the master holding each tag's type and bytes as stored, up to `PRIVATE_TAG_BOX_MAX_BYTES` (64 MB); the decoder writes them back byte for byte, and a delete first checks that the box holds the TIFF's tags as they are. A page with a private tag larger than that (Affinity Photo's document) keeps none of them, and the log says so. **Not carried at all:** Photoshop layers (tag 37724), images in SubIFDs, and a pointer to another place of the file. For the first two, and for private tags left out, `--delete-source` and `--delete-skipped` keep the TIFF (`KEEP source`).

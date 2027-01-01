@@ -1,6 +1,6 @@
 # Settings and options, with their defaults
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Every setting at the top of the four scripts and every option of the scripts and the wizard, with its default and a line on what it does. Find the theme you need below; the long explanation of each is on the page the last column links to.
 
@@ -35,7 +35,7 @@ Which copy of libjxl, ExifTool and ImageMagick the scripts run is no setting of 
 
 ## Safety settings
 
-The settings marked **safety** are never read from the settings file. A file left in your user folder must not be able to switch off the protection of every later run, in every script, without anyone choosing that for the run. They are chosen per run, with the flag, or by a deliberate edit of the script. If the file names one anyway, the script ignores it and logs a warning. The same 23 names are protected in all four scripts (a name a script does not have does nothing there):
+The settings marked **safety** are never read from the settings file. A file left in your user folder must not be able to switch off the protection of every later run, in every script, without anyone choosing that for the run. They are chosen per run, with the flag, or by a deliberate edit of the script. If the file names one anyway, the script ignores it and logs a warning. The same 24 names are protected in all four scripts (a name a script does not have does nothing there):
 
 - **Deleting:** `DELETE_SOURCE`, `DELETE_SKIPPED`, `DELETE_CONFIRM`, `DELETE_SOURCE_REQUIRE_MD5`, `STORE_MD5`.
 - **Guards on existing outputs:** `OVERWRITE`, `OVERWRITE_GUARD`, `NEW_EXPORT`, `UNDATED_OTHER_SCENE`, `PROVENANCE_CHECK`, `ADOPT_SCAN`, `ADOPT_MIN_PSNR`, `ALLOW_INCOMPLETE_GROUPS`.

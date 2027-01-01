@@ -1,6 +1,6 @@
 # Delete the originals safely
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Every script can delete its sources once their outputs are written: the TIFFs after archiving them, the JPEGs after a lossless archive, the JXLs after a decode or a recompression. This page says what each conversion proves before it deletes, what is never deleted, how the confirmation works, and what to do when a run was stopped. It is the one place for those rules; the script pages give their own details and link here.
 

@@ -6,7 +6,7 @@ are in [version_history.md](developers/version_history.md), what to check when
 upgrading in [upgrading.md](upgrading.md), and the same notes are published
 as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 
-Every version in one table: [at a glance](#at-a-glance).
+The highlights since v2.17.0 in one table: [at a glance](#at-a-glance).
 
 ## v3.0.0-beta2
 

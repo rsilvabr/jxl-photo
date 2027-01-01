@@ -3,7 +3,7 @@
 *A technical page, for looking something up. You don't need it to use JXL Photo: [the guide to the window](../window.md) is enough.*
 
 Detailed notes for every release, newest first — the current one included.
-The [main README](../README.md) keeps a short summary of the current release;
+The [main README](../../README.md) keeps a short summary of the current release;
 per-release notes are also published as
 [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases) (the notes of
 the test releases whose GitHub pages were removed are in

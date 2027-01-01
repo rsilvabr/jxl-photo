@@ -1,6 +1,6 @@
 # Keep JPEGs as JXL, and get them back
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 How to store JPEGs (camera, phone or scanned) as JXL files 12 to 20 % smaller, from which the very same JPEG comes back, byte for byte, whenever you need it.
 

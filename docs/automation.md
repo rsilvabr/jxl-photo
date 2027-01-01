@@ -1,6 +1,6 @@
 # Running without anyone watching, and from other programs
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Everything here is for a run that nobody starts by hand: a scheduled task that keeps a library in sync, a batch file with several presets, or another program that calls the scripts and reads what they print. A run started from the menu is in [the wizard's page](README_jxl_tools.md).
 
@@ -179,7 +179,7 @@ Every script writes its own log, one file per run:
 | `jxl_photo.py recompress ARGS` | `jxl_recompressor.py ARGS` |
 | `jxl_photo.py transcode ARGS` | `jxl_jpeg_transcoder.py ARGS` |
 
-The call is made before the wizard loads, so there is no menu and no dependency check, and the exit code, the output and Ctrl+C are the script's own. `jxl_photo.py encode -h` lists the script's options, and `jxl_photo.py encode --version` prints `jxl-photo X.Y.Z`. Use these names from a batch file or a program when the program should not care where the scripts sit: the five files (`jxl_photo.py`, the four scripts and `jxl_photo_common.py`) must stay in one folder, all of one release; a script that finds a common module of another version stops with a line that says so. `--serve` and `--summary-json` work through these names the same way.
+The call is made before the wizard loads, so there is no menu and no dependency check, and the exit code, the output and Ctrl+C are the script's own. `jxl_photo.py encode -h` lists the script's options, and `jxl_photo.py encode --version` prints `jxl-photo X.Y.Z`. Use these names from a batch file or a program when the program should not care where the scripts sit: the six files (`jxl_photo.py`, the four scripts and `jxl_photo_common.py`) must stay in one folder, all of one release; a script that finds a common module of another version stops with a line that says so. `--serve` and `--summary-json` work through these names the same way.
 
 ## Environment variables
 

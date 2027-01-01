@@ -114,7 +114,7 @@ A **preset** is a job saved under a name in the menu (`jxl-photo-cui`), such as 
 
 - **Presets of the menu that comes with the program** appear here by themselves. Their folder lists can be seen and changed in [Lists](window_lists.md). At first Sync only looks at them. *Let it run from here* allows one to run.
 - **Your own copy of the scripts:** choose its folder in *Settings*, *Sync*. Routines, and turning single folders off, need version 3.0.0 or later there.
-- **The other way round:** a routine made here is a preset too. The menu shows it, and [a scheduled task](automation.md#scheduling-on-windows) can run it: `jxl-photo.exe --run-preset "Travel - JXL masters"`.
+- <a id="by-a-schedule"></a>**The other way round:** a routine made here is a preset too. The menu shows it, and [a scheduled task](automation.md#scheduling-on-windows) can run it: `jxl-photo.exe --run-preset "Travel - JXL masters"`.
 
 The window never starts a preset that deletes or moves originals, or that replaces photos in their own place.
 

@@ -1,6 +1,6 @@
 # jxl_recompressor.py
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Batch **JXL → JXL**: makes a new JXL from one this toolkit wrote, keeping its ICC copy (`jxlphoto-iccprofile`), its EXIF, XMP and IPTC metadata, its provenance markers (`jxlphoto-*`) and its multi-page group markers. Two uses:
 

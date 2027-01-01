@@ -1,6 +1,6 @@
 # Manifests — running a list of folders
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 A manifest is a CSV where **each row is one folder, processed as its own run** —
 its own child process, its own log, its own failure domain. It is how you

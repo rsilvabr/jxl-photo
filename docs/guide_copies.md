@@ -1,6 +1,6 @@
 # Copies from your masters: lighter JXLs, JPEGs and PNGs
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 How to make the files you share, send to a lab or keep on a phone, from the JXL masters. The masters stay as they are; the copies are made again on their own when a master changes.
 

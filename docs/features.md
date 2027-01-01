@@ -1,6 +1,6 @@
 # What jxl-photo does, case by case
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 Every function of the toolkit in one or two lines, with the page that explains it. Read the headings for your case and follow the links; [what it does not do](#what-it-does-not-do), at the end, says where it stops. To start: [the scripts, from the start](python.md) and [install.md](install.md).
 
@@ -14,10 +14,10 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 
 - **16-bit masters, lossless or near-lossless.** One JXL per TIFF at its own bit depth: `--distance 0` is pixel-identical; the default, `0.1`, is about a tenth of the TIFF. [Which distance](guide_archive_tiffs.md#which-distance)
 - **The exact colour profile, lossy files included.** The original ICC travels byte for byte in the JXL's XMP, where plain `djxl` would give a lossy file a generic profile. [What is kept](guide_archive_tiffs.md#what-is-kept)
-- **The metadata, whole.** The EXIF by value (an aperture of f/2.83 stays 2.83), the XMP as one block (keywords, ratings, a scanner's own settings), the IPTC block and a scanner's private tags and Photoshop block (up to 4 KB each as markers, larger ones up to 64 MB each in a box of the master). [What is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)
+- **The metadata, whole.** The EXIF as it is stored (an aperture of f/2.83 stays 2.83), the XMP as one block (keywords, ratings, a scanner's own settings), the IPTC block and a scanner's private tags and Photoshop block (up to 4 KB each as markers, larger ones up to 64 MB each in a box of the master). [What is copied](README_jxl_tiff_encoder.md#metadata-what-is-copied)
 - **Multi-page TIFFs.** One JXL per page, each with its own profile and EXIF; embedded preview pages are kept, except Capture One's tiny one, which is recorded and rebuilt. [Multi-page TIFFs](behavior_and_limitations.md#multi-page-tiffs-every-page-is-converted-by-default)
 - **8-bit TIFFs are archived lossless** at `d=0.1` and below, where lossless is smaller than lossy (`--eight-bit-distance`, default: `auto`). [8-bit TIFFs](README_jxl_tiff_encoder.md#8-bit-tiffs-are-archived-lossless-at-low-distances-eight_bit_distance)
-- **Where the JXLs go.** Nine modes: next to each TIFF, in a subfolder, in one flat folder, or only inside your export folders (`_EXPORT` by default) for Capture One and Lightroom layouts. [Modes](modes.md#the-modes-at-a-glance)
+- **Where the JXLs go.** Nine modes: next to each TIFF, in a subfolder, in one flat folder, or only inside your export folders (`_EXPORT` by default, `--export-marker` for another name) for Capture One and Lightroom layouts. [Modes](modes.md#the-modes-at-a-glance)
 - **A JPEG exported again** replaces its JXL, and the old one is kept aside whole (`--new-export replace`, JPEG to JXL without loss). [When](behavior_and_limitations.md#a-jpeg-exported-again)
 - **The same folders in another place** (`--mode 2 --keep-folders`, in all four scripts). [Keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2)
 - **Folders left out by name** (`--exclude-folders`). [Leaving folders out](modes.md#leaving-folders-out)
@@ -89,8 +89,9 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 
 - **Almost all of a run's time goes to the codec:** parallel workers, images handed between programs in memory, each output written once, ExifTool kept open. [Performance](performance.md)
 - **Workers capped to the free memory**, so a high `--workers` does not run the machine out of memory. [RAM per worker](README_jxl_tiff_encoder.md#ram-per-worker)
-- **A staging folder** (`--staging`) on a fast disk, with outputs moved to their place when done. [What is worth changing](speed_and_checks.md#what-is-worth-changing)
+- **A staging folder** (`--staging`) on a fast disk, with outputs moved to their place when done; `--clean-staging` first clears what earlier runs left there. [What is worth changing](speed_and_checks.md#what-is-worth-changing)
 - **Folder lists (manifests):** a CSV with one row per folder, each with its own mode and options, checked as a whole before anything runs. [Manifests](README_manifest.md). The window makes them too, in [Lists](window_lists.md)
+- **Links to other folders or disks** (junctions, symbolic links): modes 6 and 7 go through none by themselves and name each one; `--link`, or `--links` with a file for many, says what to do with it. [Links in the library](modes.md#modes-6-and-7)
 - **Auto Mode** reads a folder tree and suggests a mode, or writes the folder list for you. [Auto Mode](modes.md#auto-mode)
 - **A guided job in the wizard:** task, folder, mode, quality, then one review screen with every option, its value and where it came from; `[c]` prints the command line. [New job](README_jxl_tools.md#new-job-menu-1)
 - **Repeat last job** (menu 2) runs it again on the same or another folder. [Main menu](README_jxl_tools.md#main-menu)
@@ -105,7 +106,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 - **Smart sync:** the TIFF encoder and decoder redo only what is newer than its output; the transcoder skips existing outputs unless asked (`--sync`, `--overwrite`). [Re-runs](behavior_and_limitations.md#default-re-run-behavior-differs-per-script)
 - **A TIFF restored from a backup** with a new date but the same bytes is not encoded again. [Run it again](guide_archive_tiffs.md#run-it-again)
 - **What a re-run redoes**, for masters and for copies, in one table. [What a re-run redoes](behavior_and_limitations.md#what-a-re-run-redoes)
-- **Renamed or moved folders:** `--restamp-moved`, or menu 5, updates the masters' path records in seconds, without re-encoding. [Renamed folders](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
+- **Renamed or moved folders:** `--restamp-moved`, or menu 5, updates the masters' path records in seconds, without re-encoding; `--restamp-then-sync` does that and goes on as a sync. [Renamed folders](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
 - **Archives made before the toolkit's marks** are checked against their TIFF and stamped by `--provenance adopt`. [Finishing an interrupted archive](guide_delete_safely.md#finishing-an-interrupted-archive)
 - **Ctrl+C** lets the files in progress finish and deletes nothing more; run the same command again to go on. [Stopping a run](guide_delete_safely.md#stopping-a-run)
 
@@ -130,6 +131,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 - **A file is never written over on an old judgement:** a source changed during the run, or an output changed after it was judged, is left alone. [Details](behavior_and_limitations.md#a-file-changed-during-a-run-is-never-deleted-or-written-over-on-an-older-judgement)
 - **A master changed on the disk is never decoded, replaced or trusted:** every JXL encoded from pixels carries an integrity record of its picture data, checked first. [Details](behavior_and_limitations.md#a-jxl-changed-since-it-was-written-is-an-error-never-decoded-replaced-or-deleted-on-its-word)
 - **Every output records the source that made it**, so a re-export into a folder that now holds another photo's master is refused (the overwrite guard). [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard)
+- **Another photo under a name that is used** (a second camera, a counter past 9999) is refused, by its capture time and its picture. Scans without a time are asked only in a run that deletes, or where the original was set aside, or deleted by the run that made its JXL (since v3.0.0-beta2); elsewhere a newer scan can replace the older one's output, so give each roll a folder of its own. `--undated-other-scene replace` writes over the older output where such a scan would be refused, and names it. [Another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name)
 - **Every output but a lossless JPEG archive is read back and compared with its source's metadata**, tag by tag: what it cannot hold keeps the source, anything unexpected is the file's error. [The messages](messages.md#metadata-check-n-differences-in-the-log)
 - **A refused or kept file says why** in one log line. [A file was refused](messages.md#a-file-was-refused), [a file was kept](messages.md#a-file-was-kept)
 - **Settings that protect files** (deleting, confirmations, checks) cannot be changed from the settings file. [Safety settings](settings.md#safety-settings)

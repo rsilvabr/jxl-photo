@@ -1,6 +1,6 @@
 # jxl_photo.py — the wizard
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 `jxl_photo.py` is the menu that runs the four scripts for you. You pick a task (archive TIFFs, get them back, make copies, archive JPEGs, ...), a folder, where the outputs go and a quality; the last screen shows every option with its value and where that value came from, and runs the job. Nothing it does is out of reach of the scripts themselves: the review's `[c]` prints the exact command line.
 
@@ -67,7 +67,7 @@ Enter takes the value shown in brackets or parentheses. A yes/no question takes 
 | `3` | Presets | Saved jobs under a name. [Below](#repeat-last-job-and-presets) |
 | `4` | Folder list (manifest) | A task, then a CSV with one folder per row. [Below](#running-a-list-of-folders-manifest) |
 | `5` | Renamed or moved folders | Rewrites the path record of masters whose TIFF folder was renamed or moved. [Maintenance menus](#maintenance-menus) |
-| `6` | Explorer thumbnails | Writes, renews or removes the thumbnail jxl-thumb shows, in existing JXLs. [Maintenance menus](#maintenance-menus) |
+| `6` | JXLs from elsewhere or from long ago | Puts the camera data where IrfanView reads it; stores, renews or removes the small picture jxl-thumb shows. [Maintenance menus](#maintenance-menus) |
 | `7` | JPEG archives (jbrd) | Audits and repairs lossless JPEG archives. [Maintenance menus](#maintenance-menus) |
 | `8` | Reset the ICC test cache | The next lossy encode tests each colour profile again. [Maintenance menus](#maintenance-menus) |
 | `9` | Settings | The wizard's defaults, the scripts' settings, reset, move the file. [Below](#settings-menu-9) |

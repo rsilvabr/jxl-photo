@@ -7,7 +7,7 @@ TIFF や JPEG を JPEG XL に変換し、必要なときは元の形式に戻せ
 写真を 16 ビットのまま、ずっと小さな容量で保存。それでいて、大幅な編集にも耐える画質。<br>
 TIFF の余裕か、JPEG の軽さか。もう、どちらかを諦める必要はありません。
 
-**[ダウンロードと起動](#ダウンロードと起動)** · [メニューとスクリプト](docs/python.md) · [目的から探す](docs/README.md#i-want-to) · [変換前に決めること](docs/two_choices.ja.md) · [写真を守る仕組み](docs/your_originals.md) · [開発者向け](docs/developers/README.md)
+**[ダウンロードと起動](#ダウンロードと起動)** · [スクリプト版 (Python)](docs/python.md) · [目的から探す](docs/README.md#i-want-to) · [変換前に決めること](docs/two_choices.ja.md) · [写真を守る仕組み](docs/your_originals.md) · [開発者向け](docs/developers/README.md)
 
 ![「写真」「比較」「変換」「同期」の各タブ](docs/images/tour_ja.webp)
 

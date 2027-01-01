@@ -1,6 +1,6 @@
 # Installing jxl-photo (the Python version)
 
-*This page is about the menu and the scripts. Using the window? See [its guide](window.md).*
+*This page is about the menu and the scripts. Using the window? [Find by task](README.md#i-want-to) leads to its pages.*
 
 > Rather not install Python and the tools? A Windows program packages
 > everything: see [jxl-photo as a Windows program](related_projects.md#jxl-photo-as-a-windows-program).
@@ -46,7 +46,7 @@ and asked first.
 - Every change is backed up first in `%LOCALAPPDATA%\jxl-photo\path-backups\`
   (one file per change, plus `changes.log`); `[z]` undoes the last one.
 - `[d]` downloads the versions this release was tested with (the ones
-  jxl-photo-exe ships, below) into `%LOCALAPPDATA%\jxl-photo\tools\<tool>-<version>`
+  the Windows program brings, below) into `%LOCALAPPDATA%\jxl-photo\tools\<tool>-<version>`
   (`--tools-dir DIR` for another folder) and checks each file's SHA-256 before
   anything is extracted or run. Older version folders stay, to go back to. When a
   download fails it asks what to do: again, or

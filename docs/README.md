@@ -6,7 +6,7 @@ Three doors: take the one that fits you. Or look for [what you want to do](#i-wa
 |---|---|---|
 | **click,** in the window of the program | [Your first conversion](start.md) | [Two choices before you convert](two_choices.md) · [How your photos stay safe](your_originals.md) · [When something goes wrong](troubleshooting.md) |
 | **type commands:** the menu, the Python scripts, scheduled runs | [The scripts, from the start](python.md) | [Install](install.md) · [The menu](README_jxl_tools.md) · [Every function](features.md) · [All their pages](python.md#documentation) |
-| **change the program,** or know how it works | [For developers](developers/README.md) | The rules, the window's code, every fault, every version |
+| **change the program,** or know how it works | [For developers](developers/README.md) | The rules, the window's code, every fault, every version. Only curious? [How it works](#you-want-to-know-how-it-works-or-what-happened) |
 
 **The window, tab by tab:** [Photos, History, Settings](window.md) · [Compare](window_compare.md) · [Convert](window_convert.md) · [Sync](window_sync.md) · [Lists](window_lists.md) · [Free up space](window_free_space.md)
 
@@ -31,26 +31,29 @@ Find your line, then take the link of the side you use.
 | choose where the new files go | [Where the new files go](window_convert.md#where-the-new-files-go) | [Modes](modes.md) |
 | keep the original too, where a JPEG XL can't hold everything | [More options](window_convert.md#under-more-options) | [A complete folder](guide_complete_destination.md) |
 | use more or less of the computer | [Light, Normal, Maximum](window_convert.md#how-much-of-the-computer-to-use) | [What is worth changing](speed_and_checks.md#what-is-worth-changing) |
+| make a run faster, or turn a check off | [Check every file](window_convert.md#masters-to-keep), [Light, Normal, Maximum](window_convert.md#how-much-of-the-computer-to-use) | [What can be turned off](speed_and_checks.md#what-can-be-turned-off), [what the settings file cannot](speed_and_checks.md#checks-the-settings-file-cannot-turn-off) |
 | **Get it back** | | |
 | get the TIFF or the JPEG back | [The way back](window_convert.md#the-way-back) | [The TIFF](guide_archive_tiffs.md#get-the-tiff-back), [the JPEG](guide_jpeg_archive.md#get-the-original-jpeg-back) |
 | get my photos back without this program | [With free tools](without_jxl_photo.md) | the same page |
 | **Keep a library in step** | | |
 | make only what is new or was exported again | [Sync](window_sync.md) | [Run it again](guide_archive_tiffs.md#run-it-again), [what a re-run redoes](behavior_and_limitations.md#what-a-re-run-redoes) |
 | do several folders in one job | [Lists](window_lists.md) | [Folder lists](README_manifest.md) |
-| keep a job, or run it every night | [A routine](window_sync.md#start-with-a-folder-of-your-own), [by a schedule](window_sync.md#presets-you-already-have) | [Presets](README_jxl_tools.md#repeat-last-job-and-presets), [scheduling](automation.md#scheduling-on-windows) |
+| keep a job, or run it every night | [A routine](window_sync.md#start-with-a-folder-of-your-own), [by a schedule](window_sync.md#by-a-schedule) | [Presets](README_jxl_tools.md#repeat-last-job-and-presets), [scheduling](automation.md#scheduling-on-windows) |
 | go on after I renamed a folder | [A folder with another name](window_sync.md#when-a-folder-gets-another-name) | [Renamed folders](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
-| use a library with links to other folders or disks | [Links](window_sync.md#links-to-other-folders) | [Modes 6 and 7](modes.md#modes-6-and-7), below "Links in the library" |
+| use a library with links to other folders or disks | [Links](window_sync.md#links-to-other-folders) | [Modes 6 and 7](modes.md#modes-6-and-7): the part "Links in the library" |
 | see what was done, or do it again | [History](window.md#history) | [Logs](automation.md#logs), [repeat the last job](README_jxl_tools.md#repeat-last-job-and-presets) |
 | **Make room** | | |
 | take originals out, put them back, delete them | [Free up space](window_free_space.md) | [Delete safely](guide_delete_safely.md) |
 | **Look after the files** | | |
 | check old JPEG XL files, and put them in order | [Care of the archive](window.md#care-of-the-archive) | [Menus 5 to 8](README_jxl_tools.md#maintenance-menus) |
 | know whether an older version harmed my files | [Known issues](known_issues.md) | the same page |
+| open the new files in my other programs | [Where the files open](../README.md#where-the-files-open), [a photo looks wrong](troubleshooting.md#a-photo-looks-wrong-in-another-program) | [Viewers](messages.md#viewers) |
 | see small pictures in Explorer | [Programs](window.md#programs) | [Explorer thumbnails](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail) |
 | know what is written into my files | [What a master keeps](your_originals.md#what-a-master-keeps) | [Every field](metadata_written.md) |
 | know what a JPEG XL cannot hold | [The short table](behavior_and_limitations.md#what-a-jxl-cannot-hold) | the same page, below it |
 | **The program itself** | | |
 | find out what went wrong | [When something goes wrong](troubleshooting.md) | [Messages](messages.md), [exit codes](automation.md#exit-codes) |
+| look up an option and its default | [More options](window_convert.md#under-more-options) | [Every setting](settings.md) |
 | see what changed in a version | [What's new](whats_new.md) | the same page, and [what to check](upgrading.md) |
 | install, update or remove it | [Download](../README.md#download-and-first-start), [update](window.md#update), [remove](window.md#remove-the-program) | [Install](install.md), [upgrading](upgrading.md) |
 | use another libjxl, ExifTool or ImageMagick | [Programs](window.md#programs) | [Which programs run](install.md#which-programs-jxl-photo-runs) |

@@ -133,7 +133,7 @@ I am sharing these scripts because getting all of this to work correctly was une
 
 ## Documentation
 
-The pages about the menu and the scripts. The pages about the window, film scans and sizes are in [the main table](../README.md#documentation); how it works inside and the whole history, in [the map of all pages](README.md).
+The pages about the menu and the scripts. The pages about the window, film scans and sizes are in [the main table](../README.md#documentation); how it works inside, in [the map of all pages](README.md#you-want-to-know-how-it-works-or-what-happened); every version and every fault that was mended, [for developers](developers/README.md).
 
 | Page | What it is about |
 |---|---|

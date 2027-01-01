@@ -119,7 +119,7 @@ New here? Start with **[your first conversion](docs/start.md)**: you need no oth
 
 **The menu, the scripts, Python and scheduled runs** do more than the window and have [their own pages](docs/python.md#documentation). If you used them in an earlier version: [known issues](docs/known_issues.md) names the faults that changed files, and what to do.
 
-**For the curious:** how it works inside, [every field that is written into a file](docs/metadata_written.md), and [the map of all pages](docs/README.md).
+**For the curious:** [how it works inside](docs/README.md#you-want-to-know-how-it-works-or-what-happened), [every field that is written into a file](docs/metadata_written.md), and [the map of all pages](docs/README.md).
 
 JXL Photo is used on its author's own archive of about 9,000 photos. The TIFFs are still there: the JPEG XL files serve as the copy that goes onto other disks. Please try it on a few copies first. If something goes wrong or a sentence is unclear, [open an issue](https://github.com/rsilvabr/jxl-photo/issues): that is what a test version is for.
 

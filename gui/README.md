@@ -23,8 +23,11 @@ It takes the tools from the `deps` folder of a `jxl-photo-exe` beside this repos
 | `options.py`, `web/said.js` | One class for every option of the scripts and every name of their settings file; the words a command line of the window may hold; and what the menu has set, said where it counts |
 | `begun.py` | Which files a conversion is making right now, noted on disk: what a killed one left in a folder of results goes by the scripts' own broom. Told by time: only what is not later than that run's last sign of life, and open in no program. And which packed JPEGs were never compared |
 | `shell.py` | The window: the program's own (WebView2) and the Edge one; dialogs, dropped files, closing, taskbar |
+| `dialogs.py` | Windows' own dialogs for files, folders and a place to save; for the Edge window a small program of its own |
 | `engine.py`, `probe.py` | Every command line and child process; questions only the scripts can answer |
 | `pace.py`, `web/pace.js` | How much of the computer to use: Light, Normal, Full or numbers of one's own; the priority of all programs of a run, and more or fewer photos at a time while it goes on |
+| `clock.py` | How far a conversion is, and how long it still takes: by the pixels or bytes of each photo and the kind of work, corrected by what this run took |
+| `fits.py` | Which photos the memory holds side by side: one large scan waits for room, and keeps its turn |
 | `share.py` | A script told how many like it work beside it, so its cjxl takes a share of the cores and not all of them |
 | `pages.py` | The TIFF decoder over a folder, told which of its JXLs to take (the pages of one scan) |
 | `toolkit.py`, `presets.py`, `today.py` | Sync, called Today in the code: the user's own jxl-photo folder, or this program's own scripts, its steps file, its presets read by its own wizard, and what is known of them |
@@ -34,6 +37,7 @@ It takes the tools from the `deps` folder of a `jxl-photo-exe` beside this repos
 | `whose.py` | Whose a JXL is that a routine would replace: asked at the look and right before the step starts |
 | `renamed.py`, `web/renamed.js` | A folder got another name or place: the new one is written down in its masters, by the encoder's own `--restamp-moved`, from the end of Sync, from Free up space and from Convert |
 | `event_name.py`, `web/event.js` | An event got another name, and its JXLs lie in folders of their own that still have the old one: after each look of Sync jxl-photo's own `renamed --json` is asked, the page puts the question, and a press gives the folders the new name (it runs in the place of `renamed.py`, one at a time). What it is asked, "every other line" above all, is the module's own work; what a JXL is, never |
+| `exported.py`, `web/exported.js` | JPEGs exported again after they were packed: one yes, once, for the photos that were shown; the transcoder's own `--new-export replace` does the work |
 | `aside.py`, `web/aside.js` | Free up space: originals whose JXL is proven are set aside, put back, and at last deleted for good; the looks, the presses, and the folders they lie in |
 | `backed.py` | Is this very JXL in the user's photo-backup, on another disk? Its copy is read whole and compared; yes, no, and "can't be told" |
 | `see.py`, `photos_of.py`, `web/see.js` | From a row of Sync to its photos: which ones its lines read, asked of the scripts by a child, opened in Photos |
@@ -45,7 +49,7 @@ It takes the tools from the `deps` folder of a `jxl-photo-exe` beside this repos
 | `progress.py` | How far a step of Sync is over all its folders: the number, the bar, the time that is left; `web/now.js` shows it |
 | `quicklook.py`, `quick.py` | The quick look, by names and dates only: the window's side, and the child that lists the folders and asks the scripts; `web/quick.js` shows it |
 | `summary.py` | What the wizard says at the end, and what it proves: the only place that decides on a tick |
-| `safe.py` | One question before a script starts: is it set to delete or to replace? Asked anew when a script or the settings file changed |
+| `faulty.py` | Does what failed in a run speak against this computer, and not against the photos? One sentence at the end says it |
 | `first.py`, `others.py` | The user's own program before a step, behind a narrow door; who else is running that folder now |
 | `stopping.py`, `site/` | "Stop after the current photos" for children without a console |
 | `programs.py`, `web/programs.js` | Which libjxl, ExifTool and ImageMagick run: asked of jxl-photo's own setup, changed through it, its questions in the words of the window |
@@ -67,6 +71,7 @@ It takes the tools from the `deps` folder of a `jxl-photo-exe` beside this repos
 | `guess.py` | About how large a photo becomes at each distance, before it is made: strips across it, encoded for real |
 | `push.py` | Both sides after a later edit (+2, +4 or +6 stops, shadows lifted), from the 16-bit pixels |
 | `places.py` | "Show me a hard place": where such an edit shows a loss first, dark and with fine detail |
+| `several.py`, `several_save.py`, `web/several.js` | Several qualities of one photo side by side, only the part in view; and that grid saved as one picture file |
 | `compare.py`, `convert.py`, `library.py` | The comparison, the conversion, the photos picked and their small pictures |
 | `server.py`, `calls.py`, `reveal.py` | The local server: the token, the locks, the settings. What the page can ask for, each module brings itself (below); `reveal.py` has Windows show a folder, a log or a photo |
 | `web/`, `parts.py` | The page, put together from one set of files for each page of the window (below) |
