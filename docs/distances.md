@@ -1,5 +1,7 @@
 # What each distance does, in pictures
 
+**English** · [Português](distances.pt-BR.md) · [日本語](distances.ja.md)
+
 Each JXL and JPEG is made straight from a 16-bit TIFF. In short: [two choices](two_choices.md).
 
 How many stops you can brighten a photo and keep **very high quality**: 80 or more in [SSIMULACRA 2](https://github.com/cloudinary/ssimulacra2), against the TIFF brightened as much. Side by side at 100%, most people see no difference.
@@ -16,9 +18,11 @@ How many stops you can brighten a photo and keep **very high quality**: 80 or mo
 
 Past that, the finest grain goes first; blocks come last.
 
+The table is what nearly every photo held. **A photo that is easy to compress holds more:** the last one here, with little grain, takes 7 stops at 0.1.
+
 [![Six photos, 2 to 7 stops brighter, each from the TIFF, from JXL 0.1 and from JPEG 100](images/distances_summary.webp)](images/distances_summary.webp)
 
-Up to 3 stops the three look alike; the JXL is smallest. From 4 the JPEG gets specks in the dark, at 6 it loses detail. With little grain, the last JXL holds even 7.
+Up to 3 stops the three look alike; the JXL is smallest. From 4 the JPEG gets specks in the dark, at 6 it loses detail.
 
 Measured on ten 16-bit photos, in dark places that do not blow out. The lower number held for nearly all, the higher for seven or more. Negatives: [film scans](film_scans.md).
 
@@ -26,17 +30,19 @@ In a shuffled test, the author could not tell 0.1 from the TIFF at 3 stops; at 4
 
 ## How much of the shadows do you want to keep?
 
+**The score in each corner** says how close the cut-out is to the TIFF: from 80 on most people see no difference, at 60 a little is lost, at 40 you will see it. A few points are nothing, and equal scores can look different, because a JXL turns smooth where a JPEG turns noisy.
+
 [![Five photos, 3 to 7 stops brighter: for a score of 80, 60 and 40 the JXL and the JPEG that come closest, with their sizes; from 4 stops on no JPEG reaches 80](images/distances_levels.webp)](images/distances_levels.webp)
 
-For each photo, the JXL and the JPEG that come closest to a score of 80, 60 and 40, in the dark place of the orange frame. They fail in different ways: a JXL turns smooth and loses grain and detail; a JPEG adds noise, blocks and false detail, so it may look sharper than it is.
+For each photo, the JXL and the JPEG that come closest to a score of 80, 60 and 40, in the dark place of the orange frame. The distance for a score varies by photo and stops: these numbers are examples, not settings. They fail in different ways: a JXL turns smooth and loses grain and detail; a JPEG adds noise, blocks and false detail, so it may look sharper than it is.
 
 At the same file size the JXL scored higher in every photo here, often by far. And JPEG has a low ceiling: even at 100 it holds 2 to 3 stops; the best lossy JXL holds 5.
 
 ## Every distance, photo by photo
 
-The orange frame shows the cut-out, at 200%. Sizes: whole file, as Windows counts, TIFFs in ZIP.
+The orange frame shows the cut-out, at 200%. Sizes: whole file, as Windows counts, TIFFs in ZIP. Above: millions of bytes, TIFFs uncompressed.
 
-Score: 80 or more looks the same to most people. Measured on 300 × 240 pixels in the dark, close to the cut-out, not on the whole photo.
+Scores: measured on 300 × 240 pixels in the dark, close to the cut-out.
 
 JPEG 95 is about as large as JXL 0.3, 90 as 0.5.
 
@@ -88,7 +94,9 @@ The black at the top right and the paint: blurred from 0.5 on, greenish specks i
 
 <sub>Nikon Z 7 · 35 mm · f/9 · 1/125 s · ISO 64</sub>
 
-Curled blades of grass in what looked black. The dark behind it: the same up to 0.1, smoother at 0.3, blotched in JPEGs.
+Curled blades of grass in what looked black. The dark behind it: the same up to 0.1, blotched in JPEG 95 and 90.
+
+JXL 0.3 and JPEG 100 score about the same, yet look different. The JXL is soft at the top; the JPEG has an even noise that you may find more natural, though part of it is not in the TIFF, and the file is three times as large. JXL 0.1 is closer than both.
 
 [![Curled grass in the shade, 5 stops brighter](images/distances_grass.webp)](images/distances_grass_moving.webp)
 

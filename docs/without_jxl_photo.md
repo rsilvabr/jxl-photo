@@ -36,3 +36,18 @@ exiftool -XMP-dc:Relation photo.jxl
 | `jxlphoto-codesum:…` | The start of the SHA-256 of the picture data. If it fits, not one bit has changed | Damage can stay unseen |
 
 The others say how a file was made, or matter to JXL Photo only. The whole list: [what is written into your files](metadata_written.md).
+
+## A small program that does it
+
+[tools/get_tiffs_back.py](../tools/get_tiffs_back.py) reads these notes and makes the TIFFs. It uses nothing of JXL Photo, and is short enough to be read, or written again in another language.
+
+```
+pip install numpy tifffile
+python get_tiffs_back.py "D:\Travel - JXL masters" "D:\Travel - TIFFs"
+```
+
+A few files also need ImageMagick; it says which. The Windows package of JXL Photo has all three in `tools`. The JXL files are only read, and the new folder must be empty.
+
+Its TIFFs have the same pixels, profile, pages, keywords and captions as those of *Get the TIFF back*; JXL Photo's own tests compare the two. It says when a page is missing or a file is damaged.
+
+It leaves out the exposure data of later pages, mostly a repetition of the first page's: they stay in the JXL files. The small preview that Capture One puts into its TIFFs is not made again.

@@ -6,7 +6,7 @@ Compare converts one photo for real and lays the result over the original. Nothi
 
 ## Distance
 
-**A line at the top names the kind of photo and what is recommended for it,** such as *JPEG · recommended: 0, lossless* or *TIFF, 16-bit · recommended: 0.1 · 0.05 for extra care, 0.2 for less space*. In the list a green mark, *recommended*, stands beside that step. For a JPEG it is filled: there is seldom a reason for another step. For a TIFF it is only an outline: 0.05, 0.1 and 0.2 are all fit for masters, and it is your choice how much room they may take. A JPEG XL has no recommendation.
+**A line at the top names the kind of photo and what is recommended for it,** such as *JPEG · recommended: 0, lossless* or *TIFF, 16-bit · recommended: 0.1 · 0.05 for extra care, 0.3 for less space*. In the list a green mark, *recommended*, stands beside that step. For a JPEG it is filled: there is seldom a reason for another step. For a TIFF it is only an outline: 0.05, 0.1 and 0.3 are all fit for masters, and it is your choice how much room they may take. A JPEG XL has no recommendation.
 
 The number you choose is called **distance**: how far the result may be from the original. 0 is identical. A higher number gives a smaller file, further from the original.
 
@@ -15,7 +15,7 @@ The number you choose is called **distance**: how far the result may be from the
 | 0 | Lossless | Film scans, and what must come back exactly |
 | 0.05 | Extra-fine masters | The closest a lossy file gets |
 | 0.1 | Masters | Recommended for masters of 16-bit TIFFs. The program starts here |
-| 0.2 | Near master | Where space is short: after a heavy edit the grain may differ a little from the original's |
+| 0.3 | Near master | Where space is short: a master with less room for editing, 2 to 3 stops |
 | 0.5 | Visually lossless | Finished photos and large prints |
 | 0.7 | Balanced | A lighter copy that keeps the grain |
 | 1 | Excellent quality | A copy to look at; very fine grain gets a little smoother |
@@ -36,11 +36,11 @@ The number you choose is called **distance**: how far the result may be from the
 
 (Eight photos, each made into JPEGs from its 16-bit TIFF.) A light JPEG has lost much already, and its faults cost room when they are compressed again. The size beside each step shows how it is with your photo.
 
-**A lossy JPEG XL** has a list of its own too, from 0.2 up to 15, because the closest steps would only make a larger file.
+**A lossy JPEG XL** has a list of its own too, from 0.3 up to 15, because the closest steps would only make a larger file.
 
 *Exact distance* takes any other value, up to 25. The menu (`jxl-photo-cui`) uses other words for some steps: there, 0.7 and 1 are the ones called "visually lossless".
 
-A **master** is the file you keep as the best version of a photo, and make copies from. 0.1 is enough for one: after a hard edit its grain looked like the lossless file's at 100%, and differed slightly only at 300% and more. 0.05 closes that gap too, for about a third more space. Above 0.1 a JPEG XL is a good copy, not a master, also at 0.2: keep the original file too.
+A **master** is the file you keep as the best version of a photo, and make copies from. 0.1 is enough for one: after a hard edit its grain looked like the lossless file's at 100%, and differed slightly only at 300% and more. 0.05 closes that gap too, for about a third more space. Up to 0.3 a JPEG XL is still a master, with less room for editing; above that it is a good copy. *Free up space* takes the TIFFs of masters up to 0.1 only.
 
 Under *More options* is **effort**, from 1 to 9: how long the program tries. Higher is slower and a little smaller. 7 is a good balance.
 
@@ -49,6 +49,7 @@ Under *More options* is **effort**, from 1 to 9: how long the program tries. Hig
 - **Hold** (the usual one): hold the mouse button down on the photo for the original, let go for the result. Drag to move, turn the wheel to zoom.
 - **Split**: the original on the left, the result on the right, with a line you drag.
 - **Difference**: not the photo, only what changed. *Where it shows* marks the places an eye would find; *Raw* is the plain difference between the pixels, made stronger. Much of what *Raw* shows no eye can see.
+- **Several**: the same place in several files side by side, see [below](#several-side-by-side).
 
 Judge at **100%**: one pixel of the photo on one pixel of the screen. At 200% or 400% you see things nobody sees in the photo.
 
@@ -75,13 +76,37 @@ It can be wrong. Your own eye at the worst part decides.
 
 ![Two dark places of a photo, brightened, from the TIFF to distance 5: the grain goes little by little](images/cake_shadows.webp)
 
-**+2 stops** and **Shadows** brighten both sides in the same way, one alone or both together, from the photo's 16-bit data. That brings out what compression did in the dark parts, where an edit would find it. The verdict does not count this.
+**+2 stops** and **Shadows** brighten both sides in the same way, one alone or both together, from the photo's 16-bit data. The small arrow beside the first one changes it to **+4** or **+6 stops**. That brings out what compression did in the dark parts, where an edit would find it. The verdict does not count this.
+
+At +4 and +6 most of a normal photo turns white, and hardly any edit goes that far: a difference there is no reason against a file. **Show me a hard place** takes the place of the worst part while one of these is on. It goes to a dark place with fine detail, where a loss shows first.
 
 In the dark the difference begins early, long before you see it in the photo as it is. The example has both on, a strong edit: at 0.05 and 0.1 the grain is still whole, at 0.2 it begins to go in the darkest place (A), but nothing there draws the eye. Beyond that small squares appear; at 0.5 they are plain, and at 1 whole blocks show, in a file that looks perfect until somebody edits it. So keep what you may still edit at 0.1 or below, and use the higher steps for copies. More places like these, at every distance and beside a JPEG: [what each distance does, in pictures](distances.md).
+
+## Several, side by side
+
+**Several** (V) shows one place of the photo in up to nine pictures: the original, JPEG XL at 0.05, 0.1, 0.3, 0.5, 1 and 2, and a JPEG at quality 100. All move and zoom together. If the whole photo was on the screen, it goes to the place where a loss shows first.
+
+![Several at 200 %: the eye of a tree frog in eight pictures, each with its size, from the original with 254 MB to distance 2 with 1.5 MB, and a JPEG 100 with 39 MB](images/several.jpg)
+
+- Hold one: its original, at the same place. Space: all of them.
+- Click one: that distance is chosen, as in the list. The chosen one has an amber frame; one that is not among them joins.
+- Press a name for another distance there, a JPEG 95 or 90, or to take it out; *Add another* adds one, up to twelve. Your set is remembered.
+- **One at a time** (L, or a double click): one fills the place, ← and → change it at the same spot. Switching shows more than looking side by side.
+- With **+2 stops** or **Shadows** on, each name says how bright it is, and the original is there twice: *as it is*, and as bright as the others.
+
+**Without the names** (B) mixes them up and only numbers them, the original once more among them. Click away what looks worse than the first, then see the names. If you clicked the hidden original away too, the difference does not tell which one is better there. The test of eight rounds stays beside the verdict: it asks about one distance, and tells luck from seeing.
+
+**Save** (Ctrl+S) writes what you see as one PNG, with names and sizes, and the whole photo small beside it if you like. The photo's name, folder, camera and date are not in it. Windows asks where; it never takes the place of a photo, only of an older comparison.
+
+The JPEG is made from your photo for this: sRGB, 8 bits, its colours not reduced (4:4:4). A small window shows six pictures. A photo that is a JPEG or a lossy JPEG XL gets the steps of its own list, and no JPEG.
+
+Until a file is finished, only the part you see is compressed, by the same program at the same distance. It can differ a little from the file, by about as much as the file differs from the photo at the most; the finished file takes its place. Zoomed far out, only finished files are shown, one after the other when little memory is free.
 
 ## The sizes
 
 Under the list you see the size of the original, the size of the result, and, with several photos, an estimate for all of them. The estimate comes from small samples of up to six photos.
+
+The sizes in the list are worked out by themselves, several at once on a computer with many cores. Until one is there, the list says **about** how large it will be, in a quieter colour: an estimate from strips across the photo, mostly within 2 %, for a few photos 10 to 20 % off. A small computer shows only these, and makes the distance you choose; *Work out all* makes the others. A TIFF with infrared or transparency gets no estimate.
 
 Sometimes a step gains nothing, and the window says so:
 
@@ -109,11 +134,13 @@ The button at the bottom takes the distance to [Convert](window_convert.md).
 |---|---|
 | Space or O | The original, while you hold it; O keeps it on |
 | H, S, D | Hold, Split, Difference; D again changes between its two views |
+| V | Several side by side. There Tab goes from one to the next, Enter chooses it, Delete takes it out, L shows one at a time, B hides the names, Ctrl+S saves |
 | 0, 1, 2, 4 | The whole photo, 100%, 200%, 400% |
 | W, Shift+W | The next worst part, the one before |
 | [ and ] | One step of distance down, up |
 | M | Mark an area; Esc cancels |
 | P | +2 stops, Shadows, both, none |
+| Shift+P | +2, +4 or +6 stops |
 | G | The folder, and back |
 | B | Try it blind |
 | Ctrl+Left, Ctrl+Right | The photo before, the next one |

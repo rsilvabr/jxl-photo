@@ -81,7 +81,7 @@ Each takes `ask`, `copy`, `skip` or `convert` (`JBRD_POLICY` has no `ask`). Mean
 |---|---|---|---|---|
 | `OVERWRITE` | `--overwrite`, `--sync` | `"smart"` | Existing outputs: `False` skips them, `True` redoes all, `"smart"` redoes those older than their source. `--overwrite` sets `True`, `--sync` sets `"smart"`. In-place modes never skip | **safety** |
 | `OVERWRITE_GUARD` | `--no-overwrite-guard` | `True` | Refuse to overwrite an output whose marker names another source; a renamed or moved folder reads that way too. With `--delete-source` the run exits 2 | **safety** |
-| `UNDATED_OTHER_SCENE` | `--undated-other-scene` | `"refuse"` | In a run that deletes: an existing output that shows another scene, where it or its source names no capture time. `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)) | **safety** |
+| `UNDATED_OTHER_SCENE` | `--undated-other-scene` | `"refuse"` | In a run that deletes: an existing output that is not proven to hold its source's photo, where no camera wrote the capture time of both (scans). `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)) | **safety** |
 | `EXIFTOOL_IGNORE_MINOR` | `--exiftool-ignore-minor` | `False` | Run ExifTool with `-m` so a JXL whose maker notes it cannot parse is recompressed in the rare case where ExifTool itself must edit its EXIF. Refused with a delete and in place | script |
 | `PROVENANCE_CHECK` | `--provenance` | `"path"` | How an existing output is matched to its source: `"path"` (recorded location) or `"content"` (also the bytes: survives moved folders) | **safety** |
 | `DELETE_SOURCE` | `--delete-source` | `False` | Delete each source after a verified output; irreversible | **safety** |
@@ -155,7 +155,7 @@ py jxl_recompressor.py <input> [output] [options]
 | `--sync` | off | Recompress only when the source is newer than the output (the setting's default) |
 | `--dry-run` | off | Nothing is written, copied, replaced or deleted |
 | `--staging DIR` | `TEMP2_DIR` | Staging folder on a fast SSD. A staging folder or `TEMP_DIR` inside the input folder is refused (exit 2) |
-| `--clean-staging` | off | Before the run, sweep staging leftovers older than one hour (by their newest date, only names with a `uuid4` prefix, nothing while another run uses the same staging folder). A leftover temp beside an output is removed by a run that writes that output, once it is that old |
+| `--clean-staging` | off | Before the run, sweep staging leftovers older than one hour (by their newest date, only names with a `uuid4` prefix, nothing while another run uses the same staging folder). A leftover temp beside an output is removed by a run that writes that output, once it is that old, and only while its JXL is there, of the same kind (a packed JPEG or not): else the leftover may be the photo |
 | `--no-preflight` | off | Skip the advisory free-space check; it counts only the files this run writes |
 | `--summary-json` | off | One machine-readable `##JXLSUM##` line at the end (the wizard reads it: [automation.md](automation.md#summary-for-programs)) |
 | `--version` | off | Print the toolkit version and exit |
@@ -191,8 +191,8 @@ py jxl_recompressor.py <input> [output] [options]
 | `--rederive-on-lower-effort`, `--no-rederive-on-lower-effort` | `REDERIVE_ON_LOWER_EFFORT` (`False`) | Derivatives: also re-derive when this run's effort is lower at the same distance, or keep the better-encoded file. Ignored, with a warning, on a plain recompression |
 | `--keep-folders` | off | Mode 2 with an output folder: each JXL goes into the same subfolder there, not all into one folder. Refused in other modes, with a delete and with an output folder inside the input. [Keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2) |
 | `--rename-from TEXT`, `--rename-to TEXT` | none | [Rename the outputs](#renaming-the-outputs---rename-from----rename-to); `--rename-to` may be empty |
-| `--explorer-thumbnail auto\|on\|off` | `EXPLORER_THUMBNAIL` (`auto`) | Thumbnail stored in the outputs for jxl-thumb |
-| `--refresh-explorer-thumbnails` | off | Encode nothing: write, renew or remove the thumbnails of existing JXLs, in place ([below](#explorer-thumbnails-for-existing-files---refresh-explorer-thumbnails)) |
+| `--explorer-thumbnail auto\|on\|off\|keep` | `EXPLORER_THUMBNAIL` (`auto`) | Thumbnail stored in the outputs for jxl-thumb. `keep` goes with `--refresh-explorer-thumbnails` only: thumbnails stay as they are |
+| `--refresh-explorer-thumbnails` | off | Encode nothing: put the EXIF of existing JXLs, other programs' too, where IrfanView reads it, and write, renew or remove their thumbnails, in place ([below](#explorer-thumbnails-for-existing-files---refresh-explorer-thumbnails)) |
 
 ### Folders for modes 6 and 7
 
@@ -200,6 +200,8 @@ py jxl_recompressor.py <input> [output] [options]
 |---|---|---|
 | `--export-marker NAME` | `EXPORT_MARKER` (`_EXPORT`) | Marker folder name |
 | `--export-subfolder NAME` | `EXPORT_JXL_SUBFOLDER` (empty) | Mode 7: only files under `<marker>/<name>` |
+| `--link leave LINK PLACE` | none | Modes 6 and 7: leave this link out, so that it no longer ends the run with exit code 1. May be given several times. [Links in the library](modes.md#modes-6-and-7) |
+| `--links FILE` | none | The same for many links: a JSON file with the answers |
 | `--export-jxl-folder NAME` | `EXPORT_JXL_FOLDER` (`16B_JXL_small`) | Output folder under the marker. One plain folder name that is not the marker and not the input subfolder; modes 6 and 7 only. The configured folder is skipped as a source by later recursive scans |
 
 ### Deleting and checking
@@ -212,7 +214,7 @@ py jxl_recompressor.py <input> [output] [options]
 | `--delete-confirm-off` | off | Skip the interactive confirmation (the wizard asks its own and passes this) |
 | `--provenance path\|content` | `path` | How an existing output is matched to its source |
 | `--no-overwrite-guard` | off | Overwrite an existing output whose marker names a different source, with a log line per file. Refused with `--delete-source` (exit 2) |
-| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source`, and only where the file or the existing output names no capture time (scans): the two pictures are compared, and another scene is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
+| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source`, and only where no camera wrote the capture time of both the file and the existing output (scans): one that is not [proven to hold the same photo](behavior_and_limitations.md#what-proves-that-an-output-is-this-photos) is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are never replaced so |
 | `--exiftool-ignore-minor` | off | Run ExifTool with `-m`. Needed only when ExifTool itself must edit the EXIF (the log says `EXIF edited by ExifTool after the block`: an EXIF block that would no longer fit a JPEG once edited, or that cannot be edited in place) and the maker notes are of a kind it cannot parse; the note is then carried over as it is, unchecked (`METADATA WRITTEN UNCHECKED (-m)`). By default such a file is an error and no output is written. Refused with `--delete-source` and in place (exit 2) |
 
 ## Output modes
@@ -250,6 +252,7 @@ Which `_EXPORT` counts, how modes 6 and 7 drop the first folder below the marker
 ### Overwriting an output that is not this file's
 
 - **A foreign output is refused, in every mode.** A run that would re-encode over an existing output whose `jxlphoto-src` / `jxlphoto-srcsum` markers name a **different** origin refuses it (`REFUSED | ... different origin`, exit 1, listed in the failures; `--dry-run` previews it), with or without `--delete-source`. That output may be the only copy of another photo. `--overwrite` does not override the refusal: rename one of the files or write into another folder (moved sources: `--provenance content`). A markerless output is overwritten; one whose markers cannot be read is refused, because it may be another photo's archive. [Renamed folders and the overwrite guard](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) explains the guard and `--no-overwrite-guard`.
+- **What is only skipped is asked too:** an up-to-date output that was made from another file than this JXL, by both records, is compared with it; another photo is refused and named, exit 1 ([whose file is that](behavior_and_limitations.md#whose-file-is-that-before-a-photo-is-skipped)). Not in a run that makes derivatives: they name no master.
 - **A lossless JPEG archive (jbrd) never carries markers**, so it has its own rule: an existing jbrd output is overwritten only by the same bytes, or by an archive that `djxl --reconstruct_jpeg` turns into the same JPEG (that photo archived again at another effort). Anything else is refused, with `--no-overwrite-guard` too: the verbatim copy may be the only one left once `--delete-source` removed its source.
 
 ## How it decides what to do with each file
@@ -363,19 +366,31 @@ A re-encoded output never inherits the source's thumbnail box (it would show the
 ### Explorer thumbnails for existing files (`--refresh-explorer-thumbnails`)
 
 ```powershell
+py jxl_recompressor.py "D:\Photos" --mode 8 --refresh-explorer-thumbnails --explorer-thumbnail keep
 py jxl_recompressor.py "D:\Photos" --mode 8 --refresh-explorer-thumbnails
 py jxl_recompressor.py "D:\Photos" --mode 8 --refresh-explorer-thumbnails --explorer-thumbnail on
 py jxl_recompressor.py "D:\Photos" --mode 8 --refresh-explorer-thumbnails --explorer-thumbnail off
 ```
 
-Encodes nothing. It takes the JXLs the given `--mode` would take as sources (mode 0: the folder; 8: with subfolders; 6 and 7: inside the export marker) and, per `EXPLORER_THUMBNAIL`, stores the thumbnail of each one that has none, renews a stale one (its fingerprint names other image data), leaves a current one alone, or, with `off`, removes them. `auto` covers every file when jxl-thumb is installed, and otherwise asks `jxlinfo` which files are lossless. A small file is skipped: an image no larger than `EXPLORER_THUMBNAIL_SIZE`, or a thumbnail that would be more than `EXPLORER_THUMBNAIL_MAX_SHARE` of the file.
+Encodes nothing. It takes the JXLs the given `--mode` would take as sources (mode 0: the folder; 8: with subfolders; 6 and 7: inside the export marker) and, per `EXPLORER_THUMBNAIL`, stores the thumbnail of each one that has none, renews a stale one (its fingerprint names other image data), leaves a current one alone, or, with `off`, removes them. With `keep` it leaves every thumbnail as it is and only looks after the EXIF. `auto` covers every file when jxl-thumb is installed, and otherwise asks `jxlinfo` which files are lossless. A small file is skipped: an image no larger than `EXPLORER_THUMBNAIL_SIZE`, or a thumbnail that would be more than `EXPLORER_THUMBNAIL_MAX_SHARE` of the file.
 
 - **The dry run** (`--dry-run`) lists what would change and edits nothing. A file it would give a thumbnail shows `WOULD TRY`, not "written": the real run can still find that file too small and skip it.
-- **The EXIF goes back where IrfanView reads it.** Files written by v2.17.0 to v2.19.0 have their EXIF stored after the XMP, and IrfanView then shows no EXIF at all. The refresh moves the EXIF block before the XMP in every file that needs it, whatever `EXPLORER_THUMBNAIL` says, and logs `REORDERED` for a file where only that changed.
+- **The EXIF goes where IrfanView reads it**, whatever `EXPLORER_THUMBNAIL` says. JXLs of cjxl, ffmpeg, ImageMagick and ExifTool, and those v2.17.0 to v2.19.0 wrote, hold their camera data where IrfanView shows none of it: compressed, too far behind in the file, or with an offset. The refresh writes the same EXIF block, plain, at the front. A file where only that changed is logged `REORDERED`; one IrfanView already shows is not touched. A thumbnail never pushes an EXIF out of IrfanView's reach (until v3.0.0-beta1 it did in files cjxl made with plain metadata boxes; a run with `keep` puts them right).
+
+| The EXIF before | After |
+|---|---|
+| shown by IrfanView | not touched (with a new thumbnail: at the front) |
+| compressed, too far behind, or with an offset | plain, at the front, the same bytes |
+| damaged, more than one, or with bytes beside it that nobody knows | left as it is, and the log says why |
+| none | none: the program that made the file put none in |
+| in a file with a JUMBF box, which may be a C2PA signature | left as it is, and no thumbnail either: any change would break the signature |
+
 - **A thumbnail goes back before the image data**, its documented place, when a restamp or an adopt stamp had moved it to the end. jxl-thumb reads every box, so Explorer kept showing it; the box is moved back, bytes unchanged, and logged `REORDERED`.
-- **How a file is edited.** Through a copy beside it: the thumbnail box rewritten, the integrity check, and the **whole codestream compared byte for byte** (SHA-256) before the copy replaces the file. The file then gets its **own modified date back**: the encoder's sync compares that date with the TIFF's, so a TIFF re-exported since still reads as newer and is reconverted on the next sync. A file that changed while its copy was made is left untouched. A bare codestream file (no container) is wrapped in one first; the image data is unchanged.
-- **Never edited:** a JPEG → JXL lossless file (`jbrd`), and a file whose `jbrd` box cannot be read (an error).
-- **Cannot be combined** with an output folder, `--delete-source`, `--output-icc`, the resize options or `--sharpen` (exit 2). It needs `djxl` and ImageMagick unless the mode is `off`.
+- **How a file is edited.** Through a copy beside it. Before the copy replaces the file, the **whole codestream** (SHA-256), every other box and the EXIF block are compared byte for byte, and the integrity check runs; then the copy is flushed to the disk. The file then gets its **own modified date back**: the encoder's sync compares that date with the TIFF's, so a TIFF re-exported since still reads as newer and is reconverted on the next sync. When only the place of the EXIF changed, the size is the same too: a backup that goes by size and date does not copy the file again, and its older copy holds the same photo and the same data. photo-backup does see it, and takes it for a changed photo without a new date: it asks about each of these files, `always` does not cover them, and a run at night ends with exit code 1 until you have answered. So mend a library in one go, and make the backup yourself afterwards.
+- **What is made from a file still knows it.** A TIFF decoded from it before the mend stays "decoded from this JXL and not changed" for the encoder's sync, and an exported JPEG still never replaces it. A delete of the JXL is more careful: a TIFF that names the file's older bytes no longer proves it, so `--delete-source` keeps the JXL until you decode again.
+- **What stays with the file:** its date, the day it was made, and hidden. Not its other streams, such as the mark Windows puts on a download. A file that changed meanwhile, is read-only or is open in another program is left untouched (an error). A bare codestream file (no container) is wrapped in one first; the image data is unchanged.
+- **Never edited:** a JPEG → JXL lossless file (`jbrd`; menu 7 or `--repair-jbrd` puts its EXIF in order), and a file whose `jbrd` box cannot be read (an error), and one that waits in the cloud (OneDrive's "available online"): looking at it would download it.
+- **Cannot be combined** with an output folder, `--delete-source`, `--output-icc`, the resize options or `--sharpen` (exit 2). It needs `djxl` and ImageMagick; with `keep` or `off`, neither.
 
 Menu 6 of `jxl_photo.py` runs it ([Maintenance menus](README_jxl_tools.md#maintenance-menus)).
 

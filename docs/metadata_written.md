@@ -218,6 +218,9 @@ which has the details.
 |---|---|---|---|
 | `jxlphoto-src:<16 hex>` | **which file made this output** (a hash of its path) ¹ | encoder, decoder, transcoder; carried by a recompressor re-encode | derivatives; rewritten by `--restamp-moved` |
 | `jxlphoto-srcsum:<16 hex>` | the same source's **content** (a hash of its bytes) | same as `src` | derivatives |
+| `jxlphoto-stamped:adopt` | the `src` and `srcsum` of this JXL were **put on it later**, by `--provenance adopt`: they say which TIFF claimed it, not that it holds that TIFF ¹⁵ | encoder (`--provenance adopt`, since v3.0.0-beta2); kept by a recompressor re-encode | decoder, transcoder, derivatives; the encoder never takes it over from a TIFF |
+| `jxlphoto-only:1` | this JXL was made by a run that **deletes its original**: it can be the photo's only copy, and every later run asks for a proof before it writes over it ¹⁶ | encoder, transcoder (a JXL encoded from pixels; never a JPEG archive), recompressor, each in a run with `--delete-source` (since v3.0.0-beta2); kept by a recompressor re-encode | derivatives, the decoder, every export; the encoder and the transcoder never take it over from their source |
+| `jxlphoto-was:<SHA-256>` | the bytes of this whole JXL **before its record was written anew** after its folder was renamed: what was made from it until then still knows it by these. One for each time | encoder (`--restamp-moved`, since v3.0.0-beta2); kept by a recompressor re-encode | derivatives, the decoder, every export; the encoder never takes it over from a TIFF |
 | `jxlphoto-origin:<v>` | what the **first** master was made from ² | encoder, transcoder, recompressor; carried by the decoder and derivatives | never |
 | `jxlphoto-orientation:<n>` | the EXIF Orientation of the **JPEG** the photo came from ³ | recompressor; carried by the decoder and the encoder | transcoder |
 | `jxlphoto-iccprofile:<base64>` | the **original ICC profile**, byte for byte ⁴ | encoder, recompressor, transcoder (lossy JPEG/PNG → JXL) | decoder, transcoder |
@@ -448,6 +451,24 @@ which has the details.
     The decoder and the transcoder's JPEG/PNG exports drop it: a decode is
     not that source's archive. Written since v2.31.2; reveals only what
     the source held.
+15. **`jxlphoto-stamped`.** Written with the `src` and `srcsum` that
+    `--provenance adopt` puts into a JXL that is there already. Before a TIFF
+    is deleted for such a JXL, in any run, its picture is compared again
+    ([why](behavior_and_limitations.md#a-mark-that-was-put-on-a-jxl-later-deletes-nothing)).
+    The stamps of earlier versions carry no word of their own; they are told
+    by the History and by the order of the marks. Those versions carry the word
+    along into what they make from the JXL and do nothing else with it.
+    Reveals nothing.
+16. **`jxlphoto-only`.** Written with the picture, never into a JXL that is
+    finished, so not by a run that only finds its JXL there
+    (`--delete-skipped`). It is not taken off when a gate keeps the original
+    after all. What takes it off is a new encode of the photo from a file that
+    stays. [What it does](behavior_and_limitations.md#another-photo-of-the-same-name).
+    Versions before v3.0.0-beta2 read, decode and copy such a JXL as any other
+    and do not ask; they carry the word along into a TIFF, a JPEG, a PNG or a
+    copy, where nothing reads it, and what a newer version makes from those
+    drops it.
+    Reveals that the original was deleted, or was to be.
 
 The decoder removes the tokens that describe the JXL (page structure, depth,
 the derivative recipe, the private tags it writes back, its integrity

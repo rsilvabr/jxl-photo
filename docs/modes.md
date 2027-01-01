@@ -112,6 +112,23 @@ py jxl_recompressor.py "F:\2025 [FINAL]" --mode 7 --export-subfolder JXL16 --exp
 
 **Which `_EXPORT` counts.** The first matching folder at or below the input folder; when there is none below it, the closest one above it (a run pointed at a folder inside `_EXPORT`). A library kept under a folder that also matches the marker, such as `Lightroom_Export`, anchors on the real `_EXPORT` below it. A run pointed at that folder itself anchors there, because the input folder counts: point it at the year or event folder inside. A relative input works too, from inside the export folder (`cd _EXPORT`, then `"TIFF16" --mode 6`).
 
+**Links in the library** (junctions, symbolic links, a disk mounted in a folder; not the shortcuts Explorer makes, which are files and are never followed). Modes 6 and 7 go through no link by themselves, since v3.0.0-beta2. A run takes what it would take in the same library without its links, and names each link with the place it leads to:
+
+- **It leads into the input folder,** such as `Best` to `Trip\_EXPORT\TIFF16`: nothing to do. A photo counts where it lies, once. So photos that lie in no export folder are not converted through a link that makes them seem to, such as `Fair\_EXPORT\TIFF16` to a store of TIFFs elsewhere in the library: put an ordinary folder there, or run the link itself.
+- **It leads out of the input folder,** such as a year or `_EXPORT\TIFF16` on another disk: the photos behind it are counted and not converted. To convert them, run the link itself as a folder of its own: `"D:\Photos\2025\Fair\_EXPORT\TIFF16" --mode 6`. Give the link, not the place it leads to: the JXLs record the path, and the name `_EXPORT` may stand only in the link's. Such a run works in that folder as in any other: one that deletes its sources deletes them there.
+- **The folder of results is a link** (`16B_JXL`), wherever it leads, or one in it: nothing is written behind a link, so the photos whose results would go there are not converted. In these modes that is not possible: put an ordinary folder there, or use another mode.
+- **Nobody can tell where it leads,** because its disk is away, the folder is closed to you, or the library is on a share and the link leads to another disk of that server: it stays out.
+
+A run that leaves photos out for one of the last three reasons ends with exit code 1, and its last lines say how many photos and which links. Whoever wants a link left out says so in the command line of each run, with `--link leave "<link>" "<where it leads>"`; the run then names it and ends with 0. (Where it leads to a whole disk, type the last backslash twice, `"H:\\"`, as the run prints it.) Many such answers go into a file, and `--links FILE` goes into each command line:
+
+```json
+{"answers": [
+  {"what": "leave", "at": "D:\\Photos\\2019", "to": "H:\\Photos\\2019"}
+]}
+```
+
+The menu and the window hand this file to every run in modes 6 and 7 when it lies beside the menu's settings under the name `.jxl_photo_links.json`; they do not ask about links. An answer holds for the link as it is: when it leads elsewhere, it is named again. Right before an original is deleted or a new file takes its place the scripts look once more whether a link stands in the way, and leave everything as it is if one does. The other modes go through junctions and mounted disks as before; a folder that is a symbolic link they do not enter, and they do not say so.
+
 **What is left out below the marker.** A run never takes another tool's output as a source, because it would land on the master's own output:
 
 - **The encoder** skips TIFFs in the decoder's output folders (`16B_TIFF`, `TIFF_16bits`, `converted_tiff`, and the names set in the decoder's settings), because a decoded TIFF encoded again is a lossy generation more. Mode 7 takes the one folder it was asked for; mode 6 skips them all. The log says `Ignored N TIFF(s) in decoder output folders`.
@@ -153,6 +170,15 @@ py jxl_tiff_encoder.py "F:\2024 [FINAL]" --mode 8 --exclude-folders _EXPORT
 
 The setting `EXCLUDE_FOLDERS` at the top of the script, `("_EXPORT", "temp")`, does the same for every run without the flag ([settings](settings.md#where-outputs-go)). The flag takes its place, also when it is given empty: `--exclude-folders ""` leaves nothing out. In the wizard, the question *Folders to skip* asks for it; in a folder list it is the `ExcludeFolders` column ([the manifest](README_manifest.md)). The transcoder and the recompressor have no such flag; the folders they skip by name are in the section above.
 
+### Folders and files of tiff-workflow
+
+[tiff-workflow](related_projects.md#a-simpler-tiff-only-alternative) keeps each TIFF it made smaller in a folder `OLD_TIFFs` (or `OLD_TIFF`, `OLD_PADDED`) beside the new one, and a run of it that was ended can leave a file such as `photo.tif.1a2b3c4d_0123456789ab.tif`. They are no photos of their own, so these are passed over without a setting, since v3.0.0-beta2:
+
+- TIFFs in such a folder below the input folder, and such unfinished files, in every mode;
+- JXLs that were made of them, when copies are made (JXL to a smaller JXL, JPEG or PNG). The JXLs stay where they are.
+
+The log says how many: `Passed over N file(s) of tiff-workflow`. To convert such a folder, give the folder itself as the input, or as the one subfolder of mode 7; or give one file. JXL → TIFF, the way back to a JPEG and the packing of JPEGs leave nothing out by these names.
+
 ## A single file as input
 
 Give a file instead of a folder and the run takes that file, with these limits:
@@ -181,5 +207,5 @@ An output that is another file this run takes as a source also stops the run (`O
 
 Two things carry this name. In the window, Convert uses the first one too: when it speaks for the export folders, one line proposes them.
 
-- **In the wizard, `[A]` in the mode step** analyses the folder: how many files of the kind, how many folders, where the marker folders are. It recommends a mode with its reasons and a confidence, and offers `[Y]` use it, `[P]` write a folder list (a manifest CSV you can edit), `[V]` view that list or `[N]` choose yourself. It recommends mode 1 only when the folder has files of its own (modes 0 and 1 never look into subfolders), recommends a recursive mode when the files are only in subfolders, and never recommends mode 0 or 8 for JXL → JXL, which replace files. A run that finds no file of its kind ends with `Nothing to convert`. [The wizard](README_jxl_tools.md#new-job-menu-1).
+- **In the wizard, `[A]` in the mode step** analyses the folder: how many files of the kind, how many folders, where the marker folders are. It recommends a mode with its reasons and a confidence, and offers `[Y]` use it, `[P]` write a folder list (a manifest CSV you can edit), `[V]` view that list or `[N]` choose yourself. For modes 6 and 7 it looks through no link: an export folder behind one is no row of the list, and the report names the link. It recommends mode 1 only when the folder has files of its own (modes 0 and 1 never look into subfolders), recommends a recursive mode when the files are only in subfolders, and never recommends mode 0 or 8 for JXL → JXL, which replace files. A run that finds no file of its kind ends with `Nothing to convert`. [The wizard](README_jxl_tools.md#new-job-menu-1).
 - **In the transcoder, no flag at all** is auto-detection: a `.jpg` is transcoded to a JXL, a `.jxl` with a JPEG inside goes back to its JPEG bit for bit, a `.jxl` without one is converted to a new JPEG or PNG, a `.png` is converted to a JXL. A deleting folder run works in one direction only: add `--from-jxl` or `--decode` to decode JXLs. [The transcoder](README_jxl_jpeg_transcoder.md).

@@ -84,7 +84,7 @@ The settings at the top of the script. A flag wins over a setting for one run; t
 | `PROVENANCE_CHECK` | `"path"` | `--provenance` | **safety** | How an existing output is matched to its source: `"path"` or `"content"`; this script has no `adopt` |
 | `OVERWRITE_GUARD` | `True` | `--no-overwrite-guard` | **safety** | Refuse to overwrite an output whose marker names another source |
 | `NEW_EXPORT` | `"refuse"` | `--new-export` | **safety** | JPEG to JXL without loss: a JPEG exported again, where its JXL is the exact archive of the export before it. `"refuse"` keeps that JXL (exit 1), `"replace"` sets it aside whole and puts the new one in its place, only when capture time, size in pixels and scene are the same ([the rule](behavior_and_limitations.md#a-jpeg-exported-again)) |
-| `UNDATED_OTHER_SCENE` | `"refuse"` | `--undated-other-scene` | **safety** | A JPEG or PNG converted by its pixels, or a JXL decoded to a 16-bit PNG, in a run that deletes: an existing output that shows another scene, where it or its source names no capture time. `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)). Not the lossless route: its checksum refuses any other JPEG |
+| `UNDATED_OTHER_SCENE` | `"refuse"` | `--undated-other-scene` | **safety** | A JPEG or PNG converted by its pixels, or a JXL decoded to a 16-bit PNG, in a run that deletes: an existing output that is not proven to hold its source's photo, where no camera wrote the capture time of both (scans). `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)). Not the lossless route: its checksum refuses any other JPEG |
 | `AUTO_REPAIR_JBRD` | `False` | `--auto-repair-jbrd` | **safety** | When a JXL no longer rebuilds its JPEG, decode from a repaired copy; the JXL is never changed |
 
 ### Folders and names
@@ -151,6 +151,8 @@ py jxl_jpeg_transcoder.py <input> [output] [options]
 | `--mode` | `TRANSCODE_DEFAULT_MODE` or `CONVERT_DEFAULT_MODE` (both 0) | Output mode 0 to 8 ([output modes](#output-modes), [modes.md](modes.md#the-modes-at-a-glance)) |
 | `--export-marker` | `EXPORT_MARKER` | Folder name that anchors modes 6 and 7; matched case-insensitively on names that start or end with it. An empty value exports nothing |
 | `--export-subfolder` | `EXPORT_JPEG_SUBFOLDER` | Mode 7: only this subfolder of the marker folder |
+| `--link leave LINK PLACE` | none | Modes 6 and 7: leave this link out, so that it no longer ends the run with exit code 1. May be given several times. [Links in the library](modes.md#modes-6-and-7) |
+| `--links FILE` | none | The same for many links: a JSON file with the answers |
 | `--export-jpeg-folder` | `EXPORT_JPEG_FOLDER` | Modes 6 and 7, JXL to JPEG or PNG: the folder made under the marker. One plain folder name, not the marker or the subfolder |
 | `--output-name` | `CONVERT_OUTPUT_FOLDER` (`""`) | Modes 1 and 3 of the convert path: the subfolder's name, taken as typed; when neither the flag nor the setting gives one, `converted_jxl/` or `recovered_jpeg/` ([output modes](#output-modes)) |
 | `--output-suffix` | `CONVERT_OUTPUT_SUFFIX` | Mode 2 of the convert path: `<folder><suffix>` sibling folders instead of flat output |
@@ -163,7 +165,8 @@ py jxl_jpeg_transcoder.py <input> [output] [options]
 | `--provenance` | `PROVENANCE_CHECK` (`path`) | `path` compares the recorded location, `content` also accepts the same source bytes. Applies when an existing output is about to be overwritten or a source deleted (details below). **There is NO `adopt` here:** an output written before the markers existed carries no record, and the lossy directions cannot prove after the fact which source made it, so such outputs are refused in modes 2, 4, 5, 6 and 7 with a delete; use a mode that keeps the folder structure (0, 1, 3 or 8) for them |
 | `--no-overwrite-guard` | off (guard on) | Overwrite an output whose marker names another source, logging each; for libraries whose folders get renamed and whose sources are never deleted. Refused with `--delete-source` (exit 2). Still refused: a JPEG archive of another JPEG, a recovered JPEG that does not match its line. [Why](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard) |
 | `--new-export {refuse,replace}` | `refuse` | JPEG to JXL without loss only. A JPEG that was exported again, where its JXL is the exact archive of the export before it: refused as another JPEG's (exit 1), or, with `replace` and when capture time, size in pixels and scene are the same, the old JXL is moved whole into the folder `jxl-photo set aside` on the same drive and the new one takes its place. Refused beside `--delete-source` (exit 2). [The rule](behavior_and_limitations.md#a-jpeg-exported-again) |
-| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source` and `--force-convert` (or auto mode's PNGs), a decode to PNG included, and only where the file or the existing output names no capture time (scans): the two pictures are compared, and another scene is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
+| `--new-export-yes N` | none | Beside `--new-export replace`, typed by hand: ten or more JXLs, and over half of those there are, are not replaced at once; the run names their number, and N says yes to as many. [The rule](behavior_and_limitations.md#a-jpeg-exported-again) |
+| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source` and `--force-convert` (or auto mode's PNGs), a decode to PNG included, and only where no camera wrote the capture time of both the file and the existing output (scans): one that is not [proven to hold the same photo](behavior_and_limitations.md#what-proves-that-an-output-is-this-photos) is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
 
 ### Colour, resize and sharpening
 
@@ -199,6 +202,7 @@ Nothing is deleted without `--delete-source`; it works in every mode. What each 
 | Option | Default | What it does |
 |---|---|---|
 | `--repair-jbrd` | off | Audit and repair JPEG archives written by v2.0.0 to v2.0.3; needs djxl 0.12 or later and exits 2 without it. [Below](#repairing-broken-jpeg-reconstruction---repair-jbrd) |
+| `--answer OUT` | off | Only with `--repair-jbrd --dry-run`: also writes what is known of each file to OUT (`.jsonl`). For programs. [Below](#repairing-broken-jpeg-reconstruction---repair-jbrd) |
 | `--auto-repair-jbrd` | off | On a failed recovery (djxl 0.12 or later), decode from a repaired copy; the JXL is not changed and is never deleted in that run |
 
 ### Running
@@ -399,21 +403,26 @@ py jxl_jpeg_transcoder.py "D:\Photos\2024" --repair-jbrd
 ```
 
 - Files whose reconstruction already works are left untouched.
-- The repair runs on a copy next to the file: the markers are removed there and the reconstruction is retested, and only a copy that reconstructs replaces the original. A file that cannot be repaired stays byte for byte as it was and is reported `STILL BROKEN` with the reason. `--dry-run` runs the same test on the copy and throws it away, so `WOULD REPAIR` is a tested prediction.
-- A repaired file reconstructs again; the recovered JPEG may differ in metadata bytes (the XMP is rewritten) while the image data is identical, so its MD5 is not the original JPEG's. If you still have the original JPEG, its MD5 no longer matches the database and an encode-direction `--delete-source` keeps it, correctly.
-- `checksums.md5` is refreshed for every repaired file that had an entry: the rebuilt JPEG's MD5 and the JXL's new self-hash are appended, before the file is replaced. When the file cannot be written (held by another program) the file is left as it was and reported `STILL BROKEN`; the next run repairs it. A file that rebuilds the JPEG its line names but whose self-hash line names other bytes gets that line filed again (`SELF-HASH LINE RE-FILED`). A repair done by v2.31.0 or older could leave the old line: [known issues](known_issues.md).
+- The repair runs on a copy next to the file: the markers are removed there and the reconstruction is retested, and only a copy that reconstructs replaces the original. The image data, the `jbrd` box and the EXIF of the copy must be the same bytes. A file that cannot be repaired stays byte for byte as it was and is reported `STILL BROKEN` with the reason (a read-only file, or one open in another program, too). `--dry-run` runs the same test on the copy and throws it away, so `WOULD REPAIR` is a tested prediction.
+- A repaired file reconstructs again; the recovered JPEG may differ in metadata bytes (the XMP was rewritten, by another version of ExifTool than the one that wrote it) while the image data is identical, so its MD5 can be another than the original JPEG's. The MD5 that the line named before is then kept in `checksums.md5` under the name `<name>.jxl.jpeg-before-md5` (all zeros when no line said which JPEG it was). If you still have the original JPEG, its MD5 no longer matches the database and an encode-direction `--delete-source` keeps it, correctly.
+- `checksums.md5` is refreshed for every repaired file that had an entry: the rebuilt JPEG's MD5 and the JXL's new self-hash are appended, before the file is replaced, and taken out again when Windows refuses to replace it. Two answers of djxl must agree on that MD5. When the file cannot be written (held by another program) the file is left as it was and reported `STILL BROKEN`; the next run repairs it. A file that rebuilds the JPEG its line names but whose self-hash line names other bytes gets that line filed again (`SELF-HASH LINE RE-FILED`). A repair done by v2.31.0 or older could leave the old line: [known issues](known_issues.md).
 - An archive with its `checksums.md5` line is `OK` only when the JPEG rebuilt now is the one the line names. Otherwise it is `REBUILDS ANOTHER JPEG`: with djxl 0.11 or 0.12 the likely cause is an archive cjxl 0.13 wrote with its defaults (check it with djxl 0.13 or later); with djxl 0.13, a JXL that is not the file the line was written for, or a damaged one. Nothing is changed in such a file.
-- A file that cannot be read (held by another program, gone meanwhile) is `COULD NOT BE READ`, never "without jbrd". The exit code is 1 while any file is still broken, rebuilds another JPEG or could not be read, else 0.
+- A JPEG that does not come back is asked for a second time, from the disk, before anything is said or done. When djxl or ExifTool gives no answer (too little memory, a program that did not run or was ended), or djxl gives two different ones, or ExifTool cannot write its copy, the file is `NOT KNOWN`: nothing is written, and that says nothing against the file. Two different answers can be a sign of faulty memory in the computer. With a djxl before 0.13, a JPEG that does not come back is `NOT KNOWN` too, unless removing the markers mends it.
+- A file that cannot be read (held by another program, gone meanwhile) is `COULD NOT BE READ`, never "without jbrd". The exit code is 1 while any file is still broken, not known, rebuilds another JPEG or could not be read, else 0.
+- A leftover of an interrupted run (`<id>_<name>.tmp`) whose JXL is not there is named: it may be the photo itself, and no run removes it. Look at a copy of it with the ending `.jxl`.
+- `--answer OUT` (only with `--repair-jbrd --dry-run`) writes one JSON line per file to OUT as the audit goes: path, size, date, state and reason. It is what *Care of the archive* in the [window](window.md#settings) reads. A file whose JPEG does not come back is asked a second time, from the disk, before that is written. A file that waits in the cloud (OneDrive and the like) is not opened, so nothing is downloaded: it is named as such and is in no other number.
 
 Every JPEG to JXL archive made with v2.0.0 to v2.0.3 should pass through this check once before the source JPEGs are discarded ([upgrading](upgrading.md)).
 
 ### EXIF for IrfanView
 
-The same run also rewrites the metadata layout of every `jbrd` JXL whose EXIF IrfanView cannot read: compressed EXIF and XMP (`brob` boxes, what files written before v2.19.2 have), or an Exif box after the XMP or the image data. It logs `EXIF MADE READABLE (<reason>)`, or `WOULD MAKE EXIF READABLE` on a dry run.
+The same run also rewrites the metadata layout of every `jbrd` JXL whose EXIF IrfanView cannot read: a compressed EXIF (`brob` box, what files written before v2.19.2 have), or an Exif box too far behind in the file. It logs `EXIF MADE READABLE (<reason>)`, or `WOULD MAKE EXIF READABLE` on a dry run.
 
 - The JPEG is rebuilt and given to cjxl again with plain boxes; only its Exif and XMP boxes replace the compressed ones. The codestream and the `jbrd` box keep their bytes, checked byte for byte.
 - The copy must rebuild the very same JPEG (MD5) before it replaces the file. Otherwise the file is left as it was and the run logs `EXIF LAYOUT LEFT AS IS (<reason>)`, a warning: the archive is fine and the exit code stays 0.
 - The file keeps its modified date, and its new self-hash is appended to `checksums.md5` when it has lines there.
+- A read-only file, one open in another program and one that may hold a signature (C2PA) are left as they are, with the reason.
+- Where `checksums.md5` was made by `md5sum` (its line is the MD5 of the JXL itself), the MD5 of the JPEG that came back is added, or the archive would read as another JPEG's.
 - With `COMPRESS_METADATA_BOXES = True` the layout is left alone: you chose the smaller file.
 - It uses cjxl; without it on `PATH` the repair still runs and says, once, that the layout was not checked.
 
@@ -439,7 +448,7 @@ Every `--sync` or `--overwrite` run, in any mode and with or without a delete, r
 The order matters for an existing `.jxl`: its `jbrd` box is asked first, so an archive is judged by its checksum line and never by a marker its JPEG's XMP may carry, and a box that cannot be read is refused. On top of that:
 
 - the lossless transcode never writes over a `.jxl` without a `jbrd` box (another program's JXL, a derivative, an older master);
-- a JPEG or PNG to JXL re-encode (`--force-convert`, auto mode's PNGs) replaces a `.jxl` without the toolkit's marker only with `--overwrite` typed (`--sync` alone refuses it), and never, even with `--overwrite` or `--no-overwrite-guard`, when the source is an export made from a JXL: a plain one never replaces the JXL it names, a resized, sharpened or colour-converted one never replaces a master ([why, and what to do](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it)). An export archived in a folder of its own and made again with the same recipe replaces its own JXL;
+- a JPEG or PNG to JXL re-encode (`--force-convert`, auto mode's PNGs) replaces a `.jxl` without the toolkit's marker only with `--overwrite` typed (`--sync` alone refuses it), and never, even with `--overwrite` or `--no-overwrite-guard`, when the source is an export made from a JXL: a plain one never replaces the JXL it names nor one that names no source, a resized, sharpened or colour-converted one never replaces a master ([why, and what to do](behavior_and_limitations.md#a-copy-made-from-a-jxl-never-replaces-it)). An export archived in a folder of its own and made again with the same recipe replaces its own JXL;
 - both routes to a JXL: a JPEG or PNG saved again while it is being encoded is an error of that file, with no JXL and no checksum line; the next run archives the new version;
 - in auto mode the JXLs a deleting run leaves untouched still count for the "output would overwrite another input" abort (exit 2).
 
@@ -605,7 +614,7 @@ The table for all scripts: [exit codes](automation.md#exit-codes). A run with er
 `Logs\jxl_jpeg_transcoder\YYYYMMDD_HHMMSS_<pid>.log` next to the script, or under `JXLPHOTO_LOG_DIR`. The opening line names the operation and the active settings (`TRANSCODE lossless | Mode: 8 | Effort: 7 | Store MD5: True | delete_source=False | ...`). Then one line per file, with one of these labels:
 
 - `OK`, `RECONVERT` (an existing output rewritten), `DERIVE (sRGB@long2048+screen)`;
-- `SKIP (exists)`, `SKIP (up to date)` with `--sync`;
+- `SKIP (exists)`, `SKIP (up to date)` with `--sync`. Before these, one line for outputs that do not say that they are that file's: [whose file is that](behavior_and_limitations.md#whose-file-is-that-before-a-photo-is-skipped);
 - `OK [MD5 PASS]`, `OK (no MD5 stored)`, `MD5 FAIL (output deleted)`;
 - `KEEP (reason)` and `DELETED source` in a deleting run.
 

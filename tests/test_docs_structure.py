@@ -51,6 +51,8 @@ def test_every_page_is_in_one_of_the_three_tables():
     for p in (root / "docs").glob("*.md"):
         if p.name in ("README.md", "python.md", "performance_details.md"):      # the last: from the top of performance.md
             continue
+        if p.name.endswith(tuple(f".{lang}.md" for lang, _ in OTHER_LANGUAGES)):      # from the head of its English page
+            continue
         found = [any(f"({pre}{p.name})" in x for x in r) for pre, r in zip(("docs/", "", ""), rows)]
         assert sum(found) == 1, (p.name, found)
     assert "docs/python.md#documentation" in main and "../README.md#documentation" in scripts
@@ -74,13 +76,33 @@ def test_what_a_new_user_reads_stays_short(doc, limit):
         assert not long_, f"{doc}: a paragraph of {long_} words; at most 120"
 
 
-@pytest.mark.parametrize("doc,limit", [("docs/why_jxl.md", 700), ("docs/distances.md", 680)])
+@pytest.mark.parametrize("doc,limit", [("docs/why_jxl.md", 700), ("docs/distances.md", 820)])
 def test_the_pages_about_quality_stay_short(doc, limit):
     """The measurements are in file_sizes.md (the owner, 2026-12-28: "a pessoa so quer ter
     uma ideia do tamanho")."""
     lines = (REPO / doc).read_text(encoding="utf-8").splitlines()
-    n = sum(len(x.split()) for x in lines if not re.match(r"<sub>.* ISO \d|▶|\[!\[", x))   # the camera's data, a picture and its links are not read
+    n = sum(len(x.split()) for x in lines if not re.match(r"<sub>.* ISO \d|▶|\[!\[|\*\*English\*\* · \[", x))   # the camera's data, a picture and its links, the line of the languages are not read
     assert n <= limit, f"{doc} has {n} words; at most {limit}"
+
+
+OTHER_LANGUAGES = [("pt-BR", "_pt"), ("ja", "_ja")]      # how a page in that language ends, and its stills
+
+
+def _line_of_languages(page, me=None):
+    """The line at the head of a page that is there in three languages: its own name bold, the
+    two others as links."""
+    names = {None: ("English", f"{page}.md"), "pt-BR": ("Português", f"{page}.pt-BR.md"), "ja": ("日本語", f"{page}.ja.md")}
+    return " · ".join(f"**{word}**" if key == me else f"[{word}]({file})" for key, (word, file) in names.items())
+
+
+def _still(name):
+    """A still of the distances, in any language: WebP without loss, as wide as the page shows
+    it, below the limit of its kind."""
+    kind = re.sub(r"_(pt|ja)$", "", name)
+    raw = (REPO / "docs/images" / f"{name}.webp").read_bytes()
+    assert raw[:4] == b"RIFF" and raw[8:16] == b"WEBPVP8L", name
+    assert (int.from_bytes(raw[21:23], "little") & 0x3FFF) + 1 == (900 if kind.endswith("_bars") else 1376), name
+    assert len(raw) < {"distances_summary": 1_500_000, "distances_levels": 2_000_000}.get(kind, 1_000_000), name
 
 
 def test_the_pictures_of_the_distances():
@@ -89,8 +111,8 @@ def test_the_pictures_of_the_distances():
     to its animation, which is not shown in the page."""
     text = (REPO / "docs/distances.md").read_text(encoding="utf-8")
     shown = re.findall(r"^\[!\[[^\]]+\]\(images/(distances_\w+)\.webp\)\]\(images/(\w+)\.webp\)$", text, re.MULTILINE)
-    assert text.count("distances_summary.webp") == 2 and len((REPO / "docs/images/distances_summary.webp").read_bytes()) < 1_500_000      # the whole page in one picture (the owner, 2026-12-29)
-    assert text.count("distances_levels.webp") == 2 and len((REPO / "docs/images/distances_levels.webp").read_bytes()) < 2_000_000
+    assert text.count("distances_summary.webp") == 2 and _still("distances_summary") is None      # the whole page in one picture (the owner, 2026-12-29)
+    assert text.count("distances_levels.webp") == 2 and _still("distances_levels") is None
     shown = [x for x in shown if x[0] not in ("distances_summary", "distances_levels")]
     assert len(shown) == 7 == text.count("![") - 2 == text.count("<details>") and all(moving == still.replace("_bars", "") + "_moving" for still, moving in shown)
     raw = (REPO / "docs/images/one_photo_stops.webp").read_bytes()      # the README's: the best lossy file of each kind
@@ -98,23 +120,116 @@ def test_the_pictures_of_the_distances():
     for still, moving in shown:
         assert f"](images/{moving}.webp)**" in text, still
         assert still.endswith("_bars") or f"](images/{still}.webp)</sub>" in text, still
-        raw = (REPO / "docs/images" / f"{still}.webp").read_bytes()
-        assert raw[:4] == b"RIFF" and raw[8:16] == b"WEBPVP8L", still
-        assert (int.from_bytes(raw[21:23], "little") & 0x3FFF) + 1 == (900 if still.endswith("_bars") else 1376), still
-        assert len(raw) < 1_000_000, still
+        _still(still)
         raw = (REPO / "docs/images" / f"{moving}.webp").read_bytes()
         assert b"ANIM" in raw[:64] and b"VP8 " not in raw[:200] and len(raw) < 3_000_000, moving
 
 
+def _distances(lang=None):
+    """What the pages of the distances share, whatever their language."""
+    text = (REPO / "docs" / ("distances.md" if lang is None else f"distances.{lang}.md")).read_text(encoding="utf-8")
+    number = r"\d+(?:[.,]\d+)?"      # 0.1, and 0,1 in Portuguese
+    return {
+        "head": text.splitlines()[2],
+        "table": [[n.replace(",", ".") for n in re.findall(number, row)] for row in text.splitlines() if row.startswith("|")][2:],      # without its head and the rule
+        "photos": re.findall(r"^<summary><b>(?:\+(\d) )?.*“(.+)”</b></summary>$", text, re.MULTILINE),      # the stops, and the photo's name, which stays English
+        "camera": re.findall(r"^<sub>(.+ ISO \d+)", text, re.MULTILINE),
+        "pictures": re.findall(r"^\[!\[[^\]]+\]\(images/(\w+)\.webp\)\]\(images/(\w+)\.webp\)$", text, re.MULTILINE),
+        "animations": [(name, size.replace(",", ".")) for name, size in
+                       re.findall(rf"^▶ \*\*\[[^\]]+\]\(images/(\w+)\.webp\)\*\* \(.*?({number}) MB\)", text, re.MULTILINE)],
+        "stills": re.findall(r"<sub>\[[^\]]+\]\(images/(\w+)\.webp\)</sub>$", text, re.MULTILINE),
+    }
+
+
+@pytest.mark.parametrize("lang,ending", OTHER_LANGUAGES, ids=[lang for lang, _ in OTHER_LANGUAGES])
+def test_the_distances_in_another_language_show_the_same(lang, ending):
+    """The page is written anew in each language, not translated (the owner, 2026-12-31): its
+    sentences and their order are free. The numbers of the table, the photos, the pictures and
+    the animations are the English page's, in its order. A still has the words of its language
+    (the same format and limits); the animations are shared."""
+    en, page = _distances(), _distances(lang)
+    assert len(en["table"]) == 7 and page["table"] == en["table"]
+    assert len(en["photos"]) == 7 and page["photos"] == en["photos"] and page["camera"] == en["camera"]
+    assert len(en["animations"]) == 7 and page["animations"] == en["animations"]
+    own = lambda name: name if name.endswith("_moving") else name + ending
+    assert len(en["pictures"]) == 9 and page["pictures"] == [(own(shown), own(leads_to)) for shown, leads_to in en["pictures"]]
+    assert len(en["stills"]) == 6 and page["stills"] == [own(name) for name in en["stills"]]
+    for shown, leads_to in page["pictures"]:
+        _still(shown)
+        assert (REPO / "docs/images" / f"{leads_to}.webp").is_file(), leads_to
+    # every page names the others at its head, and the README of a language leads to its own page
+    assert en["head"] == _line_of_languages("distances") and page["head"] == _line_of_languages("distances", lang)
+    readme = (REPO / f"README.{lang}.md").read_text(encoding="utf-8")
+    assert f"(docs/distances.{lang}.md)" in readme and "(docs/distances.md)" not in readme
+
+
 def test_the_page_for_everybody_stays_short():
     """What to export and which distance, for people who read nothing else (the owner,
-    2026-12-28): the answer first, no word of the scripts."""
+    2026-12-28): the answer first, no word of the scripts. Which ProPhoto stands here too, where
+    the picture makes one want it (the owner, 2026-12-30)."""
     text = (REPO / "docs/two_choices.md").read_text(encoding="utf-8")
-    n = len(re.sub(r"!\[[^\]]*\]", "", text).split())
-    assert n <= 400, f"docs/two_choices.md has {n} words without the alt texts; at most 400"
+    n = len(re.sub(r"!\[[^\]]*\]|^\*\*English\*\* · .*$", "", text, flags=re.MULTILINE).split())
+    assert n <= 510, f"docs/two_choices.md has {n} words without the alt texts and the line of the languages; at most 510"
     assert text.index("The short answer") < text.index("## 1.") < text.index("## 2.")
     for word in ("--", "cjxl", "ICC", ".py", "SSIMULACRA", " mode"):
         assert word not in re.sub(r"\|[-|]+\|", "", text), word
+
+
+def _two_choices(lang=None):
+    """What the pages of the two choices share, whatever their language."""
+    text = (REPO / "docs" / ("two_choices.md" if lang is None else f"two_choices.{lang}.md")).read_text(encoding="utf-8")
+    rows = [[cell.strip() for cell in row.strip("|").split("|")] for row in text.splitlines() if row.startswith("|")][2:]      # without the head and the rule
+    written_out = {"two thirds": "2/3", "a ninth": "1/9", "dois terços": "2/3", "um nono": "1/9"}
+
+    def shares(cell):      # "a ninth to a 15th", "de um nono a 1/15", "1/9〜1/15": the same shares of the TIFF
+        for words, share in written_out.items():
+            cell = cell.replace(words, share)
+        return re.findall(r"\d+/\d+", re.sub(r"(\d+)th", r"1/\1", cell))
+
+    return {
+        "text": text,
+        "head": text.splitlines()[2],
+        "table": [(re.findall(r"\d+(?:\.\d+)?", row[0].replace(",", ".")), shares(row[-1])) for row in rows],
+        "pictures": re.findall(r"!\[[^\]]+\]\(images/([\w.]+)\)", text),
+        "outside": re.findall(r"\]\((https?://[^)\s]+)\)", text),
+    }
+
+
+def _kind_and_size(raw):
+    """What a picture's bytes are: a WebP without loss or a JPEG, and how wide and high."""
+    if raw[:4] == b"RIFF" and raw[8:16] == b"WEBPVP8L":
+        bits = int.from_bytes(raw[21:25], "little")
+        return "webp without loss", (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1
+    assert raw[:2] == b"\xff\xd8", "neither a WebP without loss nor a JPEG"
+    at = 2
+    while raw[at + 1] not in (0xC0, 0xC1, 0xC2):      # on to the head of the frame
+        at += 2 + int.from_bytes(raw[at + 2:at + 4], "big")
+    return f"jpeg, frame {raw[at + 1]:02x}", int.from_bytes(raw[at + 7:at + 9], "big"), int.from_bytes(raw[at + 5:at + 7], "big")
+
+
+@pytest.mark.parametrize("lang,ending", OTHER_LANGUAGES, ids=[lang for lang, _ in OTHER_LANGUAGES])
+def test_the_two_choices_in_another_language_show_the_same(lang, ending):
+    """Written anew like the distances, with the room it takes to say why (the owner,
+    2026-12-31: these two pages hold what is technical and not intuitive; no other page is
+    put into other languages). The table, the pictures and the links to other sites are the
+    English page's. A picture has the words of its language and is of the same kind and size;
+    "which ProPhoto" can be linked to in all three; the distances are those of the language."""
+    en, page = _two_choices(), _two_choices(lang)
+    assert len(en["table"]) == 3 and all(distances and shares for distances, shares in en["table"]) and page["table"] == en["table"]
+    assert len(en["outside"]) == 2 and page["outside"] == en["outside"]
+    own = lambda name: name.replace(".", ending + ".")
+    assert len(en["pictures"]) == 3 and page["pictures"] == [own(name) for name in en["pictures"]]
+    for mine, theirs in zip(page["pictures"], en["pictures"]):
+        a, b = ((REPO / "docs/images" / name).read_bytes() for name in (mine, theirs))
+        assert _kind_and_size(a) == _kind_and_size(b) and len(a) < 1.05 * len(b), mine
+    for text in (en["text"], page["text"]):
+        assert '<a id="which-prophoto"></a>' in text and "](#which-prophoto)" in text
+    assert en["text"].count("(distances.md)") == 2 == page["text"].count(f"(distances.{lang}.md)") and "(distances.md)" not in page["text"]
+    assert en["head"] == _line_of_languages("two_choices") and page["head"] == _line_of_languages("two_choices", lang)
+    # the README and the distances of a language lead to its own page
+    for other in (f"README.{lang}.md", f"docs/distances.{lang}.md"):
+        text = (REPO / other).read_text(encoding="utf-8")
+        assert f"two_choices.{lang}.md)" in text and "two_choices.md)" not in text, other
 
 
 @pytest.mark.parametrize("doc", [d for d, _ in USER_PAGES] + ["docs/two_choices.md"])

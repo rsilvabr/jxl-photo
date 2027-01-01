@@ -3,10 +3,11 @@
 **Do you have to read this page?**
 
 - **You start with the window today, on copies of a few photos:** no. Come back if a photo ever looks wrong.
+- **You used *Free up space* in v3.0.0-beta1:** read [this entry](#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1). It is about you only if that photo folder got another name since.
 - **You have files that an earlier version made, or you use the menu or the scripts:** look through the headings of [the list](#the-list-newest-first). Each one names the versions it is about, the newest fault first. Under it stands which files, how to tell, and what to do.
-- **You scan film:** read [the entry about a second photo of the same name](#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129). The first entry too, if you use the menu or the scripts: the window never deletes that way. Scans often carry no date, and two of one name can be taken for one photo. Give each roll a folder of its own.
+- **You scan film:** read the two entries about a second photo of the same name. The one about `--provenance adopt` too, if you use the menu or the scripts: the window never deletes that way. Scans often carry no date, and two of one name can be taken for one photo. Give each roll a folder of its own.
 
-Most entries are about files that versions before 3 wrote, or about options that only the menu and the scripts have. The window runs the same conversions, so an entry that says "still so" can meet you there too. What the window itself cannot do yet: [its known limits](window.md#known-limits).
+Most entries are about files that versions before 3 wrote, or about options that only the menu and the scripts have. The window runs the same conversions, so an entry whose heading says "still so" can meet you there too. What the window itself cannot do yet: [its known limits](window.md#known-limits).
 
 The rest of this page is exact rather than short: it is written to be searched.
 
@@ -18,8 +19,11 @@ versions wrote such files, how to tell, and what to do. Everything else that
 was fixed is in [bug_tracking_since_v1.0.md](bug_tracking_since_v1.0.md). What the
 window can't do yet: [its known limits](window.md#known-limits).
 
-Only eight of these could cost the pixels of a master, and most took an
-unusual setup (another photo saved under the path of one that a run had archived
+Only eleven of these could cost the pixels of a master, and most took an
+unusual setup (a junction inside an export folder, with the overwrite guard off and the
+master's original gone; originals set aside by v3.0.0-beta1, their folder renamed, and
+one of them edited there since; a JXL of another program beside the TIFF that came
+back from it; another photo saved under the path of one that a run had archived
 and deleted, #1128; a reduced copy left beside its master, then an ordinary run,
 #1111 for a TIFF, #1113 for a JPEG or PNG; `--provenance adopt` over archives older than
 v2.0.0, #732, or over a JPEG archive named like the TIFF's output, #799, or, with
@@ -60,9 +64,154 @@ written before v2.13.0, a **lossless JPEG archive** (its JXL must give back
 the original JPEG byte for byte, so the toolkit never writes into it) and a
 verbatim copy of one. The entries below say how to find those.
 
+## Still open in v3.0.0-beta2
+
+- **A damaged lossless JXL in which nothing is noted can look right.** That is one made
+  before v2.31.1 or by another program. With changed bytes it can still open, with wrong
+  pixels, and no look can tell. *Care of the archive* says of such files that nothing tells
+  whether their pictures are what they were. Keep the copies of them that are in your backup.
+- **Menu 6 does not look whether a JXL in which nothing is noted still opens.** It can put the
+  camera data of a damaged one in order. The file then has another size, and a backup that
+  goes by size and date can copy it over its good one. *Care of the archive* in the window
+  opens such files first, and leaves out those that do not open.
+- **Not every JPEG archive of v2.0.0 to v2.0.3 can be mended.** Of 53 JPEGs packed with
+  v2.0.3 for a test, 26 did not come back. The JXLs open as always, but IrfanView does not show
+  their camera data. Keep those JPEGs if you still have them.
+- **Two events that take each other's names are not noticed.** Both names are still there, so
+  *Sync* asks nothing and makes their JXLs again, and each JXL folder then holds the files of
+  both events. No photo is lost. Before the next *Sync*, give the two JXL folders their new
+  names yourself in Explorer.
+- **A photo edited before an event's new name was finished** can be refused at every *Sync*:
+  *Sync* was closed or ended while it wrote down the new name, and the photo was exported again
+  before you pressed *Finish*. Its two JXLs, the master and the copy, keep the older picture.
+  Move both to another folder, and *Sync* makes them from the photo as it is now.
+- **A copy can keep the folder's old name in its note:** it was open in another program or
+  read-only while the new name was written, or you renamed the JXL folders yourself and then used
+  *Write down the new name* or menu 5, which write into the masters only. Nothing is wrong until
+  you edit that photo: then the copies step refuses this one copy, names it, and ends with exit
+  code 1. Move that copy to another folder, and *Sync* makes it again.
+- **After tiff-workflow made a TIFF smaller, *Free up space* offers it and then keeps it.** The
+  look asks which photo a JXL was made from, and only the press reads the whole TIFF: its bytes
+  are others now, so it stays, with "provenance check failed". Nothing is lost.
+- **A TIFF of several pages from `tools/get_tiffs_back.py`,** put where its original was, is taken
+  for a new export: its JXLs are made again from their own picture. Without loss that changes
+  nothing; a lossy one is compressed once more. Use *Get the TIFF back* or menu JXL → TIFF for
+  such scans, or keep these TIFFs in another folder.
+- **Behind a link that leads out of the library (a junction, a symbolic link) modes 6 and 7 convert
+  nothing:** the link is named, and a run that finds photos behind it ends with exit code 1 until the
+  link is left out with `--link leave`. These photos need a run of their own with the link as the
+  folder. **A library whose folder of results, such as
+  `16B_JXL`, is a link can't be converted in these modes**
+  ([the rule](modes.md#modes-6-and-7)). Up to v3.0.0-beta1 such links brought in photos of other
+  folders: [who is concerned](#modes-6-and-7-took-the-photos-behind-a-link-that-leads-out-of-the-export-folder--up-to-v300-beta1).
+- **The other modes that look into subfolders (2, 3, 4, 5 and 8) still go through junctions and
+  through disks mounted in a folder:** a photo behind one is taken under the link's name, and a run
+  that deletes its sources counts it among them. A folder that is a symbolic link (`mklink /D`)
+  they do not enter, and they do not say so.
+- **Scans that name no moment** can be taken for one another:
+  [what stays open](#a-second-photo-of-the-same-name-replaced-the-first-ones-jxl--all-versions-up-to-v2312-1128-1129).
+
 ## The list, newest first
 
-### `--provenance adopt --delete-skipped` can delete a very dark scan whose JXL is another photo's — still so in v2.31.3 and v3.0.0-beta1
+### Modes 6 and 7 took the photos behind a link that leads out of the export folder — up to v3.0.0-beta1
+
+**What:** modes 6 and 7 take what lies in an export folder. A junction in there (made with
+`mklink /J`) that leads to another folder of the library, such as
+`Trip\_EXPORT\next` to the event `Zoo`, was followed: the originals of `Zoo` counted as exports of
+`Trip`. Their JXLs went into `Trip\_EXPORT\16B_JXL`, and **a run that deletes its sources deleted
+those originals**, TIFFs and JPEGs. Each had its own proven JXL first, in the wrong folder. With the
+overwrite guard off, such a photo could also be written over a master of its name. Seen in v2.31.3 and
+v3.0.0-beta1. A folder that is a symbolic link was never entered.
+**Which files:** only with such a link, made by hand. Whether a photo was taken depended on the order of
+the names and on the Python that ran the scripts: up to Python 3.12 mostly the folders that come after
+the export folder, from 3.13 on those before it.
+**How to tell:** list the links of the library in `cmd`: `dir /s /al D:\Photos`. One that stands inside an
+`_EXPORT` folder is of this kind. Then look for JXLs in that export folder that are not its photos.
+**What to do:** take the link away (`rmdir` on it removes the link, not what it leads to). JXLs in the
+wrong folder can be moved by hand, or turned back into TIFFs or JPEGs.
+**The other way round:** a junction beside the events that leads straight into an export folder, such as
+`Best` to `Trip\_EXPORT\TIFF16`, hid those photos from modes 6 and 7. They were not converted, and
+nothing said so. Nothing was deleted.
+v3.0.0-beta2 goes through no link in modes 6 and 7: each is named, nothing behind one is deleted or
+replaced, and the hidden photos are converted where they lie ([the rule](modes.md#modes-6-and-7)).
+
+### After *Free up space* and a new name for the folder, an edited photo could replace the original's JXL — v3.0.0-beta1
+
+**What:** *Free up space* notes which originals left, so that no later run writes over their
+JXLs, which can be all that is left of them. v3.0.0-beta1 went by the place each original had
+left. In a folder with another name that place was another one, and nothing protected those JXLs
+any more: a sync could write the JXL of an edited photo over them, exit 0.
+**Which files:** all of this together:
+- originals taken out with *Free up space* of v3.0.0-beta1, and their photo folder renamed since,
+  or a copy of it used;
+- TIFFs of them that came back into it, for example from another disk, and one that was edited;
+- photos in which no camera wrote the capture time, as in most scans;
+- the new name written into the masters before that edit (menu 5, `--restamp-moved`), or a
+  preset with the overwrite guard off. With neither, the edited photo was refused, and both files
+  stayed.
+
+If one of these is missing, your files are not concerned.
+**How to tell:** only photos you edited in such a folder. Open the JXL: one that was replaced
+shows the edited picture.
+**What to do:** look in `jxl-photo set aside` at the top of the drive: an original that was not
+deleted for good is still there, whole. Copy it into a folder of its own and convert it there. If it
+was deleted, only a backup of the JXL from before that sync has it.
+v3.0.0-beta2 knows these photos by their bytes too, under any name of the folder, also those that
+v3.0.0-beta1 set aside. An edited one is refused, and both files are named.
+**Still so:** where a camera wrote the same capture time in both, the edited photo replaces the JXL,
+as after every new export. And a run on another computer, or of another Windows user, does not know
+of originals whose folder in `jxl-photo set aside` is gone
+([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)).
+
+### A JXL of another program encoded again from the TIFF that came back from it — up to v3.0.0-beta1
+
+**What:** a TIFF made from a JXL of cjxl, ImageMagick or another program lay where a TIFF → JXL run
+looks, beside that JXL. The run took it for a newer version of the photo and wrote its own JXL over
+the first one, exit 0: compressed once more, and a lossless one became lossy in a run at 0.1.
+**Which files:** JXLs that jxl-photo did not make. All of them up to v2.31.3; with v3.0.0-beta1 only
+photos stored turned, such as many upright ones, and JXLs that got a small picture for Explorer from
+menu 6 after the TIFF was made.
+**How to tell:** this lists the masters that were made from a TIFF of the decoder. The TIFFs you
+edited and archived on purpose are among them. In `cmd`:
+
+```
+exiftool -r -ext jxl -if "$HistoryParameters =~ /jxl_tiff_decoder/ and $HistoryParameters =~ /jxl_tiff_encoder/" -p "$Directory/$FileName" "D:\Photos"
+```
+
+In PowerShell:
+
+```
+exiftool -r -ext jxl -if '$HistoryParameters =~ /jxl_tiff_decoder/ and $HistoryParameters =~ /jxl_tiff_encoder/' -p '$Directory/$FileName' 'D:\Photos'
+```
+
+**What to do:** the picture is there, with one more loss at most. If you want the first JXL, take it
+from a backup. v3.0.0-beta2 leaves it as it is, for as long as the TIFF is not edited.
+
+### Menu 6 could hide the camera data of another program's JXL from IrfanView — up to v3.0.0-beta1
+
+**What:** the small picture for Explorer went before the image, and the camera data that stood behind
+the first piece of it were then too far back for IrfanView. They are still in the file, whole, and
+other programs read them.
+**Which files:** JXLs of other programs with uncompressed camera data (seen with
+`cjxl --compress_boxes=0`) that got a small picture from menu 6 or
+`--refresh-explorer-thumbnails`. JXLs of jxl-photo are not concerned.
+**How to tell, and what to do:** *Settings*, *Care of the archive*, *Look now* counts the JXLs that do
+not show their camera data in IrfanView, and puts them in order. Or menu 6 of v3.0.0-beta2 with its
+first answer. Nothing is compressed again.
+
+### A JPEG exported again, and its run ended in the middle: no JXL in its place — v3.0.0-beta1
+
+**What:** `--new-export replace` sets the older JXL aside right before the new one takes its place. A
+run that was ended just between the two (a power cut, a program ended from outside) left the place
+empty. The next run made the new JXL. But if the JPEG was gone by then, nothing said that its older
+JXL lies apart.
+**Which files:** only photos packed with that option, which is off by default. The older JXL is whole,
+in `jxl-photo set aside`, in a folder whose name ends in `older JXLs, keep`.
+**What to do:** run the same command once with v3.0.0-beta2. It puts such a JXL back and says
+`PUT BACK`, or names it with the reason why it can't.
+
+
+### `--provenance adopt --delete-skipped` can delete a very dark scan whose JXL is another photo's — before v3.0.0-beta2
 
 **What:** `--provenance adopt` takes an old JXL without a record for the archive of the
 TIFF of its name when the two pictures are near enough (35 dB). Two very dark pictures
@@ -79,8 +228,11 @@ this way, and a run without `adopt` does not take such a JXL for the TIFF's arch
 way: it shows its own photo, not the scan that was deleted.
 **What to do:** do not use `--provenance adopt` on very dark scans, also not without a
 delete: it marks the JXL as the TIFF's, and later runs trust that mark. Keep those TIFFs.
-One that was deleted comes back only from a backup. The next version asks for a better
-proof.
+One that was deleted comes back only from a backup. v3.0.0-beta2 also asks that every
+part of the picture is the same, its grain included; what it cannot prove it refuses,
+both files named. It asks that again before it deletes a TIFF for a JXL an earlier
+version marked, or `--no-adopt-scan`. So from v3.0.0-beta2 on an old mark does no more
+harm; do not run `--delete-skipped` with an earlier version over such JXLs.
 
 ### A 16-bit photo above some 178 megapixels is not converted — all versions up to v2.31.3 (#1147)
 
@@ -166,20 +318,45 @@ second photo. A dry run of v2.31.3 over a folder lists the photos that are there
 and have no JXL of their own, when they name another capture time than it.
 **What to do:** nothing brings the first photo back but a backup. v2.31.3 refuses
 the second one ([another photo of the same name](behavior_and_limitations.md#another-photo-of-the-same-name)).
-**Still so in v2.31.3:** two photos with the very same capture time under one
-name (two rolls dated by a rule, two cameras in the same second): the newer one
-replaces the older one's output. Keep each roll and each camera in its own folder.
-**Still so in v2.31.3 and v3.0.0-beta1:** scans that show the same film edge, in a
-run that deletes its sources, or of two different days in any run. The refusal goes
-by how alike the two pictures are, and a wide dark edge makes most scans alike: of
-12 scans under the names of 12 archived ones, 6 were written over. Without an edge,
-or with a white border, none was in the same test. Keep each roll in its own folder
-or give every scan a name of its own. Where the window's *Free up space* took the
-older originals out, likeness does not count, and all 12 are refused.
-**An ordinary sync does not ask about scans without a date.** When an earlier run deleted
-the originals and new scans take their names, the sync writes the new JXLs over the old
-ones, with an edge or without: it cannot know that the old originals are gone. The next
-version will ask there, for JXLs it made itself.
+**Still so:** two cameras that took a photo in the same second under one name: the
+newer one replaces the older one's output. Keep each camera in its own folder.
+**Before v3.0.0-beta2 (v2.31.3 and v3.0.0-beta1):** scans that show the same film edge,
+in a run that deletes its sources, or of two different days in any run; and two rolls
+that were given the same times by a rule (midnight and one second a frame), in a run
+that deletes, or where the window's *Free up space* took the originals out. The refusal
+went by how alike the two pictures are, and a wide dark edge makes most scans alike: of
+12 scans under the names of 12 archived ones, 6 were written over, exit 0. From
+v3.0.0-beta2 on such an output is written over only by a file that is proven to be its
+photo ([what proves it](behavior_and_limitations.md#what-proves-that-an-output-is-this-photos)).
+**An ordinary sync, scans without a date or with the same one — before v3.0.0-beta2, for
+JXLs made since:** when an earlier run deleted the originals and new scans take their
+names, the sync wrote the new JXLs over the old ones, with an edge or without: 12 of 12,
+exit 0. A JXL that v3.0.0-beta2 or newer makes in a run that deletes remembers it
+([the mark](metadata_written.md#markers-in-xmp-dcrelation)), and a sync asks for the same
+proof there.
+**Still open:** JXLs made before v3.0.0-beta2; originals you deleted by hand, or with a
+later `--delete-skipped` run: nothing in the files can tell. The run says at its end how
+many JXLs it made again from files without a camera's time. Keep each roll in its own
+folder or give every scan a name of its own.
+
+### A second photo of the same name was "up to date" and has no JXL — before v3.0.0-beta2
+
+**What:** two folders whose files have the same names (two rolls from 0001 on, a colour
+and a black-and-white export) converted into **one** output folder. When their capture
+time was the same, or one of them named none, the second photo was skipped as "up to
+date", exit 0. It was in no JXL, JPEG or PNG, and nothing said so but, for TIFFs, a line
+about another folder. No file was changed or deleted.
+**Which files:** scans, JPEGs without EXIF, two versions of one shot; all scripts but the
+decoder. Photos of a camera with two different times are named since v2.31.3.
+**How to tell:** run the same command with v3.0.0-beta2 or newer and `--dry-run`: each
+such photo is named (`NOT ARCHIVED`). At most 12 folders are compared in a run; the log
+says how many were not.
+**What to do:** give those files other names, or each folder an output folder of its own,
+and run again.
+**Still open:** a photo saved under the **very path** of an older one, with a file date
+older than its JXL; a single other photo in a renamed folder of more than three files,
+where the one that is compared is right; copies that are resized, sharpened or in other
+colours, which name no master (they can be made again).
 
 ### A rare maker note under a folder with a `%` in its name: no TIFF from the decode — still so in v2.31.3
 
@@ -1532,9 +1709,9 @@ mirror: `exiftool -Orientation#=1 -XMP-tiff:Orientation= -overwrite_original <fi
 
 ### IrfanView showed no EXIF — v2.17.0 to v2.19.0, and JPEG archives before v2.19.2 (#561, #562)
 
-**What:** IrfanView reads the EXIF only from a plain Exif box placed before
-the XMP box. Masters and their copies written by v2.17.0–v2.19.0 had the XMP
-first; JPEG → JXL archives had their EXIF Brotli-compressed by cjxl. Other
+**What:** IrfanView reads the EXIF only from a plain Exif box near the start
+of the file. Masters and their copies written by v2.17.0–v2.19.0 had the XMP,
+which is long, before it; JPEG → JXL archives had their EXIF Brotli-compressed by cjxl. Other
 viewers and ExifTool read both.
 **What to do:** `jxl_recompressor.py --refresh-explorer-thumbnails` (wizard
 menu 6) puts the Exif box first, in place; `jxl_jpeg_transcoder.py

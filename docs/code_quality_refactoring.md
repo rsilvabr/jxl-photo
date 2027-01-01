@@ -8,7 +8,7 @@
 > repository) or recorded in the commit history, and the architecture rules
 > in force (duplicated helpers pinned by parity tests, settings never
 > hardcoded, run-scoped globals reset from `_RUN_DEFAULTS`) live in
-> [AGENTS.md](../AGENTS.md). This log is kept for its v1.x history.
+> [AGENTS.md](https://github.com/rsilvabr/jxl-photo/blob/main/AGENTS.md). This log is kept for its v1.x history.
 
 This document tracks changes that improve code maintainability, compatibility, and clarity **without changing user-facing behavior**. These are not bugs or features — they are internal improvements, cleanups, and backports.
 

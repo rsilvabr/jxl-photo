@@ -11,6 +11,71 @@ Per-release notes: [version_history.md](version_history.md) and the
 
 ---
 
+## v3.0.0-beta2 (from v3.0.0-beta1 or v2.31.3): more is asked before a JXL is written over
+
+Nothing to make again, and nothing to do for most libraries. The six scripts belong
+together: copy all of them. If you used *Free up space* in v3.0.0-beta1 and gave that photo
+folder a new name since, read
+[this](known_issues.md#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1)
+first. What an existing command line may do differently:
+
+- **A photo that was skipped can be named now, with exit code 1.** Two folders whose files have
+  the same names, converted into one folder: the second photo had no JXL, and nothing said so.
+  Give it another name, or that folder an output of its own
+  ([how it is found](behavior_and_limitations.md#whose-file-is-that-before-a-photo-is-skipped)).
+  A renamed folder stays exit code 0, with one line.
+- **An edited scan can be refused, with exit code 1,** where its JXL can be the only copy of an
+  older photo: after a run that deleted its original (JXLs made from this version on), or after
+  *Free up space*. Both files stay. Give the edited one another name
+  ([what goes through](behavior_and_limitations.md#another-photo-of-the-same-name)).
+- **`--new-export replace` replaces nothing where ten or more JXLs, and over half of them, would
+  be replaced at once.** They are named, exit code 1. If you did export them all again, run it
+  once by hand with `--new-export-yes` and the number it named
+  ([the rule](behavior_and_limitations.md#a-jpeg-exported-again)).
+- **Folders named `OLD_TIFFs`, `OLD_TIFF` and `OLD_PADDED` are passed over,** and files that
+  tiff-workflow did not finish: they are its kept originals, no photos of their own. One line
+  says how many. If you have photos of your own in a folder of such a name, give that folder
+  itself as the input, or give it another name
+  ([the rule](modes.md#folders-and-files-of-tiff-workflow)). JXLs that earlier versions made of
+  them stay (`16B_JXL\OLD_TIFFs` and the same folder of the copies), and no new copies are made
+  of them. You can delete these folders of JXLs by hand once the photo's own JXL is there.
+- **Modes 6 and 7 no longer go through links** (junctions, a disk mounted in a folder; a folder
+  that is a symbolic link was never entered, and is named now). Without links nothing is different. With links a run names each one, converts everything
+  else, and ends with exit code 1 while photos stay out ([the rule](modes.md#modes-6-and-7)):
+  - *A year, an event, `_EXPORT` or a folder in it is a link to another disk:* its photos are no
+    longer converted with the library. Give the link itself as the input of a run of its own,
+    `D:\Photos\2019`, not the place it leads to: the JXLs record the path. Nothing is made again.
+    That run deletes and replaces there as before, if you ask for it.
+  - *`16B_JXL` is a link:* nothing is written behind a link, so in these two modes such a library
+    can't be converted. The JXLs that are there stay as they are. Put an ordinary folder in
+    its place, or use another mode.
+  - *A folder of links into export folders, such as `Best`:* nothing to do. Photos that such a link
+    hid until now are converted where they lie, and a run that deletes its sources takes their
+    originals like all others.
+  - *`_EXPORT\TIFF16` is a link to TIFFs elsewhere in the library, in no export folder:* they are
+    no longer converted, and the run ends with 0, for the link leads into the input. Put an
+    ordinary folder there, or run the link itself.
+  - *An event stands in the library twice, once as a link that was met first,* such as `0 best` to
+    `Fair`: JXLs made until now note the link's name. They are up to date as before. Run menu 5
+    (records of moved folders) once, before you export one of these photos again. A photo exported
+    again earlier than that is refused, and menu 5 leaves its record alone: move its older JXL to
+    another folder, and it is made anew.
+  - *A link you want left out* no longer ends a run with 1 when its command line has
+    `--link leave "<link>" "<place>"`, or `--links` with a file that says so.
+  - *A folder list* no longer refuses a line for `D:\Photos` beside one for the link `D:\Photos\2019`:
+    they share no photo now. The line for `D:\Photos` still names the link and ends with 1 until
+    the link is left out.
+  - *In the menu,* a folder that you typed by way of a link keeps that way in these two modes,
+    unless only the place behind it lies in an export folder.
+    Before, the menu gave the place behind it to the script. If you always typed such a link, its
+    JXLs note that other place: they are up to date as before, and here too menu 5 is to be run
+    once before a photo is exported again.
+- **`--provenance adopt` refuses more:** a lossy JXL has to hold the picture in every part of it.
+- **Menu 6 begins with another answer.** Enter puts only the camera data in order; small pictures
+  are answer 2. `--refresh-explorer-thumbnails` without the menu makes them as before.
+
+---
+
 ## v3.0.0-beta1, the Windows program (from jxl-photo-exe)
 
 Scheduled tasks, `.bat` files and other programs that call `jxl-photo.exe` need no

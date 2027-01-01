@@ -18,6 +18,7 @@ For the complete list of individual fixes see
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.0.0-beta2](#v300-beta2) | 2027-01-01 | Test version, after v3.0.0-beta1. The window: several qualities side by side in *Compare*, masters up to distance 0.3, an event with a new name, JPEGs exported again, *Care of the archive*, Japanese. The scripts: a JXL that can be the only copy is written over only with a proof, also after its folder was renamed; another photo of the same name is named where it was skipped; menu 6 puts the camera data of any program's JXL where IrfanView reads it; modes 6 and 7 go through no link |
 | [v3.0.0-beta1](#v300-beta1) | 2026-12-26 | Test version, after v2.31.3. The first with a window (Photos, Compare, Convert, Sync, Lists, Free up space, History); the Windows program and the scripts come from one repository; `--keep-folders`: mode 2 writes the same subfolders in another place; a dry run says how many outputs it would replace; originals set aside are no sources; a doubled XMP property and an EXIF orientation of 0 stop no conversion (#1145, #1146); 16-bit photos above some 178 megapixels are converted (#1147) |
 | **[v2.31.3](#v2313)** | 2026-12-23 | Against v2.31.2: a smaller copy (a `--depth 8` or `--none` decode, a resized export) never replaces its master, and another photo under a used name is refused, by capture time and picture; undated scans are asked in a run that deletes (`--undated-other-scene`); the setup chooses which libjxl, ExifTool and ImageMagick run; the lossy pixel check asks for the worst part; SilverFast scans that name a camera come back without a flag; a choice that is gone stops the run; everything in the 6 development versions, and #1143–#1144 (#1111–#1144) |
 | [v2.31.3-dev6](#v2313-dev6) | 2026-12-23 | Development version, not published (tag only). jxl-photo gets its own choice of which libjxl, ExifTool and ImageMagick run, before the PATH, with several registered versions; its setup takes a link or an archive when a download fails, prepares all that is missing, and opens in the Windows program too; with libjxl 0.11 no smaller copy lies on its side any more (#1140) |
@@ -209,6 +210,120 @@ Tags that never became a release or a pre-release were removed on 2026-12-11. Ea
 | v2.31.0-rc6 | [`aac57f1`](https://github.com/rsilvabr/jxl-photo/commit/aac57f138a4323d8e7dc5aa4e6f19bf17e05d9c8) | 2026-11-22 |
 | v2.31.0-rc7 | [`9fa90a4`](https://github.com/rsilvabr/jxl-photo/commit/9fa90a46ac95c4df40a354d1979fa881a32ce6d7) | 2026-11-23 |
 | v2.31.1-rc1 | [`6bc2695`](https://github.com/rsilvabr/jxl-photo/commit/6bc26951177196f034a106f475fecbd0fd7fba20) | 2026-12-08 |
+
+---
+
+## v3.0.0-beta2
+
+**A test version**, after v3.0.0-beta1. Every file it writes records `3.0.0-beta2` in its
+`xmpMM:History`. Masters, copies and packed JPEGs are made as before; what an existing
+command line does differently is in
+[upgrading](upgrading.md#v300-beta2-from-v300-beta1-or-v2313-more-is-asked-before-a-jxl-is-written-over).
+
+**The window:**
+
+- *Japanese*, beside English and Portuguese. It begins in the language of Windows;
+  *Settings*, *Appearance* changes it. The menu, the logs and most of these pages are in English.
+- *Two new pages* help to decide before anything is converted, each also in Portuguese and
+  Japanese: [two choices before you convert](two_choices.md) and
+  [every distance, with photos](distances.md).
+- *Compare*, **Several** (V): one place of the photo in several files side by side: the
+  original, JXLs at several distances, and JPEGs at quality 100, 95 or 90. It begins with up
+  to nine pictures. One at a time, a round without the names, and the view saved as one PNG.
+  *+2 stops* can be +4 or +6, and *Show me a hard place* goes to a dark place with fine
+  detail. The list shows about how large each distance becomes before it is made, and the
+  distances are worked out several at once.
+- *A master* goes up to distance 0.3 now, and the step *Near master* is 0.3 in place of 0.2;
+  above that the window says copies. *Free up space* and `MASTER_MAX_DISTANCE` stay at 0.1.
+- *Convert*, *More options*: a sharpening of one's own, JPEG copies of turned photos
+  upright, TIFFs that come back without the small preview, another name for the export
+  folders. What was set in the menu and changes the files is said before a run. A drive that
+  goes away ends the run, which names it, and no photo counts as failed for it. After a
+  shortage of memory it takes more photos at a time again.
+- *Sync*, **an event with a new name:** where the JXLs lie in folders of their own, each photo
+  used to be made again. Now the photos are compared by their bytes, and after a yes the JXL
+  folders get the new name too ([how](window_sync.md#when-a-folder-gets-another-name)).
+  *Write down the new name* does what menu 5 does, from Sync, Convert and *Free up space*.
+- *Sync*, **JPEGs exported again:** *Make these again…* packs them anew after a yes, for this
+  one time; the older JXLs go whole into `jxl-photo set aside`. Only for routines made in the
+  window.
+- *Sync* **opens for a folder from a command line:** `jxl-photo.exe "E:\Photos\Travel" --page=sync`
+  shows the routine that looks after that folder, or the page for a new one filled in with it.
+  Nothing is looked at or run by it. A shortcut or another program can open it so
+  ([Sync](window_sync.md)).
+- *Care of the archive* (*Settings*) looks at every JXL of a folder: whether a packed JPEG
+  still comes back, whether a picture is what was noted when it was made, whether camera data
+  and small pictures are where IrfanView and Explorer look. What can be mended is offered with
+  a tick each, and nothing is compressed again
+  ([more](window.md#before-you-trust-it-with-an-archive)).
+- *Small pictures of JXLs in Explorer* (*Settings*, *Programs*): the Windows program brings
+  [jxl-thumb 0.2.5](https://github.com/rsilvabr/jxl-thumb/releases/tag/v0.2.5) in place of 0.2.3.
+  Each small picture now has a limit of memory and of time, and lossless SilverFast scans that
+  looked too dark there have their right brightness. Where they are on already, press
+  *Use the newer version*.
+
+**The scripts:**
+
+- **A JXL that can be a photo's only copy is written over only with a proof.** Likeness was
+  enough before, and scans with the same film edge are alike. A JXL made by a run that
+  deletes its original remembers that (`jxlphoto-only:1`), so a plain `--sync` asks too
+  ([what proves it](behavior_and_limitations.md#what-proves-that-an-output-is-this-photos)).
+- **The notes of *Free up space* are asked by the photo's bytes too,** not only by the place
+  it left, so they hold after its folder was renamed
+  ([known issues](known_issues.md#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1)).
+- **A photo that would be skipped, while the file there may be another photo's,** is named,
+  exit code 1: one file of each such folder is compared, 12 folders in a run at most
+  ([how](behavior_and_limitations.md#whose-file-is-that-before-a-photo-is-skipped)).
+- **`--provenance adopt`** asks for the same proof, its grain included, and a mark it put on a
+  JXL deletes nothing by itself.
+- **A TIFF that came back from a JXL** does not replace it, now also for turned photos, for
+  JXLs of other programs and after menu 6
+  ([known issues](known_issues.md#a-jxl-of-another-program-encoded-again-from-the-tiff-that-came-back-from-it--up-to-v300-beta1)).
+- **Menu 6 is for JXLs of any program:** it puts their camera data where IrfanView reads it,
+  with or without small pictures (`--explorer-thumbnail keep`). A small picture no longer
+  hides them. Nothing is compressed again.
+- **`--new-export replace`** puts an older JXL back that a cut run left aside when its JPEG is
+  gone, and stops where ten or more, and over half, would be replaced at once
+  (`--new-export-yes N` says yes). It takes a JPEG that only carries the mark of
+  photo-origin-tag for the user's own.
+- **The TIFF comes back** from another program's lossy JXL in a wide colour space, where the
+  decoder ended with "ICC profile changed". A JXL of v2.18 or older whose profile stands alone
+  in `CreatorTool` is exported to JPEG and PNG again.
+- **`tools/get_tiffs_back.py`**, a small program that makes the TIFFs from the masters
+  without JXL Photo ([more](without_jxl_photo.md)). A sync knows its
+  TIFFs of one page and keeps their masters.
+- **What tiff-workflow keeps is no photo:** folders `OLD_TIFFs`, `OLD_TIFF` and `OLD_PADDED`,
+  and files it did not finish, get no JXLs and no copies any more, in the window too
+  ([the rule](modes.md#folders-and-files-of-tiff-workflow)). The log, the menu's Auto Mode and
+  the window say how many files are passed over.
+- **Modes 6 and 7 go through no link** (junctions, symbolic links, a disk mounted in a folder): a
+  run takes what it would take in the same library without its links, and names each link. It ends
+  with exit code 1 while photos stay out behind a link that leads out of the input folder, or whose
+  place can't be read, and while their results would lie behind a link. To convert what lies behind
+  a link, give the link itself as the folder of a run of its own. An export folder whose folder of
+  results is a link can't be converted in these two modes. `--link leave` and `--links FILE` say
+  that a link is to be left out; the menu and the window do not ask. Before, a link inside an
+  export folder brought another event's originals in, and a run that deletes took them; a link
+  beside the events that leads into an export folder hid photos
+  ([known issues](known_issues.md#modes-6-and-7-took-the-photos-behind-a-link-that-leads-out-of-the-export-folder--up-to-v300-beta1),
+  [the rule](modes.md#modes-6-and-7)). Auto Mode's list, the number of photos the menu says before a
+  run, *Convert*, *Sync* and *Lists* go by the same search. Right before a source goes or a result
+  lands the scripts ask Windows once more. The other modes are as they were.
+- **A refused file no longer gets advice that was followed already:** under `--provenance content`
+  the lines after a refusal still said to run again with that option, or with `--restamp-moved`.
+  They say now to move the existing output to another folder. What is refused is the same.
+- **A master whose record is written anew** after its folder was renamed also notes the bytes
+  it had before (`jxlphoto-was:`), so what was made from it until then still knows it
+  ([the note](metadata_written.md)).
+
+**Verification.** With libjxl 0.13.0: 11,287 tests of the scripts pass (12 skipped), and
+4,912 of the window and of its steps (101 skipped). Two more of the window failed in that run:
+one passes by itself, and the other, whose own test picture was wrong, is mended. The tests of
+the built program pass. Modes 6 and 7 were run by it, and by the scripts, on a library with
+junctions. The real-photo battery passes all 220 checks (219 of them run by the built program),
+and photo-backup's contract test passes with the scripts (36). Not tried yet:
+Windows 10, a NAS or another network drive, Windows on Arm; modes 6 and 7 with a symbolic link
+(the tests use junctions); the window's new questions on a real library of thousands of photos.
 
 ---
 
@@ -5661,7 +5776,7 @@ Nothing was destroyed: the group was flagged as incomplete and `--delete-source`
 
 **Released 2026-08-13, superseded by v2.0.2 and kept here for reference.** A maintenance release on top of v2.0.0. Nothing here changes a command line or a file format: v2.0.0 commands keep working exactly as written.
 
-v2.0.0 shipped a lot of new machinery around the moment a file is deleted, so this round audited it the way the [AGENTS notes](../AGENTS.md) ask for — against real photos rather than the synthetic test suite. The fixtures were 16-bit Capture One exports, a 260 MB Z8 export, and the 756 MB RGB+IR film scans (RGB page + embedded preview + IR `MASK` page, carrying a 217 KB scanner ICC).
+v2.0.0 shipped a lot of new machinery around the moment a file is deleted, so this round audited it the way the [AGENTS notes](https://github.com/rsilvabr/jxl-photo/blob/main/AGENTS.md) ask for — against real photos rather than the synthetic test suite. The fixtures were 16-bit Capture One exports, a 260 MB Z8 export, and the 756 MB RGB+IR film scans (RGB page + embedded preview + IR `MASK` page, carrying a 217 KB scanner ICC).
 
 **The conversion path came out clean, end to end.** Every lossless round trip was pixel-identical with the ICC, `SubfileType` and page structure intact — the IR `MASK` page included. JPEG ↔ JXL recovered byte-identical with MD5 PASS. Alpha, pure grayscale, 8-bit and CJK/accented paths all survived. The v2.0.0 gates held under real files too: the cross-run provenance refusal, the incomplete-split KEEP, staging + delete, and the scanner-ICC lossy workaround each did what the READMEs promise.
 

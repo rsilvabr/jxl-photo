@@ -52,10 +52,11 @@ def test_a_flag_the_help_leaves_out_is_in_agents_md() -> None:
     """--rows (3.0.0-dev1), `preset --json --was` (3.0.0-dev2) and the words that set originals
     aside (3.0.0-dev3) are for a program, not for a person: they stand in AGENTS.md, with the reason. A new hidden flag does the same."""
     hidden = {f for script, _ in PAIRS for f in _flags(script, hidden=True)}
-    assert hidden == {"--rows", "--was", "--set-aside-look"}
+    assert hidden == {"--rows", "--was", "--set-aside-look", "--restamp-moved", "--answer", "--only", "--quick", "--new-export-step"}
     agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
     for words in ("`--rows FILE`", "`--set-aside-look OUT`", "`--set-aside LIST`",
-                  "`--set-aside-back FOLDER`"):
+                  "`--set-aside-back FOLDER`", "`--restamp-moved OUT", "`--answer OUT`", "`--only LIST`", "`--quick`",
+                  "`--new-export-step N:OF`"):
         assert words in agents
 
 

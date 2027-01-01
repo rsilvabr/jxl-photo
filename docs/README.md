@@ -25,7 +25,7 @@ The menu, the scripts, Python, folder lists and scheduled runs: start at [the sc
 |---|---|
 | [Design notes](design_notes.md) | Why it works this way: each decision, the problem, what it costs |
 | [What is written into your files](metadata_written.md) | Every field, and what it reveals |
-| [Your photos do not depend on JXL Photo](without_jxl_photo.md) | The notes in a master that matter, and how to read them with free tools |
+| [Your photos do not depend on JXL Photo](without_jxl_photo.md) | The notes in a master that matter, and a small program that makes the TIFFs with free tools |
 | [How a JXL stores colour](jxl_color_internals.md) | XYB, native primaries, ICC profiles, and how to check a file |
 | [All the measurements](file_sizes.md) | Grain after an edit; sizes at every distance, per camera and for scans; what a higher effort buys |
 | [Performance](performance.md) | Why it is fast, and where the time goes; the long version is linked at its top |

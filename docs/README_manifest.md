@@ -405,7 +405,9 @@ Mode out of range or fractional; `..` in a path; invalid option values;
 
 - **Source overlaps** — equal or nested Sources re-process the same files as
   two child processes. Nesting only counts when the *outer* entry's mode
-  recurses (modes 0/1 are flat), and identical Sources always count. Attended:
+  recurses (modes 0/1 are flat), and identical Sources always count. A Source
+  behind a link that stands in the Source of a mode 6 or 7 row is no overlap:
+  these modes go through no link ([modes.md](modes.md#modes-6-and-7)). Attended:
   loud warning, confirmation defaulting to No. Unattended preset: refused.
 - **Duplicate outputs** — two rows whose files would land on the same output
   (the guard sees the *renamed* names) abort the run before anything is

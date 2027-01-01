@@ -112,14 +112,27 @@
   unmarked archive by its OWN kind (`_jxl_is_lossless`, jxlinfo; unknown =
   the run's distance): lossless = pixel-identical, lossy = `ADOPT_MIN_PSNR`
   (35 dB, a safety setting, never in the overlay — not the delete gate's
-  20 dB), and a `DateTimeOriginal`/`SubSecTimeOriginal`/`ImageUniqueID` both
+  20 dB) AND `_common._parts_differ` is None (3.0.0-beta2: two dark scans are
+  58 dB apart whatever they show; asked only through
+  `_verify_roundtrip_page(proof=True)`, by the scan and the gate, never where
+  "another picture" lets a file go over the JXL, `_old_none_decode_why`), and
+  a `DateTimeOriginal`/`SubSecTimeOriginal`/`ImageUniqueID` both
   files carry that differs refuses it first (`_capture_identity_mismatch`);
   a jbrd output (or a box that cannot be read) is never adopted, stamped
   (`_rewrite_master_relation` refuses it, the restamp too) nor proof of a
   TIFF (`_skipped_archive_proof`), and `_jxl_is_lossless` is None for one
   (#799); the gate compares an output adopted THIS run at `ADOPT_MIN_PSNR`,
   with or without `--no-adopt-scan` (`_ADOPTED_OUTPUTS`, `_gate_check_args`,
-  the owner's decision #8). A
+  the owner's decision #8). **A stamp proves nothing in a later run either**
+  (3.0.0-beta2): `_common._stamped_later` tells the marks an encode writes with
+  its picture (this toolkit's last tiff -> jxl entry in the History, depth
+  before the srcsum and nothing that an encode writes after it) from marks put
+  on later (`jxlphoto-stamped:adopt` since then; no History before v2.13.0;
+  what cannot be told). Read with the distances (`_read_encode_distance_batch`
+  fills `_WRITTEN_OUTPUTS`); the gate gives every other skipped output adopt's
+  own check (`_only_a_mark`, `_gate_check_args`), also with VERIFY_ROUNDTRIP
+  off (`_page_check_wanted`). So a new token of a master goes AFTER its srcsum
+  and into `_AFTER_SRCSUM`. A
   #701 rename that fails tries `<stem> (n)_jxlphoto-error.jxl`, never over a
   file, then deletes the failed JXL (`_set_failed_output_aside`, #741).
   `MASTER_MAX_DISTANCE` (2.31.1-dev3, the owner's call): above it a JXL is
@@ -177,20 +190,44 @@
   #1129): `_refuse_another_photo` in all four scripts, before their guards, on
   the rules of `_find_other_photos` (common): two different capture times
   (`_picture_moments`, `_jxl_says`: raw, one open per JXL, shared with
-  `_note_skipped_leftout`) refuse a skip; an overwrite only when
-  `_scene_correlation` says another scene (`_SAME_SCENE_MIN` 0.30, measured);
+  `_note_skipped_leftout`) refuse a skip;
   a record that names the same path with another KIND of ending, or a jbrd
-  box, is a twin's (never .tif/.tiff, .jpg/.jpeg or a change of case). No
-  witness (blank, compressed, unreadable) is no verdict. `deleting=True` also
-  compares the pictures where one of the two names no time, or neither
-  (#1130): only a certain answer counts there (not two frames that hold no
-  scene, `_holds_a_scene`, nor an output nobody can decode), and only an
-  output whose record names this source or none is asked, the guard refuses
-  the others. What comes of it is the owner's choice (2026-12-23):
+  box, is a twin's (never .tif/.tiff, .jpg/.jpeg or a change of case).
+  **An overwrite asks for PROOF, never likeness** (3.0.0-beta2, the owner's rule of
+  26 December: what can be the only copy of a photo goes only for the same bytes, the
+  same picture (`_same_picture`), or a TIFF decoded from that very JXL
+  (`_decoded_from`: its `jxlphoto-srcsum`, or its pixel sum where the JXL was tagged
+  since; never by `jxlphoto-src`, a path)). Each script has its `proof(case)`; "cannot
+  tell" refuses. Likeness (`_scene_correlation`, `_SAME_SCENE_MIN` 0.30, whole picture AND
+  middle) is enough only where a camera wrote both times and they differ. "A camera wrote
+  it" = `_Moment.camera`: ExposureTime or FNumber, and not in the first ten minutes of the
+  day without a fraction (`_by_camera`: both sides, every page); everything else is a
+  roll's time, and two equal ones prove nothing. Asked: two different times, in every
+  run; no camera's time in both, in a run that deletes (`deleting=True`; #1130)
+  and only for an
+  output whose record names this source or none, the guard refuses
+  the others. The same time by a camera is never asked. What comes of the second is the
+  owner's choice (2026-12-23):
   `UNDATED_OTHER_SCENE` / `--undated-other-scene`, "refuse" by default,
   "replace" = written over, every one named in a WARNING (`_say_other_photos`
   returns what is left refused). A safety setting, and it never touches two
   different times (`_OtherPhoto.undated`; of a TIFF's pages those come first).
+  **A JXL remembers that its original was deleted** (3.0.0-beta2, `ONLY_MARK`,
+  `jxlphoto-only:1`): written WITH the picture by a run that deletes (encoder
+  `_only_copy`, the transcoder's `_write_converted_metadata`, the recompressor), never by
+  opening a finished JXL again, never into a derivative, an export or a decode (every
+  list of tokens that are dropped has it), kept by a re-encode; `_jxl_says(j).only`, in
+  the XMP box that is read anyway. `_find_other_photos` treats it as `_aside_left`'s
+  "left", but never for a skip, nor where a camera wrote two different times (likeness is
+  enough there, as in a run that deletes): the proof in every run, and with the overwrite
+  guard off. Not written where a gate is known to keep the source
+  (`MASTER_MAX_DISTANCE`, content left out). A compressed Exif or XMP box is read through
+  ExifTool, in one batch, only for JXLs about to be written over (`_open_packed`). What a
+  plain run writes over unasked (`unasked`) is counted at its end (`_over_unproven`,
+  `SUMMARY_UNPROVEN`; the wizard's own line, read by `gui/summary.py`). Older JXLs, and
+  originals deleted by hand or by `--delete-skipped`, stay a known issue.
+  A refusal never advises "this folder with --overwrite" (`_alone`): it writes over
+  the undated older scans beside it.
   The wizard: the review's "Undated photos" row, only with a delete
   (`_undated_applies`), `last_undated_other_scene` in the session and presets,
   never in a task's memory. Refused ones are
@@ -202,24 +239,46 @@
   beside the master, and after a renamed folder their records differ.
   **Where an original left for `jxl-photo set aside`** and did not come back
   (`_aside_left`, asked by encoder, transcoder and, for the TIFF or JPEG it
-  would write over, the way back), only PROOF counts
-  (`proof`: the bytes the output was made from, or its very picture; never
-  likeness, for scans with one film edge or white border are all alike),
+  would write over, the way back), the same proof is asked
   in EVERY run and of a skip too: Sync deletes nothing, so a
   scanner that counts from 0001 again wrote over the only copy of the first
   one. Told by the journals in every folder above the photo (by its path and
   its real one: `subst`, a share, a junction, the user's folder) and by the
-  window's copies of them (`JXLPHOTO_ASIDE_RECEIPTS`, `gui/paths.py`) where a
+  window's copies of them (`JXLPHOTO_ASIDE_RECEIPTS`, else the window's own folder,
+  `gui/paths.py`) where a
   dated folder was deleted by hand. **What is there and cannot be read is
-  "unread", never "nothing left"**: then every undated photo below is
-  asked. A skip
+  "unread", never "nothing left"**: then every photo below without a camera's
+  time is asked, and every photo of a run that has its journal only above the
+  outputs, or only as a cut copy (by the bytes any of them can be named there).
+  A disk that is away is no such doubt where the copy is whole. A place that only
+  a copy names, on a network drive that is off, is waited for 3 s (`_aside_off`; Windows
+  takes 21), once a run: the wizard tells its scripts (`JXLPHOTO_ASIDE_OFF`). A skip
   is not asked of the very file that left (size and date) nor of a JXL whose
   `jxlphoto-srcsum` names other bytes than those that left (made since), or
   a library exported again would be decoded at every sync. `gui/quick.py`
   asks `_aside_not_by_date`; `gui/routine.py` knows the words of
-  `_LEFT_WORDS` (`_ONLY_COPY`).
-  Records that name another folder are only counted, never compared (decided
-  2026-12-23: a moved library must stay quiet and fast)
+  `_LEFT_WORDS` and `_ONLY_WORDS` (`_ONLY_COPY`).
+  **Whose is the output of a file that is only skipped?** (3.0.0-beta2; until then a
+  record that names another folder was only counted: the second roll 0001... in one output
+  folder was in no JXL, exit 0). `_whose_output` (common) says it by the record alone: own
+  (`_record_names_path`: any drive letter), elsewhere, nothing, unread ("could not be
+  read" is never "nothing"). `_find_other_photos` hands each skip that is not "own" to
+  `_settle_skips`: ONE file, the smallest, of each (source folder, output folder) is asked
+  (`same(case)`: the bytes, then the script's own `proof`, for a rewrite with its old date
+  is no other photo; a file that cannot be read or decoded is no verdict), all of a folder
+  of 3 or fewer, 12 folders a run, those with new photos first. The same: a renamed folder,
+  quiet, exit 0. Not the same: every file of that folder, and each other photo goes to
+  `_say_other_photos` like two different times (exit 1). A packed JPEG has no record: asked
+  where one of the two names no time, by its line in `checksums.md5`, then by its picture.
+  Copies: a file this toolkit made from a master beside it is never asked, one without a
+  record by design (`jxlphoto-derived`) neither, and a derivative run asks nobody; an
+  export with a record is another photo's only by another scene. The decoder only says
+  whether the folder was renamed (it names each TIFF of another JXL anyway, exit 0). A
+  probe never admits a delete. Nothing is remembered between runs. The four counts are
+  `SUMMARY_SKIPS`, the wizard's own lines, read by `gui/summary.py` (`COUNTED`). A
+  library without a doubt reads not one byte more (`test_b2_whose_output.py` counts it).
+  No message advises `--no-overwrite-guard` for a file that can be another photo's
+  (PRF-22)
 - `jxl_tiff_decoder.py` — JXL → TIFF (uses `djxl`). Also accepts
   `--exclude-folders` (same semantics as the encoder's). Smart sync never
   overwrites a TIFF that lacks its own `jxlphoto-src` marker (an original
@@ -1203,13 +1262,28 @@ changes first.
   ICC tag (shown as sRGB; measured 2026-11-02), and a master with its
   profile in the codestream gets djxl's equivalent profile, not the original
   bytes.
-- **The Exif box goes before the XMP box (#561)**, or IrfanView shows no
-  EXIF. `reorder_jxl_boxes` (all three backends) sorts it first with
+- **The Exif box goes first (#561)**, or IrfanView shows no EXIF. Its rule
+  (4.76, asked for 40 layouts, T0): in the first 1,024 bytes the first word
+  `Exif`, four zero bytes, a TIFF header. So: plain, offset 0, begins at byte
+  1,008 at the latest; "before the XMP / the image" was that seen from two
+  sides. `_exif_place` (common) is the ONE judge: shown, compressed, behind,
+  offset, several, none, unread; the refresh and `--repair-jbrd` ask it.
+  `reorder_jxl_boxes` (all three backends) sorts it first with
   `_exif_box_rank` (parity-pinned); the encoder's XMP-block command
   (`_xmp_block_preload_args`, first of its metadata writes) writes the XMP
   before the EXIF, so without that sort every master comes
   out XMP → Exif (v2.17.0–v2.19.0 did). `--refresh-explorer-thumbnails`
-  repairs existing files in place (`_move_exif_first`, status `REORDERED`).
+  puts it first in existing files, ANY program's (`_put_exif_first`, status
+  `REORDERED`; `--explorer-thumbnail keep`: only that). A compressed block is
+  unpacked in Python (imagecodecs) and read by ExifTool, which must agree; an offset
+  that steps over other bytes than `Exif\0\0` is left alone. The mend changes the
+  file's bytes, and `jxlphoto-srcsum` in a TIFF or an export names them: **whoever asks
+  "was it made from this JXL?" by `_file_content_id` needs a second question** (the
+  pixels, `_is_their_decode`, `_decoded_from`), or a no that keeps the JXL. Every other box keeps its bytes AND its order: never
+  `reorder_jxl_boxes` on a file of another program. A thumbnail written in
+  front of an EXIF that shows from behind the first image piece (cjxl
+  `--compress_boxes=0`) would hide it: the EXIF goes first then too. A file
+  with a `jumb` box (C2PA) is left alone.
   Any new path that writes boxes must keep that order: the rule has ONE copy,
   `_ordered_box_parts`, used by `reorder_jxl_boxes` and by the encoder's
   one-pass assembly (`_assemble_from_stub`, #675). The Exif box must
@@ -1862,7 +1936,11 @@ changes first.
   a serve answer's `outputs` never lists one. Since 2.31.1-dev11 a temp is
   removed only once older than the script's `_STAGING_MIN_AGE_SECONDS` by its
   NEWEST date (`_newest_file_time`: mtime, ctime, birthtime; A-097: the
-  decoder removed the recompressor's live temp), `--clean-staging` takes only
+  decoder removed the recompressor's live temp), **and never one that begins as a JXL while
+  its JXL is not there, nor a whole one beside a JXL of the other kind** (with a `jbrd` box or
+  without; `_jxl_of_leftover_gone`, T-a: it may be the photo); these are asked
+  about once more at the end of the run (`_sweep_leftovers_again`, in `_finish_not_perfect`),
+  when the JXL may have been made and its source deleted; `--clean-staging` takes only
   a real uuid4 prefix (A-089), a staging folder or `TEMP_DIR` inside the input
   is refused at the start (`_work_dir_in_input_problem`, A-088), and the box
   rewrites (`_carry_source_boxes`, `reorder_jxl_boxes`) go through a temp and
@@ -1897,16 +1975,22 @@ changes first.
 - **A TIFF that is our own decode of that very JXL, unchanged, is a SKIP too**
   (3.0.0-dev7, `_own_decode`, `_SYNC_OWN_DECODE`, filled at the same place). Decoded
   back beside its JXL it is newer, and a sync at 0.1 made a lossy master from it in
-  the place of one without loss. ALL of these, any doubt is a No and it is encoded as
+  the place of one without loss. ALL of these, what speaks against one is a No and it is encoded as
   before: the decoder's `jxlphoto-pixsum` is there and still true; it came from THIS master,
   not an earlier one: its `jxlphoto-srcsum` names the bytes the JXLs have now (2.8.1 and
   newer; masters before 2.15 have no History), else its History is the JXL's and the
-  decode, no more, and the JXLs of its other pages are of the same split; none of the JXLs is damaged by its
+  decode, no more, and the JXLs of its other pages are of the same split, else the JXLs
+  still decode to its pixels (`_is_their_decode`; menu 6 changes the bytes of files
+  without a History; `_one_decode`: by the farthest pixel, one step at 8 bits, 64 of
+  65535 else, but for a few near black, measured on two djxl versions), and then what
+  only the JXL has is no change of the TIFF; **what could not be asked is no No** (a JXL
+  that does not decode, an ExifTool without an answer, a locked file): the JXL is kept
+  with a warning, for the next step would find all well again and write it over; none of the JXLs is damaged by its
   integrity record; `_metadata_diff` "jxl->tiff" finds nothing changed; and
   **`_common._decode_additions` finds nothing the decoder did not write.** That one asks
   from the TIFF's side: every tag of every page is one the decoder is known to write, or
   it is an addition -- also a tag nobody thought of. What an older decoder wrote in its
-  own way with the same value (`_OLD_COPY_MARK`) is excused only where the bytes are named. (`_metadata_diff` asks from the
+  own way with the same value (`_OLD_COPY_MARK`) is excused only where the bytes are named or the pixels proven. (`_metadata_diff` asks from the
   JXL's side and passes over the layout tags, 330, IPTC and Photoshop blocks the JXL has
   none of: the first caption somebody added was not seen.) A tag the decoder learns to
   write needs its line there. jxl-photo's window asks the same function; it knows
@@ -2104,6 +2188,40 @@ changes first.
     empty place: a killed run. EVERY run that would fill the place says it, with
     the option or without (`_say_unfinished_new_exports`), and takes the old line
     along right before its own JXL lands (`_take_waiting_lines`).
+  - **The same gap, and the JPEG went too** (3.0.0-beta2, `_mend_cut_exports`, common
+    `_aside_mend_cut`): the older JXL is the only file of that photo. Every run of the
+    transcoder that reads a folder asks the journals before it looks for photos, by folder
+    and not by photo (all the JPEGs of an event can be gone), and puts it back itself. What it
+    keeps to: only a line with `ASIDE_NEW_EXPORT` as its reason, `going`, and no `replaced`
+    ANYWHERE (`renamed` writes that one first); a JPEG is there when it has any ending of a
+    JPEG, or when a photo of the run's own plan goes to that place; "gone" needs a folder above it
+    that answers, on the same disk (`_aside_jpeg_state`); the folder of the JXL must be there,
+    for else the owner deleted the event; everything is asked again under the lock. A doubt has a
+    code (`ASIDE_CUT_WHY`), is named, moves nothing, exit 1. A new JXL that stands there without
+    its `replaced` line gets it (`_aside_note_replaced`), or a photo that the owner deletes later
+    would come back. Looks and dry runs only say it. **Right before the swap stands `landing`** in
+    the journal, and `replaced` is the first thing after it, never under the lock of the run: a
+    `landing` without its end is a doubt. `not_landed` takes it back.
+  - **Once a run:** a folder list says to each row what another row names (`_cut_elsewhere`,
+    `_aside_cut_split`, by the environment): the row that reads the JPEG's folder, else the
+    JXL's, else the first that fills it. What another run holds ("busy") is asked again at the end
+    (`_aside_mend_again`), and named only then.
+  - **The JPEG is known by its bytes** (`new_md5` in the `going` line), else by time, size and scene
+    against the older JXL (`_other_export_why`: rated since, or a journal of beta 1): in a folder with
+    another name it is there, and no older JXL is named or put back for it. Where that cannot be told
+    and the JXL's folder is gone, it is named in full and exit 1 once (`named`), then in one line.
+    A JXL that a run put back has a `mended` line (the owner's own way back has none): when that very
+    JPEG comes up again, a run without the option finishes what was begun (`_went_back`), as it did
+    when the place was empty. `mended_done` stands before the JXL leaves again: from then on
+    the owner's way back has the last word, also when the later folder is deleted.
+  - **Ten or more, and over half of a step, are never replaced** (`_too_many_at_once`, every run
+    with the option): a program that writes into the JPEGs did it every night. The step is one run of
+    the script; for a folder list the wizard says what the other rows have (`_count_new_exports`,
+    `--new-export-step N:OF`, by dates, and by a dry run where the dates alone would say no).
+    `--new-export-yes N` is a person's answer to one run: refused in a preset and in expert flags.
+    Nothing remembers a stop: with more photos in the step they can be replaced later (documented).
+  - Why a JPEG is not taken as the photo exported again is a code in `[ ]` (`NEW_EXPORT_WHY`);
+    the window has a sentence for each (`gui/routine.py`: `AGAIN`, `why.again_*`, `why.cut_*`).
   - The answers are codes (`ASIDE_WHY`) for the program and words for the log;
     a new reason is a new code there. Exit codes: 0 all went, 1 some stayed, 2
     refused or stopped by an error, 130 Ctrl+C.
@@ -2163,6 +2281,14 @@ changes first.
   answers `in_aside_folder`). `--set-aside-back` and `--set-aside-delete`
   are the only ways out of it. The name and the journal's
   name never change: a later version writes them, beta 1 only knows them.
+- **What tiff-workflow keeps or left unfinished is no photo** (common:
+  `TIFF_WORKFLOW_KEEPS`, `_of_tiff_workflow`; the window: `paths.of_tiff_workflow`, the
+  same names, a test compares them): a TIFF below a folder `OLD_TIFFs`, `OLD_TIFF` or
+  `OLD_PADDED`, or named like that program's unfinished files, unless that folder or
+  file itself was given. Asked by `_iter_tiffs`, by the searches for JXLs to make
+  COPIES of (`copies=True`), by the wizard's `FolderAnalyzer._photos` and the window's
+  `Collection._walk`. **What gives files back** (the decoder, `--decode
+  --force-transcode`) **never asks**: it must leave nothing out.
 - **`--rows FILE` beside `--run-preset`** (3.0.0-dev1, `_rows_to_run`): some rows
   of a preset's folder list, in a chosen order. It is for jxl-photo's window and
   hidden from `--help` and from the docs on purpose: whoever writes the file must
@@ -2182,6 +2308,59 @@ changes first.
   list stands everywhere: `[1/2] row 3 | ...` at each start, the table's `#`, the
   log's `ENTRIES`, failures and `ROWS SWITCHED OFF, NOT RUN` (`  [2] off | mode 7 |
   path`). Without `--rows` nothing of this is printed.
+- **The records of a renamed folder, from the window** (3.0.0-beta2): the encoder's
+  `--restamp-moved` takes `--answer OUT` (.jsonl; what became of each master, a line
+  as soon as it is known; the table stands above `RESTAMP_KIND`) and `--only LIST`
+  (a JSON list of whole paths: these TIFFs and no others). Hidden from `--help` and
+  the docs: they are for a program. The wizard passes both on, with
+  `--restamp-moved OUT` (.jsonl) and `--only LIST` beside `--run-preset`: each folder is planned with
+  the job's own words (`_restamp_command`, by `_aside_job_command`, so a job that
+  deletes or overwrites is refused) and nothing is converted; its encoder writes
+  `OUT.<number of the row>.jsonl`. A folder without that file, or whose file has no
+  `over` line, did not come to its end: never "nothing to do". A Ctrl+C (the
+  window's Stop) waits for the master in hand AND its line. What decides stays the
+  one thing it was: the JXL names these very bytes (`srcsum`); a photo whose bytes
+  differ never gets a record. Before the swap the copy must still carry that srcsum and
+  one src alone (another JXL can have taken the name since the batch read), and
+  `_changed_since` is asked after the flush. A TIFF or JXL that waits in the cloud
+  (`_waits_in_cloud`) is never opened.
+  **Two ties go with the old name, and both are kept otherwise:** the journals of
+  "Free up space" know a photo by the PLACE it left, so `_aside_left` asks them by the
+  bytes too ("bytes": `_aside_places`' `by_sum`, also from the journals above the
+  outputs and from every place a copy of a journal names; asked with the overwrite
+  guard off as `only` is, for there a rename alone was enough). And what was made from
+  the master names it by the bytes of the whole file: `jxlphoto-was:<SHA-256>`
+  (`WAS_PREFIX`), one more each time, read by `_ids_then_and_now`; every list of tokens
+  that are dropped from a copy, an export or a decode has it, as it has `jxlphoto-only`.
+- **Finished JXLs put in order, for a program** (3.0.0-beta2, T-a): the transcoder's
+  `--repair-jbrd` (packed JPEGs) and the recompressor's `--refresh-explorer-thumbnails`
+  (all others) take `--only LIST` with `--answer OUT`, and in a dry run `--answer OUT`,
+  with `--quick` for the boxes alone. Hidden from `--help`, but for the transcoder's
+  `--answer`. **The shape of the list, of the answer and every code stand above
+  `ORDER_LIST_KIND` (common)**; `_order_list`, `_every_jxl`, `_order_quick`, `_order_run` and
+  each script's `_order_one`. What holds: the list says per file which mends are allowed
+  (`jpeg`, `camera`, `picture`) and nothing else is done; a file whose size or date is not
+  the list's is passed over, also between its two mends (`expect`); our old marks go
+  out only with `jpeg` (with `camera` alone a packed file whose JPEG comes back gets its EXIF
+  moved and keeps its marks, one whose JPEG does not is left: `marks`); a list
+  that cannot be read whole does nothing. The looks for a program walk by `_every_jxl`, so that
+  both scripts name the same files; without `--answer` each keeps its own walk. A run killed
+  between a swap and its line leaves a file without a line: look again. Never send the dates
+  through JavaScript (nanoseconds).
+- **No answer is no "no"** (T-a): whoever acts on "the JPEG does not come back" asks
+  `_ask_twice` (transcoder), which raises `_NotKnown` for no memory, a tool that did not end and
+  two different answers. `_jxl_reconstruct_md5` (None for all of these) is for gates that keep.
+  What cannot be tried is no "no" either: a copy ExifTool could not write is `tool` or `full`,
+  never `broken` (`_copy_without_marks`). A sum goes into `checksums.md5` only after two answers
+  agree (`_until_two_agree`).
+- **After the old marks went out the JPEG can be another than the one its line named** (the XMP by
+  another version of ExifTool). The line then names what comes back; the sum of before stands
+  behind it under `<name>.jxl.jpeg-before-md5` (`JPEG_BEFORE_SUFFIX`; zeros: nobody knows), in the
+  same append, and holds until a newer line stands under the plain name (`_jpeg_named`). The look
+  calls such a file `back`/`mended`, never `same`. Lines filed for a swap that did not come are
+  taken out again (`_take_back`).
+- **Marks in a packed JPEG are ours only when the jbrd box asks for an XMP of another length**
+  (`_own_marks_in_boxes`): a JPEG we exported has some of its own.
 - **A preset of ONE folder run unattended ends as a list of one row does**
   (3.0.0-dev1, `_one_folder_totals`): the same block and the same combined log,
   which jxl-photo's window reads (`Manifest complete: `, the table with its `#
@@ -2226,6 +2405,64 @@ changes first.
     file that still holds what this command wrote is put back (`_put_back`), and the
     answer says when one was left. Every look at a folder of the request has the time
     limit, `realpath` too (`_key_in_time`).
+- **`jxl_photo.py renamed --json`** (3.0.0-beta2, `_renamed_main`, `_Renamed`): an event got
+  another name, and its JXLs, made with `--keep-folders`, lie under the old one. Hidden from
+  the help and the docs: `look` and `give` are one dialogue, and what lies between them is a
+  person's yes. One JSON object on stdin, on stdout perhaps `{"at": "compare", "n", "of"}`, then
+  one line; exit 0 done, 2 refused and nothing changed, 1 failed or `half`. Without `--do`:
+  what it can do, and its reasons (`RENAMED_WHY`).
+  - In: `schema` (1), `steps` (`id`, `kind`: `masters`, `packed`, `copies`; `source`, `output`,
+    `on`: false for one that is switched off), `others` (`source`, `output` of every other line
+    that works on these disks; `[]` is an answer, a missing word is not); `give` also `old` and
+    `new`, the two folders of photos. A copy's source is the output of another step.
+  - **Names prove nothing.** A JXL is a photo's by its bytes: `srcsum`; the line in
+    `checksums.md5`, else the JPEG it gives back. A look compares up to three photos, a press all
+    of them. A copy says nothing of its photo: it follows its master. What cannot be read is a doubt
+    (`_RenameStop`), and a doubt is no offer.
+  - **An only copy is no older one** (`other_photo`). Other bytes under the name are a photo that
+    was saved again only where nothing says another one: not another capture time; not a journal
+    of "Free up space" (`_aside_left`, by the old place and by the bytes, also deleted since) nor
+    `jxlphoto-only`; and, where no camera wrote one time into both, only where the pictures show
+    one scene (`_same_scene`: deleted by hand there is no trace). In doubt no offer.
+  - **A JXL whose photo is gone** (`_alone`) goes along when its record names its name in the old
+    folder of photos, or in the new one (the event has its first name back), or when it can have
+    no record (a packed JPEG, a copy: `lone_silent` in the answer), **and** in the same folder of
+    JXLs more photos are proven by their bytes than are missing (`_proven`, else `too_few`): one
+    photo copied into another event took a whole archive along. A silent one never where originals of the event
+    were freed (`originals_aside`). Else no offer: another source can feed that folder. **The record is a sum of the path, no path**: a second new name
+    looks like another source, or like one whose drive is away. Never guess there.
+  - **The order:** the JXLs of photos that were saved again leave first, a copy before its master,
+    into `<date> older JXLs, keep` (`_AsideForRun`, `_aside_rename`: held, journal first), their
+    lines in `checksums.md5` with them; one `os.rename` a step, masters, packed, copies; then what
+    was saved meanwhile; then the notes. One rename refused: all go back, then the
+    JXLs. With the folder first, or the masters last, a cut leaves states in which a sync refuses
+    or writes over. **A JXL never goes back while its folder has the new name**: that would make
+    the old one anew, and nobody could finish.
+  - **The notes: the copies first** (`_note_copies`), then the masters, by `--restamp-moved --only`.
+    The recompressor writes over a copy only where it and its master name one place
+    (`_markers_match`), so a copy with the old one was refused at every sync once its photo was
+    edited. It is written by the encoder's own `_rewrite_master_relation`, and only where it is
+    proven: made from the same bytes as its master (`srcsum`), or naming the same place as that
+    one until now (the master was made again, the copy waits), and the master is the photo's by
+    its bytes. Else it stays, and is in `not_told`. With the masters first a cut would leave
+    copies that no look finds. A small page that only the job keeps (Capture One's, `include` or
+    `split_all`) is asked about in a second run: the first plans by the encoder's own settings.
+  - Each JXL gets its "replaced" line BEFORE it goes: it waits for nothing, and without the word
+    the transcoder takes it for the half of a new export (`_aside_waiting`).
+  - **The disk is the only memory.** A second `give` finds which folder has which name; masters
+    under the new name whose record still says the old one are the proof that it was cut.
+    `unfinished` in the answer: the folders have their name, the notes are not all written; a
+    look says so of a folder (`unfinished`), and `give` with `""` as `old` writes them.
+  - **A folder below the event counts as renamed only where it is not there under its own name**
+    (`_new_below`), and never as the new name of another one that had JXLs of its own: "Selects"
+    beside "Day 1" holds the same bytes, and the right JXL of one left for an edit of the other.
+  - **A look reads headers first.** More than `_RENAMED_MANY` events at once is a library that was
+    moved: `many`, and no photo is read. `others` count for the notes too (`_written_by`): the
+    same bytes can lie in a second source whose masters have their right place.
+  - **The first state of a photo counts** (`_note`): two steps, or the pages of a scan, read it
+    one after the other, and it can be saved in between. After the names every photo is asked for
+    size and date, after the notes also those of `other_bytes`, by their bytes. What stays in
+    doubt is in `not_told`, with its name.
 - **`jxl_photo.py list --json`** (3.0.0-dev7, `_list_main`, `_ListSession`): jxl-photo's
   window reads, checks and saves folder lists. Hidden from the help for the same
   reason as `preset --json`; its exit codes stand in `docs/automation.md`. One process
@@ -2359,6 +2596,23 @@ changes first.
   (`Path(os.path.abspath(p))`), and every `main()` makes the input and output
   absolute right after the parse (`_absolute_io`, common; abspath, never
   `resolve()`) — a relative input from inside `_EXPORT` found no marker.
+- **Modes 6/7 go through no link** (3.0.0-beta2; common: "Links in the library"). Three rules that sorted
+  the ways to a photo by kind were rejected, each by a combination of links nobody had thought of: never
+  judge a photo by its route again. The search enters no link (`_walk_of`), so its list is that of the
+  library without its links by construction; `_RunLinks.settle` names each link, looks behind an unanswered
+  one by names alone, and takes out the photos whose result would lie behind one; the locks
+  (`_source_held`, `_landing_problem`, `_through_link`, `_from_behind_link`) ask the TAG of every folder on the
+  way right before the act, never a resolved path (on a share a link to the server's other disk resolves to
+  its own path). A new place that deletes, moves or writes a photo in these modes asks them too. The script's
+  `_LINKS` holds the links of the run: `_links_begin` at the top of every `_find_sources` sets it, None in
+  every other mode, where all of this sleeps: those modes go through links as they always did. The walk asks
+  the path object (`listed_below`), so the window's listing answers it (gui/quick.py). Exit 1 while something
+  waits (`_links_wait`), last lines in `_links_end`. A folder's name is asked as a path below it reads it
+  (`_inner_name`): "Trip " is a folder of its own, and for "2024." Windows opens "2024", which may be a link.
+  Convert's copies of TIFFs and JPEGs are made by two scripts: where they go says the one that writes
+  (gui/where.py: `results_elsewhere`). `_behind_its_link` (jxl_photo.py) says for two rows of a list what the
+  outer one leaves out. `tests/test_modes67_links.py`: its random trees compare
+  with the tree without its junctions, and "locks alone" puts the old search back.
 - Below the export marker, modes 6/7 of the decoder and the recompressor skip
   the OTHER tools' JXL output folders (#565: `_skip_other_tool_output`, names
   from the siblings' settings via `ast` plus the shipped defaults, per-script
@@ -2780,13 +3034,31 @@ changes first.
   source's name in a temp file read back with `<=`. The sibling tiff-workflow shipped three such
   bugs on 2026-10-17 because its tests used ASCII paths only.
 - After editing any script, run `python -m py_compile` on the changed files.
-- Tests: `python -m pytest tests/ -n 14 --dist worksteal -q` (pytest-xdist).
-  Most of a run is programs starting, ExifTool first, so three things are done
+- **Tests, in three blocks**, each `python -m pytest <below> -n 14 --dist worksteal -q` (fewer
+  workers while the owner works; a red test counts when it comes again alone):
+  - *quick*, at every change: `tests --quick`, here with `--dist loadfile` (what a file shares is
+    made once). What took under a second in the last whole run (`tests/quick.txt`), and the
+    guards that read the sources.
+  - *by part*, before a commit: `$(python tests/which.py --git)`, the test files your changes
+    touch; all of them when it cannot tell (`python tests/which.py --help`).
+  - *whole*, before anything that writes into photos is accepted and before a release, for a fault
+    between parts is found late without it: `$(python tests/which.py --part window)`, then
+    `scripts`, then `tagging` with `-n 3`. Up to 17 GB in `--basetemp`. It notes each test's time
+    (`tests/times.txt`), names the 20 longest; `python tests/which.py --make-quick` then.
+- **New tests:** (1) Ask the rule where it lives: a function call when one function holds it; a
+  real run only for what lives between programs, then one run with many questions. (2) One case
+  for each different behaviour; one per script only where the scripts have code of their own.
+  (3) A test born from a fault that reached or could reach a photo says so in its first line; it
+  is never dropped and never leaves the whole run. (4) A test over 10 s says why; the 20 longest
+  are read once a month.
+- Most of a run is programs starting, ExifTool first, so three things are done
   once instead of thousands of times (2026-12-23, `tests/conftest.py` and
   `tests/_script_host.py`, which say what each is worth): the scripts'
   bytecode, checked by content (some shells set
   `PYTHONDONTWRITEBYTECODE`, and every start compiled the 18 000 lines of the
-  common module); one READY PROCESS per worker for a test file's
+  common module; a test that copies the scripts, or starts one through lines of
+  its own, takes it along: `copy_scripts`, `keep` and `RUN` of
+  `tests/_kept_bytecode.py`); one READY PROCESS per worker for a test file's
   `subprocess.run([sys.executable, <script>, ...])`, which runs each script
   as new modules with its own arguments, environment, folder and streams; and
   the idle ExifTool it hands from run to run, as serve mode does.
@@ -3018,7 +3290,12 @@ known_issues.md or upgrading.md), never a -devN.
   scripts say in one line at their top that the window has its own guide.
 - Entrance: `docs/features.md` (everything it does, by case, one or two lines
   each: a new feature gets its line there), `docs/install.md` (the Python
-  install; the "Tested with" line is checked by a test), `docs/why_jxl.md`.
+  install; the "Tested with" line is checked by a test), `docs/why_jxl.md`
+  ("Sizes and quality", for everybody, at most 700 words: one number a cell,
+  measurements go to file_sizes.md), `docs/distances.md` (its pictures, at most
+  500 words), `docs/two_choices.md` (what to export and which distance, for people
+  who read nothing else: at most 400 words, no word of the scripts; the two
+  pictures of "what to export" live only there).
 - Use: `docs/README_jxl_tools.md` (the wizard; every flag of jxl_photo.py),
   `docs/guide_archive_tiffs.md`, `docs/guide_jpeg_archive.md`,
   `docs/guide_copies.md`, `docs/guide_delete_safely.md` (the ONE place that
@@ -3042,8 +3319,9 @@ known_issues.md or upgrading.md), never a -devN.
   the heading "Renamed folders and the overwrite guard" is printed by every
   released version: never rename it), `docs/metadata_written.md` (every field
   written into a photo; `tests/test_metadata_doc.py`).
-- Background: `docs/file_sizes.md` (the README's size table is its summary,
-  the same table is in why_jxl.md: update the three together),
+- Background: `docs/file_sizes.md` (all the measurements, grain first; the
+  README's and why_jxl.md's size tables are its summary: update the three
+  together),
   `docs/performance.md` (SHORT on purpose: only a new idea or a new headline
   number changes it), `docs/performance_details.md` (a speed or memory change
   adds its row and paragraph there), `docs/design_notes.md` (why it works

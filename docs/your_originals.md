@@ -20,7 +20,7 @@ A master is the JPEG XL file you keep as the best version of a photo.
 - **It keeps** the picture at full size with up to 16 bits, the colour profile, the camera data, keywords, rating and captions.
 - **At distance 0** every pixel is the same as in the TIFF. **At 0.1** the compression is lossy: the picture is not identical, and the difference is one you can look for yourself in *Compare* before you convert.
 - **Film scans** are kept without loss, if the program recognises them. One that an editor saved again can pass for an ordinary photo: compare the count in *Photos*, and take distance 0 if one is missing.
-- **Above 0.1** the file is a good copy, not a master. Keep the originals of such files for good.
+- **Above 0.1** keep the originals for good. Up to 0.3 it is a lighter master, above that a copy.
 - **It does not keep** Photoshop layers, the file's own date (the day the photo was taken stays in the camera data), and files that lie beside the photo, such as `.xmp`. The run lists a photo with layers or other data that cannot come along; the date and the files beside it are not mentioned.
 - **From a phone:** the HDR part of a phone's JPEG is kept when the JPEG is packed whole. A phone photo with a long video in it is not packed, and stays as it is.
 - **Not converted at all:** a TIFF with 10 or 12 bits, or with 1, 2 or 4. It is listed, and stays as it is.
@@ -63,7 +63,7 @@ One case to know: two photos with the same name are told apart by the moment the
 
 They never have to. A second copy of your photos that fits on another disk is already a gain.
 
-If you need the room (please wait with *Free up space* until the next beta: [why](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)):
+If you need the room:
 
 1. Copy the JPEG XL files to another disk.
 2. Open some of them in the programs you use.
@@ -71,7 +71,7 @@ If you need the room (please wait with *Free up space* until the next beta: [why
 4. In *Free up space*, press **Look**. It says which originals may leave and which stay, with the reason. Nothing is moved.
 5. **Set aside** moves them into a folder `jxl-photo set aside` on the same drive. Right before a photo leaves, it is compared with its JPEG XL file once more.
 6. **Put back** brings them to where they were, for as long as you have not deleted them.
-7. Seven days later, **Delete for good…** appears. You type the number of photos. Only this step frees the room, and nothing brings those originals back: the JPEG XL files are what is left of them. It comes sooner only for photos whose JPEG XL files are in your [photo-backup](window_free_space.md#sooner-with-photo-backup).
+7. Seven days later, **Delete for good…** appears. You type the number of photos. Only this step frees the room, and nothing brings those originals back: the JPEG XL files are what is left of them. Sooner than seven days it is offered only for photos whose JPEG XL files are in your photo-backup, as [Free up space](window_free_space.md#sooner-with-photo-backup) tells.
 
 An original may leave only if its JPEG XL file can stand in for it: a master up to distance 0.1, or a JPEG packed without loss. If anything speaks against it, it stays. [All of it](window_free_space.md)
 
@@ -79,7 +79,7 @@ An original may leave only if its JPEG XL file can stand in for it: a master up 
 
 JPEG XL is an open standard: other programs open the masters, and the free libjxl gives back the picture, or the packed JPEG.
 
-From a lossy master, libjxl alone writes a general colour profile. The original one is in the file too, and with some scanner profiles only that one gives the right colours. Free tools can read it: [how](without_jxl_photo.md).
+From a lossy master, libjxl alone writes a general colour profile. The original one is in the file too, and with some scanner profiles only that one gives the right colours. With free tools you can make the TIFFs yourself: [how](without_jxl_photo.md).
 
 ## What is not known yet
 

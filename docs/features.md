@@ -122,7 +122,7 @@ Before the first job: `python jxl_photo.py setup` checks the tools and the Pytho
 
 - **Fast, colour-managed thumbnails** with [jxl-thumb](https://github.com/rsilvabr/jxl-thumb): the outputs carry a 768 px preview it shows at once, even for a lossless 45 MP master. The Windows program brings it and turns it on in *Settings*, *Programs*. [Explorer thumbnails](README_jxl_tiff_encoder.md#explorer-thumbnails-explorer_thumbnail---explorer-thumbnail)
 - **Thumbnails for the JXLs you already have**, without re-encoding: menu 6, or `--refresh-explorer-thumbnails`. [Maintenance menus](README_jxl_tools.md#maintenance-menus)
-- **EXIF IrfanView can read:** plain metadata boxes, the Exif first, before the image data. [Viewers](messages.md#viewers)
+- **EXIF IrfanView can read:** plain metadata boxes, the Exif first, before the image data. JXLs of other programs get the same from menu 6, without re-encoding. [Viewers](messages.md#viewers)
 - **Viewer quirks explained:** muted colours, a wrong "sRGB" label, slow thumbnails. [Viewers](messages.md#viewers), [colours look wrong](messages.md#colours-look-wrong)
 
 ## Safety nets

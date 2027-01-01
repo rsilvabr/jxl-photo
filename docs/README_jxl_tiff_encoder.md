@@ -88,10 +88,10 @@ The mode decides where the JXL lands: [Output modes](#output-modes) below, and i
 |---|---|---|---|---|
 | `OVERWRITE` | `--overwrite`, `--sync` | `"smart"` | Existing JXLs: `False` skips them, `True` overwrites, `"smart"` redoes only those older than their TIFF (the same as `--sync`). `--overwrite` sets `True` | **safety** |
 | `OVERWRITE_GUARD` | `--no-overwrite-guard` | `True` | Refuse to overwrite an output whose marker names another source. A renamed or moved folder reads that way too | **safety** |
-| `UNDATED_OTHER_SCENE` | `--undated-other-scene` | `"refuse"` | In a run that deletes: an existing output that shows another scene, where it or its source names no capture time. `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)) | **safety** |
+| `UNDATED_OTHER_SCENE` | `--undated-other-scene` | `"refuse"` | In a run that deletes: an existing output that is not proven to hold its source's photo, where no camera wrote the capture time of both (scans). `"refuse"` keeps both (exit 1), `"replace"` writes over the older one and names it in the log ([the rule](behavior_and_limitations.md#another-photo-of-the-same-name)) | **safety** |
 | `PROVENANCE_CHECK` | `--provenance` | `"path"` | How an existing output is matched to its source: `"path"`, `"content"` or `"adopt"` | **safety** |
 | `ADOPT_SCAN` | `--no-adopt-scan` | `True` | With `adopt`: prove an unmarked archive against its TIFF before stamping it | **safety** |
-| `ADOPT_MIN_PSNR` | none | `35.0` | With `adopt`: the dB a lossy unmarked archive must reach against its TIFF (a lossless one must match exactly) | **safety** |
+| `ADOPT_MIN_PSNR` | none | `35.0` | With `adopt`: the dB a lossy unmarked archive must reach against its TIFF, beside the proof of its picture (a lossless one must match exactly) | **safety** |
 
 ### Deleting and verification
 
@@ -193,6 +193,8 @@ py jxl_tiff_encoder.py <input> [output] [options]
 | `--export-jxl-folder NAME` | `EXPORT_JXL_FOLDER` | Modes 6 and 7: the output folder under the marker. One plain folder name: not empty, not `.` or `..`, no path characters, not matching the marker, not equal to `--export-subfolder`. Ignored, with a warning, in other modes |
 | `--keep-folders` | off | Mode 2 with an output folder: each JXL goes into the same subfolder there, not all into one folder. Refused in other modes, with a delete and with an output folder inside the input. [Keeping the subfolders](modes.md#keeping-the-subfolders-in-mode-2) |
 | `--exclude-folders NAMES` | setting `EXCLUDE_FOLDERS` | `;`-separated folder names left out of discovery, in every mode. Names only: an entry with `\` or `/` is refused at the start. [How the match works](modes.md#leaving-folders-out) |
+| `--link leave LINK PLACE` | none | Modes 6 and 7: leave this link out, so that it no longer ends the run with exit code 1. May be given several times. [Links in the library](modes.md#modes-6-and-7) |
+| `--links FILE` | none | The same for many links: a JSON file with the answers |
 
 ### Quality and encoding
 
@@ -214,8 +216,8 @@ py jxl_tiff_encoder.py <input> [output] [options]
 | `--sync` | off | Redo only TIFFs newer than their JXL. Wins over `--overwrite`. The default run does the same |
 | `--provenance path\|content\|adopt` | `PROVENANCE_CHECK` (path) | How an existing output is matched to its source. Detail below |
 | `--no-overwrite-guard` | off | Overwrite an output whose marker names another source, with a log line per file. Refused with `--delete-source` (exit 2) |
-| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source`, and only where the file or the existing output names no capture time (scans): the two pictures are compared, and another scene is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are refused with either |
-| `--no-adopt-scan` | off | With `--provenance adopt`: skip the check and trust the pairing |
+| `--undated-other-scene {refuse,replace}` | `refuse` | Only with `--delete-source`, and only where no camera wrote the capture time of both the file and the existing output (scans): one that is not [proven to hold the same photo](behavior_and_limitations.md#what-proves-that-an-output-is-this-photos) is refused (both files stay, exit 1) or written over and named in the log. Two different capture times are never replaced so |
+| `--no-adopt-scan` | off | With `--provenance adopt`: skip the check and trust the pairing. The mark says so (`jxlphoto-stamped:adopt`): before a TIFF is deleted for it, in that run or any later one, the picture is still asked |
 | `--restamp-moved` | off | Only fix the recorded source path of masters whose folder was renamed or moved. Encodes nothing |
 | `--restamp-then-sync` | off | `--restamp-moved`, then carry on as `--sync` in the same run |
 
@@ -225,11 +227,13 @@ py jxl_tiff_encoder.py <input> [output] [options]
 
 - `path` compares the recorded source location. It costs nothing and survives a file re-exported in place, but a moved folder reads as another file.
 - `content` also accepts matching source bytes, so it survives moved folders, at the cost of reading and hashing every source.
-- `adopt` is for an archive made before these markers existed. Each unmarked output is decoded and compared with the TIFF that would overwrite it, then stamped, so later runs are strict again. A lossless archive must decode pixel-identical; a lossy one must reach `ADOPT_MIN_PSNR` (35 dB; this toolkit's masters measure 41 to 65 dB, unrelated photos 10 to 12 dB); a capture time or `ImageUniqueID` that both files carry and that differs refuses it whatever the pixels say. An archive written at a high distance may fall below 35 dB and is refused (the TIFF stays); `--no-adopt-scan` adopts it. In a deleting run an output adopted in the same run is compared at 35 dB too, never at the floor of an output the run wrote (32 dB at distance 0.1 or less, see `--verify-roundtrip`). A mismatching marker always fails closed. A jbrd archive is never adopted or stamped, and neither is a file whose boxes cannot be read. Only the encoder has `adopt`.
+- `adopt` is for an archive made before these markers existed. Each unmarked output is decoded and compared with the TIFF that would overwrite it, then stamped, so later runs are strict again. A lossless archive must decode pixel-identical; a lossy one must reach `ADOPT_MIN_PSNR` (35 dB; this toolkit's masters measure 41 to 65 dB, unrelated photos 10 to 12 dB) and also be proven, part by part, to hold this very picture, because two very dark scans are above 35 dB whatever they show ([how](behavior_and_limitations.md#when-a-lossy-jxl-is-proven-to-hold-a-picture)); a capture time or `ImageUniqueID` that both files carry and that differs refuses it whatever the pixels say. An archive written at a high distance may fall below 35 dB and is refused (the TIFF stays); `--no-adopt-scan` adopts it. One that is near enough and not proven is refused too, both files named (exit 1): give the TIFF another name, or move that JXL to another folder; do not answer it with `--no-adopt-scan`. Before a TIFF is deleted for an adopted output, in the same run or any later one, the two are compared at 35 dB and with that proof again, also with `--no-adopt-scan`, never at the floor of an output the run wrote (32 dB at distance 0.1 or less, see `--verify-roundtrip`): a mark put on a JXL later says who claimed it, not what it holds ([which marks](behavior_and_limitations.md#a-mark-that-was-put-on-a-jxl-later-deletes-nothing)). A mismatching marker always fails closed. A jbrd archive is never adopted or stamped, and neither is a file whose boxes cannot be read. Only the encoder has `adopt`.
 
 Renamed folders and the guard: [behavior_and_limitations.md](behavior_and_limitations.md#renamed-folders-and-the-overwrite-guard).
 
-**`--restamp-moved` and `--restamp-then-sync`.** For each existing output whose `jxlphoto-src` names another path but whose `jxlphoto-srcsum` matches this TIFF's bytes, the record is rewritten to the new path. Pixels and file date are kept, and no `xmpMM:History` entry is written. Outputs that no longer match (renamed and edited since) are listed and left alone. `--restamp-then-sync` reads the record of every existing master first, which takes a few minutes on a large library from a hard disk. Both are refused with `--delete-source` (or `DELETE_SOURCE = True`) and `--overwrite`, and `--restamp-then-sync` also with `--restamp-moved`. A lone `--delete-skipped` is inert: a warning, nothing deleted.
+**A JXL that records another folder** is up to date only if it is this photo's: one TIFF of each such folder is compared, in every run. A renamed folder stays quiet (`N TIFF(s) have an up-to-date JXL that records another folder: ...`); another photo of the same name is refused and named, exit code 1. [Whose file is that](behavior_and_limitations.md#whose-file-is-that-before-a-photo-is-skipped).
+
+**`--restamp-moved` and `--restamp-then-sync`.** For each existing output whose `jxlphoto-src` names another path but whose `jxlphoto-srcsum` matches this TIFF's bytes, the record is rewritten to the new path. Pixels and file date are kept, and no `xmpMM:History` entry is written. Outputs that no longer match (renamed and edited since, or another photo of the same name) are listed and left alone. `--restamp-then-sync` reads the record of every existing master first, which takes a few minutes on a large library from a hard disk. Both are refused with `--delete-source` (or `DELETE_SOURCE = True`) and `--overwrite`, and `--restamp-then-sync` also with `--restamp-moved`. A lone `--delete-skipped` is inert: a warning, nothing deleted.
 
 ### Deleting and verification
 
@@ -345,7 +349,7 @@ Measured on 100 photos of 45 MP on a hard disk, cold: a lossless folder 176 s â†
 
 **Small files get none**, even with `on`: an image no larger than the thumbnail, or a file where the thumbnail would be more than `EXPLORER_THUMBNAIL_MAX_SHARE` (10 %) of its size. Those decode fast anyway.
 
-Files that already exist get theirs from the recompressor's `--refresh-explorer-thumbnails` (or menu 6 of `jxl_photo.py`), which changes nothing but the thumbnail and keeps each file's date: see [README_jxl_recompressor.md](README_jxl_recompressor.md#options). Why Explorer and some viewers show what they show: [messages.md](messages.md#viewers).
+Files that already exist get theirs from the recompressor's `--refresh-explorer-thumbnails` (or menu 6 of `jxl_photo.py`), which changes nothing but the thumbnail and the place of the EXIF, and keeps each file's date: see [README_jxl_recompressor.md](README_jxl_recompressor.md#options). Why Explorer and some viewers show what they show: [messages.md](messages.md#viewers).
 
 ---
 

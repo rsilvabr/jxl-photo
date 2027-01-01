@@ -22,7 +22,7 @@ The window offers only what fits the photos you chose.
 
 ### Masters to keep
 
-Choose the distance: 0.1 is a good start, 0 is identical and several times larger. *See it on a photo* takes you to [Compare](window_compare.md). Above 0.1 the result is a good copy, not a master: keep the original files for good.
+Choose the distance: 0.1 is a good start, 0 is identical and several times larger. *See it on a photo* takes you to [Compare](window_compare.md). Up to 0.3 the result is a master, above that a good copy. Keep the TIFFs in any case: *Free up space* takes them only up to 0.1.
 
 The distance applies to TIFFs from a camera or an editor. Three kinds are kept without loss instead:
 
@@ -69,11 +69,11 @@ A new folder beside is right for most people; *Change the folder* takes another 
 | **In a subfolder, with the photos** | A new folder inside, one for TIFFs and one for JPEGs and PNGs: *in each folder*, or *this folder only* | 3, 1 |
 | **In a folder beside each folder** | One folder of a *fixed name*, or each folder's own name *renamed*: TIFF becomes JXL | 5, 4 |
 | **All in one folder** | You choose it. The subfolders are not kept | 2 |
-| **Inside the export folders** | Only photos that are in folders such as `_EXPORT`: *from all*, or *from one only* | 6, 7 |
+| **Inside the export folders** | Only photos that are in folders such as `_EXPORT`: *from all*, or *from one only*. Yours have another name? Choose it there; it can't be the name of the open folder or of one above it | 6, 7 |
 
 The numbers are those of the menu and the scripts. [All of them in one picture](modes.md)
 
-- **What a way leaves out** is counted in the panel, with the reason; *See which* names the photos.
+- **What a way leaves out** is counted in the panel, with the reason; *See which* names the photos. The two ways of the export folders, 6 and 7, go through no link made with `mklink`: photos behind one are left out, and to convert them you open the link itself as the folder ([why](modes.md#modes-6-and-7)).
 - **One line may propose a way:** the one you used last time, the folder you chose for these photos last time, or the export folders if photos are in them. Pressing it only chooses; nothing starts.
 - **The choice holds for the open folder.** The next folder begins with a new folder beside.
 - **Some ways are dimmed,** with the reason: a TIFF that comes back never goes into the original's place, and a copy never takes a photo's own name.
@@ -89,7 +89,7 @@ The panel says what happens to them: *they stay as they are*, or, for example, *
 
 ## Under "More options"
 
-Most people need nothing here. Only what fits the task is shown; [Check every file](#masters-to-keep) and [How much of the computer to use](#how-much-of-the-computer-to-use) stand here too.
+Most people need nothing here. *n changed* counts what is not as usual, and *Back to the usual* takes it back. Only what fits the task is shown; [Check every file](#masters-to-keep) and [How much of the computer to use](#how-much-of-the-computer-to-use) stand here too.
 
 | Option | What it is for |
 |---|---|
@@ -97,8 +97,8 @@ Most people need nothing here. Only what fits the task is shown; [Check every fi
 | **Film scans** | A distance of their own for scans; without loss unless you change it. A scan can only be redone from the film: what is lost here, only scanning again brings back. The choice ends with the photos that are open |
 | **Originals of incomplete JXLs** | A JPEG XL file can't keep everything, such as layers. *Only name them* lists those photos at the end. *Copy them too* also puts a copy of the original beside its JPEG XL file |
 | **Other colours** | For smaller copies: Adobe RGB, or *A profile file…*, for a print shop that asks for it. The file must be the profile of a screen, a printer or a working space for red, green and blue; one that can't serve is refused, with the reason. Elsewhere sRGB is right |
-| **Sharpening** | For sRGB copies |
-| **Bits per colour**, **Compression in the TIFF** | For TIFFs that come back |
+| **Sharpening**, **Turned photos** | For sRGB copies; the smaller copies have the sharpening above. *My own* takes radius, amount and threshold. *Upright*, for JPEG copies of photos that were JPEGs: for websites and picture frames that show portraits lying on their side |
+| **Bits per colour**, **Compression**, **Small preview in the TIFF** | For TIFFs that come back. No preview: for programs that show it as a second page. The infrared page of a scan stays, and so does a small picture the file does not name as one (DxO) |
 | **Show the command** | The lines that do the same in PowerShell, by the [scripts](python.md), with *Copy*. They hold only as long as the photos and folders stay as they are |
 
 ## How much of the computer to use
@@ -132,7 +132,7 @@ At the end the window lists every photo that is not as you might expect:
 | **have a file of that name there already** | Nothing was replaced |
 | **has a newer date than the file … that is there** | The file there may hold an older version, or another photo. Nothing was replaced. Choose another folder. For TIFFs, [Sync](window_sync.md) replaces such files, if it looks after this folder |
 | **holds another photo, or another version** | The file there has the same name but is not this photo, as when a camera starts counting from 1 again. Nothing was replaced. Choose another folder |
-| **do not say they were made from them** | Files of the right names are there, but from another place: often the photos were moved since. Nothing was replaced |
+| **do not say they were made from them** | Files of the right names are there, but from another place: often the photos were moved since. Nothing was replaced. If only the folder has another name or place now, [*Write down the new name*](window_sync.md#when-a-folder-gets-another-name) |
 | **were broken off** | You pressed *Stop now*. The next run makes them |
 
 What needs a look waits in [History](window.md#history) too, and a text file `jxlphoto_not_perfect.txt` in the new folder may hold it too; you can delete that. Keep your originals until you have opened some results in the programs you use, and keep a backup.

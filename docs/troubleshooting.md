@@ -22,7 +22,7 @@ An antivirus program may have put it away. Some of them distrust programs that a
 Microsoft Edge WebView2, a part of Windows 11, is missing or does not work. Everything works there too, only dropping files from the desktop does not. Windows Update usually installs it; Microsoft also offers it as "WebView2 Runtime".
 
 **"The photo can't be drawn: this window has no graphics acceleration (WebGL 2)".**
-Compare draws the photo with the graphics card. Try a newer driver. Convert works without.
+Compare draws the photo with the graphics card. First try a newer driver for it. Convert works without.
 
 **It still does not start.**
 Please [tell me](https://github.com/rsilvabr/jxl-photo/issues), with what you see. If there is one, look at the newest file in `%LOCALAPPDATA%\jxl-photo-gui\Logs` first.
@@ -40,7 +40,7 @@ The list at the end names every photo that is not as you might expect; what need
 | **have a file of that name there already** | Nothing was replaced | Nothing, if the file there is the one you want. Otherwise choose another folder |
 | **has a newer date than the file … that is there** | You saved or exported the photo again, or it is another photo. Nothing was replaced | Choose another folder, or let [Sync](window_sync.md) look after this one |
 | **holds another photo, or another version** | The file there has the same name but is not this photo, as when a camera starts counting from 1 again | Choose another folder |
-| **do not say they were made from them** | Files of the right names are there, but made from photos in another place. Often the folder was moved or renamed since | Choose another folder |
+| **do not say they were made from them** | Files of the right names are there, but made from photos in another place. Often the folder was moved or renamed since | [*Write down the new name*](window_sync.md#when-a-folder-gets-another-name). Else choose another folder |
 | **were broken off** | You pressed *Stop now* | Run it again |
 
 **Two photos with one name.** `a.tif` and `a.jpg` in one folder would both become `a.jxl`. The TIFF is made and the JPEG is listed. To pack the JPEGs too, take the tick away from TIFF in *Photos* and convert again: alone, they get a folder of their own.
@@ -56,7 +56,7 @@ The window says which drive. What was converted so far is whole.
 - **The drive where the new photos go:** make room there, or choose another folder in *Convert*, and convert again. What is done is skipped.
 - **The drive for files needed only for a moment:** choose another place in *Settings*, *Working folder*. It needs a drive of this computer with at least 2 GB free.
 
-Converting never frees room by itself, because the originals stay. That is what [Free up space](window_free_space.md) is for; please wait with it until the next beta ([why](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)).
+Converting never frees room by itself, because the originals stay. That is what [Free up space](window_free_space.md) is for.
 
 ## The computer is slow, or a photo does not end
 
@@ -82,8 +82,8 @@ If a photo looks **strongly** washed out everywhere, that is not one of these. P
 ## Sync or Free up space left something as it was
 
 - **Sync would replace a file that was not made here:** that part does not start, and the window names the file. Nothing was replaced. Move or rename that file, then look again.
-- **Sync lists a photo because the file of its name there is another photo's:** it is not converted. Give it another name. Many scans can't be told apart so: one folder per roll.
-- **A JPEG exported again** does not replace its packed file. It is listed as needing a look.
+- **Sync lists a photo that only has the name of another:** it is not converted. Give it another name.
+- **A JPEG exported again** does not replace its packed file by itself. It is listed as needing a look. A routine made in the window then offers *Make these again…*.
 - **Free up space kept an original:** it stays whenever something speaks against it. *List the names* says why for each. [The reasons](window_free_space.md#what-is-proven)
 
 ## Messages of the menu and the scripts

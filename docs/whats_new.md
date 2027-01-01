@@ -10,6 +10,7 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.0.0-beta2](version_history.md#v300-beta2) | 2027-01-01 | Test version. *Compare* shows several qualities side by side; the window in Japanese; Sync knows an event with a new name and makes JPEGs exported again anew after your yes; *Care of the archive* looks after finished files; originals set aside stay protected when their folder gets a new name |
 | [v3.0.0-beta1](version_history.md#v300-beta1) | 2026-12-26 | Test version. The first with a window: see what each quality costs, convert with a click, get the TIFF or JPEG back, keep one folder or many up to date, set checked originals aside. Everything the program did before works in its menu; mode 2 can keep the subfolders (`--keep-folders`) |
 | **[v2.31.3](version_history.md#v2313)** | 2026-12-23 | A smaller copy (a `--depth 8` or `--none` decode, a resized export) never replaces its master, and another photo under a used name is refused, by capture time and picture; undated scans are asked in a run that deletes (`--undated-other-scene`); the setup chooses which libjxl, ExifTool and ImageMagick run; the lossy pixel check asks for the worst part; SilverFast scans that name a camera come back without a flag |
 | [v2.31.2](version_history.md#v2312) | 2026-12-20 | The same command lines make the same files. Every photo that did not become a perfect JXL is named, with its reason; on request its original is copied beside its JXL (`--on-imperfect complete\|all`, the wizard's *Imperfect photos* row) or moved there (`--move-originals`); the transcoder checks the pixels of every lossy JXL it writes; `--strip` with `--delete-source` refused, `--run-preset` exits 2 for a preset it refuses |
@@ -54,6 +55,24 @@ as [GitHub Releases](https://github.com/rsilvabr/jxl-photo/releases).
 | [v2.17.0](version_history.md#v2170) | 2026-10-24 | Film scans archived lossless and never recompressed lossy unless asked; they keep what their scanner software needs (whole XMP, private tags); thumbnail pages kept by default, except Capture One's |
 
 Every release since v1.0: [version_history.md](version_history.md#release-history).
+
+## v3.0.0-beta2
+
+A test version, after v3.0.0-beta1. Nothing has to be made again.
+
+- **The window speaks Japanese,** beside English and Portuguese. It takes the language of your Windows; *Settings*, *Appearance*, *Language* changes it. Two new pages are in the three languages as well: [two choices before you convert](two_choices.md) and [every distance, with photos](distances.md).
+- **Several qualities side by side.** In *Compare*, press V: the same place of your photo in up to nine pictures, the original, JPEG XL at several distances and a JPEG. They move together. Hide the names to test your eye, or save the view as one picture ([Compare](window_compare.md#several-side-by-side)).
+- **How far can I edit?** *+2 stops* can be +4 or +6 now, and *Show me a hard place* finds the dark corner where a loss shows first. The list says about how large each quality will be, before it is made.
+- **Masters up to distance 0.3.** *Near master* is 0.3 now, for those who are short of space: it stands 2 to 3 stops, where 0.1 stands 4. The recommendation stays 0.1, and *Free up space* takes TIFFs only up to there.
+- **More choices in Convert:** your own sharpening, turned photos upright, TIFFs without a small preview, export folders with a name of your own. If you set something in the menu that changes the files, the window says so first ([More options](window_convert.md#under-more-options)).
+- **Rename an event, and nothing is made twice.** Sync asks *Is “Alps” now called “Alps 2026”?* With your yes the folders of its JPEG XL files get the new name too ([Sync](window_sync.md#when-a-folder-gets-another-name)).
+- **JPEGs exported again:** *Make these again…* packs them anew after your yes. The older files are kept apart, whole.
+- **Another photo with a used name is named,** where it was skipped without a word: a second roll that starts at 0001 again, for example.
+- **Free up space, and a new name for the folder:** the JPEG XL files that stand for your originals stay protected now. If you used it in v3.0.0-beta1 and renamed the folder since: [how to tell, and what to do](known_issues.md#after-free-up-space-and-a-new-name-for-the-folder-an-edited-photo-could-replace-the-originals-jxl--v300-beta1).
+- **Links to other folders** (made with `mklink`) are no longer followed when you convert only what lies in the folders `_EXPORT`. Such a link could bring in the originals of another event. Each link is named now; to convert what lies behind one, open the link itself as a folder ([what to do](upgrading.md#v300-beta2-from-v300-beta1-or-v2313-more-is-asked-before-a-jxl-is-written-over)). Most libraries have none.
+- **Care of the archive,** in *Settings*: do the packed JPEGs still come back, do the files still open, do IrfanView and Explorer find what they need? It can put in order what is not, also in JXLs of other programs, without compressing them again ([more](window.md#before-you-trust-it-with-an-archive)).
+- **Small pictures in Explorer** come from a newer jxl-thumb (0.2.5). If you have them on, press *Use the newer version* in *Settings*, *Programs*.
+- **The menu and the scripts** ask for a proof in more cases before they write over a JXL ([what is different](upgrading.md#v300-beta2-from-v300-beta1-or-v2313-more-is-asked-before-a-jxl-is-written-over)).
 
 ## v3.0.0-beta1
 

@@ -20,6 +20,8 @@ Open *Sync*. The first page asks three things; the answers together are called a
 
 Convert can hand a folder over too: after masters or packed JPEGs it asks *Will this folder get new photos, or photos exported again?* With *Keep it up to date* the page opens filled in, and the folder that is already there goes on being filled.
 
+From a shortcut or another program, `jxl-photo.exe "E:\Photos\Travel" --page=sync` opens the window here, at the routine of that folder, or with this page filled in when it has none.
+
 A routine cannot be edited. To change it, choose *Forget this routine (the photos stay)* and make it again. Masters that are there keep the distance they were made with. For several folders in one job, *Several folders? Make a list* leads to [Lists](window_lists.md).
 
 ## Two steps, always in this order
@@ -35,14 +37,32 @@ A routine cannot be edited. To change it, choose *Forget this routine (the photo
 
 - **The originals are only read,** unless you have added [photo-origin-tag](#the-origin-of-each-photo) and said yes to it. Only the tab [Free up space](window_free_space.md) takes any out of the library.
 - **A TIFF exported again:** its older JPEG XL file, and the copy made from that, are **replaced** by new ones. This is the one place where the window replaces files. The old ones do not go to the recycle bin.
-- **A JPEG exported again** does not replace its packed file. It is listed as needing a look.
+- **A JPEG exported again** does not replace its packed file by itself: that one still gives back the JPEG before it. It is listed as needing a look.
+  - A routine made here then offers **Make these again…**. It compares them first and says how many can be made anew, how large the older ones are, and which photos stay and why: another time, another size, another picture. It also says what else of this folder is made along: photos without a packed file, and JPEGs that only have a new date. Then it asks. If a folder may have another name now, answer that first.
+  - After your yes the older files lie whole in [`jxl-photo set aside`](window_free_space.md#where-they-go). Your backup keeps them only if you add that folder. The program never deletes them.
+  - The yes is for these photos, this once. The next time you export some again, Sync asks again.
 - **A file that was not made here is not replaced** by a routine or by a list made here. That part does not start, and the window names the file.
+- **A folder with another name** is known again ([below](#when-a-folder-gets-another-name)). Another photo that only has the same name is not converted, and listed: give it another name.
 - **An original that is gone** changes nothing: what was made from it stays.
 - *Stop* lets the photos already begun finish and puts them in their folders. *Stop now* ends at once. No photo is left half made, and the next run does the rest.
 - Only one run at a time. While it works, do not start JXL Photo elsewhere on the same library.
 - Photos that need a look are listed at the end and stay in [History](window.md#history) until a later run makes them.
 
 **While it runs** you can choose under *How much of the computer to use* between *Light* and *Normal*. *Light* leaves the computer free for you. It holds at once and for this run only.
+
+## When a folder gets another name
+
+You rename an event, say `Alps` to `Alps 2026`, in Explorer or in your photo program. What happens depends on where its JPEG XL files lie.
+
+![Sync asks whether the folder Coast is now called Coast 2026, with a button that gives its JXL folder the new name](images/event.jpg)
+
+- **In folders of their own,** as a routine makes them: those still have the old name. Without an answer all photos of the event are made again, and the old files stay beside them. So Sync asks after a look, and again before a run: *Is “Alps” now called “Alps 2026”?*
+  - *Give the JXL folder the new name* compares each photo with its file, renames the folders, and notes the new place in the masters and their copies. The pictures stay as they are. Where a photo was saved again since, its older file goes whole into [`jxl-photo set aside`](window_free_space.md#where-they-go), and Sync makes the new one.
+  - *They are other photos*: this is not asked again, and they get files of their own.
+  - A name that can't be offered is named too, mostly with what you can do. So it is when originals of that event left with *Free up space*, when a folder with the new name is there already, or when too few of its photos are left to be sure.
+- **With the photos, or all in one folder:** nothing is made again. The window says how many photos were skipped although their files were made when the folder had another name, and that one file of a folder was compared ([how](behavior_and_limitations.md#whose-file-is-that-before-a-photo-is-skipped)).
+
+**Write down the new name** stands there, in *Free up space* and in *Convert*, where masters note another folder than the one their photos are in now. It reads each photo, and writes the new place only into masters that were made from exactly that file. The picture and the date do not change. After it *Free up space* can take these photos, and *Convert* counts them as there already. A backup sees such masters as changed: it copies them once more, or asks.
 
 ## Folders on and off
 
@@ -79,6 +99,10 @@ Point to its file in *Settings*, *Programs*, *Optional programs*. After the next
 - **If a file could not be marked,** the run waits: *Which, and why* names it, and you go on or stop there.
 
 In which folders JPEG XL files were made is kept in `jxl_places.json`, beside the window's settings. Clearing the history does not touch it.
+
+## Links to other folders
+
+A step that takes only what lies in the folders `_EXPORT` (modes 6 and 7) goes through no link made with `mklink`, such as a year that lies on another disk. The look counts such links, and after a run the window says how many photos stayed out. The log names each link and what to do. Mostly it is this: add the link itself as a folder of its own. The step for the library goes on counting the link until it is left out, in the file `.jxl_photo_links.json` ([the rule](modes.md#modes-6-and-7)).
 
 ## What the quick look does not see
 

@@ -6,18 +6,18 @@
 
 Suas fotos ocupam uma fração do espaço, com alta qualidade e 16 bits, e aguentam até edição pesada. Você não precisa mais escolher entre a margem de um TIFF e o tamanho de um JPEG.
 
-Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e mantém os 16 bits, o perfil de cor e os metadados. Mesmo com essa compressão lossy, é difícil achar uma diferença depois de uma edição pesada: [veja você mesmo](docs/distances.md). Na opção lossless, com cada pixel igual, ele ainda fica 37 % menor: 173 MB.
+Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e mantém os 16 bits, o perfil de cor e os metadados. Mesmo com essa compressão lossy, é difícil achar uma diferença depois de uma edição pesada: [veja você mesmo](docs/distances.pt-BR.md). Na opção lossless, com cada pixel igual, ele ainda fica 37 % menor: 173 MB.
 
 ![As abas Fotos, Comparar, Converter e Sincronizar, uma depois da outra](docs/images/tour.webp)
 
-**Esta é uma versão de teste, v3.0.0-beta1.** Experimente primeiro com cópias de algumas fotos. A janela fala português: *Configurações*, *Aparência*, *Idioma*. O restante da documentação está em inglês.
+**Esta é uma versão de teste, v3.0.0-beta2.** Experimente primeiro com cópias de algumas fotos. A janela fala português, inglês e japonês, conforme o Windows; para trocar: *Configurações*, *Aparência*, *Idioma*. O restante da documentação está em inglês, menos duas páginas: [Duas escolhas antes de converter](docs/two_choices.pt-BR.md) e [O que cada distância faz, em imagens](docs/distances.pt-BR.md).
 
 | | |
 |---|---|
 | Funciona em | Windows 11 de 64 bits |
 | Preço | Grátis (licença MIT) |
 | Instalação | Nenhuma: descompacte e abra |
-| Idiomas | Português e inglês; japonês a caminho |
+| Idiomas | Português, inglês e japonês |
 
 ## É para você?
 
@@ -33,7 +33,7 @@ Um TIFF de 45 megapixels com 273 MB vira um master de 31 MB (distância 0,1) e m
 
 [![Torres ao nascer do sol: TIFF 144 MB, JPEG XL 7,6 MB, JPEG 14 MB](docs/images/one_photo_stops_pt.webp)](docs/images/one_photo_stops_pt.webp)
 
-Esta foto comprime muito bem, tanto em JPEG quanto em JXL. Em média, um JXL na distância 0,1 tem 1/9 do tamanho de um TIFF sem compressão e 2/3 do de um JPEG 100. [Mais fotos](docs/distances.md)
+Esta foto comprime muito bem, tanto em JPEG quanto em JXL. Em média, um JXL na distância 0,1 tem 1/9 do tamanho de um TIFF sem compressão e 2/3 do de um JPEG 100. [Mais fotos](docs/distances.pt-BR.md)
 
 Tamanhos típicos de fotos de 16 bits (MB):
 
@@ -48,7 +48,7 @@ Tamanhos típicos de fotos de 16 bits (MB):
 
 ## Baixar e abrir
 
-1. Baixe **`jxl-photo-3.0.0-beta1-windows-x64.zip`** da [página da versão](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1).
+1. Baixe **`jxl-photo-3.0.0-beta2-windows-x64.zip`** da [página da versão](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta2).
 2. Clique no zip com o botão direito e escolha **Extrair Tudo**. O programa não abre de dentro do zip.
 3. Abra a pasta nova `jxl-photo` e dê dois cliques em **`jxl-photo`**.
 4. Solte na janela uma pasta com cópias de algumas fotos. Clique em uma foto para vê-la em *Comparar*, depois vá para *Converter*.
@@ -59,7 +59,7 @@ Tamanhos típicos de fotos de 16 bits (MB):
 
 **Converter, comparar e sincronizar só leem os originais.** Os arquivos novos vão para uma pasta nova ao lado da sua. Um nome que já existe lá é pulado, não substituído. Só a aba *Sincronizar* substitui arquivos, e só JPEG XL: quando você exporta um TIFF de novo, o JPEG XL antigo dá lugar ao novo.
 
-Só a aba *Liberar espaço* tira originais das suas pastas, e só quando você aperta o botão dela. Ela compara cada original com o seu JPEG XL e o move para uma pasta no mesmo disco. *Pôr de volta* traz as fotos de volta. Apagar de vez é um segundo passo, uma semana depois, e você digita quantas fotos são. Por enquanto, espere a próxima versão beta para usar essa aba ([por quê, em inglês](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)).
+Só a aba *Liberar espaço* tira originais das suas pastas, e só quando você aperta o botão dela. Ela compara cada original com o seu JPEG XL e o move para uma pasta no mesmo disco. *Pôr de volta* traz as fotos de volta. Apagar de vez é um segundo passo, uma semana depois, e você digita quantas fotos são.
 
 O programa roda no seu computador. Suas fotos não são enviadas a lugar nenhum.
 
@@ -79,10 +79,16 @@ Abra a pasta dos JPEG XL em *Fotos* e vá para *Converter*. **Recuperar o TIFF**
 
 Guarde os originais até abrir alguns resultados nos programas que você usa, e tenha um backup.
 
-## Para ler mais (em inglês)
+## Para ler mais
+
+Em português:
+
+- [Duas escolhas antes de converter](docs/two_choices.pt-BR.md): o que exportar e qual distância usar
+- [O que cada distância faz, em imagens](docs/distances.pt-BR.md)
+
+Em inglês:
 
 - [A página principal](README.md): onde os arquivos abrem, tudo o que o programa faz
-- [Duas escolhas antes de converter](docs/two_choices.md)
 - [A primeira conversão, passo a passo](docs/start.md)
 - [Como suas fotos ficam seguras](docs/your_originals.md)
 - [A janela, aba por aba](docs/window.md)

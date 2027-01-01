@@ -48,6 +48,8 @@ Each run ends with a summary (converted, skipped, errors) and the path of its lo
 16 bits and ProPhoto: the JXL keeps the colours and the bits it is given. For a JPEG, sRGB or Adobe RGB.
 Why, in two pictures: [what to export](two_choices.md#1-what-to-export).
 
+**Which ProPhoto:** the one your program offers is fine. There is one with gamma 2.2 too: [more](two_choices.md#which-prophoto).
+
 ## Which distance
 
 `0.1` for what you keep, `0.5` to `1` for copies to look at. The choice at a glance, with a picture: [which distance](two_choices.md#2-which-distance).

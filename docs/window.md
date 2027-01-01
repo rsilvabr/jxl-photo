@@ -58,11 +58,12 @@ Every conversion, every step of Sync, and all that *Free up space* did is listed
 
 | Part | What you can choose |
 |---|---|
-| **Appearance** | Language (English, Portuguese), dark or light, larger text, and the grey around the photos |
+| **Appearance** | Language (English, Portuguese, Japanese), dark or light, larger text, and the grey around the photos |
 | **Compare** | Whether the other distances are worked out while you look at one |
 | **Performance** | How much of the computer a conversion may use (below) |
 | **Working folder** | Where files needed only for a moment go (below) |
 | **Sync** | Your own JXL Photo folder, only if you already use the scripts with presets. Also *Open the JXL Photo menu*: a text window that can do everything |
+| **Care of the archive** | Whether the JXLs of a folder are in order: packed JPEGs that still come back, camera data for IrfanView, small pictures for Explorer. What can be mended, it mends without compressing anything again ([more](#before-you-trust-it-with-an-archive)) |
 | **Logs and data** | Opens the folder with the logs, and the one with everything the program keeps |
 | **Programs** | Which programs do the work, small pictures in Explorer, news of a new version (below) |
 
@@ -88,18 +89,21 @@ Choose another one when your main drive has little room, or when you have a fast
 
 ## Before you trust it with an archive
 
-- **When may the TIFFs go?** Nobody has to delete them to gain from the small files: a second copy that fits on another disk is the first use. *Check every file* ([what it finds, and what happens if it fails](window_convert.md#masters-to-keep)) proves the same pixels at distance 0 and the same picture above it, not how your programs show it. So first copy the masters to another disk, and open some in the programs you use. Then [Free up space](window_free_space.md) takes the TIFFs out in two steps, and the first one can be undone. Please wait with it until the next beta ([why](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)).
+- **When may the TIFFs go?** Nobody has to delete them to gain from the small files: a second copy that fits on another disk is the first use. *Check every file* ([what it finds, and what happens if it fails](window_convert.md#masters-to-keep)) proves the same pixels at distance 0 and the same picture above it, not how your programs show it. So first copy the masters to another disk, and open some in the programs you use. Then [Free up space](window_free_space.md) takes the TIFFs out in two steps, and the first one can be undone.
 - **A crash or a power cut?** A new file gets its name only when it is whole. Run the same thing again: it makes what is missing ([more](window_convert.md#run-it-again)).
 - **Do your photos depend on this program?** No. JPEG XL is an open standard: other programs open the masters, and the free libjxl turns them back into pictures. From a lossy master, libjxl alone writes a general colour profile in place of your own. Your profile is kept in the file, and *Get the TIFF back* puts it back. With some scanner profiles, only the TIFF from JXL Photo has the right colours ([more](troubleshooting.md#colours-look-wrong)). A packed JPEG comes back with libjxl alone.
 - **What does not come along?** Photoshop layers, the file's own date (the day of the photo stays in the camera data), and files beside the photo, such as `.xmp`. Transparency and further pages do. [The full list](behavior_and_limitations.md#what-a-jxl-cannot-hold)
-- **Can the archive be checked years later?** One file: open it alone in *Photos*, and *How this JXL was made* says whether the picture data is as it was written. A folder: *Get the TIFF back* or *Get the JPEG back* into an empty folder checks each file and lists the damaged ones. Masters from before v2.31.1 or from other programs, and packed JPEGs without `checksums.md5`, can't be checked.
+- **Can the archive be checked years later?** One file: open it alone in *Photos*, and *How this JXL was made* says whether the picture data is as it was written. A folder: *Get the TIFF back* or *Get the JPEG back* into an empty folder checks each file and lists the damaged ones. Packed JPEGs: *Settings*, *Care of the archive*, *Look now* makes each one again in memory, compares it, and changes no file. It also holds the picture data of every other JXL against what was noted when it was made, and opens those in which nothing was noted, which takes about half a second for each photo of 30 megapixels. *Do not come back* is said only after two checks: keep those JPEGs if you still have them, or look for the JXLs in your backup. *Could not be read now* says nothing against a file, and files that wait in the cloud are not downloaded. Best not while Sync renews JXLs in that folder: a file that is just being read can't be replaced, and that photo is left for the next run. Masters from before v2.31.1 or from other programs, and packed JPEGs without `checksums.md5`, have nothing to be held against.
+- **Can JXLs from long ago, or from other programs, be put right?** After that look, *What can be put in order* lists what was found, with a tick each: camera data that IrfanView does not show, packed JPEGs that only come back after a mend, and lossless JXLs without a small picture for Explorer. The button writes those files again, one by one: each new copy is proven first, the picture and the date stay the same, and a file that anything is odd about stays as it was. The mend of a packed JPEG is off at first: the same picture comes back, but not the original JPEG byte for byte, so keep the original if you still have it. Afterwards, and later in *History*, a list says what was written, what stayed, and why. Have a backup of the folder, as for anything that writes into finished files.<br>![Care of the archive after a look: 4 JXLs that can be put in order, with a tick for each kind, and 16 packed JPEGs that come back byte for byte](images/care.jpg)
 - **Does it use the internet?** Once a week it asks GitHub for a new version; *Settings*, *Programs* switches that off. It downloads only what you ask for, and sends no photos.
 
 ## Known limits
 
-- **Folders renamed or moved after a conversion:** a master names the place its TIFF had. After that Convert no longer counts it as made from this TIFF, and *Free up space* leaves the TIFF where it is.
+- **Folders renamed or moved after a conversion:** a master notes the place its TIFF had. Until the new one is written down there ([how](window_sync.md#when-a-folder-gets-another-name)), Convert does not count it as made from this TIFF, and *Free up space* leaves the TIFF where it is.
 - **Disks that are not connected:** nothing in their folders is counted or made until they are back.
-- **Network drives (a NAS):** not tried yet. The working folder has to be on a drive of this computer.
+- **Network drives (a NAS):** not tried yet. The working folder has to be on a drive of this computer, and Sync does not ask about a folder with a new name there.
+- **Folders behind a link (a junction):** *Care of the archive* leaves them out and says so. So do Convert, *Lists* and *Sync* where they take only what lies in the folders `_EXPORT`. Choose the link itself as the folder.
+- **New, and not tried with thousands of real photos yet:** *Care of the archive*, the new name of a folder, and *Make these again…* in Sync. Have a backup before you press their buttons.
 - **A folder list that is open in Excel** can't be saved from here. Close it there, then save again.
 - **Two photos with one name** are told apart by the moment they were taken. If one of them does not say it, as with many scans, the second can be taken for done, or in Sync replace the JPEG XL file of the first. Give each roll its own folder.
 
@@ -118,12 +122,10 @@ Some Windows 11 computers have **Smart App Control** switched on. It blocks JXL 
 If you would rather be sure that the file is the one from the release page, compare its SHA-256, a fingerprint of the file. Open the folder with the zip in Explorer, type `powershell` in the address bar, press Enter, and type:
 
 ```powershell
-Get-FileHash .\jxl-photo-3.0.0-beta1-windows-x64.zip
+Get-FileHash .\jxl-photo-3.0.0-beta2-windows-x64.zip
 ```
 
-The long number must be the one in `SHA256SUMS.txt` on the release page. Capital or small letters make no difference.
-
-The zip is built on GitHub from the source code, and GitHub signs that it was. Its own tool, [gh](https://cli.github.com), can check that: `gh attestation verify .\jxl-photo-3.0.0-beta1-windows-x64.zip --repo rsilvabr/jxl-photo`
+The long number must be the one in `SHA256SUMS.txt` on the release page. Capital or small letters make no difference. The zip is built on GitHub from the source code, and GitHub signs that it was. Its own tool, [gh](https://cli.github.com), can check that: `gh attestation verify .\jxl-photo-3.0.0-beta2-windows-x64.zip --repo rsilvabr/jxl-photo`
 
 ## Where things are kept
 

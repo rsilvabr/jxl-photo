@@ -12,18 +12,18 @@
 
 *Photos* shows what you have. *Compare* shows what each quality costs. *Convert* makes the new files, or gives the old ones back. *Sync* keeps folders up to date, *Lists* puts several into one job, and *History* tells what was done. *Free up space* takes checked originals out of the library.
 
-**This is a test version, v3.0.0-beta1.** Try it on copies of your photos first. The stable release, [v2.31.3](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.3), has a text menu instead of a window.
+**This is a test version, v3.0.0-beta2.** Try it on copies of your photos first. The stable release, [v2.31.3](https://github.com/rsilvabr/jxl-photo/releases/tag/v2.31.3), has a text menu instead of a window.
 
 | | |
 |---|---|
 | Runs on | Windows 11, 64-bit (10: not tried) |
 | Price | Free (MIT license) |
 | Installation | None: unzip and start |
-| Languages | English, Portuguese; Japanese is on its way |
+| Languages | English, Portuguese, Japanese |
 
 ## Your originals
 
-**Converting, comparing and syncing only read your originals.** The new files go into a new folder beside yours, and a name that is already there is skipped, not replaced. Only *Sync* replaces files, and only JPEG XL files: when you export a TIFF again, its old JPEG XL is replaced. One tab, *Free up space*, can take originals out of your folders, only when you press its button: you can put them back, and deleting them is a second step, a week later. Please wait with this tab until the next beta ([why](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)). Everything runs on your computer; your photos are not sent anywhere.
+**Converting, comparing and syncing only read your originals.** The new files go into a new folder beside yours, and a name that is already there is skipped, not replaced. Only *Sync* replaces files, and only JPEG XL files: when you export a TIFF again, its old JPEG XL is replaced. One tab, *Free up space*, can take originals out of your folders, only when you press its button: you can put them back, and deleting them is a second step, a week later. Everything runs on your computer; your photos are not sent anywhere.
 
 What a new file keeps, how it is checked, how a photo comes back, and what is different with the menu and the scripts: [How your photos stay safe](docs/your_originals.md)
 
@@ -51,7 +51,7 @@ Typical sizes of 16-bit photos (MB):
 ## What it does
 
 - **Much smaller files that you can still edit hard.** A **master** is the file you keep as the best version of a photo.
-- **You see it before you convert.** *Compare* shows the original and the result close up, on your own photo. One button makes both two stops brighter, another lifts the shadows by up to three stops: see for yourself whether the quality holds in a heavy edit. [Compare](docs/window_compare.md)
+- **You see it before you convert.** *Compare* shows the original and the result close up, on your own photo, or several qualities. One button makes both two stops brighter, another lifts the shadows by up to three stops: see for yourself whether the quality holds in a heavy edit. [Compare](docs/window_compare.md)
 - **The colours and the camera data stay:** the colour profile of your TIFF, also an unusual one, and camera, lens, date, GPS, keywords, rating, captions. If a photo has something the new file cannot hold, it is listed, never dropped in silence.
 - **Masters are checked:** each one made from a TIFF is opened again and compared with it, and a JPEG is unpacked and compared byte for byte.
 - **The TIFF comes back when you need it,** in its own colour profile and bit depth.
@@ -74,12 +74,12 @@ Typical sizes of 16-bit photos (MB):
 
 ## Download and first start
 
-1. Download **`jxl-photo-3.0.0-beta1-windows-x64.zip`** from the [release page](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1).
+1. Download **`jxl-photo-3.0.0-beta2-windows-x64.zip`** from the [release page](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta2).
 2. Right-click the zip and choose **Extract All**. Pick a place of your own, such as `D:\Programs`. The program does not start from inside the zip.
 3. Open the new folder `jxl-photo` there and double-click **`jxl-photo`**.
 4. Drop a folder with a few copies of your photos on the window. Then follow [your first conversion](docs/start.md).
 
-**If a blue page says "Windows protected your PC":** Windows shows it for downloaded programs it does not know. This one has no digital signature yet (it is being prepared). Click **More info**, then **Run anyway**. No such button, or you want to check the file first: [more](docs/window.md#windows-protected-your-pc).
+**If a blue page says "Windows protected your PC":** Windows shows it for downloaded programs it does not know. This one has no digital signature yet (it is being prepared). Click **More info**, then **Run anyway**. If there is no such button, or you would rather check the file first: [more](docs/window.md#windows-protected-your-pc).
 
 To remove the program, delete its folder ([what else it leaves](docs/window.md#remove-the-program)).
 
@@ -100,7 +100,7 @@ For anything else, *Convert* also makes ordinary JPEGs, and *Get the TIFF back* 
 
 ## What's new
 
-v3.0.0-beta1 is the first version with a window. The conversions are those of v2.31.3, and everything the program did before still works in its menu, `jxl-photo-cui`. [All changes](docs/whats_new.md)
+v3.0.0-beta2: several qualities side by side, Japanese, renamed folders known again, *Care of the archive*. Used *Free up space* in beta 1? [Read this](docs/known_issues.md#the-list-newest-first). [All changes](docs/whats_new.md)
 
 ## Documentation
 
@@ -121,7 +121,7 @@ New here? Start with **[your first conversion](docs/start.md)**. You need no oth
 
 **For the curious, and for the history:** how it works inside, [every field that is written into a file](docs/metadata_written.md), every release and every fault that was mended: [the map of all pages](docs/README.md).
 
-JXL Photo is used on its author's own archive of about 9,000 photos. The TIFFs are still there: the JPEG XL files serve as the copy that goes onto other disks. If something goes wrong or a sentence is unclear, [open an issue](https://github.com/rsilvabr/jxl-photo/issues): that is what a test version is for.
+JXL Photo is used on its author's own archive of about 9,000 photos. The TIFFs are still there: the JPEG XL files serve as the copy that goes onto other disks. Please try it on a few copies first. If something goes wrong or a sentence is unclear, [open an issue](https://github.com/rsilvabr/jxl-photo/issues): that is what a test version is for.
 
 ## License
 

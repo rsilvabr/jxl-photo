@@ -8,8 +8,6 @@ This tab moves originals that have a checked JPEG XL file out of your photo fold
 
 You don't have to do any of this. If the room is there, keep the originals.
 
-**With v3.0.0-beta1, please wait with this tab until the next beta.** If you have used it, don't rename that photo folder ([why](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1)).
-
 ## Before you start
 
 - **Copy the JPEG XL files to another disk first.** After the second step they are all that is left of these photos.
@@ -35,7 +33,7 @@ Each photo is read whole, so many of them take a while. *Stop* finishes the phot
 | TIFF, master up to 0.1 | it is the same photo, with a tiny loss |
 | JPEG | the very same file comes back, byte for byte |
 
-An original stays when anything speaks against it: there is no JPEG XL file yet, or one for only some of its pages; the photo was changed since; it has something a JPEG XL file does not keep, such as layers; its folder was renamed after the conversion; it is open in another program; or its JPEG XL file is damaged or can't be read. A master with a loss from before version 2.31.1 can't be proven either; made again, it can. Photos in a cloud folder (OneDrive, Dropbox, Google Drive) always stay, because taking them out would delete them in the cloud too.
+An original stays when anything speaks against it: there is no JPEG XL file yet, or one for only some of its pages; the photo was changed since; it has something a JPEG XL file does not keep, such as layers; its folder was renamed after the conversion (*Write down the new name* there [puts that right](window_sync.md#when-a-folder-gets-another-name)); it is open in another program; or its JPEG XL file is damaged or can't be read. A master with a loss from before version 2.31.1 can't be proven either; made again, it can. Photos in a cloud folder (OneDrive, Dropbox, Google Drive) always stay, because taking them out would delete them in the cloud too.
 
 ### Where they go
 
@@ -48,6 +46,7 @@ D:\jxl-photo set aside\2026-12-26 14-37\Photos\Travel\IMG_0218.tif
 - For photos in your Windows user folder (`C:\Users\...`), `jxl-photo set aside` lies in there.
 - **One press can make two folders,** for example when the minute turns over in between, or when the photos are on two drives. Both are listed.
 - **Don't rename or move these folders,** and leave the small file `jxlphoto_set_aside.jsonl` in them. It is the list by which the photos find their way back. Without it you can still move them back by hand, because the path is there.
+- **The photo folder may get another name meanwhile.** *Put back* goes by the old one: give the folder its old name back first, or that name is made again beside it. The JPEG XL files stay protected: a photo that comes back into the renamed folder and is edited does not replace one, unless a camera noted the same moment in both.
 - JXL Photo passes over this folder when it looks for photos. **Versions before 3.0 don't know it:** don't let one run over the whole drive while photos lie there. A backup of the whole drive copies it too.
 
 ## Put back

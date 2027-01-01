@@ -40,7 +40,7 @@ Everything else it does, one line each with its link: [features.md](features.md)
 
 **On Windows, without Python:** the Windows program brings the same menu, in `jxl-photo-cui.exe` ([more](related_projects.md#jxl-photo-as-a-windows-program)).
 
-**With Python 3.9+:** download `jxl-photo-3.0.0-beta1-python.zip` from the [release page](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta1): the scripts, the menu and the documents of that version. Then:
+**With Python 3.9+:** download `jxl-photo-3.0.0-beta2-python.zip` from the [release page](https://github.com/rsilvabr/jxl-photo/releases/tag/v3.0.0-beta2): the scripts, the menu and these pages. Then:
 
 ```powershell
 pip install tifffile numpy pillow rich imagecodecs
